@@ -8,6 +8,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -24,19 +26,13 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.ContextThemeWrapper
 import android.view.Gravity
-import android.view.KeyEvent
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
-import android.view.inputmethod.EditorInfo
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -48,7 +44,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.bumptech.glide.Glide
 import java.io.File
-import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,6 +53,7 @@ class OverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var prefs: PrefsManager
+    private lateinit var weatherManager: WeatherManager
     private lateinit var themedInflater: LayoutInflater
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -65,6 +61,7 @@ class OverlayService : Service() {
     private var pillView: View? = null
     private var pillParams: WindowManager.LayoutParams? = null
     private var expandedPillGroup: View? = null
+    private var miniPillGroup: NeonPillFrameLayout? = null
     private var edgeHandle: View? = null
     private var animeContainer: View? = null
     private var animeChibiView: AnimeChibiView? = null
@@ -74,7 +71,14 @@ class OverlayService : Service() {
     private var tvAmPm: TextView? = null
     private var tvDate: TextView? = null
     private var musicBeatView: MusicBeatView? = null
+    private var weatherIconView: WeatherIconView? = null
+    private var tvWeatherTemp: TextView? = null
+    private var tvMiniTime: TextView? = null
+    private var tvMiniTemp: TextView? = null
+
     private var isCollapsed = false
+    private var isMiniMode = false
+    private var lastTempC: Int? = null
 
     // 2. Study Drawer Views
     private var drawerView: View? = null
@@ -88,13 +92,20 @@ class OverlayService : Service() {
     // 3. Circle Selection View
     private var circleView: CircleOverlayView? = null
 
-    // 4. Folding Google Window Views
-    private var browserView: View? = null
-    private var foldingWebView: WebView? = null
-    private var isBrowserExpanded = false
-    private var lastCapturedFile: File? = null
+    // 4. Timers (10s Auto-Shrink + 20m Weather Refresh + Stopwatch)
+    private val autoShrinkRunnable = Runnable {
+        if (isAutoShrinkEnabled() && !isCollapsed && !isMiniMode && drawerView == null && circleView == null) {
+            setMiniMode(true)
+        }
+    }
 
-    // Stopwatch state
+    private val weatherRefreshRunnable = object : Runnable {
+        override fun run() {
+            refreshWeatherNow()
+            mainHandler.postDelayed(this, 20 * 60 * 1000L)
+        }
+    }
+
     private var stopwatchRunning = false
     private var stopwatchSeconds = 0L
     private val stopwatchTicker = object : Runnable {
@@ -114,7 +125,7 @@ class OverlayService : Service() {
         }
     }
 
-    // Minute-only clock tick (0% CPU waste)
+    // Minute-only clock tick
     private val timeTickReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             updateClockText()
@@ -127,6 +138,7 @@ class OverlayService : Service() {
         super.onCreate()
         isRunning = true
         prefs = PrefsManager(this)
+        weatherManager = WeatherManager(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         themedInflater = LayoutInflater.from(ContextThemeWrapper(this, R.style.Theme_StudyPulse))
 
@@ -134,32 +146,67 @@ class OverlayService : Service() {
         createFloatingPill()
         registerClockReceiver()
         MediaListenerService.addListener(mediaStateListener)
+        mainHandler.post(weatherRefreshRunnable)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_REFRESH_UI -> applyPreferencesToPill()
+            ACTION_REFRESH_UI -> {
+                applyPreferencesToPill()
+                refreshWeatherNow()
+                if (!isAutoShrinkEnabled() && isMiniMode) {
+                    setMiniMode(false)
+                } else {
+                    scheduleAutoShrink()
+                }
+            }
             ACTION_CAPTURE_READY -> {
                 val path = intent.getStringExtra(EXTRA_IMAGE_PATH)
                 pillView?.visibility = View.VISIBLE
                 if (path != null) {
                     val file = File(path)
                     if (file.exists()) {
-                        lastCapturedFile = file
-                        openFoldingBrowser(capturedFile = file)
-                    } else {
-                        openFoldingBrowser(capturedFile = null)
+                        launchGoogleLensDirect(file)
                     }
                 }
+                scheduleAutoShrink()
             }
             ACTION_CAPTURE_CANCELLED -> {
                 pillView?.visibility = View.VISIBLE
+                scheduleAutoShrink()
             }
             ACTION_STOP_SERVICE -> {
                 stopSelf()
             }
         }
         return START_STICKY
+    }
+
+    private fun isAutoShrinkEnabled(): Boolean {
+        return getSharedPreferences("studypulse_prefs", Context.MODE_PRIVATE)
+            .getBoolean("auto_shrink", true)
+    }
+
+    private fun scheduleAutoShrink() {
+        mainHandler.removeCallbacks(autoShrinkRunnable)
+        if (isAutoShrinkEnabled() && !isCollapsed && !isMiniMode && drawerView == null && circleView == null) {
+            mainHandler.postDelayed(autoShrinkRunnable, 10_000L)
+        }
+    }
+
+    private fun cancelAutoShrink() {
+        mainHandler.removeCallbacks(autoShrinkRunnable)
+    }
+
+    private fun refreshWeatherNow() {
+        weatherManager.fetchRealTimeWeather { data ->
+            if (data != null) {
+                lastTempC = data.tempC
+                tvWeatherTemp?.text = "${data.tempC}°C"
+                tvMiniTemp?.text = "${data.tempC}°"
+                weatherIconView?.updateWeather(data.weatherCode, data.isDay)
+            }
+        }
     }
 
     private fun startOverlayForeground() {
@@ -187,8 +234,8 @@ class OverlayService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("StudyPulse Active")
-            .setContentText("Floating study clock & helper running • by Dark_eio")
+            .setContentTitle("StudyPulse v2 Active")
+            .setContentText("Long-press pill for Instant Circle Search • by Dark_eio")
             .setSmallIcon(R.drawable.ic_clock)
             .setContentIntent(openAppIntent)
             .addAction(R.drawable.ic_close, "Stop", stopIntent)
@@ -227,6 +274,8 @@ class OverlayService : Service() {
         pillView = view
 
         expandedPillGroup = view.findViewById(R.id.expandedPillGroup)
+        miniPillGroup = view.findViewById(R.id.miniPillGroup)
+        miniPillGroup?.setShowTopHandle(false)
         edgeHandle = view.findViewById(R.id.edgeHandle)
         animeContainer = view.findViewById(R.id.animeContainer)
         animeChibiView = view.findViewById(R.id.animeChibiView)
@@ -236,6 +285,10 @@ class OverlayService : Service() {
         tvAmPm = view.findViewById(R.id.tvAmPm)
         tvDate = view.findViewById(R.id.tvDate)
         musicBeatView = view.findViewById(R.id.musicBeatView)
+        weatherIconView = view.findViewById(R.id.weatherIconView)
+        tvWeatherTemp = view.findViewById(R.id.tvWeatherTemp)
+        tvMiniTime = view.findViewById(R.id.tvMiniTime)
+        tvMiniTemp = view.findViewById(R.id.tvMiniTemp)
 
         val screenW = resources.displayMetrics.widthPixels
         var baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -252,8 +305,8 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenW - dp(168)
-            y = dp(180)
+            x = ((screenW - dp(290)) / 2).coerceAtLeast(dp(8))
+            y = dp(90)
         }
         pillParams = params
 
@@ -263,6 +316,15 @@ class OverlayService : Service() {
         var touchY = 0f
         var lastX = 0f
         var moved = false
+        var longPressTriggered = false
+
+        val longPressRunnable = Runnable {
+            if (!moved) {
+                longPressTriggered = true
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                startCircleSelectionOverlay()
+            }
+        }
 
         view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -273,38 +335,61 @@ class OverlayService : Service() {
                     touchY = event.rawY
                     lastX = event.rawX
                     moved = false
+                    longPressTriggered = false
+                    cancelAutoShrink()
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    mainHandler.postDelayed(longPressRunnable, 450L)
                     true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
-                    if (abs(dx) > 10 || abs(dy) > 10) {
+                    if (abs(dx) > 12 || abs(dy) > 12) {
                         moved = true
+                        mainHandler.removeCallbacks(longPressRunnable)
                     }
-                    if (moved) {
+                    if (moved && !longPressTriggered) {
                         val vx = event.rawX - lastX
                         lastX = event.rawX
                         animeChibiView?.setDragTilt(vx * 0.9f)
                         animeGifView?.rotation = (vx * 0.6f).coerceIn(-16f, 16f)
 
-                        params.x = (startX + dx).coerceIn(-dp(10), resources.displayMetrics.widthPixels - dp(40))
-                        params.y = (startY + dy).coerceIn(dp(24), resources.displayMetrics.heightPixels - dp(90))
+                        params.x = (startX + dx).coerceIn(-dp(12), resources.displayMetrics.widthPixels - dp(40))
+                        params.y = (startY + dy).coerceIn(dp(20), resources.displayMetrics.heightPixels - dp(80))
                         safeUpdateView(view, params)
                     }
                     true
                 }
 
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
                     animeGifView?.animate()?.rotation(0f)?.setDuration(220)?.start()
-                    if (!moved) {
-                        if (isCollapsed) {
-                            setCollapsedState(false)
+
+                    if (!longPressTriggered) {
+                        if (!moved) {
+                            when {
+                                isCollapsed -> {
+                                    setCollapsedState(false)
+                                    scheduleAutoShrink()
+                                }
+                                isMiniMode -> {
+                                    setMiniMode(false)
+                                    if (lastTempC == null) refreshWeatherNow()
+                                }
+                                else -> {
+                                    openStudyDrawer()
+                                }
+                            }
                         } else {
-                            openStudyDrawer()
+                            if (isCollapsed) {
+                                snapHandleToNearestEdge()
+                            } else if (isMiniMode) {
+                                snapMiniPillToNearestEdge()
+                            } else {
+                                scheduleAutoShrink()
+                            }
                         }
-                    } else if (isCollapsed) {
-                        snapHandleToNearestEdge()
                     }
                     true
                 }
@@ -321,6 +406,52 @@ class OverlayService : Service() {
         updateClockText()
         applyPreferencesToPill()
         applyMusicUi(MediaListenerService.isPlaying, MediaListenerService.currentTrack)
+        scheduleAutoShrink()
+    }
+
+    private fun setMiniMode(mini: Boolean) {
+        if (isMiniMode == mini || isCollapsed) return
+        isMiniMode = mini
+        val view = pillView ?: return
+        val params = pillParams ?: return
+
+        if (mini) {
+            cancelAutoShrink()
+            expandedPillGroup?.visibility = View.GONE
+            miniPillGroup?.visibility = View.VISIBLE
+            snapMiniPillToNearestEdge()
+            miniPillGroup?.apply {
+                scaleX = 0.85f
+                scaleY = 0.85f
+                alpha = 0.4f
+                animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220L).start()
+            }
+        } else {
+            miniPillGroup?.visibility = View.GONE
+            expandedPillGroup?.visibility = View.VISIBLE
+            val screenW = resources.displayMetrics.widthPixels
+            val maxSafeX = (screenW - dp(296)).coerceAtLeast(dp(6))
+            params.x = params.x.coerceIn(dp(6), maxSafeX)
+            safeUpdateView(view, params)
+            expandedPillGroup?.apply {
+                scaleX = 0.9f
+                scaleY = 0.9f
+                alpha = 0.5f
+                animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220L).start()
+            }
+            scheduleAutoShrink()
+        }
+    }
+
+    private fun snapMiniPillToNearestEdge() {
+        val params = pillParams ?: return
+        val screenW = resources.displayMetrics.widthPixels
+        params.x = if (params.x + dp(55) < screenW / 2) {
+            dp(6)
+        } else {
+            (screenW - dp(104)).coerceAtLeast(dp(6))
+        }
+        pillView?.let { safeUpdateView(it, params) }
     }
 
     private fun updateClockText() {
@@ -329,7 +460,9 @@ class OverlayService : Service() {
         val amPmFmt = SimpleDateFormat("a", Locale.ENGLISH)
         val dateFmt = SimpleDateFormat("EEE, d MMM", Locale.ENGLISH)
 
-        tvTime?.text = timeFmt.format(now)
+        val formattedTime = timeFmt.format(now)
+        tvTime?.text = formattedTime
+        tvMiniTime?.text = formattedTime
         tvAmPm?.text = amPmFmt.format(now).uppercase(Locale.ENGLISH)
         tvDate?.text = dateFmt.format(now)
     }
@@ -401,18 +534,20 @@ class OverlayService : Service() {
 
     private fun setCollapsedState(collapse: Boolean) {
         isCollapsed = collapse
-        expandedPillGroup?.visibility = if (collapse) View.GONE else View.VISIBLE
-        edgeHandle?.visibility = if (collapse) View.VISIBLE else View.GONE
         if (collapse) {
+            cancelAutoShrink()
+            isMiniMode = false
+            expandedPillGroup?.visibility = View.GONE
+            miniPillGroup?.visibility = View.GONE
+            edgeHandle?.visibility = View.VISIBLE
             snapHandleToNearestEdge()
         } else {
+            edgeHandle?.visibility = View.GONE
+            miniPillGroup?.visibility = View.GONE
+            expandedPillGroup?.visibility = View.VISIBLE
             val params = pillParams ?: return
             val screenW = resources.displayMetrics.widthPixels
-            if (params.x > screenW / 2) {
-                params.x = (screenW - dp(168)).coerceAtLeast(0)
-            } else {
-                params.x = dp(10)
-            }
+            params.x = ((screenW - dp(290)) / 2).coerceAtLeast(dp(8))
             pillView?.let { safeUpdateView(it, params) }
         }
     }
@@ -431,6 +566,7 @@ class OverlayService : Service() {
             closeStudyDrawer()
             return
         }
+        cancelAutoShrink()
 
         val view = themedInflater.inflate(R.layout.layout_study_drawer, null)
         drawerView = view
@@ -453,9 +589,8 @@ class OverlayService : Service() {
         val etScratch = view.findViewById<EditText>(R.id.etScratchpad)
         val btnCollapse = view.findViewById<View>(R.id.btnCollapseEdge)
 
-        // Subtle professional watermark at bottom of drawer
         val drawerWatermark = TextView(ContextThemeWrapper(this, R.style.Theme_StudyPulse)).apply {
-            text = "StudyPulse • by Dark_eio (Mohammad Arshad)"
+            text = "StudyPulse v2 • by Dark_eio (Mohammad Arshad)"
             setTextColor(Color.parseColor("#64748B"))
             textSize = 10f
             gravity = Gravity.CENTER
@@ -463,7 +598,6 @@ class OverlayService : Service() {
         }
         panel.addView(drawerWatermark)
 
-        // Sync initial states
         updateDrawerToggleLabels()
         tvTrackTitle?.text = MediaListenerService.currentTrack
         btnPlayPause?.setImageResource(
@@ -474,7 +608,7 @@ class OverlayService : Service() {
         etScratch.setText(prefs.scratchpadText)
 
         backdrop.setOnClickListener { closeStudyDrawer() }
-        panel.setOnClickListener { /* consume click */ }
+        panel.setOnClickListener { }
         btnClose.setOnClickListener { closeStudyDrawer() }
 
         btnCircle.setOnClickListener {
@@ -578,6 +712,7 @@ class OverlayService : Service() {
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
                 safeRemoveView(view)
+                scheduleAutoShrink()
             }
             .start()
     }
@@ -594,21 +729,26 @@ class OverlayService : Service() {
         tvStopwatch?.text = String.format(Locale.ENGLISH, "%02d:%02d:%02d", hrs, mins, secs)
     }
 
-    // ===================== CIRCLE TO SEARCH OVERLAY =====================
+    // ===================== INSTANT CIRCLE TO SEARCH (NO POPUP) =====================
 
     private fun startCircleSelectionOverlay() {
         if (circleView != null) return
+        cancelAutoShrink()
         pillView?.visibility = View.INVISIBLE
 
         val selector = CircleOverlayView(
             context = this,
             onRegionSelected = { rect ->
                 removeCircleSelectionOverlay()
-                launchScreenCapture(rect)
+                // Small delay so overlay vanishes cleanly before instant screenshot
+                mainHandler.postDelayed({
+                    performInstantOrFallbackCapture(rect)
+                }, 160L)
             },
             onCancelled = {
                 removeCircleSelectionOverlay()
                 pillView?.visibility = View.VISIBLE
+                scheduleAutoShrink()
             }
         )
         circleView = selector
@@ -626,6 +766,7 @@ class OverlayService : Service() {
         } catch (_: Exception) {
             circleView = null
             pillView?.visibility = View.VISIBLE
+            scheduleAutoShrink()
         }
     }
 
@@ -635,7 +776,26 @@ class OverlayService : Service() {
         safeRemoveView(view)
     }
 
-    private fun launchScreenCapture(rect: Rect) {
+    private fun performInstantOrFallbackCapture(rect: Rect) {
+        if (StudyAccessibilityService.isReady()) {
+            val started = StudyAccessibilityService.captureInstant(rect) { file ->
+                pillView?.visibility = View.VISIBLE
+                if (file != null && file.exists()) {
+                    launchGoogleLensDirect(file)
+                } else {
+                    Toast.makeText(this, "Instant capture failed, trying fallback...", Toast.LENGTH_SHORT).show()
+                    launchScreenCaptureFallback(rect)
+                }
+                scheduleAutoShrink()
+            }
+            if (started) return
+        }
+
+        // Fallback if user hasn't enabled Accessibility permission yet
+        launchScreenCaptureFallback(rect)
+    }
+
+    private fun launchScreenCaptureFallback(rect: Rect) {
         val intent = Intent(this, ScreenCaptureActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(CaptureService.EXTRA_LEFT, rect.left)
@@ -646,208 +806,62 @@ class OverlayService : Service() {
         startActivity(intent)
     }
 
-    // ===================== FOLDING GOOGLE SEARCH WINDOW =====================
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun openFoldingBrowser(capturedFile: File?) {
-        closeFoldingBrowser()
-
-        val view = themedInflater.inflate(R.layout.layout_folding_browser, null)
-        browserView = view
-
-        val backdrop = view.findViewById<FrameLayout>(R.id.browserBackdrop)
-        val sheet = view.findViewById<LinearLayout>(R.id.foldingSheet)
-        val tvTitle = view.findViewById<TextView>(R.id.tvBrowserTitle)
-        val btnOpenLens = view.findViewById<TextView>(R.id.btnOpenLens)
-        val btnExpand = view.findViewById<TextView>(R.id.btnExpandBrowser)
-        val btnClose = view.findViewById<ImageView>(R.id.btnCloseBrowser)
-        val etQuery = view.findViewById<EditText>(R.id.etQuickQuery)
-        val btnGo = view.findViewById<TextView>(R.id.btnQuickGo)
-        val webView = view.findViewById<WebView>(R.id.foldingWebView)
-        foldingWebView = webView
-
-        isBrowserExpanded = false
-        tvTitle.text = if (capturedFile != null) {
-            "Circle Search Ready • Tap Lens or Upload"
-        } else {
-            "Google Folding Search"
-        }
-
-        backdrop.setOnClickListener { closeFoldingBrowser() }
-        sheet.setOnClickListener { /* consume click */ }
-        btnClose.setOnClickListener { closeFoldingBrowser() }
-
-        btnExpand.setOnClickListener {
-            isBrowserExpanded = !isBrowserExpanded
-            val lp = sheet.layoutParams
-            lp.height = if (isBrowserExpanded) {
-                (resources.displayMetrics.heightPixels * 0.78).toInt()
-            } else {
-                dp(460)
-            }
-            sheet.layoutParams = lp
-        }
-
-        btnOpenLens.setOnClickListener {
-            val file = lastCapturedFile
-            if (file != null && file.exists()) {
-                launchGoogleLensWithFallback(file)
-            } else {
-                Toast.makeText(this, "Pehle screen par circle banayein", Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        val performTextSearch = {
-            val q = etQuery.text.toString().trim()
-            if (q.isNotEmpty()) {
-                val encoded = URLEncoder.encode(q, "UTF-8")
-                webView.loadUrl("https://www.google.com/search?q=$encoded")
-            }
-        }
-
-        btnGo.setOnClickListener { performTextSearch() }
-        etQuery.setOnEditorActionListener { _, actionId, event ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH ||
-                (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
-            ) {
-                performTextSearch()
-                true
-            } else {
-                false
-            }
-        }
-
-        webView.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            allowFileAccess = true
-            allowContentAccess = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-        }
-
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
-                return false
-            }
-        }
-
-        // Auto-supply the cropped circle image whenever Google Lens web asks for a file
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(
-                webView: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?
-            ): Boolean {
-                val file = lastCapturedFile
-                if (file != null && file.exists() && filePathCallback != null) {
-                    val uri = FileProvider.getUriForFile(
-                        this@OverlayService,
-                        "$packageName.fileprovider",
-                        file
-                    )
-                    filePathCallback.onReceiveValue(arrayOf(uri))
-                    return true
-                }
-                return super.onShowFileChooser(webView, filePathCallback, fileChooserParams)
-            }
-        }
-
-        if (capturedFile != null) {
-            webView.loadUrl("https://lens.google.com/")
-        } else {
-            webView.loadUrl("https://www.google.com/")
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        }
-
-        try {
-            windowManager.addView(view, params)
-            sheet.translationY = dp(520).toFloat()
-            sheet.animate()
-                .translationY(0f)
-                .setDuration(260L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
-        } catch (_: Exception) {
-            browserView = null
-        }
-    }
-
-    private fun launchGoogleLensWithFallback(file: File) {
+    private fun launchGoogleLensDirect(file: File) {
         try {
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-            val baseIntent = Intent(Intent.ACTION_SEND).apply {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newUri(contentResolver, "StudyPulse Circle", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
 
-            // Try popup/freeform bounds if device supports it, else open default Google Lens/Google App
-            val options = try {
+            // Find exact Google Lens activity inside Google App or Lens App
+            val candidates = packageManager.queryIntentActivities(shareIntent, 0)
+            val exactLens = candidates.firstOrNull { info ->
+                val pkg = info.activityInfo.packageName
+                val name = info.activityInfo.name.lowercase(Locale.ENGLISH)
+                val label = info.loadLabel(packageManager).toString().lowercase(Locale.ENGLISH)
+                (pkg == "com.google.ar.lens" || pkg == "com.google.android.googlequicksearchbox") &&
+                    (name.contains("lens") || label.contains("lens"))
+            } ?: candidates.firstOrNull { info ->
+                info.activityInfo.packageName == "com.google.ar.lens" ||
+                    info.activityInfo.packageName == "com.google.android.googlequicksearchbox"
+            }
+
+            val launchBundle = try {
                 val screenW = resources.displayMetrics.widthPixels
                 val screenH = resources.displayMetrics.heightPixels
                 ActivityOptions.makeBasic().apply {
-                    launchBounds = Rect(dp(16), screenH / 3, screenW - dp(16), screenH - dp(24))
+                    launchBounds = Rect(dp(14), (screenH * 0.34f).toInt(), screenW - dp(14), screenH - dp(24))
                 }.toBundle()
             } catch (_: Exception) {
                 null
             }
 
-            val lensIntent = Intent(baseIntent).setPackage("com.google.ar.lens")
-            val googleAppIntent = Intent(baseIntent).setPackage("com.google.android.googlequicksearchbox")
-
-            closeFoldingBrowser()
-
-            when {
-                lensIntent.resolveActivity(packageManager) != null -> {
-                    startActivity(lensIntent, options)
+            if (exactLens != null) {
+                shareIntent.component = ComponentName(
+                    exactLens.activityInfo.packageName,
+                    exactLens.activityInfo.name
+                )
+                try {
+                    if (launchBundle != null) {
+                        startActivity(shareIntent, launchBundle)
+                    } else {
+                        startActivity(shareIntent)
+                    }
+                } catch (_: Exception) {
+                    startActivity(shareIntent)
                 }
-                googleAppIntent.resolveActivity(packageManager) != null -> {
-                    startActivity(googleAppIntent, options)
-                }
-                else -> {
-                    val chooser = Intent.createChooser(baseIntent, "Search image with Google Lens")
-                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(chooser)
-                }
+            } else {
+                val chooser = Intent.createChooser(shareIntent, "Search with Google Lens")
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(chooser)
             }
         } catch (_: Exception) {
             Toast.makeText(this, "Google Lens open nahi ho saka", Toast.LENGTH_SHORT).show()
         }
-    }
-
-    private fun closeFoldingBrowser() {
-        val view = browserView ?: return
-        browserView = null
-        val wv = foldingWebView
-        foldingWebView = null
-
-        val sheet = view.findViewById<View>(R.id.foldingSheet)
-        sheet.animate()
-            .translationY(dp(520).toFloat())
-            .setDuration(190L)
-            .withEndAction {
-                try {
-                    wv?.stopLoading()
-                    wv?.loadUrl("about:blank")
-                    wv?.clearHistory()
-                    wv?.removeAllViews()
-                    wv?.destroy()
-                } catch (_: Exception) {
-                }
-                safeRemoveView(view)
-            }
-            .start()
     }
 
     private fun safeUpdateView(view: View, params: WindowManager.LayoutParams) {
@@ -871,12 +885,12 @@ class OverlayService : Service() {
     override fun onDestroy() {
         isRunning = false
         mainHandler.removeCallbacksAndMessages(null)
+        weatherManager.shutdown()
         MediaListenerService.removeListener(mediaStateListener)
         try {
             unregisterReceiver(timeTickReceiver)
         } catch (_: Exception) {
         }
-        closeFoldingBrowser()
         closeStudyDrawer()
         removeCircleSelectionOverlay()
         pillView?.let { safeRemoveView(it) }

@@ -13,7 +13,7 @@ class CloseZoneView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    private var hovered = false
+    private var hoveredState = false
 
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#55EF4444")
@@ -33,12 +33,13 @@ class CloseZoneView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
     }
 
-    fun setHovered(isHovered: Boolean) {
-        if (hovered == isHovered) return
-        hovered = isHovered
+    override fun setHovered(hovered: Boolean) {
+        super.setHovered(hovered)
+        if (hoveredState == hovered) return
+        hoveredState = hovered
         animate()
-            .scaleX(if (isHovered) 1.22f else 1f)
-            .scaleY(if (isHovered) 1.22f else 1f)
+            .scaleX(if (hovered) 1.22f else 1f)
+            .scaleY(if (hovered) 1.22f else 1f)
             .setDuration(140L)
             .start()
         invalidate()
@@ -51,10 +52,10 @@ class CloseZoneView @JvmOverloads constructor(
         val baseR = minOf(width, height) * 0.36f
         val d = resources.displayMetrics.density
 
-        glowPaint.alpha = if (hovered) 150 else 75
+        glowPaint.alpha = if (hoveredState) 150 else 75
         canvas.drawCircle(cx, cy, baseR + 7f * d, glowPaint)
 
-        bgPaint.color = if (hovered) Color.parseColor("#F0DC2626") else Color.parseColor("#E6190B12")
+        bgPaint.color = if (hoveredState) Color.parseColor("#F0DC2626") else Color.parseColor("#E6190B12")
         canvas.drawCircle(cx, cy, baseR, bgPaint)
 
         borderPaint.strokeWidth = 2.2f * d

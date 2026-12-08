@@ -14,13 +14,13 @@
         android:clipToPadding="false"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:padding="4dp">
+        android:padding="2dp">
 
         <FrameLayout
             android:id="@+id/animeContainer"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:layout_marginBottom="-10dp"
+            android:layout_width="58dp"
+            android:layout_height="58dp"
+            android:layout_marginBottom="-12dp"
             android:elevation="6dp">
 
             <com.darkeio.studypulse.AnimeChibiView
@@ -36,84 +36,193 @@
                 android:visibility="gone" />
         </FrameLayout>
 
-        <LinearLayout
-            android:id="@+id/timeCapsule"
+        <com.darkeio.studypulse.NeonPillFrameLayout
+            android:id="@+id/neonPillFrame"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_glass_pill"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="12dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="8dp">
-
-            <ImageView
-                android:id="@+id/ivClockIcon"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                android:src="@drawable/ic_clock" />
+            android:paddingStart="13dp"
+            android:paddingTop="13dp"
+            android:paddingEnd="13dp"
+            android:paddingBottom="11dp">
 
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="9dp"
-                android:orientation="vertical">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.darkeio.studypulse.AnalogClockView
+                    android:id="@+id/analogClockView"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp" />
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="9dp"
+                    android:layout_marginEnd="9dp"
+                    android:background="#4D94A3B8" />
 
                 <LinearLayout
-                    android:id="@+id/timeRow"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:gravity="bottom"
-                    android:orientation="horizontal">
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
 
-                    <TextView
-                        android:id="@+id/tvTime"
+                    <LinearLayout
+                        android:id="@+id/timeRow"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:gravity="bottom"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/tvTime"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:includeFontPadding="false"
+                            android:text="8:15"
+                            android:textColor="@color/text_primary"
+                            android:textSize="23sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvAmPm"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="3dp"
+                            android:includeFontPadding="false"
+                            android:text="PM"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <FrameLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="16dp"
+                        android:layout_marginTop="2dp">
+
+                        <TextView
+                            android:id="@+id/tvDate"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center_vertical"
+                            android:includeFontPadding="false"
+                            android:text="Tue, 8 Dec"
+                            android:textColor="#CBD5E1"
+                            android:textSize="10sp" />
+
+                        <com.darkeio.studypulse.MusicBeatView
+                            android:id="@+id/musicBeatView"
+                            android:layout_width="70dp"
+                            android:layout_height="14dp"
+                            android:layout_gravity="center_vertical"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="9dp"
+                    android:layout_marginEnd="9dp"
+                    android:background="#4D94A3B8" />
+
+                <LinearLayout
+                    android:id="@+id/weatherGroup"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <com.darkeio.studypulse.WeatherIconView
+                        android:id="@+id/weatherIconView"
+                        android:layout_width="28dp"
+                        android:layout_height="22dp" />
+
+                    <TextView
+                        android:id="@+id/tvWeatherTemp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
                         android:includeFontPadding="false"
-                        android:text="9:48"
+                        android:text="--°C"
                         android:textColor="@color/text_primary"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvAmPm"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
-                        android:includeFontPadding="false"
-                        android:text="PM"
-                        android:textColor="@color/neon_cyan"
                         android:textSize="11sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <FrameLayout
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="26dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="#4D94A3B8" />
+
+                <TextView
+                    android:id="@+id/tvExpandArrow"
                     android:layout_width="wrap_content"
-                    android:layout_height="18dp"
-                    android:layout_marginTop="2dp">
-
-                    <TextView
-                        android:id="@+id/tvDate"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="center_vertical"
-                        android:includeFontPadding="false"
-                        android:text="Tue, 8 Dec"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
-
-                    <com.darkeio.studypulse.MusicBeatView
-                        android:id="@+id/musicBeatView"
-                        android:layout_width="78dp"
-                        android:layout_height="16dp"
-                        android:layout_gravity="center_vertical"
-                        android:visibility="gone" />
-                </FrameLayout>
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:paddingStart="2dp"
+                    android:paddingEnd="3dp"
+                    android:text="▾"
+                    android:textColor="#F8FAFC"
+                    android:textSize="16sp" />
             </LinearLayout>
-        </LinearLayout>
+        </com.darkeio.studypulse.NeonPillFrameLayout>
     </LinearLayout>
+
+    <com.darkeio.studypulse.NeonPillFrameLayout
+        android:id="@+id/miniPillGroup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:paddingStart="13dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="13dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvMiniTime"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="8:15"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvMiniSep"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:includeFontPadding="false"
+                android:text="•"
+                android:textColor="@color/neon_cyan"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvMiniTemp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="--°"
+                android:textColor="#FBBF24"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </com.darkeio.studypulse.NeonPillFrameLayout>
 
     <View
         android:id="@+id/edgeHandle"

@@ -92,7 +92,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun appendBrandingFooter() {
-        val rootScroll = findViewById<ScrollView>(android.R.id.content).getChildAt(0) as? ScrollView
+val contentRoot = findViewById<android.view.ViewGroup>(android.R.id.content)
+val rootScroll = contentRoot.getChildAt(0) as? ScrollView
+lView
         val container = rootScroll?.getChildAt(0) as? LinearLayout ?: return
 
         val termsLink = TextView(this).apply {

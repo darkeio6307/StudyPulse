@@ -18,6 +18,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -37,6 +38,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -48,6 +50,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 
 class OverlayService : Service() {
 
@@ -61,6 +64,7 @@ class OverlayService : Service() {
     private var pillView: View? = null
     private var pillParams: WindowManager.LayoutParams? = null
     private var expandedPillGroup: View? = null
+    private var neonPillFrame: NeonPillFrameLayout? = null
     private var miniPillGroup: NeonPillFrameLayout? = null
     private var edgeHandle: View? = null
     private var animeContainer: View? = null
@@ -78,9 +82,14 @@ class OverlayService : Service() {
 
     private var isCollapsed = false
     private var isMiniMode = false
-    private var lastTempC: Int? = null
+    private var isCharging = false
 
-    // 2. Study Drawer Views
+    // 2. Bottom Drag-to-Close × Zone & Night Reading Shield
+    private var closeZoneView: CloseZoneView? = null
+    private var isHoveringClose = false
+    private var nightShieldView: View? = null
+
+    // 3. Study Drawer Views
     private var drawerView: View? = null
     private var tvTrackTitle: TextView? = null
     private var btnPlayPause: ImageView? = null
@@ -88,13 +97,15 @@ class OverlayService : Service() {
     private var btnTimerStartPause: TextView? = null
     private var btnToggleAnime: TextView? = null
     private var btnToggleAwake: TextView? = null
+    private var btnToggleGhost: TextView? = null
+    private var btnToggleNight: TextView? = null
 
-    // 3. Circle Selection View
+    // 4. Circle Selection View
     private var circleView: CircleOverlayView? = null
 
-    // 4. Timers (10s Auto-Shrink + 20m Weather Refresh + Stopwatch)
+    // 5. Timers
     private val autoShrinkRunnable = Runnable {
-        if (isAutoShrinkEnabled() && !isCollapsed && !isMiniMode && drawerView == null && circleView == null) {
+        if (prefs.autoShrinkEnabled && !isCollapsed && !isMiniMode && drawerView == null && circleView == null) {
             setMiniMode(true)
         }
     }
@@ -113,22 +124,37 @@ class OverlayService : Service() {
             if (stopwatchRunning) {
                 stopwatchSeconds++
                 updateStopwatchLabel()
+                if (stopwatchSeconds % 60L == 0L) {
+                    prefs.addStudySeconds(60L)
+                    WidgetRefreshHelper.refreshAllWidgets(this@OverlayService)
+                }
                 mainHandler.postDelayed(this, 1000L)
             }
         }
     }
 
-    // Music listener
     private val mediaStateListener: (Boolean, String) -> Unit = { playing, track ->
         mainHandler.post {
             applyMusicUi(playing, track)
+            updateSmartGlowState()
         }
     }
 
-    // Minute-only clock tick
-    private val timeTickReceiver = object : BroadcastReceiver() {
+    private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            updateClockText()
+            when (intent?.action) {
+                Intent.ACTION_TIME_TICK,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED -> updateClockText()
+                Intent.ACTION_POWER_CONNECTED -> {
+                    isCharging = true
+                    updateSmartGlowState()
+                }
+                Intent.ACTION_POWER_DISCONNECTED -> {
+                    isCharging = false
+                    updateSmartGlowState()
+                }
+            }
         }
     }
 
@@ -138,15 +164,20 @@ class OverlayService : Service() {
         super.onCreate()
         isRunning = true
         prefs = PrefsManager(this)
+        prefs.overlayWasRunning = true
         weatherManager = WeatherManager(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         themedInflater = LayoutInflater.from(ContextThemeWrapper(this, R.style.Theme_StudyPulse))
 
+        isCharging = checkInitialChargingState()
+
         startOverlayForeground()
         createFloatingPill()
-        registerClockReceiver()
+        registerSystemReceiver()
         MediaListenerService.addListener(mediaStateListener)
+        prefs.getCachedWeather()?.let { applyWeatherToPill(it) }
         mainHandler.post(weatherRefreshRunnable)
+        WidgetRefreshHelper.refreshAllWidgets(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -154,7 +185,7 @@ class OverlayService : Service() {
             ACTION_REFRESH_UI -> {
                 applyPreferencesToPill()
                 refreshWeatherNow()
-                if (!isAutoShrinkEnabled() && isMiniMode) {
+                if (!prefs.autoShrinkEnabled && isMiniMode) {
                     setMiniMode(false)
                 } else {
                     scheduleAutoShrink()
@@ -165,9 +196,7 @@ class OverlayService : Service() {
                 pillView?.visibility = View.VISIBLE
                 if (path != null) {
                     val file = File(path)
-                    if (file.exists()) {
-                        launchGoogleLensDirect(file)
-                    }
+                    if (file.exists()) launchGoogleLensDirect(file)
                 }
                 scheduleAutoShrink()
             }
@@ -176,21 +205,34 @@ class OverlayService : Service() {
                 scheduleAutoShrink()
             }
             ACTION_STOP_SERVICE -> {
+                prefs.overlayWasRunning = false
                 stopSelf()
             }
         }
         return START_STICKY
     }
 
-    private fun isAutoShrinkEnabled(): Boolean {
-        return getSharedPreferences("studypulse_prefs", Context.MODE_PRIVATE)
-            .getBoolean("auto_shrink", true)
+    private fun checkInitialChargingState(): Boolean {
+        return try {
+            val status = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                ?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun updateSmartGlowState() {
+        val shouldGlow = prefs.smartGlowEnabled &&
+            (MediaListenerService.isPlaying || stopwatchRunning || isCharging)
+        neonPillFrame?.setGlowActive(shouldGlow)
+        miniPillGroup?.setGlowActive(shouldGlow)
     }
 
     private fun scheduleAutoShrink() {
         mainHandler.removeCallbacks(autoShrinkRunnable)
-        if (isAutoShrinkEnabled() && !isCollapsed && !isMiniMode && drawerView == null && circleView == null) {
-            mainHandler.postDelayed(autoShrinkRunnable, 10_000L)
+        if (prefs.autoShrinkEnabled && !isCollapsed && !isMiniMode && drawerView == null && circleView == null) {
+            mainHandler.postDelayed(autoShrinkRunnable, prefs.autoShrinkSeconds * 1000L)
         }
     }
 
@@ -201,12 +243,16 @@ class OverlayService : Service() {
     private fun refreshWeatherNow() {
         weatherManager.fetchRealTimeWeather { data ->
             if (data != null) {
-                lastTempC = data.tempC
-                tvWeatherTemp?.text = "${data.tempC}°C"
-                tvMiniTemp?.text = "${data.tempC}°"
-                weatherIconView?.updateWeather(data.weatherCode, data.isDay)
+                applyWeatherToPill(data)
+                WidgetRefreshHelper.refreshAllWidgets(this)
             }
         }
+    }
+
+    private fun applyWeatherToPill(data: WeatherData) {
+        tvWeatherTemp?.text = "${data.tempC}°C"
+        tvMiniTemp?.text = "${data.tempC}°"
+        weatherIconView?.updateWeather(data.weatherCode, data.isDay)
     }
 
     private fun startOverlayForeground() {
@@ -234,8 +280,8 @@ class OverlayService : Service() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("StudyPulse v2 Active")
-            .setContentText("Long-press pill for Instant Circle Search • by Dark_eio")
+            .setContentTitle("StudyPulse v3 Active")
+            .setContentText("Long-press for Circle Search • Drag to × to close")
             .setSmallIcon(R.drawable.ic_clock)
             .setContentIntent(openAppIntent)
             .addAction(R.drawable.ic_close, "Stop", stopIntent)
@@ -244,28 +290,21 @@ class OverlayService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIF_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIF_ID, notification)
         }
     }
 
-    private fun registerClockReceiver() {
+    private fun registerSystemReceiver() {
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
         }
-        ContextCompat.registerReceiver(
-            this,
-            timeTickReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
+        ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -274,6 +313,7 @@ class OverlayService : Service() {
         pillView = view
 
         expandedPillGroup = view.findViewById(R.id.expandedPillGroup)
+        neonPillFrame = view.findViewById(R.id.neonPillFrame)
         miniPillGroup = view.findViewById(R.id.miniPillGroup)
         miniPillGroup?.setShowTopHandle(false)
         edgeHandle = view.findViewById(R.id.edgeHandle)
@@ -336,6 +376,8 @@ class OverlayService : Service() {
                     lastX = event.rawX
                     moved = false
                     longPressTriggered = false
+                    isHoveringClose = false
+                    view.alpha = 1f
                     cancelAutoShrink()
                     mainHandler.removeCallbacks(longPressRunnable)
                     mainHandler.postDelayed(longPressRunnable, 450L)
@@ -345,9 +387,10 @@ class OverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
-                    if (abs(dx) > 12 || abs(dy) > 12) {
+                    if (!moved && (abs(dx) > 12 || abs(dy) > 12)) {
                         moved = true
                         mainHandler.removeCallbacks(longPressRunnable)
+                        showCloseZone()
                     }
                     if (moved && !longPressTriggered) {
                         val vx = event.rawX - lastX
@@ -355,9 +398,26 @@ class OverlayService : Service() {
                         animeChibiView?.setDragTilt(vx * 0.9f)
                         animeGifView?.rotation = (vx * 0.6f).coerceIn(-16f, 16f)
 
-                        params.x = (startX + dx).coerceIn(-dp(12), resources.displayMetrics.widthPixels - dp(40))
-                        params.y = (startY + dy).coerceIn(dp(20), resources.displayMetrics.heightPixels - dp(80))
+                        val metrics = resources.displayMetrics
+                        params.x = (startX + dx).coerceIn(-dp(12), metrics.widthPixels - dp(40))
+                        params.y = (startY + dy).coerceIn(dp(20), metrics.heightPixels - dp(60))
                         safeUpdateView(view, params)
+
+                        // Check proximity to bottom center × close zone
+                        val zoneCenterX = metrics.widthPixels / 2f
+                        val zoneCenterY = metrics.heightPixels - dp(72).toFloat()
+                        val dist = hypot(
+                            (event.rawX - zoneCenterX).toDouble(),
+                            (event.rawY - zoneCenterY).toDouble()
+                        )
+                        val nowHovering = dist < dp(78)
+                        if (nowHovering != isHoveringClose) {
+                            isHoveringClose = nowHovering
+                            closeZoneView?.setHovered(nowHovering)
+                            if (nowHovering) {
+                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            }
+                        }
                     }
                     true
                 }
@@ -365,9 +425,20 @@ class OverlayService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     mainHandler.removeCallbacks(longPressRunnable)
                     animeGifView?.animate()?.rotation(0f)?.setDuration(220)?.start()
+                    hideCloseZone()
+
+                    if (moved && isHoveringClose && !longPressTriggered) {
+                        prefs.overlayWasRunning = false
+                        Toast.makeText(this, "StudyPulse closed", Toast.LENGTH_SHORT).show()
+                        stopSelf()
+                        return@setOnTouchListener true
+                    }
+
+                    applyGhostAlpha()
 
                     if (!longPressTriggered) {
                         if (!moved) {
+                            // Floating Pill taps NEVER launch external apps (only widgets do)
                             when {
                                 isCollapsed -> {
                                     setCollapsedState(false)
@@ -375,7 +446,6 @@ class OverlayService : Service() {
                                 }
                                 isMiniMode -> {
                                     setMiniMode(false)
-                                    if (lastTempC == null) refreshWeatherNow()
                                 }
                                 else -> {
                                     openStudyDrawer()
@@ -409,6 +479,80 @@ class OverlayService : Service() {
         scheduleAutoShrink()
     }
 
+    // ===================== BOTTOM × CLOSE ZONE =====================
+
+    private fun showCloseZone() {
+        if (closeZoneView != null) return
+        val zone = CloseZoneView(this)
+        closeZoneView = zone
+
+        val size = dp(74)
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(36)
+        }
+
+        try {
+            windowManager.addView(zone, params)
+            zone.translationY = dp(80).toFloat()
+            zone.alpha = 0f
+            zone.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(180L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        } catch (_: Exception) {
+            closeZoneView = null
+        }
+    }
+
+    private fun hideCloseZone() {
+        val zone = closeZoneView ?: return
+        closeZoneView = null
+        safeRemoveView(zone)
+    }
+
+    // ===================== NIGHT READING SHIELD =====================
+
+    private fun syncNightShield() {
+        if (prefs.nightShieldEnabled) {
+            if (nightShieldView != null) return
+            val shield = View(this).apply {
+                setBackgroundColor(Color.parseColor("#24FF9E2C"))
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            )
+            try {
+                windowManager.addView(shield, params)
+                nightShieldView = shield
+            } catch (_: Exception) {
+            }
+        } else {
+            val shield = nightShieldView ?: return
+            nightShieldView = null
+            safeRemoveView(shield)
+        }
+    }
+
+    private fun applyGhostAlpha() {
+        pillView?.alpha = if (prefs.ghostModeEnabled && drawerView == null) 0.42f else 1f
+    }
+
     private fun setMiniMode(mini: Boolean) {
         if (isMiniMode == mini || isCollapsed) return
         isMiniMode = mini
@@ -424,7 +568,7 @@ class OverlayService : Service() {
                 scaleX = 0.85f
                 scaleY = 0.85f
                 alpha = 0.4f
-                animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220L).start()
+                animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200L).start()
             }
         } else {
             miniPillGroup?.visibility = View.GONE
@@ -437,34 +581,27 @@ class OverlayService : Service() {
                 scaleX = 0.9f
                 scaleY = 0.9f
                 alpha = 0.5f
-                animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220L).start()
+                animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200L).start()
             }
             scheduleAutoShrink()
         }
+        updateSmartGlowState()
     }
 
     private fun snapMiniPillToNearestEdge() {
         val params = pillParams ?: return
         val screenW = resources.displayMetrics.widthPixels
-        params.x = if (params.x + dp(55) < screenW / 2) {
-            dp(6)
-        } else {
-            (screenW - dp(104)).coerceAtLeast(dp(6))
-        }
+        params.x = if (params.x + dp(55) < screenW / 2) dp(6) else (screenW - dp(104)).coerceAtLeast(dp(6))
         pillView?.let { safeUpdateView(it, params) }
     }
 
     private fun updateClockText() {
         val now = Date()
-        val timeFmt = SimpleDateFormat("h:mm", Locale.ENGLISH)
-        val amPmFmt = SimpleDateFormat("a", Locale.ENGLISH)
-        val dateFmt = SimpleDateFormat("EEE, d MMM", Locale.ENGLISH)
-
-        val formattedTime = timeFmt.format(now)
+        val formattedTime = SimpleDateFormat("h:mm", Locale.ENGLISH).format(now)
         tvTime?.text = formattedTime
         tvMiniTime?.text = formattedTime
-        tvAmPm?.text = amPmFmt.format(now).uppercase(Locale.ENGLISH)
-        tvDate?.text = dateFmt.format(now)
+        tvAmPm?.text = SimpleDateFormat("a", Locale.ENGLISH).format(now).uppercase(Locale.ENGLISH)
+        tvDate?.text = SimpleDateFormat("EEE, d MMM", Locale.ENGLISH).format(now)
     }
 
     private fun applyPreferencesToPill() {
@@ -482,6 +619,9 @@ class OverlayService : Service() {
             safeUpdateView(view, params)
         }
 
+        applyGhostAlpha()
+        syncNightShield()
+        updateSmartGlowState()
         loadAnimeVisual(MediaListenerService.isPlaying)
         updateDrawerToggleLabels()
     }
@@ -506,12 +646,7 @@ class OverlayService : Service() {
 
     private fun loadAnimeVisual(playing: Boolean) {
         if (!prefs.showAnime) return
-        val gifUriStr = if (playing) {
-            prefs.musicGifUri ?: prefs.studyGifUri
-        } else {
-            prefs.studyGifUri
-        }
-
+        val gifUriStr = if (playing) prefs.musicGifUri ?: prefs.studyGifUri else prefs.studyGifUri
         val gifImg = animeGifView ?: return
         val chibi = animeChibiView ?: return
 
@@ -522,9 +657,7 @@ class OverlayService : Service() {
             chibi.visibility = View.GONE
             gifImg.visibility = View.VISIBLE
             try {
-                Glide.with(applicationContext)
-                    .load(Uri.parse(gifUriStr))
-                    .into(gifImg)
+                Glide.with(applicationContext).load(Uri.parse(gifUriStr)).into(gifImg)
             } catch (_: Exception) {
                 gifImg.visibility = View.GONE
                 chibi.visibility = View.VISIBLE
@@ -567,6 +700,7 @@ class OverlayService : Service() {
             return
         }
         cancelAutoShrink()
+        pillView?.alpha = 1f
 
         val view = themedInflater.inflate(R.layout.layout_study_drawer, null)
         drawerView = view
@@ -589,8 +723,46 @@ class OverlayService : Service() {
         val etScratch = view.findViewById<EditText>(R.id.etScratchpad)
         val btnCollapse = view.findViewById<View>(R.id.btnCollapseEdge)
 
-        val drawerWatermark = TextView(ContextThemeWrapper(this, R.style.Theme_StudyPulse)).apply {
-            text = "StudyPulse v2 • by Dark_eio (Mohammad Arshad)"
+        // Add Ghost Mode + Night Shield quick toggles directly into drawer
+        val themedCtx = ContextThemeWrapper(this, R.style.Theme_StudyPulse)
+        val scrollInner = (panel.getChildAt(1) as? ScrollView)?.getChildAt(0) as? LinearLayout
+        if (scrollInner != null) {
+            val extraRow = LinearLayout(themedCtx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            }
+            btnToggleGhost = TextView(themedCtx).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) }
+                setBackgroundResource(R.drawable.bg_glass_card)
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#F8FAFC"))
+                textSize = 11.5f
+                setOnClickListener {
+                    prefs.ghostModeEnabled = !prefs.ghostModeEnabled
+                    applyPreferencesToPill()
+                }
+            }
+            btnToggleNight = TextView(themedCtx).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(4) }
+                setBackgroundResource(R.drawable.bg_glass_card)
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#F8FAFC"))
+                textSize = 11.5f
+                setOnClickListener {
+                    prefs.nightShieldEnabled = !prefs.nightShieldEnabled
+                    applyPreferencesToPill()
+                }
+            }
+            extraRow.addView(btnToggleGhost)
+            extraRow.addView(btnToggleNight)
+            scrollInner.addView(extraRow, 2)
+        }
+
+        val drawerWatermark = TextView(themedCtx).apply {
+            text = "StudyPulse v3 • by ${prefs.devHandle} (${prefs.devName})"
             setTextColor(Color.parseColor("#64748B"))
             textSize = 10f
             gravity = Gravity.CENTER
@@ -600,9 +772,7 @@ class OverlayService : Service() {
 
         updateDrawerToggleLabels()
         tvTrackTitle?.text = MediaListenerService.currentTrack
-        btnPlayPause?.setImageResource(
-            if (MediaListenerService.isPlaying) R.drawable.ic_pause else R.drawable.ic_play
-        )
+        btnPlayPause?.setImageResource(if (MediaListenerService.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         updateStopwatchLabel()
         btnTimerStartPause?.text = if (stopwatchRunning) "Pause" else "Start"
         etScratch.setText(prefs.scratchpadText)
@@ -624,11 +794,6 @@ class OverlayService : Service() {
         btnToggleAwake?.setOnClickListener {
             prefs.keepScreenAwake = !prefs.keepScreenAwake
             applyPreferencesToPill()
-            Toast.makeText(
-                this,
-                if (prefs.keepScreenAwake) "Screen Always ON enabled" else "Screen Always ON disabled",
-                Toast.LENGTH_SHORT
-            ).show()
         }
 
         btnPrev.setOnClickListener { MediaListenerService.skipPrevious(this) }
@@ -645,6 +810,7 @@ class OverlayService : Service() {
                 btnTimerStartPause?.text = "Start"
                 mainHandler.removeCallbacks(stopwatchTicker)
             }
+            updateSmartGlowState()
         }
 
         btnTimerReset.setOnClickListener {
@@ -653,6 +819,7 @@ class OverlayService : Service() {
             mainHandler.removeCallbacks(stopwatchTicker)
             btnTimerStartPause?.text = "Start"
             updateStopwatchLabel()
+            updateSmartGlowState()
         }
 
         etFormula.addTextChangedListener(object : TextWatcher {
@@ -693,7 +860,7 @@ class OverlayService : Service() {
             panel.animate()
                 .translationX(0f)
                 .alpha(1f)
-                .setDuration(260L)
+                .setDuration(250L)
                 .setInterpolator(OvershootInterpolator(0.75f))
                 .start()
         } catch (_: Exception) {
@@ -708,10 +875,11 @@ class OverlayService : Service() {
         panel.animate()
             .translationX(dp(330).toFloat())
             .alpha(0f)
-            .setDuration(190L)
+            .setDuration(180L)
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
                 safeRemoveView(view)
+                applyGhostAlpha()
                 scheduleAutoShrink()
             }
             .start()
@@ -720,6 +888,8 @@ class OverlayService : Service() {
     private fun updateDrawerToggleLabels() {
         btnToggleAnime?.text = if (prefs.showAnime) "Hide Anime" else "Show Anime"
         btnToggleAwake?.text = if (prefs.keepScreenAwake) "Screen ON: ON" else "Screen ON: OFF"
+        btnToggleGhost?.text = if (prefs.ghostModeEnabled) "Ghost: ON" else "Ghost: OFF"
+        btnToggleNight?.text = if (prefs.nightShieldEnabled) "Night Shield: ON" else "Night Shield: OFF"
     }
 
     private fun updateStopwatchLabel() {
@@ -729,7 +899,7 @@ class OverlayService : Service() {
         tvStopwatch?.text = String.format(Locale.ENGLISH, "%02d:%02d:%02d", hrs, mins, secs)
     }
 
-    // ===================== INSTANT CIRCLE TO SEARCH (NO POPUP) =====================
+    // ===================== INSTANT CIRCLE TO SEARCH =====================
 
     private fun startCircleSelectionOverlay() {
         if (circleView != null) return
@@ -740,10 +910,7 @@ class OverlayService : Service() {
             context = this,
             onRegionSelected = { rect ->
                 removeCircleSelectionOverlay()
-                // Small delay so overlay vanishes cleanly before instant screenshot
-                mainHandler.postDelayed({
-                    performInstantOrFallbackCapture(rect)
-                }, 160L)
+                mainHandler.postDelayed({ performInstantOrFallbackCapture(rect) }, 160L)
             },
             onCancelled = {
                 removeCircleSelectionOverlay()
@@ -783,15 +950,12 @@ class OverlayService : Service() {
                 if (file != null && file.exists()) {
                     launchGoogleLensDirect(file)
                 } else {
-                    Toast.makeText(this, "Instant capture failed, trying fallback...", Toast.LENGTH_SHORT).show()
                     launchScreenCaptureFallback(rect)
                 }
                 scheduleAutoShrink()
             }
             if (started) return
         }
-
-        // Fallback if user hasn't enabled Accessibility permission yet
         launchScreenCaptureFallback(rect)
     }
 
@@ -817,7 +981,6 @@ class OverlayService : Service() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
 
-            // Find exact Google Lens activity inside Google App or Lens App
             val candidates = packageManager.queryIntentActivities(shareIntent, 0)
             val exactLens = candidates.firstOrNull { info ->
                 val pkg = info.activityInfo.packageName
@@ -846,11 +1009,7 @@ class OverlayService : Service() {
                     exactLens.activityInfo.name
                 )
                 try {
-                    if (launchBundle != null) {
-                        startActivity(shareIntent, launchBundle)
-                    } else {
-                        startActivity(shareIntent)
-                    }
+                    if (launchBundle != null) startActivity(shareIntent, launchBundle) else startActivity(shareIntent)
                 } catch (_: Exception) {
                     startActivity(shareIntent)
                 }
@@ -888,13 +1047,17 @@ class OverlayService : Service() {
         weatherManager.shutdown()
         MediaListenerService.removeListener(mediaStateListener)
         try {
-            unregisterReceiver(timeTickReceiver)
+            unregisterReceiver(systemReceiver)
         } catch (_: Exception) {
         }
+        hideCloseZone()
+        nightShieldView?.let { safeRemoveView(it) }
+        nightShieldView = null
         closeStudyDrawer()
         removeCircleSelectionOverlay()
         pillView?.let { safeRemoveView(it) }
         pillView = null
+        WidgetRefreshHelper.refreshAllWidgets(this)
         super.onDestroy()
     }
 

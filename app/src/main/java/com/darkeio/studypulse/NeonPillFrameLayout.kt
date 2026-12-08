@@ -1,13 +1,18 @@
 package com.darkeio.studypulse
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.util.AttributeSet
+import android.view.View
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 
 class NeonPillFrameLayout @JvmOverloads constructor(
@@ -17,9 +22,14 @@ class NeonPillFrameLayout @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     private var showTopHandle = true
+    private var glowActive = false
+    private var glowAngle = 0f
+    private var lastFrameMs = 0L
+    private var glowAnimator: ValueAnimator? = null
 
     private val bgRect = RectF()
     private val handleRect = RectF()
+    private val sweepMatrix = Matrix()
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -46,6 +56,60 @@ class NeonPillFrameLayout @JvmOverloads constructor(
         }
     }
 
+    fun setGlowActive(active: Boolean) {
+        if (glowActive == active) return
+        glowActive = active
+        if (active && visibility == VISIBLE) {
+            startGlowAnim()
+        } else {
+            stopGlowAnim()
+            invalidate()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (glowActive && visibility == VISIBLE) startGlowAnim()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopGlowAnim()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility == VISIBLE && glowActive) {
+            startGlowAnim()
+        } else {
+            stopGlowAnim()
+        }
+    }
+
+    private fun startGlowAnim() {
+        if (glowAnimator?.isRunning == true) return
+        glowAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 2800L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { anim ->
+                val now = System.currentTimeMillis()
+                // Throttled to ~24 FPS so phone never lags or heats up
+                if (now - lastFrameMs >= 42L) {
+                    lastFrameMs = now
+                    glowAngle = anim.animatedValue as Float
+                    invalidate()
+                }
+            }
+            start()
+        }
+    }
+
+    private fun stopGlowAnim() {
+        glowAnimator?.cancel()
+        glowAnimator = null
+    }
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -56,7 +120,7 @@ class NeonPillFrameLayout @JvmOverloads constructor(
         bgRect.set(inset, inset, w - inset, h - inset)
         val radius = bgRect.height() / 2f
 
-        // Deep glass dark interior with subtle left blue & right amber tint
+        // Deep glass dark interior
         fillPaint.shader = LinearGradient(
             bgRect.left, 0f, bgRect.right, 0f,
             intArrayOf(
@@ -70,7 +134,7 @@ class NeonPillFrameLayout @JvmOverloads constructor(
         )
         canvas.drawRoundRect(bgRect, radius, radius, fillPaint)
 
-        // Soft glossy glass reflection on upper half
+        // Subtle glass highlight
         sheenPaint.shader = LinearGradient(
             0f, bgRect.top, 0f, bgRect.top + bgRect.height() * 0.55f,
             Color.parseColor("#2E93C5FD"),
@@ -79,37 +143,56 @@ class NeonPillFrameLayout @JvmOverloads constructor(
         )
         canvas.drawRoundRect(bgRect, radius, radius, sheenPaint)
 
-        // Dual-tone neon border shader: Electric Blue (left) -> Cyan -> Warm Amber/Gold (right)
-        val borderColors = intArrayOf(
-            Color.parseColor("#0EA5E9"),
-            Color.parseColor("#38BDF8"),
-            Color.parseColor("#60A5FA"),
-            Color.parseColor("#FBBF24"),
-            Color.parseColor("#FDE047")
-        )
-        val borderStops = floatArrayOf(0f, 0.28f, 0.58f, 0.84f, 1f)
+        val borderShader: Shader = if (glowActive) {
+            // Live rotating neon pulse border when music/timer/charging is active
+            SweepGradient(
+                w / 2f, h / 2f,
+                intArrayOf(
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#60A5FA"),
+                    Color.parseColor("#FBBF24"),
+                    Color.parseColor("#FDE047"),
+                    Color.parseColor("#0EA5E9"),
+                    Color.parseColor("#38BDF8")
+                ),
+                null
+            ).also { sg ->
+                sweepMatrix.reset()
+                sweepMatrix.setRotate(glowAngle, w / 2f, h / 2f)
+                sg.setLocalMatrix(sweepMatrix)
+            }
+        } else {
+            // Calm static blue-gold neon border when idle (0% CPU)
+            LinearGradient(
+                bgRect.left, 0f, bgRect.right, 0f,
+                intArrayOf(
+                    Color.parseColor("#0EA5E9"),
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#60A5FA"),
+                    Color.parseColor("#FBBF24"),
+                    Color.parseColor("#FDE047")
+                ),
+                floatArrayOf(0f, 0.28f, 0.58f, 0.84f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
 
-        val glowShader = LinearGradient(
-            bgRect.left, 0f, bgRect.right, 0f,
-            borderColors, borderStops, Shader.TileMode.CLAMP
-        )
-
-        outerGlowPaint.shader = glowShader
-        outerGlowPaint.strokeWidth = 7.5f * d
-        outerGlowPaint.alpha = 55
+        outerGlowPaint.shader = borderShader
+        outerGlowPaint.strokeWidth = if (glowActive) 9.0f * d else 7.0f * d
+        outerGlowPaint.alpha = if (glowActive) 95 else 52
         canvas.drawRoundRect(bgRect, radius, radius, outerGlowPaint)
 
-        midGlowPaint.shader = glowShader
-        midGlowPaint.strokeWidth = 4.0f * d
-        midGlowPaint.alpha = 115
+        midGlowPaint.shader = borderShader
+        midGlowPaint.strokeWidth = if (glowActive) 4.6f * d else 3.8f * d
+        midGlowPaint.alpha = if (glowActive) 155 else 110
         canvas.drawRoundRect(bgRect, radius, radius, midGlowPaint)
 
-        crispBorderPaint.shader = glowShader
-        crispBorderPaint.strokeWidth = 1.8f * d
+        crispBorderPaint.shader = borderShader
+        crispBorderPaint.strokeWidth = 1.9f * d
         crispBorderPaint.alpha = 255
         canvas.drawRoundRect(bgRect, radius, radius, crispBorderPaint)
 
-        // Top center mini drag handle pill (like reference UI)
+        // Top drag handle bar
         if (showTopHandle && w > 120f * d) {
             val cx = w / 2f
             val boxW = 36f * d

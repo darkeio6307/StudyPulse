@@ -34,7 +34,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="StudyPulse"
+                    android:text="StudyPulse v2"
                     android:textColor="@color/text_primary"
                     android:textSize="22sp"
                     android:textStyle="bold" />
@@ -42,7 +42,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Floating Clock, Anime Pet &amp; Study Helper"
+                    android:text="Neon Clock, Weather, Music &amp; Instant Circle Search"
                     android:textColor="@color/neon_cyan"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -68,14 +68,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Overlay aur Music control ke liye niche buttons allow karein."
+                android:text="Sab permissions allow karein taaki bina popup ke full features chalein."
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
             <Button
                 android:id="@+id/btnOverlayPerm"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="44dp"
                 android:layout_marginTop="12dp"
                 android:backgroundTint="#1E3A5F"
                 android:text="Allow Display Over Apps"
@@ -83,9 +83,29 @@
                 android:textColor="@color/text_primary" />
 
             <Button
+                android:id="@+id/btnAccessibilityPerm"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="#1E3A5F"
+                android:text="Allow Instant Circle Search (No Popup)"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
+
+            <Button
+                android:id="@+id/btnLocationPerm"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="#1E3A5F"
+                android:text="Allow Real-Time Weather (Location)"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
+
+            <Button
                 android:id="@+id/btnMusicPerm"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="44dp"
                 android:layout_marginTop="8dp"
                 android:backgroundTint="#1E3A5F"
                 android:text="Allow Music Detection &amp; Control"
@@ -104,16 +124,35 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="2. Pill &amp; Anime Controls"
+                android:text="2. Pill &amp; Smart Controls"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Tip: Pill ya Mini Badge par Long-Press karte hi Circle to Search open hoga!"
+                android:textColor="@color/neon_cyan"
+                android:textSize="11sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchAutoShrink"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:checked="true"
+                android:text="Auto-Shrink After 10 Seconds"
+                android:textColor="@color/text_primary"
+                app:thumbTint="@color/neon_cyan"
+                app:trackTint="#334155" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/switchShowAnime"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:checked="true"
                 android:text="Show Anime Character"
                 android:textColor="@color/text_primary"
@@ -163,7 +202,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Default built-in character pehle se active hai. Chahein to gallery se apna transparent GIF lagayein."
+                android:text="Gallery se Study aur Music ke liye alag transparent GIF set kar sakte hain."
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 

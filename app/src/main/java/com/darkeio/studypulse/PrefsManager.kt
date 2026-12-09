@@ -26,16 +26,31 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean("terms_accepted", false)
         set(value) = prefs.edit().putBoolean("terms_accepted", value).apply()
 
-    // ===== v4 Profile Mode & Theme Accent =====
-    // "BOARD" or "MEDICAL"
+    // ===== Profile Mode & Theme Accent =====
     var appMode: String
         get() = prefs.getString("app_mode", MODE_BOARD) ?: MODE_BOARD
         set(value) = prefs.edit().putString("app_mode", value).apply()
 
-    // "BLUE_GOLD", "EMERALD_CYAN", "ROSE_VIOLET"
     var themeStyle: String
         get() = prefs.getString("theme_style", THEME_BLUE_GOLD) ?: THEME_BLUE_GOLD
         set(value) = prefs.edit().putString("theme_style", value).apply()
+
+    // ===== Custom App & Card Photos (User Changeable from Gallery) =====
+    var bgAppPhotoUri: String?
+        get() = prefs.getString("bg_app_photo_uri", null)
+        set(value) = prefs.edit().putString("bg_app_photo_uri", value).apply()
+
+    var heroBannerPhotoUri: String?
+        get() = prefs.getString("hero_banner_photo_uri", null)
+        set(value) = prefs.edit().putString("hero_banner_photo_uri", value).apply()
+
+    var weatherCardPhotoUri: String?
+        get() = prefs.getString("weather_card_photo_uri", null)
+        set(value) = prefs.edit().putString("weather_card_photo_uri", value).apply()
+
+    var defaultMusicCoverUri: String?
+        get() = prefs.getString("default_music_cover_uri", null)
+        set(value) = prefs.edit().putString("default_music_cover_uri", value).apply()
 
     // ===== Floating Pill Preferences =====
     var showAnime: Boolean
@@ -94,7 +109,91 @@ class PrefsManager(context: Context) {
         get() = prefs.getString("scratchpad_text", "") ?: ""
         set(value) = prefs.edit().putString("scratchpad_text", value).apply()
 
-    // ===== v4 Home Screen Custom Widgets Data =====
+    // ===== NovaMusic Smart Preferences, Liked Songs & Recently Played =====
+    var customMusicApiUrl: String
+        get() = prefs.getString("custom_music_api_url", "") ?: ""
+        set(value) = prefs.edit().putString("custom_music_api_url", value.trim().trimEnd('/')).apply()
+
+    var musicAutoNextSimilar: Boolean
+        get() = prefs.getBoolean("music_auto_next_similar", true)
+        set(value) = prefs.edit().putBoolean("music_auto_next_similar", value).apply()
+
+    var recentMusicSeed: String
+        get() = prefs.getString("recent_music_seed", "lofi chill") ?: "lofi chill"
+        set(value) = prefs.edit().putString("recent_music_seed", value.trim()).apply()
+
+    fun getLikedTracks(): List<NovaTrack> = readTrackList("liked_tracks_json")
+
+    fun isTrackLiked(trackId: String): Boolean = getLikedTracks().any { it.id == trackId }
+
+    fun toggleLikedTrack(track: NovaTrack): Boolean {
+        val list = getLikedTracks().toMutableList()
+        val existingIdx = list.indexOfFirst { it.id == track.id }
+        val nowLiked = if (existingIdx >= 0) {
+            list.removeAt(existingIdx)
+            false
+        } else {
+            list.add(0, track)
+            if (list.size > 100) list.removeAt(list.lastIndex)
+            true
+        }
+        saveTrackList("liked_tracks_json", list)
+        return nowLiked
+    }
+
+    fun getRecentTracks(): List<NovaTrack> = readTrackList("recent_tracks_json")
+
+    fun addRecentTrack(track: NovaTrack) {
+        val list = getRecentTracks().toMutableList()
+        list.removeAll { it.id == track.id }
+        list.add(0, track)
+        if (list.size > 25) list.subList(25, list.size).clear()
+        saveTrackList("recent_tracks_json", list)
+    }
+
+    private fun readTrackList(key: String): List<NovaTrack> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
+        val out = mutableListOf<NovaTrack>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(
+                    NovaTrack(
+                        id = o.getString("id"),
+                        title = o.getString("title"),
+                        artist = o.getString("artist"),
+                        streamUrl = o.getString("streamUrl"),
+                        artworkUrl = o.optString("artworkUrl").takeIf { it.isNotBlank() },
+                        isLocal = o.optBoolean("isLocal", false),
+                        durationMs = o.optLong("durationMs", 0L)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    private fun saveTrackList(key: String, tracks: List<NovaTrack>) {
+        val arr = JSONArray()
+        for (t in tracks) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("artist", t.artist)
+                    put("streamUrl", t.streamUrl)
+                    put("artworkUrl", t.artworkUrl ?: "")
+                    put("isLocal", t.isLocal)
+                    put("durationMs", t.durationMs)
+                }
+            )
+        }
+        prefs.edit().putString(key, arr.toString()).apply()
+    }
+
+    // ===== Home Screen Custom Widgets Data =====
     var signatureName: String
         get() = prefs.getString("sig_name", "Mohammad Arshad") ?: "Mohammad Arshad"
         set(value) = prefs.edit().putString("sig_name", value.trim().ifEmpty { "NovaPulse User" }).apply()
@@ -111,16 +210,14 @@ class PrefsManager(context: Context) {
         get() = prefs.getString("photo_widget_uri", null)
         set(value) = prefs.edit().putString("photo_widget_uri", value).apply()
 
-    // Dost Special Social Widget Cute Labels
     var socialChatLabel: String
-        get() = prefs.getString("social_chat_label", "Humari Baatein") ?: "Humari Baatein"
-        set(value) = prefs.edit().putString("social_chat_label", value.trim().ifEmpty { "Humari Baatein" }).apply()
+        get() = prefs.getString("social_chat_label", "Our Chats") ?: "Our Chats"
+        set(value) = prefs.edit().putString("social_chat_label", value.trim().ifEmpty { "Our Chats" }).apply()
 
     var socialReelsLabel: String
         get() = prefs.getString("social_reels_label", "Reels Vibes") ?: "Reels Vibes"
         set(value) = prefs.edit().putString("social_reels_label", value.trim().ifEmpty { "Reels Vibes" }).apply()
 
-    // Tracked Study App Packages (UsageStatsManager)
     var trackedStudyPackages: Set<String>
         get() {
             val saved = prefs.getStringSet("tracked_study_pkgs", null)
@@ -133,7 +230,7 @@ class PrefsManager(context: Context) {
         }
         set(value) = prefs.edit().putStringSet("tracked_study_pkgs", value).apply()
 
-    // Built-in PDF Viewer State
+    // ===== Built-in PDF Viewer State =====
     var lastPdfUri: String?
         get() = prefs.getString("last_pdf_uri", null)
         set(value) = prefs.edit().putString("last_pdf_uri", value).apply()
@@ -150,7 +247,7 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean("pdf_dark_mode", true)
         set(value) = prefs.edit().putBoolean("pdf_dark_mode", value).apply()
 
-    // ===== Smart Developer / User Profile =====
+    // ===== User / Developer Profile =====
     var devName: String
         get() = prefs.getString("dev_name", "Mohammad Arshad") ?: "Mohammad Arshad"
         set(value) = prefs.edit().putString("dev_name", value.trim().ifEmpty { "Mohammad Arshad" }).apply()
@@ -250,7 +347,7 @@ class PrefsManager(context: Context) {
         prefs.edit().putString("exam_sheet_json", arr.toString()).apply()
     }
 
-    // ===== Daily Study Tracker (App + PDF) =====
+    // ===== Daily Study Tracker =====
     var dailyGoalMinutes: Int
         get() = prefs.getInt("daily_goal_min", 240)
         set(value) = prefs.edit().putInt("daily_goal_min", value.coerceIn(30, 720)).apply()
@@ -317,15 +414,15 @@ class PrefsManager(context: Context) {
         private data class FormulaItem(val subject: String, val title: String, val formula: String)
 
         private val formulaBank = listOf(
-            FormulaItem("PHY", "Ohm's Law (ओम का नियम)", "V = I × R  |  R = ρ(L/A)"),
-            FormulaItem("PHY", "Coulomb's Law (कूलॉम का नियम)", "F = (1 / 4πε₀) × (q₁q₂ / r²)  |  9×10⁹"),
-            FormulaItem("PHY", "Gauss's Law (गॉस का प्रमेय)", "Φ = ∮ E·dA = q / ε₀  |  ε₀ = 8.854×10⁻¹²"),
-            FormulaItem("PHY", "Capacitor (संधारित्र)", "C = Q/V = ε₀A/d  |  U = ½CV²"),
+            FormulaItem("PHY", "Ohm's Law", "V = I × R  |  R = ρ(L/A)"),
+            FormulaItem("PHY", "Coulomb's Law", "F = (1 / 4πε₀) × (q₁q₂ / r²)  |  9×10⁹"),
+            FormulaItem("PHY", "Gauss's Law", "Φ = ∮ E·dA = q / ε₀  |  ε₀ = 8.854×10⁻¹²"),
+            FormulaItem("PHY", "Capacitor", "C = Q/V = ε₀A/d  |  U = ½CV²"),
             FormulaItem("PHY", "Lens Maker Formula", "1/f = (n - 1)(1/R₁ - 1/R₂)  |  1/f = 1/v - 1/u"),
             FormulaItem("PHY", "Biot-Savart Law", "dB = (μ₀/4π) × (I dl sinθ / r²)"),
             FormulaItem("PHY", "Faraday's Law", "e = -N (dΦ/dt)"),
             FormulaItem("PHY", "De Broglie Wavelength", "λ = h / p = h / mv  |  h = 6.626×10⁻³⁴ J·s"),
-            FormulaItem("CHEM", "Molarity (मोलरता - M)", "M = विलेय के मोल / विलयन का आयतन (L)"),
+            FormulaItem("CHEM", "Molarity (M)", "M = Moles of Solute / Volume of Solution (L)"),
             FormulaItem("CHEM", "Raoult's Law", "P = P₁°X₁ + P₂°X₂  |  (P°-P)/P° = X_solute"),
             FormulaItem("CHEM", "Nernst Equation", "E = E° - (0.0591 / n) log Q  (at 298K)"),
             FormulaItem("CHEM", "First Order Reaction", "k = (2.303 / t) log(R₀ / R)  |  t½ = 0.693 / k"),
@@ -366,9 +463,9 @@ class PrefsManager(context: Context) {
                 }.take(7)
             }
             if (matches.isEmpty()) {
-                return "Koi match nahi mila. 'Circle to Search' se direct scan kar sakte ho."
+                return "No matching entry found. Try Circle to Search to scan directly."
             }
-            return matches.joinToString("\n\n") { "[${it.subject}] ${it.title}\n  ${it.formula}" }
+            return matches.joinToString("\n\n") { "[${it.subject}] ${it.title}\n${it.formula}" }
         }
     }
 }

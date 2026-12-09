@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Outer Soft Neon Aura -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#2838BDF8"
+                android:endColor="#38FBBF24"
+                android:startColor="#380EA5E9" />
+            <corners android:radius="18dp" />
+        </shape>
+    </item>
+    <!-- Crisp Cyan-Gold Rim -->
+    <item
+        android:bottom="1.5dp"
+        android:left="1.5dp"
+        android:right="1.5dp"
+        android:top="1.5dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#9960A5FA"
+                android:endColor="#E6FBBF24"
+                android:startColor="#E638BDF8" />
+            <corners android:radius="16.5dp" />
+        </shape>
+    </item>
+    <!-- Deep Frosted Glass Fill -->
+    <item
+        android:bottom="2.8dp"
+        android:left="2.8dp"
+        android:right="2.8dp"
+        android:top="2.8dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:centerColor="#DE071428"
+                android:endColor="#E0171316"
+                android:startColor="#E0071A33" />
+            <corners android:radius="15.2dp" />
+        </shape>
+    </item>
+    <!-- Top Glass Specular Sheen -->
+    <item
+        android:bottom="2.8dp"
+        android:left="2.8dp"
+        android:right="2.8dp"
+        android:top="2.8dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#0AFFFFFF"
+                android:endColor="#00FFFFFF"
+                android:startColor="#26FFFFFF" />
+            <corners android:radius="15.2dp" />
+        </shape>
+    </item>
+</layer-list>

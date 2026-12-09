@@ -2,6 +2,7 @@ package com.darkeio.studypulse
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
@@ -9,11 +10,15 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.Typeface
 import androidx.core.content.res.ResourcesCompat
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 object CyberWidgetRenderer {
 
@@ -33,27 +38,27 @@ object CyberWidgetRenderer {
             mid = Color.parseColor("#22D3EE"),
             accent = Color.parseColor("#6EE7B7"),
             flareGold = Color.parseColor("#A7F3D0"),
-            glassStart = Color.parseColor("#D8051F1B"),
-            glassMid = Color.parseColor("#D2071521"),
-            glassEnd = Color.parseColor("#D8061C29")
+            glassStart = Color.parseColor("#DB041B18"),
+            glassMid = Color.parseColor("#D606131E"),
+            glassEnd = Color.parseColor("#DB051A26")
         )
         PrefsManager.THEME_ROSE_VIOLET -> ThemePalette(
             primary = Color.parseColor("#EC4899"),
             mid = Color.parseColor("#C084FC"),
             accent = Color.parseColor("#FDE047"),
             flareGold = Color.parseColor("#FBCFE8"),
-            glassStart = Color.parseColor("#D821081B"),
-            glassMid = Color.parseColor("#D2120B21"),
-            glassEnd = Color.parseColor("#D81C1226")
+            glassStart = Color.parseColor("#DB1D0618"),
+            glassMid = Color.parseColor("#D6110A1E"),
+            glassEnd = Color.parseColor("#DB191024")
         )
         else -> ThemePalette(
             primary = Color.parseColor("#0EA5E9"),
             mid = Color.parseColor("#38BDF8"),
             accent = Color.parseColor("#FBBF24"),
             flareGold = Color.parseColor("#FEF08A"),
-            glassStart = Color.parseColor("#D905142B"),
-            glassMid = Color.parseColor("#D4081424"),
-            glassEnd = Color.parseColor("#D91B150E")
+            glassStart = Color.parseColor("#DD041124"),
+            glassMid = Color.parseColor("#D6061120"),
+            glassEnd = Color.parseColor("#DD16110D")
         )
     }
 
@@ -66,94 +71,206 @@ object CyberWidgetRenderer {
         }
     }
 
+    private fun loadTextureSampled(context: Context?, resName: String, reqW: Int, reqH: Int): Bitmap? {
+        if (context == null) return null
+        return try {
+            val resId = context.resources.getIdentifier(resName, "drawable", context.packageName)
+            if (resId == 0) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(context.resources, resId, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sample = 1
+            while (bounds.outWidth / sample > reqW * 2 || bounds.outHeight / sample > reqH * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeResource(context.resources, resId, opts)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun drawTextureCenterCrop(canvas: Canvas, tex: Bitmap, dst: RectF, alpha: Int) {
+        val dstRatio = dst.width() / dst.height().coerceAtLeast(1f)
+        val srcRatio = tex.width.toFloat() / tex.height.coerceAtLeast(1)
+        val srcRect = if (srcRatio > dstRatio) {
+            val cropW = (tex.height * dstRatio).toInt().coerceAtMost(tex.width)
+            val left = (tex.width - cropW) / 2
+            Rect(left, 0, left + cropW, tex.height)
+        } else {
+            val cropH = (tex.width / dstRatio).toInt().coerceAtMost(tex.height)
+            val top = (tex.height - cropH) / 2
+            Rect(0, top, tex.width, top + cropH)
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            this.alpha = alpha
+        }
+        canvas.drawBitmap(tex, srcRect, dst, paint)
+    }
+
     /**
-     * Exact 1:1 Round Cyber Clock Ring with generous safe margin (zero clipped edges)
+     * 3D Luxury Smartwatch HUD Clock Ring (60 Ticks + Metallic Bezel + Cosmic Glass Depth)
      */
-    fun renderClockRingOnly(themeStyle: String): Bitmap {
-        val size = 460
+    fun renderClockRingOnly(themeStyle: String, context: Context? = null): Bitmap {
+        val size = 480
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val pal = palette(themeStyle)
         val cx = size / 2f
         val cy = size / 2f
-        val outerR = 192f
-        val mainR = 162f
+        val outerHudR = 198f
+        val mainR = 166f
 
-        val outerOrbit = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 1. Deep 3D Floating Drop Shadow (comfortably inside 480px canvas)
+        val dropShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#B8000000")
+            maskFilter = BlurMaskFilter(22f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawCircle(cx, cy + 12f, mainR + 4f, dropShadow)
+
+        // 2. Outer Broken Tech-HUD Orbital Arcs
+        val hudArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4f
+            strokeWidth = 3.6f
+            strokeCap = Paint.Cap.ROUND
             shader = SweepGradient(
                 cx, cy,
-                intArrayOf(pal.mid, pal.flareGold, Color.TRANSPARENT, pal.primary, pal.mid),
-                floatArrayOf(0f, 0.24f, 0.52f, 0.78f, 1f)
+                intArrayOf(pal.mid, pal.flareGold, pal.primary, pal.accent, pal.mid),
+                floatArrayOf(0f, 0.25f, 0.52f, 0.78f, 1f)
             )
         }
-        canvas.drawCircle(cx, cy, outerR, outerOrbit)
+        val hudOval = RectF(cx - outerHudR, cy - outerHudR, cx + outerHudR, cy + outerHudR)
+        canvas.drawArc(hudOval, -68f, 52f, false, hudArcPaint)
+        canvas.drawArc(hudOval, 22f, 52f, false, hudArcPaint)
+        canvas.drawArc(hudOval, 112f, 52f, false, hudArcPaint)
+        canvas.drawArc(hudOval, 202f, 52f, false, hudArcPaint)
 
-        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 3. Clipped 3D Watch Dial Interior (Base + Cosmic Texture + Micro Stardust + Sunken Bevel)
+        val dialPath = Path().apply { addCircle(cx, cy, mainR, Path.Direction.CW) }
+        val baseFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             shader = RadialGradient(
-                cx, cy - 28f, mainR * 1.15f,
-                intArrayOf(Color.parseColor("#DF0B2142"), Color.parseColor("#E6050E1E"), Color.parseColor("#E2141214")),
+                cx, cy - 34f, mainR * 1.15f,
+                intArrayOf(Color.parseColor("#E60B2245"), Color.parseColor("#EE040D1C"), Color.parseColor("#F00A0C14")),
                 floatArrayOf(0f, 0.65f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawCircle(cx, cy, mainR, fillPaint)
+        canvas.drawPath(dialPath, baseFill)
 
         canvas.save()
-        val clipCircle = Path().apply { addCircle(cx, cy, mainR - 3f, Path.Direction.CW) }
-        canvas.clipPath(clipCircle)
-        val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.clipPath(dialPath)
+
+        // Blend user's real cosmic artwork inside the watch dial
+        val tex = loadTextureSampled(context, "bg_app_cosmic", 320, 320)
+        if (tex != null) {
+            drawTextureCenterCrop(
+                canvas,
+                tex,
+                RectF(cx - mainR, cy - mainR, cx + mainR, cy + mainR),
+                alpha = 115
+            )
+        }
+
+        // Readability radial vignette so clock text stays ultra-sharp
+        val vignette = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            shader = LinearGradient(
-                cx, cy - mainR, cx, cy,
-                Color.parseColor("#32FFFFFF"),
-                Color.parseColor("#00FFFFFF"),
+            shader = RadialGradient(
+                cx, cy, mainR,
+                intArrayOf(Color.parseColor("#66040C1C"), Color.parseColor("#B5020612")),
+                floatArrayOf(0.35f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRect(cx - mainR, cy - mainR, cx + mainR, cy, sheenPaint)
+        canvas.drawCircle(cx, cy, mainR, vignette)
+
+        // 60 Precision Watch Tick Marks inside the dial rim
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+        for (i in 0 until 60) {
+            val angleRad = (i * 6.0 - 90.0) * PI / 180.0
+            val isMajor = i % 5 == 0
+            val rOuter = mainR - 11f
+            val rInner = if (isMajor) mainR - 25f else mainR - 18f
+            tickPaint.strokeWidth = if (isMajor) 3.2f else 1.5f
+            tickPaint.color = when {
+                i % 15 == 0 -> pal.flareGold
+                isMajor -> pal.mid
+                else -> Color.parseColor("#66CBD5E1")
+            }
+            val x1 = cx + (cos(angleRad) * rInner).toFloat()
+            val y1 = cy + (sin(angleRad) * rInner).toFloat()
+            val x2 = cx + (cos(angleRad) * rOuter).toFloat()
+            val y2 = cy + (sin(angleRad) * rOuter).toFloat()
+            canvas.drawLine(x1, y1, x2, y2, tickPaint)
+        }
+
+        // 3D Curved Sapphire Glass Dome Reflection on Upper Half
+        val domeRect = RectF(cx - mainR * 0.88f, cy - mainR * 0.96f, cx + mainR * 0.88f, cy + mainR * 0.14f)
+        val domeSheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                cx, domeRect.top, cx, domeRect.bottom,
+                intArrayOf(Color.parseColor("#44FFFFFF"), Color.parseColor("#10FFFFFF"), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawOval(domeRect, domeSheen)
+
+        // Sunken Inner Shadow Rim for genuine 3D bezel thickness
+        val innerShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 10f
+            color = Color.parseColor("#AA000000")
+            maskFilter = BlurMaskFilter(8f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawCircle(cx, cy, mainR - 2f, innerShadow)
+
         canvas.restore()
 
-        val ringShader = SweepGradient(
+        // 4. Dual-Tone Glowing Metallic Outer Bezel
+        val bezelShader = SweepGradient(
             cx, cy,
-            intArrayOf(pal.accent, pal.primary, pal.mid, pal.flareGold, pal.accent),
-            floatArrayOf(0f, 0.28f, 0.55f, 0.84f, 1f)
+            intArrayOf(pal.accent, pal.primary, pal.mid, Color.WHITE, pal.flareGold, pal.accent),
+            floatArrayOf(0f, 0.25f, 0.52f, 0.68f, 0.84f, 1f)
         )
-        val bloomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bezelGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 16f
-            shader = ringShader
-            maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL)
+            strokeWidth = 14f
+            shader = bezelShader
+            maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL)
         }
-        canvas.drawCircle(cx, cy, mainR, bloomPaint)
+        canvas.drawCircle(cx, cy, mainR, bezelGlow)
 
-        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bezelSolid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 6.5f
-            shader = ringShader
+            strokeWidth = 7f
+            shader = bezelShader
         }
-        canvas.drawCircle(cx, cy, mainR, rimPaint)
+        canvas.drawCircle(cx, cy, mainR, bezelSolid)
 
-        val coreHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bezelSpecular = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2f
-            color = Color.parseColor("#AAFFFFFF")
+            strokeWidth = 1.8f
+            color = Color.parseColor("#CCFFFFFF")
         }
-        canvas.drawCircle(cx, cy, mainR, coreHighlight)
+        canvas.drawCircle(cx, cy, mainR + 1.5f, bezelSpecular)
 
-        // Subtle rim sparkle strictly within safe canvas bounds
-        drawSubtleSparkle(canvas, cx + mainR * 0.72f, cy - mainR * 0.68f, 20f, pal.flareGold)
-        drawFourPointStar(canvas, cx, cy - 104f, 22f, 5.2f, pal.mid)
+        // Glowing 4-point star at 12 o'clock inside the dial
+        drawFourPointStar(canvas, cx, cy - 102f, 20f, 5f, pal.mid)
 
         return bmp
     }
 
     /**
-     * Right-Side Chamfered Weather Panel with 36px safe glow margin (zero rectangular cutout!)
+     * 3D Weather Glass Panel with Night-Sky Photo Blend + Cyber Grid + Chamfered Bevel
      */
-    fun renderWeatherPanelOnly(themeStyle: String): Bitmap {
+    fun renderWeatherPanelOnly(themeStyle: String, context: Context? = null): Bitmap {
         val w = 660
         val h = 360
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -177,16 +294,23 @@ object CyberWidgetRenderer {
             close()
         }
 
-        drawGlowingGlassPath(canvas, path, l, t, r, b, pal)
-        drawSubtleSparkle(canvas, r - cut - 18f, t, 20f, pal.mid)
-        drawSubtleSparkle(canvas, r - cut - 18f, b, 20f, pal.flareGold)
+        draw3DTexturedGlassPath(
+            canvas = canvas,
+            path = path,
+            l = l, t = t, r = r, b = b,
+            cut = cut,
+            pal = pal,
+            context = context,
+            textureResName = "img_weather_card_bg",
+            drawLeftCorners = false
+        )
         return bmp
     }
 
     /**
-     * Far-Right Slim Glowing Star Pill with generous safe padding (zero clipped blur!)
+     * Far-Right 3D Frosted Star Pill with Metallic Bevel & Drop Shadow
      */
-    fun renderStarPillOnly(themeStyle: String): Bitmap {
+    fun renderStarPillOnly(themeStyle: String, context: Context? = null): Bitmap {
         val w = 166
         val h = 380
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -196,53 +320,79 @@ object CyberWidgetRenderer {
         val rect = RectF(34f, 34f, w - 34f, h - 34f)
         val radius = rect.width() / 2f
 
+        // 3D Drop shadow
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#A8000000")
+            maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawRoundRect(RectF(rect.left, rect.top + 8f, rect.right, rect.bottom + 8f), radius, radius, shadow)
+
+        // Deep glass body + subtle cosmic texture
+        val pillPath = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            shader = LinearGradient(
-                rect.left, rect.top, rect.right, rect.bottom,
-                pal.glassStart, pal.glassEnd, Shader.TileMode.CLAMP
-            )
+            shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, pal.glassStart, pal.glassEnd, Shader.TileMode.CLAMP)
         }
-        canvas.drawRoundRect(rect, radius, radius, fill)
+        canvas.drawPath(pillPath, fill)
 
-        val borderShader = LinearGradient(
-            rect.left, rect.top, rect.right, rect.bottom,
-            pal.mid, pal.accent, Shader.TileMode.CLAMP
-        )
+        canvas.save()
+        canvas.clipPath(pillPath)
+        val tex = loadTextureSampled(context, "bg_app_cosmic", 140, 300)
+        if (tex != null) drawTextureCenterCrop(canvas, tex, rect, alpha = 85)
+        val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(rect.left, rect.top, rect.right, rect.top + 110f, Color.parseColor("#38FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + 110f, sheen)
+        canvas.restore()
+
+        val borderShader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, pal.mid, pal.accent, Shader.TileMode.CLAMP)
         val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 9f
             shader = borderShader
-            maskFilter = BlurMaskFilter(11f, BlurMaskFilter.Blur.NORMAL)
+            maskFilter = BlurMaskFilter(10f, BlurMaskFilter.Blur.NORMAL)
         }
         canvas.drawRoundRect(rect, radius, radius, glow)
 
         val crisp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 3.8f
             shader = borderShader
         }
         canvas.drawRoundRect(rect, radius, radius, crisp)
 
-        drawFourPointStar(canvas, rect.centerX(), rect.top + 60f, 26f, 6.5f, pal.mid)
+        drawFourPointStar(canvas, rect.centerX(), rect.top + 60f, 25f, 6.2f, pal.mid)
 
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val dotYs = floatArrayOf(188f, 222f, 256f, 292f)
         dotYs.forEachIndexed { idx, y ->
-            dotPaint.color = if (idx == 3) Color.WHITE else Color.parseColor("#8894A3B8")
-            canvas.drawCircle(rect.centerX(), y, if (idx == 3) 7.5f else 5f, dotPaint)
+            if (idx == 3) {
+                val activeGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = pal.mid
+                    maskFilter = BlurMaskFilter(8f, BlurMaskFilter.Blur.NORMAL)
+                }
+                canvas.drawCircle(rect.centerX(), y, 10f, activeGlow)
+                dotPaint.color = Color.WHITE
+                canvas.drawCircle(rect.centerX(), y, 7.5f, dotPaint)
+            } else {
+                dotPaint.color = Color.parseColor("#8894A3B8")
+                canvas.drawCircle(rect.centerX(), y, 4.8f, dotPaint)
+            }
         }
         return bmp
     }
 
     /**
-     * Deep Frosted Sharp-Cut Chamfered Neon Glass Card with 34px safe margin (100% seamless edges)
+     * 3D Textured Frosted Cyber-HUD Glass Card (Artwork Blend + Micro Grid + Bevel + HUD Brackets)
      */
     fun renderChamferedGlassBg(
         widthPx: Int,
         heightPx: Int,
         themeStyle: String,
-        cutSize: Float = 36f
+        cutSize: Float = 36f,
+        context: Context? = null
     ): Bitmap {
         val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -267,41 +417,81 @@ object CyberWidgetRenderer {
             close()
         }
 
-        drawGlowingGlassPath(canvas, path, l, t, r, b, pal)
-        // Tight specular corner glint strictly inside safe margin (never hits bitmap edges)
-        drawSubtleSparkle(canvas, l + c + 16f, t, pad * 0.6f, pal.mid)
-        drawSubtleSparkle(canvas, r - c - 16f, b, pad * 0.6f, pal.flareGold)
-
+        draw3DTexturedGlassPath(
+            canvas = canvas,
+            path = path,
+            l = l, t = t, r = r, b = b,
+            cut = c,
+            pal = pal,
+            context = context,
+            textureResName = "bg_app_cosmic",
+            drawLeftCorners = true
+        )
         return bmp
     }
 
+    /**
+     * 3D Metallic Sunken Countdown Ring Badge (with 24 Micro-Ticks + Specular Dome)
+     */
     fun renderCountdownRingBadge(
         context: Context,
         daysLeft: Int,
         progressPct: Int,
         themeStyle: String
     ): Bitmap {
-        val size = 240
+        val size = 250
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val pal = palette(themeStyle)
         val cx = size / 2f
         val cy = size / 2f
-        val r = 84f
+        val r = 86f
 
+        // 3D Shadow
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B0000000")
+            maskFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawCircle(cx, cy + 5f, r + 4f, shadow)
+
+        // Sunken Metallic Dial Fill
         val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.parseColor("#E6061122")
+            shader = RadialGradient(
+                cx, cy - 20f, r * 1.1f,
+                intArrayOf(Color.parseColor("#EB0C203D"), Color.parseColor("#F5040A16")),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
         }
         canvas.drawCircle(cx, cy, r, bg)
 
+        // 24 Subtle HUD Ticks inside track
+        val tickP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#5594A3B8")
+            strokeWidth = 2f
+            strokeCap = Paint.Cap.ROUND
+        }
+        for (i in 0 until 24) {
+            val a = (i * 15.0 - 90.0) * PI / 180.0
+            canvas.drawLine(
+                cx + (cos(a) * (r - 17f)).toFloat(),
+                cy + (sin(a) * (r - 17f)).toFloat(),
+                cx + (cos(a) * (r - 11f)).toFloat(),
+                cy + (sin(a) * (r - 11f)).toFloat(),
+                tickP
+            )
+        }
+
+        // Recessed Track Ring
         val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 12f
-            color = Color.parseColor("#3364748B")
+            strokeWidth = 11f
+            color = Color.parseColor("#3B64748B")
         }
         canvas.drawCircle(cx, cy, r, track)
 
+        // Glowing 3D Progress Arc
         val sweepAngle = ((progressPct.coerceIn(8, 100) / 100f) * 360f)
         val oval = RectF(cx - r, cy - r, cx + r, cy + r)
         val arcShader = LinearGradient(cx - r, cy - r, cx + r, cy + r, pal.mid, pal.flareGold, Shader.TileMode.CLAMP)
@@ -317,11 +507,28 @@ object CyberWidgetRenderer {
 
         val arcCrisp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 10.5f
+            strokeWidth = 10f
             strokeCap = Paint.Cap.ROUND
             shader = arcShader
         }
         canvas.drawArc(oval, -90f, sweepAngle, false, arcCrisp)
+
+        val arcHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.4f
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#CCFFFFFF")
+        }
+        canvas.drawArc(oval, -90f, sweepAngle, false, arcHighlight)
+
+        // Top Specular Glass Sheen inside dial
+        canvas.save()
+        canvas.clipPath(Path().apply { addCircle(cx, cy, r - 6f, Path.Direction.CW) })
+        val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(cx, cy - r, cx, cy, Color.parseColor("#30FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        }
+        canvas.drawOval(RectF(cx - r * 0.8f, cy - r * 0.9f, cx + r * 0.8f, cy + 6f), sheen)
+        canvas.restore()
 
         val displayTf = loadSafeFont(context, "font_display", Typeface.create("sans-serif-condensed", Typeface.BOLD))
         val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -329,6 +536,7 @@ object CyberWidgetRenderer {
             textSize = if (daysLeft >= 100) 52f else 62f
             textAlign = Paint.Align.CENTER
             shader = LinearGradient(cx, cy - 34f, cx, cy + 16f, Color.WHITE, pal.flareGold, Shader.TileMode.CLAMP)
+            setShadowLayer(8f, 0f, 3f, Color.parseColor("#AA000000"))
         }
         canvas.drawText(daysLeft.toString(), cx, cy + 12f, numPaint)
 
@@ -344,6 +552,9 @@ object CyberWidgetRenderer {
         return bmp
     }
 
+    /**
+     * Royal Crown + 3D Metallic Cursive Signature Name Banner
+     */
     fun renderSignatureBannerFull(
         context: Context,
         name: String,
@@ -363,9 +574,9 @@ object CyberWidgetRenderer {
                 0f, 0f, w.toFloat(), 0f,
                 intArrayOf(
                     Color.TRANSPARENT,
-                    Color.parseColor("#B8061124"),
-                    Color.parseColor("#C8081428"),
-                    Color.parseColor("#B8061124"),
+                    Color.parseColor("#CC050F21"),
+                    Color.parseColor("#DA081428"),
+                    Color.parseColor("#CC050F21"),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, 0.16f, 0.5f, 0.84f, 1f),
@@ -422,7 +633,7 @@ object CyberWidgetRenderer {
                 floatArrayOf(0f, 0.35f, 0.72f, 1f),
                 Shader.TileMode.CLAMP
             )
-            setShadowLayer(12f, 0f, 3f, Color.parseColor("#AA000000"))
+            setShadowLayer(12f, 0f, 4f, Color.parseColor("#CC000000"))
         }
         val nameY = if (tagline.isBlank()) 176f else 160f
         canvas.drawText(name, cx, nameY, namePaint)
@@ -442,120 +653,174 @@ object CyberWidgetRenderer {
         return bmp
     }
 
-    fun renderMusicBarBg(themeStyle: String): Bitmap {
+    /**
+     * 3D Cyber Music Bar with Artwork Texture, Glowing Vinyl Disc Ring & Equalizer Bars
+     */
+    fun renderMusicBarBg(themeStyle: String, context: Context? = null): Bitmap {
         val w = 920
         val h = 280
-        val bmp = renderChamferedGlassBg(w, h, themeStyle, cutSize = 40f)
+        val bmp = renderChamferedGlassBg(w, h, themeStyle, cutSize = 40f, context = context)
         val canvas = Canvas(bmp)
         val pal = palette(themeStyle)
 
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            shader = LinearGradient(400f, h - 96f, w - 54f, h - 42f, pal.mid, pal.flareGold, Shader.TileMode.CLAMP)
+            shader = LinearGradient(400f, h - 98f, w - 54f, h - 42f, pal.mid, pal.flareGold, Shader.TileMode.CLAMP)
         }
         val heights = intArrayOf(
-            12, 20, 14, 28, 16, 34, 22, 16, 28, 40,
-            24, 18, 30, 44, 32, 20, 36, 48, 38, 28,
-            42, 46, 34, 28, 40, 32, 24, 18, 24, 14
+            14, 22, 16, 30, 18, 36, 24, 18, 30, 42,
+            26, 20, 32, 46, 34, 22, 38, 50, 40, 30,
+            44, 48, 36, 30, 42, 34, 26, 20, 26, 16
         )
         val startX = 435f
         val baseY = h - 42f
         heights.forEachIndexed { idx, bh ->
             val x = startX + idx * 14f
-            barPaint.alpha = (135 + idx * 4).coerceAtMost(240)
+            barPaint.alpha = (145 + idx * 4).coerceAtMost(245)
             canvas.drawRoundRect(RectF(x, baseY - bh, x + 7.5f, baseY), 3.5f, 3.5f, barPaint)
         }
 
+        // Glowing 3D Vinyl Groove Ring around left artwork
+        val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f
+            color = Color.parseColor("#55CBD5E1")
+        }
+        canvas.drawCircle(138f, h / 2f, 82f, groovePaint)
+
         val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 5.5f
+            strokeWidth = 6f
             shader = LinearGradient(54f, 54f, 210f, 210f, pal.mid, pal.flareGold, Shader.TileMode.CLAMP)
         }
-        canvas.drawCircle(138f, h / 2f, 76f, ringPaint)
+        canvas.drawCircle(138f, h / 2f, 74f, ringPaint)
 
         return bmp
     }
 
+    /**
+     * 3D Radial-Shaded Sun/Moon & Volumetric Layered Cloud Weather Icon
+     */
     fun renderWeatherBitmap(code: Int, isDay: Boolean): Bitmap {
-        val size = 108
+        val size = 120
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val u = size / 100f
-
-        val sunGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#88FACC15")
-            style = Paint.Style.FILL
-            maskFilter = BlurMaskFilter(9f, BlurMaskFilter.Blur.NORMAL)
-        }
-        val sunPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FDE047")
-            style = Paint.Style.FILL
-        }
-        val moonCutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0A1628")
-            style = Paint.Style.FILL
-        }
-        val cloudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFFFFF")
-            style = Paint.Style.FILL
-        }
-        val cloudShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
-            style = Paint.Style.FILL
-        }
-        val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#38BDF8")
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeWidth = 5f * u
-        }
 
         val isClear = code == 0
         val isRain = code in 51..99
 
         if (isDay) {
             val sx = if (isClear) 50f * u else 60f * u
-            val sy = if (isClear) 50f * u else 34f * u
-            val sr = if (isClear) 26f * u else 20f * u
-            canvas.drawCircle(sx, sy, sr + 4f * u, sunGlow)
-            canvas.drawCircle(sx, sy, sr, sunPaint)
+            val sy = if (isClear) 50f * u else 33f * u
+            val sr = if (isClear) 27f * u else 21f * u
+
+            // Outer warm volumetric sun glow
+            val sunGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    sx, sy, sr * 1.65f,
+                    intArrayOf(Color.parseColor("#AAFB923C"), Color.parseColor("#55FACC15"), Color.TRANSPARENT),
+                    floatArrayOf(0.25f, 0.65f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(sx, sy, sr * 1.65f, sunGlow)
+
+            // 3D Spherical Sun Shading (White-hot top-left -> Gold -> Deep Amber edge)
+            val sun3D = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    sx - sr * 0.3f, sy - sr * 0.3f, sr * 1.3f,
+                    intArrayOf(Color.parseColor("#FFFBEB"), Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"), Color.parseColor("#EA580C")),
+                    floatArrayOf(0f, 0.38f, 0.78f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(sx, sy, sr, sun3D)
         } else {
             val mx = if (isClear) 50f * u else 60f * u
-            val my = if (isClear) 50f * u else 34f * u
+            val my = if (isClear) 50f * u else 33f * u
             val mr = if (isClear) 25f * u else 20f * u
-            canvas.drawCircle(mx, my, mr + 3f * u, sunGlow)
-            canvas.drawCircle(mx, my, mr, sunPaint)
-            canvas.drawCircle(mx + mr * 0.42f, my - mr * 0.28f, mr * 0.78f, moonCutPaint)
+
+            val moonGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    mx, my, mr * 1.55f,
+                    intArrayOf(Color.parseColor("#8838BDF8"), Color.TRANSPARENT),
+                    floatArrayOf(0.3f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawCircle(mx, my, mr * 1.55f, moonGlow)
+
+            val moon3D = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(mx - mr, my - mr, mx + mr, my + mr, Color.WHITE, Color.parseColor("#BAE6FD"), Shader.TileMode.CLAMP)
+            }
+            canvas.drawCircle(mx, my, mr, moon3D)
+            val moonCut = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0A1628") }
+            canvas.drawCircle(mx + mr * 0.42f, my - mr * 0.28f, mr * 0.78f, moonCut)
         }
 
         if (!isClear) {
-            val cy = if (isRain) 56f * u else 64f * u
-            canvas.drawCircle(36f * u, cy - 8f * u, 18f * u, cloudShadow)
-            canvas.drawCircle(54f * u, cy - 13f * u, 21f * u, cloudPaint)
-            canvas.drawCircle(36f * u, cy - 10f * u, 17f * u, cloudPaint)
-            canvas.drawCircle(68f * u, cy - 4f * u, 14f * u, cloudPaint)
-            canvas.drawRoundRect(RectF(20f * u, cy - 4f * u, 80f * u, cy + 16f * u), 12f * u, 12f * u, cloudPaint)
+            val cy = if (isRain) 56f * u else 65f * u
+            val cloud3D = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, cy - 30f * u, 0f, cy + 20f * u,
+                    intArrayOf(Color.WHITE, Color.parseColor("#E2E8F0"), Color.parseColor("#94A3B8")),
+                    floatArrayOf(0f, 0.62f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                setShadowLayer(6f * u, 0f, 4f * u, Color.parseColor("#88000000"))
+            }
+            val cloudPath = Path().apply {
+                addCircle(35f * u, cy - 8f * u, 17f * u, Path.Direction.CW)
+                addCircle(54f * u, cy - 14f * u, 21f * u, Path.Direction.CW)
+                addCircle(70f * u, cy - 4f * u, 14f * u, Path.Direction.CW)
+                addRoundRect(RectF(19f * u, cy - 4f * u, 83f * u, cy + 16f * u), 12f * u, 12f * u, Path.Direction.CW)
+            }
+            canvas.drawPath(cloudPath, cloud3D)
         }
 
         if (isRain) {
-            val topY = 76f * u
-            val botY = 92f * u
-            canvas.drawLine(34f * u, topY, 29f * u, botY, rainPaint)
-            canvas.drawLine(50f * u, topY, 45f * u, botY, rainPaint)
-            canvas.drawLine(66f * u, topY, 61f * u, botY, rainPaint)
+            val rainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, 74f * u, 0f, 94f * u, Color.parseColor("#7DD3FC"), Color.parseColor("#0EA5E9"), Shader.TileMode.CLAMP)
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeWidth = 5.2f * u
+            }
+            canvas.drawLine(34f * u, 76f * u, 29f * u, 92f * u, rainPaint)
+            canvas.drawLine(50f * u, 76f * u, 45f * u, 92f * u, rainPaint)
+            canvas.drawLine(66f * u, 76f * u, 61f * u, 92f * u, rainPaint)
         }
         return bmp
     }
 
-    private fun drawGlowingGlassPath(
+    /**
+     * Core 3D Textured Frosted Glass + Drop Shadow + Cyber Micro-Grid + Bevel + HUD Corner Brackets
+     */
+    private fun draw3DTexturedGlassPath(
         canvas: Canvas,
         path: Path,
         l: Float,
         t: Float,
         r: Float,
         b: Float,
-        pal: ThemePalette
+        cut: Float,
+        pal: ThemePalette,
+        context: Context?,
+        textureResName: String,
+        drawLeftCorners: Boolean
     ) {
+        // 1. 3D Floating Drop Shadow underneath (gives elevated physical card depth)
+        canvas.save()
+        canvas.translate(0f, 9f)
+        val dropShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#B0000000")
+            maskFilter = BlurMaskFilter(15f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawPath(path, dropShadow)
+        canvas.restore()
+
+        // 2. Deep Frosted Midnight Glass Base
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             shader = LinearGradient(
@@ -567,62 +832,150 @@ object CyberWidgetRenderer {
         }
         canvas.drawPath(path, fillPaint)
 
+        // 3. Clipped Interior Textures: Real Cosmic/Weather Artwork + Cyber Micro-Grid + Stardust + 3D Bevel Sheen
         canvas.save()
         canvas.clipPath(path)
-        val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            shader = LinearGradient(
-                0f, t, 0f, t + (b - t) * 0.45f,
-                Color.parseColor("#2EFFFFFF"),
-                Color.parseColor("#00FFFFFF"),
+
+        val tex = loadTextureSampled(context, textureResName, (r - l).toInt().coerceAtLeast(240), (b - t).toInt().coerceAtLeast(160))
+        if (tex != null) {
+            drawTextureCenterCrop(canvas, tex, RectF(l, t, r, b), alpha = 105)
+        }
+
+        // Subtle Cyber Tech Micro-Grid Texture
+        val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1438BDF8")
+            strokeWidth = 1.2f
+        }
+        val step = 34f
+        var gx = l
+        while (gx < r) {
+            canvas.drawLine(gx, t, gx, b, gridPaint)
+            gx += step
+        }
+        var gy = t
+        while (gy < b) {
+            canvas.drawLine(l, gy, r, gy, gridPaint)
+            gy += step
+        }
+
+        // Ambient Top-Left Cyan & Bottom-Right Gold Internal Glass Glow
+        val cyanGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                l + (r - l) * 0.18f, t, (r - l) * 0.55f,
+                intArrayOf(Color.parseColor("#3838BDF8"), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRect(l, t, r, t + (b - t) * 0.45f, sheenPaint)
+        canvas.drawRect(l, t, r, b, cyanGlow)
+
+        val goldGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                r - (r - l) * 0.14f, b, (r - l) * 0.45f,
+                intArrayOf(Color.parseColor("#34FBBF24"), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(l, t, r, b, goldGlow)
+
+        // 3D Glass Specular Reflection Band on Upper 42%
+        val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                l, t, l + 40f, t + (b - t) * 0.44f,
+                intArrayOf(Color.parseColor("#38FFFFFF"), Color.parseColor("#0DFFFFFF"), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(l, t, r, t + (b - t) * 0.44f, sheenPaint)
+
+        // Bottom 3D Dark Recessed Bevel Shade
+        val bottomShade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, b - 24f, 0f, b, Color.TRANSPARENT, Color.parseColor("#88000000"), Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(l, b - 24f, r, b, bottomShade)
+
+        // Tiny Crisp Stardust Specks for Tactile Depth
+        val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#99FFFFFF") }
+        val wSpan = r - l
+        val hSpan = b - t
+        canvas.drawCircle(l + wSpan * 0.16f, t + hSpan * 0.24f, 2.2f, starPaint)
+        canvas.drawCircle(l + wSpan * 0.48f, t + hSpan * 0.18f, 1.8f, starPaint)
+        canvas.drawCircle(l + wSpan * 0.76f, t + hSpan * 0.28f, 2.4f, starPaint)
+        canvas.drawCircle(l + wSpan * 0.84f, t + hSpan * 0.72f, 2.0f, starPaint)
+        canvas.drawCircle(l + wSpan * 0.32f, t + hSpan * 0.78f, 1.6f, starPaint)
+
         canvas.restore()
 
+        // 4. Outer Neon Bloom (strictly inside safe padding so zero rectangular edge clipping!)
         val borderShader = LinearGradient(
             l, t, r, b,
-            intArrayOf(pal.primary, pal.mid, pal.accent, pal.flareGold),
-            floatArrayOf(0f, 0.42f, 0.80f, 1f),
+            intArrayOf(pal.primary, pal.mid, Color.WHITE, pal.accent, pal.flareGold),
+            floatArrayOf(0f, 0.32f, 0.52f, 0.78f, 1f),
             Shader.TileMode.CLAMP
         )
-
-        // Smooth glow that fades fully within the 32-36px padding (zero edge clipping!)
         val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 10f
+            strokeWidth = 9.5f
             shader = borderShader
-            maskFilter = BlurMaskFilter(11f, BlurMaskFilter.Blur.NORMAL)
+            maskFilter = BlurMaskFilter(10f, BlurMaskFilter.Blur.NORMAL)
         }
         canvas.drawPath(path, outerGlow)
 
+        // 5. Crisp 3D Metallic Rim Stroke + White-Core Specular Highlight
         val crispBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4f
+            strokeWidth = 4.2f
             shader = borderShader
         }
         canvas.drawPath(path, crispBorder)
 
         val innerShine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.3f
-            color = Color.parseColor("#88FFFFFF")
+            strokeWidth = 1.4f
+            color = Color.parseColor("#99FFFFFF")
         }
         canvas.drawPath(path, innerShine)
-    }
 
-    private fun drawSubtleSparkle(canvas: Canvas, cx: Float, cy: Float, radius: Float, color: Int) {
-        val flarePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            shader = RadialGradient(
-                cx, cy, radius,
-                intArrayOf(Color.parseColor("#CCFFFFFF"), color, Color.TRANSPARENT),
-                floatArrayOf(0f, 0.35f, 1f),
-                Shader.TileMode.CLAMP
-            )
+        // 6. Sharp 3D HUD Corner Tech Brackets on Chamfers
+        val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 5.5f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
-        canvas.drawCircle(cx, cy, radius, flarePaint)
+        // Top-right cyan/white HUD accent
+        bracketPaint.color = pal.mid
+        val trPath = Path().apply {
+            moveTo(r - cut - 26f, t)
+            lineTo(r - cut, t)
+            lineTo(r, t + cut)
+            lineTo(r, t + cut + 18f)
+        }
+        canvas.drawPath(trPath, bracketPaint)
+
+        // Bottom-right golden HUD accent
+        bracketPaint.color = pal.flareGold
+        val brPath = Path().apply {
+            moveTo(r, b - cut - 18f)
+            lineTo(r, b - cut)
+            lineTo(r - cut, b)
+            lineTo(r - cut - 26f, b)
+        }
+        canvas.drawPath(brPath, bracketPaint)
+
+        if (drawLeftCorners) {
+            bracketPaint.color = pal.mid
+            val tlPath = Path().apply {
+                moveTo(l, t + cut + 18f)
+                lineTo(l, t + cut)
+                lineTo(l + cut, t)
+                lineTo(l + cut + 26f, t)
+            }
+            canvas.drawPath(tlPath, bracketPaint)
+        }
     }
 
     private fun drawFourPointStar(

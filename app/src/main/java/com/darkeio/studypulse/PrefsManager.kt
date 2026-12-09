@@ -1,11 +1,22 @@
 package com.darkeio.studypulse
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
+
+data class ExamSheetItem(
+    val id: Int,
+    val subject: String,
+    val dateMillis: Long,
+    val timeText: String,
+    val note: String,
+    val remindBeforeMinutes: Int = 60
+)
 
 class PrefsManager(context: Context) {
 
@@ -15,6 +26,18 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean("terms_accepted", false)
         set(value) = prefs.edit().putBoolean("terms_accepted", value).apply()
 
+    // ===== v4 Profile Mode & Theme Accent =====
+    // "BOARD" or "MEDICAL"
+    var appMode: String
+        get() = prefs.getString("app_mode", MODE_BOARD) ?: MODE_BOARD
+        set(value) = prefs.edit().putString("app_mode", value).apply()
+
+    // "BLUE_GOLD", "EMERALD_CYAN", "ROSE_VIOLET"
+    var themeStyle: String
+        get() = prefs.getString("theme_style", THEME_BLUE_GOLD) ?: THEME_BLUE_GOLD
+        set(value) = prefs.edit().putString("theme_style", value).apply()
+
+    // ===== Floating Pill Preferences =====
     var showAnime: Boolean
         get() = prefs.getBoolean("show_anime", true)
         set(value) = prefs.edit().putBoolean("show_anime", value).apply()
@@ -71,7 +94,63 @@ class PrefsManager(context: Context) {
         get() = prefs.getString("scratchpad_text", "") ?: ""
         set(value) = prefs.edit().putString("scratchpad_text", value).apply()
 
-    // ===== Smart Developer Profile =====
+    // ===== v4 Home Screen Custom Widgets Data =====
+    var signatureName: String
+        get() = prefs.getString("sig_name", "Mohammad Arshad") ?: "Mohammad Arshad"
+        set(value) = prefs.edit().putString("sig_name", value.trim().ifEmpty { "NovaPulse User" }).apply()
+
+    var signatureTagline: String
+        get() = prefs.getString("sig_tagline", "DREAM • CODE • ACHIEVE") ?: "DREAM • CODE • ACHIEVE"
+        set(value) = prefs.edit().putString("sig_tagline", value.trim()).apply()
+
+    var quickNoteText: String
+        get() = prefs.getString("quick_note_text", "Dream Bigger...") ?: "Dream Bigger..."
+        set(value) = prefs.edit().putString("quick_note_text", value).apply()
+
+    var photoWidgetUri: String?
+        get() = prefs.getString("photo_widget_uri", null)
+        set(value) = prefs.edit().putString("photo_widget_uri", value).apply()
+
+    // Dost Special Social Widget Cute Labels
+    var socialChatLabel: String
+        get() = prefs.getString("social_chat_label", "Humari Baatein") ?: "Humari Baatein"
+        set(value) = prefs.edit().putString("social_chat_label", value.trim().ifEmpty { "Humari Baatein" }).apply()
+
+    var socialReelsLabel: String
+        get() = prefs.getString("social_reels_label", "Reels Vibes") ?: "Reels Vibes"
+        set(value) = prefs.edit().putString("social_reels_label", value.trim().ifEmpty { "Reels Vibes" }).apply()
+
+    // Tracked Study App Packages (UsageStatsManager)
+    var trackedStudyPackages: Set<String>
+        get() {
+            val saved = prefs.getStringSet("tracked_study_pkgs", null)
+            return saved ?: setOf(
+                "com.google.android.apps.bard",
+                "com.google.android.googlequicksearchbox",
+                "com.arivihan.app",
+                "com.arivihan.student"
+            )
+        }
+        set(value) = prefs.edit().putStringSet("tracked_study_pkgs", value).apply()
+
+    // Built-in PDF Viewer State
+    var lastPdfUri: String?
+        get() = prefs.getString("last_pdf_uri", null)
+        set(value) = prefs.edit().putString("last_pdf_uri", value).apply()
+
+    var lastPdfTitle: String
+        get() = prefs.getString("last_pdf_title", "No PDF Opened") ?: "No PDF Opened"
+        set(value) = prefs.edit().putString("last_pdf_title", value).apply()
+
+    var lastPdfPage: Int
+        get() = prefs.getInt("last_pdf_page", 0)
+        set(value) = prefs.edit().putInt("last_pdf_page", value.coerceAtLeast(0)).apply()
+
+    var pdfDarkMode: Boolean
+        get() = prefs.getBoolean("pdf_dark_mode", true)
+        set(value) = prefs.edit().putBoolean("pdf_dark_mode", value).apply()
+
+    // ===== Smart Developer / User Profile =====
     var devName: String
         get() = prefs.getString("dev_name", "Mohammad Arshad") ?: "Mohammad Arshad"
         set(value) = prefs.edit().putString("dev_name", value.trim().ifEmpty { "Mohammad Arshad" }).apply()
@@ -81,18 +160,21 @@ class PrefsManager(context: Context) {
         set(value) = prefs.edit().putString("dev_handle", value.trim().ifEmpty { "@Dark_eio" }).apply()
 
     var devBio: String
-        get() = prefs.getString("dev_bio", "Creator of StudyPulse • Student & Tech Builder")
-            ?: "Creator of StudyPulse • Student & Tech Builder"
+        get() = prefs.getString("dev_bio", "Creator of NovaPulse • Student & Tech Builder")
+            ?: "Creator of NovaPulse • Student & Tech Builder"
         set(value) = prefs.edit().putString("dev_bio", value.trim()).apply()
 
     var devPhotoUri: String?
         get() = prefs.getString("dev_photo_uri", null)
         set(value) = prefs.edit().putString("dev_photo_uri", value).apply()
 
-    // ===== Board Exam Countdown =====
+    // ===== Board / Medical Exam Countdown =====
     var boardExamTitle: String
-        get() = prefs.getString("board_exam_title", "UP Board Class 12 Exam") ?: "UP Board Class 12 Exam"
-        set(value) = prefs.edit().putString("board_exam_title", value.trim().ifEmpty { "UP Board Class 12 Exam" }).apply()
+        get() {
+            val defaultTitle = if (appMode == MODE_MEDICAL) "B.Sc. Semester / Viva Exam" else "UP Board Class 12 Exam"
+            return prefs.getString("board_exam_title", defaultTitle) ?: defaultTitle
+        }
+        set(value) = prefs.edit().putString("board_exam_title", value.trim().ifEmpty { "Target Exam" }).apply()
 
     var boardExamDateMillis: Long
         get() {
@@ -128,7 +210,47 @@ class PrefsManager(context: Context) {
         return ((done / totalWindowDays) * 100f).toInt().coerceIn(5, 100)
     }
 
-    // ===== Daily Study Tracker =====
+    // ===== Exam Date-Sheet Notification List =====
+    fun getExamSheetList(): List<ExamSheetItem> {
+        val raw = prefs.getString("exam_sheet_json", null) ?: return emptyList()
+        val result = mutableListOf<ExamSheetItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                result.add(
+                    ExamSheetItem(
+                        id = obj.getInt("id"),
+                        subject = obj.getString("subject"),
+                        dateMillis = obj.getLong("dateMillis"),
+                        timeText = obj.optString("timeText", "08:30 AM"),
+                        note = obj.optString("note", ""),
+                        remindBeforeMinutes = obj.optInt("remindBeforeMinutes", 60)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return result.sortedBy { it.dateMillis }
+    }
+
+    fun saveExamSheetList(items: List<ExamSheetItem>) {
+        val arr = JSONArray()
+        for (item in items) {
+            val obj = JSONObject().apply {
+                put("id", item.id)
+                put("subject", item.subject)
+                put("dateMillis", item.dateMillis)
+                put("timeText", item.timeText)
+                put("note", item.note)
+                put("remindBeforeMinutes", item.remindBeforeMinutes)
+            }
+            arr.put(obj)
+        }
+        prefs.edit().putString("exam_sheet_json", arr.toString()).apply()
+    }
+
+    // ===== Daily Study Tracker (App + PDF) =====
     var dailyGoalMinutes: Int
         get() = prefs.getInt("daily_goal_min", 240)
         set(value) = prefs.edit().putInt("daily_goal_min", value.coerceIn(30, 720)).apply()
@@ -185,45 +307,66 @@ class PrefsManager(context: Context) {
     }
 
     companion object {
+        const val MODE_BOARD = "BOARD"
+        const val MODE_MEDICAL = "MEDICAL"
+
+        const val THEME_BLUE_GOLD = "BLUE_GOLD"
+        const val THEME_EMERALD_CYAN = "EMERALD_CYAN"
+        const val THEME_ROSE_VIOLET = "ROSE_VIOLET"
+
         private data class FormulaItem(val subject: String, val title: String, val formula: String)
 
         private val formulaBank = listOf(
             FormulaItem("PHY", "Ohm's Law (ओम का नियम)", "V = I × R  |  R = ρ(L/A)"),
-            FormulaItem("PHY", "Coulomb's Law (कूलॉम का नियम)", "F = (1 / 4πε₀) × (q₁q₂ / r²)  |  1/4πε₀ = 9×10⁹"),
+            FormulaItem("PHY", "Coulomb's Law (कूलॉम का नियम)", "F = (1 / 4πε₀) × (q₁q₂ / r²)  |  9×10⁹"),
             FormulaItem("PHY", "Gauss's Law (गॉस का प्रमेय)", "Φ = ∮ E·dA = q / ε₀  |  ε₀ = 8.854×10⁻¹²"),
             FormulaItem("PHY", "Capacitor (संधारित्र)", "C = Q/V = ε₀A/d  |  U = ½CV²"),
-            FormulaItem("PHY", "Lens Maker Formula (लेंस मेकर)", "1/f = (n - 1)(1/R₁ - 1/R₂)  |  1/f = 1/v - 1/u"),
-            FormulaItem("PHY", "Mirror Formula (दर्पण सूत्र)", "1/f = 1/v + 1/u  |  m = -v/u"),
-            FormulaItem("PHY", "Biot-Savart Law (बायो-सेवर्ट)", "dB = (μ₀/4π) × (I dl sinθ / r²)"),
-            FormulaItem("PHY", "Faraday's Law (फैराडे का नियम)", "e = -N (dΦ/dt)"),
+            FormulaItem("PHY", "Lens Maker Formula", "1/f = (n - 1)(1/R₁ - 1/R₂)  |  1/f = 1/v - 1/u"),
+            FormulaItem("PHY", "Biot-Savart Law", "dB = (μ₀/4π) × (I dl sinθ / r²)"),
+            FormulaItem("PHY", "Faraday's Law", "e = -N (dΦ/dt)"),
             FormulaItem("PHY", "De Broglie Wavelength", "λ = h / p = h / mv  |  h = 6.626×10⁻³⁴ J·s"),
-            FormulaItem("PHY", "Einstein Photoelectric", "hν = φ₀ + K_max  |  K_max = eV₀"),
-            FormulaItem("CHEM", "Molarity (मोलरता - M)", "M = विलय के मोल / विलयन का आयतन (L)"),
-            FormulaItem("CHEM", "Molality (मोललता - m)", "m = विलय के मोल / विलायक का द्रव्यमान (kg)"),
-            FormulaItem("CHEM", "Raoult's Law (राउल्ट का नियम)", "P = P₁°X₁ + P₂°X₂  |  (P°-P)/P° = X_solute"),
-            FormulaItem("CHEM", "Nernst Equation (नर्नस्ट)", "E = E° - (0.0591 / n) log Q  (at 298K)"),
+            FormulaItem("CHEM", "Molarity (मोलरता - M)", "M = विलेय के मोल / विलयन का आयतन (L)"),
+            FormulaItem("CHEM", "Raoult's Law", "P = P₁°X₁ + P₂°X₂  |  (P°-P)/P° = X_solute"),
+            FormulaItem("CHEM", "Nernst Equation", "E = E° - (0.0591 / n) log Q  (at 298K)"),
             FormulaItem("CHEM", "First Order Reaction", "k = (2.303 / t) log(R₀ / R)  |  t½ = 0.693 / k"),
-            FormulaItem("CHEM", "Arrhenius Equation", "k = A · e^(-Ea / RT)"),
-            FormulaItem("MATH", "Integration Basics (समाकलन)", "∫xⁿ dx = xⁿ⁺¹/(n+1) + C  |  ∫(1/x) dx = log|x| + C"),
-            FormulaItem("MATH", "Integration By Parts (खंडशः)", "∫u·v dx = u∫v dx - ∫[(du/dx)·∫v dx] dx"),
-            FormulaItem("MATH", "Derivative Basics (अवकलन)", "d/dx(xⁿ) = nxⁿ⁻¹  |  d/dx(sin x) = cos x  |  d/dx(eˣ) = eˣ"),
-            FormulaItem("MATH", "Vector Product (सदिश गुणनफल)", "a·b = |a||b|cosθ  |  |a×b| = |a||b|sinθ"),
-            FormulaItem("MATH", "Bayes Theorem (बेज प्रमेय)", "P(Eᵢ|A) = [P(Eᵢ)P(A|Eᵢ)] / Σ[P(Eⱼ)P(A|Eⱼ)]"),
-            FormulaItem("MATH", "3D Line Angle", "cosθ = |b₁·b₂| / (|b₁||b₂|)")
+            FormulaItem("MATH", "Integration Basics", "∫xⁿ dx = xⁿ⁺¹/(n+1) + C  |  ∫(1/x) dx = log|x| + C"),
+            FormulaItem("MATH", "Derivative Basics", "d/dx(xⁿ) = nxⁿ⁻¹  |  d/dx(sin x) = cos x"),
+            FormulaItem("MATH", "Vector Product", "a·b = |a||b|cosθ  |  |a×b| = |a||b|sinθ"),
+            FormulaItem("MATH", "Bayes Theorem", "P(Eᵢ|A) = [P(Eᵢ)P(A|Eᵢ)] / Σ[P(Eⱼ)P(A|Eⱼ)]")
         )
 
-        fun searchFormulas(query: String, subject: String = "ALL"): String {
+        private val medicalBank = listOf(
+            FormulaItem("LAB", "Hemoglobin (Hb)", "Male: 13.5–17.5 g/dL  |  Female: 12.0–15.5 g/dL"),
+            FormulaItem("LAB", "WBC & Platelets", "WBC: 4,000–11,000 /µL  |  Platelets: 1.5–4.5 Lakh /µL"),
+            FormulaItem("LAB", "Blood Pressure & Pulse", "Normal BP: 120/80 mmHg  |  HR: 60–100 bpm"),
+            FormulaItem("LAB", "SpO2 & Temp", "SpO2: 95–100%  |  Body Temp: 98.6°F (37°C)"),
+            FormulaItem("LAB", "Blood Glucose", "Fasting: 70–100 mg/dL  |  PP (2hr): <140 mg/dL"),
+            FormulaItem("LAB", "Electrolytes (Na+ / K+)", "Sodium: 135–145 mEq/L  |  Potassium: 3.5–5.0 mEq/L"),
+            FormulaItem("LAB", "KFT (Creatinine / Urea)", "Creatinine: 0.6–1.2 mg/dL  |  BUN: 7–20 mg/dL"),
+            FormulaItem("LAB", "LFT (Bilirubin / ALT)", "Total Bilirubin: 0.1–1.2 mg/dL  |  ALT: 7–56 U/L"),
+            FormulaItem("RX", "Dosage Abbreviations", "OD: Once daily | BD: Twice | TDS: 3x | QID: 4x | SOS: If needed"),
+            FormulaItem("RX", "Timing Abbreviations", "AC: Before meal | PC: After meal | HS: At bedtime | STAT: Immediately"),
+            FormulaItem("RX", "Routes of Admin", "PO: Oral | IV: Intravenous | IM: Intramuscular | SC: Subcutaneous"),
+            FormulaItem("CALC", "BMI Formula", "BMI = Weight (kg) / [Height (m)]²  |  Normal: 18.5–24.9"),
+            FormulaItem("CALC", "IV Drip Rate (gtt/min)", "(Volume in mL × Drop Factor) / Time in minutes"),
+            FormulaItem("CALC", "Mean Arterial Pressure", "MAP = (SBP + 2 × DBP) / 3  |  Normal: 70–100 mmHg")
+        )
+
+        fun searchFormulas(query: String, subject: String = "ALL", medicalMode: Boolean = false): String {
+            val bank = if (medicalMode) medicalBank else formulaBank
             val q = query.trim().lowercase()
-            val pool = if (subject == "ALL") formulaBank else formulaBank.filter { it.subject == subject }
+            val pool = if (subject == "ALL") bank else bank.filter { it.subject == subject }
             val matches = if (q.isEmpty()) {
-                pool.take(6)
+                pool.take(7)
             } else {
                 pool.filter {
-                    it.title.lowercase().contains(q) || it.formula.lowercase().contains(q)
-                }.take(6)
+                    it.title.lowercase().contains(q) ||
+                        it.formula.lowercase().contains(q) ||
+                        it.subject.lowercase().contains(q)
+                }.take(7)
             }
             if (matches.isEmpty()) {
-                return "Koi matching formula nahi mila. 'Circle to Search' se direct Google par dekh lein."
+                return "Koi match nahi mila. 'Circle to Search' se direct scan kar sakte ho."
             }
             return matches.joinToString("\n\n") { "[${it.subject}] ${it.title}\n  ${it.formula}" }
         }

@@ -143,9 +143,7 @@ object WidgetRefreshHelper {
             val minSide = minOf(raw.width, raw.height)
             val left = (raw.width - minSide) / 2
             val top = (raw.height - minSide) / 2
-            val srcRect = Rect(left, top, left + minSide, top + minSide)
-            val dstRect = Rect(0, 0, target, target)
-            canvas.drawBitmap(raw, srcRect, dstRect, paint)
+            canvas.drawBitmap(raw, Rect(left, top, left + minSide, top + minSide), Rect(0, 0, target, target), paint)
             raw.recycle()
             out
         } catch (_: Exception) {
@@ -203,8 +201,10 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
-            val bgBmp = CyberWidgetRenderer.renderCyberClockWeatherBg(prefs.themeStyle)
-            views.setImageViewBitmap(R.id.ivCyberClockBg, bgBmp)
+            // 3 perfectly proportioned glowing layers inside ONE unified 4x2 widget
+            views.setImageViewBitmap(R.id.ivClockRingBg, CyberWidgetRenderer.renderClockRingOnly(prefs.themeStyle))
+            views.setImageViewBitmap(R.id.ivWeatherPanelBg, CyberWidgetRenderer.renderWeatherPanelOnly(prefs.themeStyle))
+            views.setImageViewBitmap(R.id.ivStarPillBg, CyberWidgetRenderer.renderStarPillOnly(prefs.themeStyle))
 
             if (weather != null) {
                 views.setTextViewText(R.id.tvWidgetTemp, "${weather.tempC}°C")
@@ -264,19 +264,25 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_board_countdown)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(760, 220, prefs.themeStyle, 34f)
-            views.setImageViewBitmap(R.id.ivCountdownBg, bgBmp)
-
             val daysLeft = prefs.getDaysUntilExam()
+            val progress = prefs.getCountdownProgress()
+
+            views.setImageViewBitmap(
+                R.id.ivCountdownBg,
+                CyberWidgetRenderer.renderChamferedGlassBg(780, 230, prefs.themeStyle, 34f)
+            )
+            views.setImageViewBitmap(
+                R.id.ivCountdownRingBadge,
+                CyberWidgetRenderer.renderCountdownRingBadge(context, daysLeft, progress, prefs.themeStyle)
+            )
+
             views.setTextViewText(R.id.tvCountdownTitle, prefs.boardExamTitle)
             views.setTextViewText(R.id.tvCountdownTargetDate, "Target: ${prefs.getFormattedExamDate()}")
-            views.setTextViewText(R.id.tvCountdownDays, daysLeft.toString())
-            views.setTextViewText(R.id.tvCountdownUnit, if (daysLeft == 1) "DAY" else "DAYS")
-            views.setProgressBar(R.id.pbCountdown, 100, prefs.getCountdownProgress(), false)
+            views.setProgressBar(R.id.pbCountdown, 100, progress, false)
             views.setTextViewText(
                 R.id.tvCountdownSub,
-                if (daysLeft == 0) "Exam Day! All the best • NovaPulse"
-                else "Stay consistent • ${prefs.devHandle}"
+                if (daysLeft == 0) "Exam Day! Give your best • NovaPulse"
+                else "Stay Locked In • ${prefs.devHandle}"
             )
 
             views.setOnClickPendingIntent(
@@ -334,7 +340,7 @@ class StudyFocusWidgetProvider : AppWidgetProvider() {
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_study_focus)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(760, 220, prefs.themeStyle, 34f)
+            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(780, 230, prefs.themeStyle, 34f)
             views.setImageViewBitmap(R.id.ivFocusBg, bgBmp)
 
             val studiedMin = (stats.totalStudySeconds / 60L).toInt()
@@ -353,7 +359,7 @@ class StudyFocusWidgetProvider : AppWidgetProvider() {
             val sourceInfo = if (stats.hasUsagePermission) {
                 "Apps ${UsageTrackerManager.formatDurationShort(stats.appStudySeconds)} + PDF ${UsageTrackerManager.formatDurationShort(stats.pdfStudySeconds)}"
             } else {
-                "Enable Usage Access to auto-track study apps"
+                "Grant Usage Access to auto-track study apps"
             }
             views.setTextViewText(R.id.tvWidgetPillStatus, "$sourceInfo • $pct%")
 
@@ -395,14 +401,16 @@ class SignatureNameWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_signature_name)
 
-            val bgBmp = CyberWidgetRenderer.renderSignatureBannerBg(prefs.themeStyle)
-            views.setImageViewBitmap(R.id.ivSignatureBg, bgBmp)
-            views.setTextViewText(R.id.tvSignatureName, prefs.signatureName)
-            views.setTextViewText(R.id.tvSignatureTagline, prefs.signatureTagline)
-            views.setViewVisibility(
-                R.id.tvSignatureTagline,
-                if (prefs.signatureTagline.isBlank()) View.GONE else View.VISIBLE
+            // Draw full golden glowing cursive font + crown directly on high-res bitmap
+            val fullBmp = CyberWidgetRenderer.renderSignatureBannerFull(
+                context,
+                prefs.signatureName,
+                prefs.signatureTagline,
+                prefs.themeStyle
             )
+            views.setImageViewBitmap(R.id.ivSignatureBg, fullBmp)
+            views.setViewVisibility(R.id.tvSignatureName, View.GONE)
+            views.setViewVisibility(R.id.tvSignatureTagline, View.GONE)
 
             views.setOnClickPendingIntent(
                 R.id.widgetSignatureRoot,
@@ -485,7 +493,6 @@ class MusicBarWidgetProvider : AppWidgetProvider() {
                 R.id.ivMusicArt,
                 WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_MUSIC, 313)
             )
-
             views.setOnClickPendingIntent(
                 R.id.btnMusicPrev,
                 musicActionPi(context, WidgetRefreshHelper.ACTION_MUSIC_PREV, 314)
@@ -664,7 +671,7 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_google_search)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(760, 150, prefs.themeStyle, 28f)
+            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(780, 150, prefs.themeStyle, 28f)
             views.setImageViewBitmap(R.id.ivGoogleBg, bgBmp)
 
             views.setOnClickPendingIntent(

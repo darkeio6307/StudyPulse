@@ -1,12 +1,18 @@
 package com.darkeio.studypulse
 
+import android.app.ActivityOptions
+import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
-import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -15,8 +21,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import android.provider.Settings
 import android.text.TextUtils
+import android.util.LruCache
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -27,26 +33,29 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.OverScroller
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.AppCompatImageView
-import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class PdfReaderActivity : AppCompatActivity() {
 
     private lateinit var prefs: PrefsManager
     private lateinit var rootStage: FrameLayout
-    private lateinit var pdfImageView: ZoomablePdfView
+    private lateinit var pdfView: ContinuousPdfView
 
     // Hidden Slide-Out Drawer Views
     private lateinit var drawerBackdrop: FrameLayout
@@ -57,6 +66,9 @@ class PdfReaderActivity : AppCompatActivity() {
     private lateinit var seekPage: SeekBar
     private lateinit var btnDarkInvert: TextView
     private lateinit var btnKeepAwake: TextView
+
+    // Direct 0%-Popup In-App Circle Overlay
+    private var localCircleView: CircleOverlayView? = null
 
     private val renderExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -148,6 +160,7 @@ class PdfReaderActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pdfView.releaseResources()
         closePdfSafely()
         renderExecutor.shutdownNow()
         super.onDestroy()
@@ -171,7 +184,11 @@ class PdfReaderActivity : AppCompatActivity() {
     private fun setupBackHandler() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (drawerOpen) closeDrawer() else finish()
+                when {
+                    localCircleView != null -> removeLocalCircleOverlay()
+                    drawerOpen -> closeDrawer()
+                    else -> finish()
+                }
             }
         })
     }
@@ -182,24 +199,32 @@ class PdfReaderActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setPadding(0, 0, 0, 0)
+            setBackgroundColor(if (darkInvertOn) Color.parseColor("#0B0E14") else Color.parseColor("#E2E8F0"))
         }
 
-        // 1. Edge-to-edge zero-border PDF canvas
-        pdfImageView = ZoomablePdfView(
+        // 1. Google Drive-style Continuous Vertical Scroll + Pinch-Zoom PDF View
+        pdfView = ContinuousPdfView(
             context = this,
+            renderExecutor = renderExecutor,
             onSingleTap = { toggleDrawer() },
-            onSwipeNext = { if (currentPageIndex + 1 < totalPages) renderPage(currentPageIndex + 1) },
-            onSwipePrev = { if (currentPageIndex > 0) renderPage(currentPageIndex - 1) }
+            onVisiblePageChanged = { pageIdx ->
+                if (pageIdx != currentPageIndex) {
+                    currentPageIndex = pageIdx
+                    prefs.lastPdfPage = pageIdx
+                    tvPageInfo.text = "Page ${pageIdx + 1} / $totalPages"
+                    if (seekPage.progress != pageIdx) seekPage.progress = pageIdx
+                }
+            }
         ).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
+            setDarkInvertMode(darkInvertOn)
         }
-        rootStage.addView(pdfImageView)
+        rootStage.addView(pdfView)
 
-        // 2. Hidden Slide-Out Control Drawer (opened on single tap)
+        // 2. Hidden Slide-Out Control Drawer (Single tap anywhere to open/close)
         drawerBackdrop = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -213,16 +238,15 @@ class PdfReaderActivity : AppCompatActivity() {
         drawerPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
-                dp(292),
+                dp(294),
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.END
             )
-            setBackgroundColor(Color.parseColor("#F4061226"))
-            setPadding(dp(18), dp(42), dp(18), dp(28))
+            setBackgroundColor(Color.parseColor("#F5061226"))
+            setPadding(dp(18), dp(42), dp(18), dp(26))
             setOnClickListener { }
         }
 
-        // Document Info Header
         val lblHeader = TextView(this).apply {
             text = "NOVAPULSE READER"
             setTextColor(Color.parseColor("#38BDF8"))
@@ -280,8 +304,8 @@ class PdfReaderActivity : AppCompatActivity() {
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {
                     val idx = sb?.progress ?: return
-                    if (idx in 0 until totalPages && idx != currentPageIndex) {
-                        renderPage(idx)
+                    if (idx in 0 until totalPages) {
+                        pdfView.scrollToPage(idx)
                     }
                 }
             })
@@ -295,10 +319,10 @@ class PdfReaderActivity : AppCompatActivity() {
             ).apply { topMargin = dp(10) }
         }
         val btnPrev = makeRowBtn("Previous") {
-            if (currentPageIndex > 0) renderPage(currentPageIndex - 1)
+            if (currentPageIndex > 0) pdfView.scrollToPage(currentPageIndex - 1)
         }
         val btnNext = makeRowBtn("Next") {
-            if (currentPageIndex + 1 < totalPages) renderPage(currentPageIndex + 1)
+            if (currentPageIndex + 1 < totalPages) pdfView.scrollToPage(currentPageIndex + 1)
         }
         (btnPrev.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
         (btnNext.layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
@@ -311,9 +335,9 @@ class PdfReaderActivity : AppCompatActivity() {
         drawerPanel.addView(pageCard)
 
         // Action Controls
-        val btnCircle = makeDrawerActionBtn("Circle to Search", true) {
+        val btnCircle = makeDrawerActionBtn("Circle to Search (Instant)", true) {
             closeDrawer()
-            mainHandler.postDelayed({ triggerCircleSearch() }, 200L)
+            mainHandler.postDelayed({ startZeroPopupCircleSearch() }, 180L)
         }
 
         btnDarkInvert = makeDrawerActionBtn(
@@ -322,7 +346,8 @@ class PdfReaderActivity : AppCompatActivity() {
         ) {
             darkInvertOn = !darkInvertOn
             prefs.pdfDarkMode = darkInvertOn
-            applyInvertFilter()
+            pdfView.setDarkInvertMode(darkInvertOn)
+            rootStage.setBackgroundColor(if (darkInvertOn) Color.parseColor("#0B0E14") else Color.parseColor("#E2E8F0"))
             btnDarkInvert.text = if (darkInvertOn) "Dark Reading Mode: ON" else "Dark Reading Mode: OFF"
         }
 
@@ -346,10 +371,10 @@ class PdfReaderActivity : AppCompatActivity() {
         }
 
         val tipText = TextView(this).apply {
-            text = "Swipe left/right to flip pages • Pinch or double-tap to zoom • Tap center to hide controls"
+            text = "Scroll smoothly up/down like Drive • Pinch or double-tap to zoom • Tap once for controls"
             setTextColor(Color.parseColor("#64748B"))
             textSize = 10.5f
-            setPadding(dp(4), dp(16), dp(4), 0)
+            setPadding(dp(4), dp(14), dp(4), 0)
         }
 
         drawerPanel.addView(btnCircle)
@@ -363,7 +388,6 @@ class PdfReaderActivity : AppCompatActivity() {
         rootStage.addView(drawerBackdrop)
 
         setContentView(rootStage)
-        applyInvertFilter()
     }
 
     private fun toggleDrawer() {
@@ -375,11 +399,7 @@ class PdfReaderActivity : AppCompatActivity() {
         drawerOpen = true
         drawerBackdrop.visibility = View.VISIBLE
         drawerPanel.translationX = dp(300).toFloat()
-        drawerPanel.animate()
-            .translationX(0f)
-            .setDuration(200L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
+        drawerPanel.animate().translationX(0f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
     }
 
     private fun closeDrawer() {
@@ -394,6 +414,97 @@ class PdfReaderActivity : AppCompatActivity() {
             }
             .start()
     }
+
+    // ================= 0% POPUP DIRECT CIRCLE TO SEARCH =================
+
+    private fun startZeroPopupCircleSearch() {
+        if (localCircleView != null) return
+        val selector = CircleOverlayView(
+            context = this,
+            onRegionSelected = { rect ->
+                removeLocalCircleOverlay()
+                val cropped = pdfView.captureRegionForLens(rect)
+                if (cropped != null) {
+                    sendBitmapToGoogleLens(cropped)
+                } else {
+                    Toast.makeText(this, "Could not capture selected area", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onCancelled = {
+                removeLocalCircleOverlay()
+            }
+        )
+        localCircleView = selector
+        rootStage.addView(
+            selector,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    private fun removeLocalCircleOverlay() {
+        val v = localCircleView ?: return
+        localCircleView = null
+        rootStage.removeView(v)
+        applyImmersiveFullScreen()
+    }
+
+    private fun sendBitmapToGoogleLens(bmp: Bitmap) {
+        try {
+            val outFile = File(cacheDir, "novapulse_pdf_crop.png")
+            FileOutputStream(outFile).use { fos ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
+            }
+            bmp.recycle()
+
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newUri(contentResolver, "NovaPulse PDF Circle", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            val candidates = packageManager.queryIntentActivities(shareIntent, 0)
+            val exactLens = candidates.firstOrNull { info ->
+                val pkg = info.activityInfo.packageName
+                val name = info.activityInfo.name.lowercase(Locale.ENGLISH)
+                val label = info.loadLabel(packageManager).toString().lowercase(Locale.ENGLISH)
+                (pkg == "com.google.ar.lens" || pkg == "com.google.android.googlequicksearchbox") &&
+                    (name.contains("lens") || label.contains("lens"))
+            } ?: candidates.firstOrNull { info ->
+                info.activityInfo.packageName == "com.google.ar.lens" ||
+                    info.activityInfo.packageName == "com.google.android.googlequicksearchbox"
+            }
+
+            val launchBundle = try {
+                val screenW = resources.displayMetrics.widthPixels
+                val screenH = resources.displayMetrics.heightPixels
+                ActivityOptions.makeBasic().apply {
+                    launchBounds = Rect(dp(14), (screenH * 0.34f).toInt(), screenW - dp(14), screenH - dp(24))
+                }.toBundle()
+            } catch (_: Exception) {
+                null
+            }
+
+            if (exactLens != null) {
+                shareIntent.component = ComponentName(exactLens.activityInfo.packageName, exactLens.activityInfo.name)
+                try {
+                    if (launchBundle != null) startActivity(shareIntent, launchBundle) else startActivity(shareIntent)
+                } catch (_: Exception) {
+                    startActivity(shareIntent)
+                }
+            } else {
+                startActivity(Intent.createChooser(shareIntent, "Search with Google Lens"))
+            }
+        } catch (_: Exception) {
+            Toast.makeText(this, "Could not launch Google Lens", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ================= PDF DOCUMENT LOADING =================
 
     private fun handleIncomingIntent(intent: Intent?) {
         val externalUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
@@ -411,6 +522,7 @@ class PdfReaderActivity : AppCompatActivity() {
     }
 
     private fun openPdfUri(uri: Uri, startPage: Int) {
+        pdfView.releaseResources()
         closePdfSafely()
         try {
             val pfd = contentResolver.openFileDescriptor(uri, "r")
@@ -428,9 +540,13 @@ class PdfReaderActivity : AppCompatActivity() {
             prefs.lastPdfUri = uri.toString()
             prefs.lastPdfTitle = name
 
+            val safeStart = startPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+            currentPageIndex = safeStart
             seekPage.max = (totalPages - 1).coerceAtLeast(0)
-            val safePage = startPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
-            renderPage(safePage)
+            seekPage.progress = safeStart
+            tvPageInfo.text = "Page ${safeStart + 1} / $totalPages"
+
+            pdfView.setDocument(renderer, safeStart)
 
             timerActive = true
             mainHandler.removeCallbacks(sessionTicker)
@@ -438,64 +554,6 @@ class PdfReaderActivity : AppCompatActivity() {
         } catch (_: Exception) {
             Toast.makeText(this, "Could not read PDF. Try selecting it again.", Toast.LENGTH_LONG).show()
         }
-    }
-
-    private fun renderPage(index: Int) {
-        val renderer = pdfRenderer ?: return
-        if (index !in 0 until renderer.pageCount) return
-        currentPageIndex = index
-        prefs.lastPdfPage = index
-        tvPageInfo.text = "Page ${index + 1} / $totalPages"
-        seekPage.progress = index
-
-        renderExecutor.execute {
-            try {
-                synchronized(renderer) {
-                    val page = renderer.openPage(index)
-                    val targetW = (resources.displayMetrics.widthPixels * 1.55f).toInt().coerceAtMost(2000)
-                    val scale = targetW.toFloat() / page.width.coerceAtLeast(1)
-                    val targetH = (page.height * scale).toInt().coerceAtLeast(1)
-                    val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    page.close()
-
-                    mainHandler.post {
-                        pdfImageView.setPdfBitmap(bmp)
-                    }
-                }
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun applyInvertFilter() {
-        if (darkInvertOn) {
-            val invert = ColorMatrix(
-                floatArrayOf(
-                    -1f, 0f, 0f, 0f, 240f,
-                    0f, -1f, 0f, 0f, 240f,
-                    0f, 0f, -1f, 0f, 240f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            pdfImageView.colorFilter = ColorMatrixColorFilter(invert)
-            rootStage.setBackgroundColor(Color.parseColor("#0F0F0F"))
-        } else {
-            pdfImageView.colorFilter = null
-            rootStage.setBackgroundColor(Color.WHITE)
-        }
-    }
-
-    private fun triggerCircleSearch() {
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Enable 'Display Over Apps' in Settings first", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val svcIntent = Intent(this, OverlayService::class.java).apply {
-            action = OverlayService.ACTION_TRIGGER_CIRCLE
-        }
-        ContextCompat.startForegroundService(this, svcIntent)
     }
 
     private fun queryFileName(uri: Uri): String? {
@@ -552,114 +610,374 @@ class PdfReaderActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private class ZoomablePdfView(
-        context: Context,
-        private val onSingleTap: () -> Unit,
-        private val onSwipeNext: () -> Unit,
-        private val onSwipePrev: () -> Unit
-    ) : AppCompatImageView(context) {
+    // ================= GOOGLE DRIVE-STYLE CONTINUOUS VERTICAL PDF VIEW =================
 
-        private val matrixState = Matrix()
-        private var currentScale = 1f
-        private var baseScale = 1f
-        private var lastX = 0f
-        private var lastY = 0f
-        private var dragging = false
-        private var currentBmp: Bitmap? = null
+    private class ContinuousPdfView(
+        context: Context,
+        private val renderExecutor: java.util.concurrent.ExecutorService,
+        private val onSingleTap: () -> Unit,
+        private val onVisiblePageChanged: (Int) -> Unit
+    ) : View(context) {
+
+        private var renderer: PdfRenderer? = null
+        private var pageCount = 0
+        private var pendingStartPage = 0
+
+        // Unscaled (1.0x) virtual document coordinates
+        private var pageHeights = FloatArray(0)
+        private var pageTops = FloatArray(0)
+        private var totalDocHeight = 0f
+        private val pageGapPx = 14f * resources.displayMetrics.density
+
+        private var zoom = 1f
+        private var scrollXPos = 0f
+        private var scrollYPos = 0f
+
+        private var darkInvert = true
+        private val scroller = OverScroller(context)
+        private val inFlightPages = ConcurrentHashMap.newKeySet<Int>()
+
+        private val invertFilter = ColorMatrixColorFilter(
+            ColorMatrix(
+                floatArrayOf(
+                    -1f, 0f, 0f, 0f, 238f,
+                    0f, -1f, 0f, 0f, 238f,
+                    0f, 0f, -1f, 0f, 238f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+
+        private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            textSize = 13f * resources.displayMetrics.density
+            textAlign = Paint.Align.CENTER
+        }
+
+        // Memory-safe ~26 MB LRU Cache (keeps 4-5 sharp pages in RAM)
+        private val bitmapCache = object : LruCache<Int, Bitmap>(26 * 1024) {
+            override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+        }
 
         private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val next = (currentScale * detector.scaleFactor).coerceIn(baseScale, baseScale * 4.5f)
-                val applied = next / currentScale
-                currentScale = next
-                matrixState.postScale(applied, applied, detector.focusX, detector.focusY)
-                imageMatrix = matrixState
+                val oldZoom = zoom
+                val newZoom = (zoom * detector.scaleFactor).coerceIn(1f, 4.0f)
+                if (newZoom != oldZoom) {
+                    val ratio = newZoom / oldZoom
+                    scrollXPos = (scrollXPos + detector.focusX) * ratio - detector.focusX
+                    scrollYPos = (scrollYPos + detector.focusY) * ratio - detector.focusY
+                    zoom = newZoom
+                    clampScroll()
+                    invalidate()
+                }
                 return true
             }
         })
 
         private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean {
+                if (!scroller.isFinished) scroller.forceFinished(true)
+                return true
+            }
+
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 onSingleTap()
                 return true
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (currentScale > baseScale * 1.25f) {
-                    fitBitmap()
-                } else {
-                    val target = baseScale * 2.3f
-                    val applied = target / currentScale
-                    currentScale = target
-                    matrixState.postScale(applied, applied, e.x, e.y)
-                    imageMatrix = matrixState
-                }
+                val oldZoom = zoom
+                val targetZoom = if (zoom > 1.35f) 1f else 2.25f
+                val ratio = targetZoom / oldZoom
+                scrollXPos = if (targetZoom == 1f) 0f else (scrollXPos + e.x) * ratio - e.x
+                scrollYPos = (scrollYPos + e.y) * ratio - e.y
+                zoom = targetZoom
+                clampScroll()
+                invalidate()
+                return true
+            }
+
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                if (scaleDetector.isInProgress) return false
+                scrollXPos += distanceX
+                scrollYPos += distanceY
+                clampScroll()
+                notifyCenterPage()
+                invalidate()
                 return true
             }
 
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                if (e1 == null || currentScale > baseScale * 1.08f) return false
-                val dx = e2.x - e1.x
-                val dy = e2.y - e1.y
-                if (abs(dx) > abs(dy) && abs(dx) > 90f && abs(velocityX) > 250f) {
-                    if (dx < 0) onSwipeNext() else onSwipePrev()
-                    return true
-                }
-                return false
+                if (scaleDetector.isInProgress) return false
+                val maxX = maxScrollX().roundToInt()
+                val maxY = maxScrollY().roundToInt()
+                scroller.fling(
+                    scrollXPos.roundToInt(),
+                    scrollYPos.roundToInt(),
+                    (-velocityX).roundToInt(),
+                    (-velocityY).roundToInt(),
+                    0, maxX,
+                    0, maxY
+                )
+                postInvalidateOnAnimation()
+                return true
             }
         })
 
-        init {
-            scaleType = ScaleType.MATRIX
+        fun setDarkInvertMode(invert: Boolean) {
+            darkInvert = invert
+            invalidate()
         }
 
-        fun setPdfBitmap(bmp: Bitmap) {
-            val old = currentBmp
-            currentBmp = bmp
-            setImageBitmap(bmp)
-            post { fitBitmap() }
-            if (old != null && old != bmp && !old.isRecycled) {
-                postDelayed({ old.recycle() }, 150L)
+        fun setDocument(pdfRenderer: PdfRenderer, startPage: Int) {
+            releaseResources()
+            renderer = pdfRenderer
+            pageCount = pdfRenderer.pageCount
+            pendingStartPage = startPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+            zoom = 1f
+            scrollXPos = 0f
+            scrollYPos = 0f
+            if (width > 0) {
+                initPageGeometry()
+            }
+            invalidate()
+        }
+
+        fun scrollToPage(index: Int) {
+            if (index !in 0 until pageCount || pageTops.size <= index) return
+            if (!scroller.isFinished) scroller.forceFinished(true)
+            scrollYPos = pageTops[index] * zoom
+            clampScroll()
+            onVisiblePageChanged(index)
+            invalidate()
+        }
+
+        fun captureRegionForLens(region: Rect): Bitmap? {
+            if (width <= 0 || height <= 0) return null
+            val safeLeft = region.left.coerceIn(0, width - 20)
+            val safeTop = region.top.coerceIn(0, height - 20)
+            val safeRight = region.right.coerceIn(safeLeft + 20, width)
+            val safeBottom = region.bottom.coerceIn(safeTop + 20, height)
+            val cw = safeRight - safeLeft
+            val ch = safeBottom - safeTop
+            return try {
+                val out = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
+                val c = Canvas(out)
+                c.drawColor(Color.WHITE)
+                c.translate(-safeLeft.toFloat(), -safeTop.toFloat())
+                drawVisiblePages(c, forceLightOriginal = true)
+                out
+            } catch (_: Exception) {
+                null
             }
         }
 
-        private fun fitBitmap() {
-            val bmp = currentBmp ?: return
-            if (width <= 0 || height <= 0) return
-            matrixState.reset()
-            val sx = width.toFloat() / bmp.width
-            val sy = height.toFloat() / bmp.height
-            baseScale = minOf(sx, sy)
-            currentScale = baseScale
-            val dx = (width - bmp.width * baseScale) / 2f
-            val dy = (height - bmp.height * baseScale) / 2f
-            matrixState.postScale(baseScale, baseScale)
-            matrixState.postTranslate(dx, dy)
-            imageMatrix = matrixState
+        fun releaseResources() {
+            inFlightPages.clear()
+            bitmapCache.evictAll()
+            renderer = null
+            pageCount = 0
+            pageHeights = FloatArray(0)
+            pageTops = FloatArray(0)
+            totalDocHeight = 0f
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w > 0 && renderer != null && pageCount > 0) {
+                initPageGeometry()
+            }
+        }
+
+        private fun initPageGeometry() {
+            val r = renderer ?: return
+            if (width <= 0 || pageCount <= 0) return
+
+            // Measure Page 0 aspect ratio immediately for instant zero-lag launch
+            var defaultRatio = 1.414f
+            try {
+                synchronized(r) {
+                    val p0 = r.openPage(0)
+                    defaultRatio = p0.height.toFloat() / p0.width.coerceAtLeast(1)
+                    p0.close()
+                }
+            } catch (_: Exception) {
+            }
+
+            val defaultH = width * defaultRatio
+            pageHeights = FloatArray(pageCount) { defaultH }
+            rebuildPageTops()
+
+            if (pendingStartPage in 0 until pageCount) {
+                scrollYPos = pageTops[pendingStartPage] * zoom
+                clampScroll()
+                pendingStartPage = -1
+            }
+
+            // Refine exact heights for mixed-size PDFs in background
+            val docRenderer = r
+            val viewW = width.toFloat()
+            renderExecutor.execute {
+                val measured = FloatArray(pageCount)
+                var changed = false
+                try {
+                    for (i in 0 until pageCount) {
+                        if (renderer !== docRenderer) return@execute
+                        synchronized(docRenderer) {
+                            val page = docRenderer.openPage(i)
+                            val h = viewW * (page.height.toFloat() / page.width.coerceAtLeast(1))
+                            page.close()
+                            measured[i] = h
+                            if (kotlin.math.abs(h - defaultH) > 4f) changed = true
+                        }
+                    }
+                } catch (_: Exception) {
+                    return@execute
+                }
+                if (changed && renderer === docRenderer) {
+                    post {
+                        if (renderer === docRenderer && measured.size == pageCount) {
+                            pageHeights = measured
+                            rebuildPageTops()
+                            clampScroll()
+                            invalidate()
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun rebuildPageTops() {
+            pageTops = FloatArray(pageCount)
+            var y = 0f
+            for (i in 0 until pageCount) {
+                pageTops[i] = y
+                y += pageHeights[i] + pageGapPx
+            }
+            totalDocHeight = (y - pageGapPx).coerceAtLeast(0f)
+        }
+
+        private fun maxScrollX(): Float = (width * zoom - width).coerceAtLeast(0f)
+
+        private fun maxScrollY(): Float = (totalDocHeight * zoom - height).coerceAtLeast(0f)
+
+        private fun clampScroll() {
+            scrollXPos = scrollXPos.coerceIn(0f, maxScrollX())
+            scrollYPos = scrollYPos.coerceIn(0f, maxScrollY())
+        }
+
+        private fun notifyCenterPage() {
+            if (pageCount <= 0 || pageTops.isEmpty()) return
+            val centerDocY = (scrollYPos + height * 0.4f) / zoom
+            val idx = findPageAtDocY(centerDocY)
+            onVisiblePageChanged(idx)
+        }
+
+        private fun findPageAtDocY(docY: Float): Int {
+            var lo = 0
+            var hi = pageCount - 1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val top = pageTops[mid]
+                val bot = top + pageHeights[mid] + pageGapPx
+                when {
+                    docY < top -> hi = mid - 1
+                    docY > bot -> lo = mid + 1
+                    else -> return mid
+                }
+            }
+            return lo.coerceIn(0, pageCount - 1)
+        }
+
+        override fun computeScroll() {
+            if (scroller.computeScrollOffset()) {
+                scrollXPos = scroller.currX.toFloat()
+                scrollYPos = scroller.currY.toFloat()
+                clampScroll()
+                notifyCenterPage()
+                postInvalidateOnAnimation()
+            }
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             scaleDetector.onTouchEvent(event)
             gestureDetector.onTouchEvent(event)
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    lastX = event.x
-                    lastY = event.y
-                    dragging = true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (dragging && !scaleDetector.isInProgress && currentScale > baseScale * 1.03f) {
-                        val dx = event.x - lastX
-                        val dy = event.y - lastY
-                        matrixState.postTranslate(dx, dy)
-                        imageMatrix = matrixState
-                        lastX = event.x
-                        lastY = event.y
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
-            }
             return true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            drawVisiblePages(canvas, forceLightOriginal = false)
+        }
+
+        private fun drawVisiblePages(canvas: Canvas, forceLightOriginal: Boolean) {
+            if (pageCount <= 0 || pageTops.isEmpty() || width <= 0) return
+
+            val viewTopDoc = (scrollYPos / zoom) - 180f
+            val viewBotDoc = ((scrollYPos + height) / zoom) + 180f
+            val firstIdx = findPageAtDocY(viewTopDoc.coerceAtLeast(0f))
+            val lastIdx = findPageAtDocY(viewBotDoc.coerceAtMost(totalDocHeight))
+
+            pagePaint.colorFilter = if (darkInvert && !forceLightOriginal) invertFilter else null
+            placeholderPaint.color = if (darkInvert && !forceLightOriginal) Color.parseColor("#161B26") else Color.WHITE
+
+            val pageScreenW = width * zoom
+            for (i in firstIdx..lastIdx) {
+                val left = -scrollXPos
+                val top = pageTops[i] * zoom - scrollYPos
+                val dst = RectF(left, top, left + pageScreenW, top + pageHeights[i] * zoom)
+
+                val bmp = bitmapCache.get(i)
+                if (bmp != null && !bmp.isRecycled) {
+                    canvas.drawBitmap(bmp, null, dst, pagePaint)
+                } else {
+                    canvas.drawRect(dst, placeholderPaint)
+                    canvas.drawText("Page ${i + 1}", dst.centerX(), dst.centerY(), badgePaint)
+                    if (!forceLightOriginal) requestPageRender(i)
+                }
+            }
+
+            // Pre-render 1 page ahead for butter-smooth scrolling
+            if (!forceLightOriginal && lastIdx + 1 < pageCount && bitmapCache.get(lastIdx + 1) == null) {
+                requestPageRender(lastIdx + 1)
+            }
+        }
+
+        private fun requestPageRender(index: Int) {
+            val docRenderer = renderer ?: return
+            if (index !in 0 until pageCount) return
+            if (bitmapCache.get(index) != null || !inFlightPages.add(index)) return
+
+            val targetW = (width * 1.45f).roundToInt().coerceIn(720, 1750)
+            renderExecutor.execute {
+                try {
+                    if (renderer !== docRenderer) return@execute
+                    var renderedBmp: Bitmap? = null
+                    synchronized(docRenderer) {
+                        val page = docRenderer.openPage(index)
+                        val scale = targetW.toFloat() / page.width.coerceAtLeast(1)
+                        val targetH = (page.height * scale).roundToInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        page.close()
+                        renderedBmp = bmp
+                    }
+                    val ready = renderedBmp
+                    if (ready != null && renderer === docRenderer) {
+                        bitmapCache.put(index, ready)
+                        postInvalidateOnAnimation()
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    inFlightPages.remove(index)
+                }
+            }
         }
     }
 

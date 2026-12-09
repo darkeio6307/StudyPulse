@@ -13,8 +13,8 @@
         <!-- Top Brand Bar -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="58dp"
-            android:background="#081224"
+            android:layout_height="60dp"
+            android:background="#071224"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="14dp">
@@ -31,8 +31,8 @@
                 android:textStyle="bold" />
 
             <ImageView
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:layout_marginStart="12dp"
                 android:src="@drawable/ic_app_logo" />
 
@@ -47,16 +47,17 @@
                     android:id="@+id/tvTopTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="StudyPulse v3"
+                    android:text="NovaPulse"
                     android:textColor="@color/text_primary"
                     android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvTopModeBadge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Pro Floating Study Suite"
-                    android:textColor="@color/text_secondary"
+                    android:text="Board Mode • Pro Suite v4"
+                    android:textColor="@color/neon_cyan"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -73,13 +74,13 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Main 4-Tab Content Area -->
+        <!-- Main 5-Tab Stage -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <!-- TAB 1: HOME DASHBOARD -->
+            <!-- ================= TAB 1: HOME DASHBOARD ================= -->
             <ScrollView
                 android:id="@+id/tabHome"
                 android:layout_width="match_parent"
@@ -93,20 +94,21 @@
                     android:orientation="vertical"
                     android:padding="16dp">
 
-                    <!-- Hero Control Card -->
+                    <!-- Hero Capsule Control -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_widget_neon"
+                        android:background="@drawable/bg_widget_chamfered"
                         android:orientation="vertical"
                         android:padding="18dp">
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:letterSpacing="0.08"
                             android:text="FLOATING NEON CAPSULE"
                             android:textColor="@color/neon_cyan"
-                            android:textSize="11sp"
+                            android:textSize="10.5sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -114,7 +116,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="Tap Start to launch over PDFs"
+                            android:text="Tap Start to launch floating overlay"
                             android:textColor="@color/text_primary"
                             android:textSize="16sp"
                             android:textStyle="bold" />
@@ -124,23 +126,82 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
                             android:text="Long-press pill for Instant Circle Search • Drag to bottom × to close"
-                            android:textColor="#94A3B8"
+                            android:textColor="#CBD5E1"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnStartStop"
                             android:layout_width="match_parent"
-                            android:layout_height="48dp"
+                            android:layout_height="46dp"
                             android:layout_marginTop="14dp"
                             android:backgroundTint="@color/neon_blue"
-                            android:text="Start Floating StudyPulse"
+                            android:text="Start Floating NovaPulse"
                             android:textAllCaps="false"
                             android:textColor="@color/text_primary"
-                            android:textSize="15sp"
+                            android:textSize="14.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- Live Weather Card (Click for Detailed View) -->
+                    <!-- Quick Full-Screen PDF Reader Card -->
+                    <LinearLayout
+                        android:id="@+id/cardHomePdf"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="FULL-SCREEN PDF READER"
+                                android:textColor="#FBBF24"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvHomeLastPdf"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="3dp"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="No PDF Opened Yet"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Zero-border reader with auto study timer"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btnHomeOpenPdf"
+                            android:layout_width="wrap_content"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="10dp"
+                            android:backgroundTint="#1E3A5F"
+                            android:text="Open PDF"
+                            android:textAllCaps="false"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- Live Weather Card -->
                     <LinearLayout
                         android:id="@+id/cardHomeWeather"
                         android:layout_width="match_parent"
@@ -182,7 +243,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Tap for full forecast • 3-Layer Auto Sync"
+                                    android:text="Tap for full forecast • 3-Layer Sync"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="11sp" />
                             </LinearLayout>
@@ -203,13 +264,13 @@
                             android:layout_height="wrap_content"
                             android:layout_gravity="end"
                             android:layout_marginTop="8dp"
-                            android:text="↻ Refresh Weather Now"
+                            android:text="↻ Refresh Weather"
                             android:textColor="@color/neon_cyan"
                             android:textSize="11sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- Board Countdown Summary Card -->
+                    <!-- Exam Countdown Card -->
                     <LinearLayout
                         android:id="@+id/cardHomeCountdown"
                         android:layout_width="match_parent"
@@ -254,7 +315,7 @@
                                 android:id="@+id/tvHomeDaysLeft"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="59 Days"
+                                android:text="58 Days"
                                 android:textColor="#FBBF24"
                                 android:textSize="20sp"
                                 android:textStyle="bold" />
@@ -271,7 +332,7 @@
                             android:progressDrawable="@drawable/bg_widget_progress" />
                     </LinearLayout>
 
-                    <!-- Today Study Tracker Card -->
+                    <!-- Study Focus Tracker Card -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -283,9 +344,10 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Today's Logged Study Focus"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
+                            android:text="TODAY'S STUDY FOCUS (APPS + PDF)"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
 
                         <TextView
                             android:id="@+id/tvHomeStudyTime"
@@ -297,6 +359,15 @@
                             android:textSize="18sp"
                             android:textStyle="bold" />
 
+                        <TextView
+                            android:id="@+id/tvHomeStudyBreakdown"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Enable Usage Access to track Gemini, Arivihan &amp; more"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
                         <ProgressBar
                             android:id="@+id/pbHomeStudy"
                             style="?android:attr/progressBarStyleHorizontal"
@@ -307,13 +378,12 @@
                             android:progress="5"
                             android:progressDrawable="@drawable/bg_widget_progress" />
                     </LinearLayout>
-
                 </LinearLayout>
             </ScrollView>
 
-            <!-- TAB 2: STYLE & CUSTOMIZE -->
+            <!-- ================= TAB 2: WIDGETS GALLERY & STYLE ================= -->
             <ScrollView
-                android:id="@+id/tabStyle"
+                android:id="@+id/tabWidgets"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:fillViewport="true"
@@ -326,6 +396,7 @@
                     android:orientation="vertical"
                     android:padding="16dp">
 
+                    <!-- Accent Theme Picker -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -336,7 +407,283 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Smart Glow &amp; Auto-Shrink"
+                            android:text="Widget Neon Theme Accent"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/btnThemeBlueGold"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="5dp"
+                                android:layout_weight="1"
+                                android:background="#1E3A5F"
+                                android:gravity="center"
+                                android:text="Blue-Gold"
+                                android:textColor="#38BDF8"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnThemeEmerald"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="5dp"
+                                android:layout_weight="1"
+                                android:background="#0F172A"
+                                android:gravity="center"
+                                android:text="Emerald"
+                                android:textColor="#F8FAFC"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnThemeRose"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:background="#0F172A"
+                                android:gravity="center"
+                                android:text="Rose-Violet"
+                                android:textColor="#F8FAFC"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- 1-Tap Home Screen Widget Gallery -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="1-Tap Cyber Glass Widgets (10 Pack)"
+                            android:textColor="#FBBF24"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="Tap 'Add' to pin any widget directly to your Home Screen."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
+                        <LinearLayout
+                            android:id="@+id/widgetGalleryContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical" />
+                    </LinearLayout>
+
+                    <!-- Royal Signature Name Widget Editor -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Royal Signature Name Banner"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <EditText
+                            android:id="@+id/etSigName"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="8dp"
+                            android:background="#0B1628"
+                            android:hint="Display Name (e.g. Mohammad Arshad)"
+                            android:paddingHorizontal="10dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            android:textSize="12.5sp" />
+
+                        <EditText
+                            android:id="@+id/etSigTagline"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="6dp"
+                            android:background="#0B1628"
+                            android:hint="Tagline (e.g. DREAM • CODE • ACHIEVE)"
+                            android:paddingHorizontal="10dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnSaveSignature"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="8dp"
+                            android:backgroundTint="@color/neon_blue"
+                            android:text="Update Signature Banner"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- Quick Notes + Photo Frame + Our Vibes Customizer -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Quick Notes, Photo Frame &amp; Our Vibes"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <EditText
+                            android:id="@+id/etQuickNote"
+                            android:layout_width="match_parent"
+                            android:layout_height="74dp"
+                            android:layout_marginTop="8dp"
+                            android:background="#0B1628"
+                            android:gravity="top|start"
+                            android:hint="Note displayed on My Notes (2x2) widget..."
+                            android:padding="10dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnSaveQuickNote"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:layout_marginTop="6dp"
+                            android:backgroundTint="#1E3A5F"
+                            android:text="Save Quick Note Widget"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnPickWidgetPhoto"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E3A5F"
+                                android:text="Set Frame Photo"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
+
+                            <Button
+                                android:id="@+id/btnClearWidgetPhoto"
+                                android:layout_width="wrap_content"
+                                android:layout_height="40dp"
+                                android:backgroundTint="#0F172A"
+                                android:text="Reset"
+                                android:textAllCaps="false"
+                                android:textColor="#94A3B8"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="Our Vibes Widget Cute Labels (WhatsApp &amp; Instagram):"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:orientation="horizontal">
+
+                            <EditText
+                                android:id="@+id/etSocialChatLabel"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:background="#0B1628"
+                                android:hint="Our Chats"
+                                android:paddingHorizontal="10dp"
+                                android:singleLine="true"
+                                android:textColor="@color/text_primary"
+                                android:textColorHint="@color/text_secondary"
+                                android:textSize="12sp" />
+
+                            <EditText
+                                android:id="@+id/etSocialReelsLabel"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:background="#0B1628"
+                                android:hint="Reels Vibes"
+                                android:paddingHorizontal="10dp"
+                                android:singleLine="true"
+                                android:textColor="@color/text_primary"
+                                android:textColorHint="@color/text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btnSaveSocialLabels"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:layout_marginTop="6dp"
+                            android:backgroundTint="#1E3A5F"
+                            android:text="Save Our Vibes Labels"
+                            android:textAllCaps="false"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <!-- Floating Pill Neon Toggles -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Floating Pill Pro Toggles"
                             android:textColor="@color/neon_cyan"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -347,40 +694,36 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
                             android:checked="true"
-                            android:text="Smart Glow (Only on Music / Timer / Charging)"
+                            android:text="Smart Glow (Music / Timer / Charging)"
                             android:textColor="@color/text_primary"
-                            app:thumbTint="@color/neon_cyan"
-                            app:trackTint="#334155" />
+                            android:textSize="13sp"
+                            android:thumb="@drawable/bg_neon_switch_thumb"
+                            app:showText="false"
+                            app:track="@drawable/bg_neon_switch_track" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/switchAutoShrink"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
+                            android:layout_marginTop="10dp"
                             android:checked="true"
                             android:text="Auto-Shrink to Mini Badge"
                             android:textColor="@color/text_primary"
-                            app:thumbTint="@color/neon_cyan"
-                            app:trackTint="#334155" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:text="Auto-Shrink Delay:"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
+                            android:textSize="13sp"
+                            android:thumb="@drawable/bg_neon_switch_thumb"
+                            app:showText="false"
+                            app:track="@drawable/bg_neon_switch_track" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="8dp"
                             android:orientation="horizontal">
 
                             <TextView
                                 android:id="@+id/btnShrink5"
                                 android:layout_width="0dp"
-                                android:layout_height="34dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
                                 android:background="#0F172A"
@@ -393,7 +736,7 @@
                             <TextView
                                 android:id="@+id/btnShrink10"
                                 android:layout_width="0dp"
-                                android:layout_height="34dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
                                 android:background="#1E3A5F"
@@ -406,7 +749,7 @@
                             <TextView
                                 android:id="@+id/btnShrink20"
                                 android:layout_width="0dp"
-                                android:layout_height="34dp"
+                                android:layout_height="32dp"
                                 android:layout_weight="1"
                                 android:background="#0F172A"
                                 android:gravity="center"
@@ -415,140 +758,117 @@
                                 android:textSize="12sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:background="@drawable/bg_glass_card"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Reading Comfort &amp; Pill Display"
-                            android:textColor="@color/neon_cyan"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/switchGhostMode"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
+                            android:layout_marginTop="12dp"
                             android:checked="false"
-                            android:text="Ghost Mode (Transparent over PDF text)"
+                            android:text="Ghost Mode (Transparent over text)"
                             android:textColor="@color/text_primary"
-                            app:thumbTint="@color/neon_cyan"
-                            app:trackTint="#334155" />
+                            android:textSize="13sp"
+                            android:thumb="@drawable/bg_neon_switch_thumb"
+                            app:showText="false"
+                            app:track="@drawable/bg_neon_switch_track" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/switchNightShield"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="10dp"
                             android:checked="false"
                             android:text="Night Reading Shield (Warm Eye Filter)"
                             android:textColor="@color/text_primary"
-                            app:thumbTint="@color/neon_cyan"
-                            app:trackTint="#334155" />
+                            android:textSize="13sp"
+                            android:thumb="@drawable/bg_neon_switch_thumb"
+                            app:showText="false"
+                            app:track="@drawable/bg_neon_switch_track" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/switchShowAnime"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="10dp"
                             android:checked="true"
-                            android:text="Show Anime Character"
+                            android:text="Show Anime Companion"
                             android:textColor="@color/text_primary"
-                            app:thumbTint="@color/neon_cyan"
-                            app:trackTint="#334155" />
+                            android:textSize="13sp"
+                            android:thumb="@drawable/bg_neon_switch_thumb"
+                            app:showText="false"
+                            app:track="@drawable/bg_neon_switch_track" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/switchShowTime"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="10dp"
                             android:checked="true"
                             android:text="Show Digital Time Row"
                             android:textColor="@color/text_primary"
-                            app:thumbTint="@color/neon_cyan"
-                            app:trackTint="#334155" />
+                            android:textSize="13sp"
+                            android:thumb="@drawable/bg_neon_switch_thumb"
+                            app:showText="false"
+                            app:track="@drawable/bg_neon_switch_track" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/switchKeepAwake"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="10dp"
                             android:checked="false"
-                            android:text="Keep Screen Always ON (PDF Mode)"
+                            android:text="Keep Screen Always ON"
                             android:textColor="@color/text_primary"
-                            app:thumbTint="@color/neon_cyan"
-                            app:trackTint="#334155" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:background="@drawable/bg_glass_card"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Custom Transparent Anime GIF"
-                            android:textColor="@color/neon_cyan"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
+                            android:textSize="13sp"
+                            android:thumb="@drawable/bg_neon_switch_thumb"
+                            app:showText="false"
+                            app:track="@drawable/bg_neon_switch_track" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
+                            android:layout_marginTop="12dp"
                             android:orientation="horizontal">
 
                             <Button
                                 android:id="@+id/btnPickStudyGif"
                                 android:layout_width="0dp"
-                                android:layout_height="42dp"
+                                android:layout_height="38dp"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
                                 android:backgroundTint="#1E3A5F"
                                 android:text="Study GIF"
                                 android:textAllCaps="false"
-                                android:textColor="@color/text_primary" />
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
 
                             <Button
                                 android:id="@+id/btnPickMusicGif"
                                 android:layout_width="0dp"
-                                android:layout_height="42dp"
-                                android:layout_marginStart="6dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
                                 android:backgroundTint="#1E3A5F"
                                 android:text="Music GIF"
                                 android:textAllCaps="false"
-                                android:textColor="@color/text_primary" />
-                        </LinearLayout>
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
 
-                        <Button
-                            android:id="@+id/btnResetGif"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="8dp"
-                            android:backgroundTint="#0F172A"
-                            android:text="Reset to Built-in Anime Chibi"
-                            android:textAllCaps="false"
-                            android:textColor="@color/neon_cyan"
-                            android:textSize="12sp" />
+                            <Button
+                                android:id="@+id/btnResetGif"
+                                android:layout_width="wrap_content"
+                                android:layout_height="38dp"
+                                android:backgroundTint="#0F172A"
+                                android:text="Reset"
+                                android:textAllCaps="false"
+                                android:textColor="@color/neon_cyan"
+                                android:textSize="12sp" />
+                        </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
             </ScrollView>
 
-            <!-- TAB 3: STUDY HUB & BOARD COUNTDOWN -->
+            <!-- ================= TAB 3: STUDY HUB & MEDICAL MODE ================= -->
             <ScrollView
                 android:id="@+id/tabStudy"
                 android:layout_width="match_parent"
@@ -563,6 +883,7 @@
                     android:orientation="vertical"
                     android:padding="16dp">
 
+                    <!-- Profile Mode Switch -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -573,7 +894,145 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Board Exam Countdown Widget Setup"
+                            android:text="Study Profile Mode"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/btnModeBoard"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:background="#1E3A5F"
+                                android:gravity="center"
+                                android:text="Board (Class 12)"
+                                android:textColor="#38BDF8"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnModeMedical"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:background="#0F172A"
+                                android:gravity="center"
+                                android:text="Medical / B.Sc."
+                                android:textColor="#F8FAFC"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnStudyOpenPdf"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/neon_blue"
+                                android:text="Open PDF File"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnStudyResumePdf"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E3A5F"
+                                android:text="Resume Last PDF"
+                                android:textAllCaps="false"
+                                android:textColor="#FBBF24"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Study Apps Auto-Tracker -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Study Apps Time Tracker"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvTrackedAppsSummary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Auto-tracking Gemini, Google, Arivihan + Built-in PDF"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnPickStudyApps"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="#1E3A5F"
+                                android:text="Select Study Apps"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
+
+                            <Button
+                                android:id="@+id/btnGrantUsageStudy"
+                                android:layout_width="wrap_content"
+                                android:layout_height="38dp"
+                                android:backgroundTint="#172554"
+                                android:text="Usage Access"
+                                android:textAllCaps="false"
+                                android:textColor="#FBBF24"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Target Exam Countdown & Daily Goal -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Exam Countdown &amp; Daily Goal"
                             android:textColor="@color/neon_cyan"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -582,14 +1041,14 @@
                             android:id="@+id/etExamTitle"
                             android:layout_width="match_parent"
                             android:layout_height="40dp"
-                            android:layout_marginTop="10dp"
+                            android:layout_marginTop="8dp"
                             android:background="#0B1628"
-                            android:hint="Exam Title (e.g. UP Board Class 12 Exam)"
+                            android:hint="Exam Title (e.g. UP Board / B.Sc. Semester)"
                             android:paddingHorizontal="10dp"
                             android:singleLine="true"
                             android:textColor="@color/text_primary"
                             android:textColorHint="@color/text_secondary"
-                            android:textSize="13sp" />
+                            android:textSize="12.5sp" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -600,7 +1059,7 @@
                             <Button
                                 android:id="@+id/btnPickExamDate"
                                 android:layout_width="0dp"
-                                android:layout_height="42dp"
+                                android:layout_height="40dp"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
                                 android:backgroundTint="#1E3A5F"
@@ -611,32 +1070,24 @@
 
                             <Button
                                 android:id="@+id/btnSaveExam"
-                                android:layout_width="96dp"
-                                android:layout_height="42dp"
+                                android:layout_width="90dp"
+                                android:layout_height="40dp"
                                 android:backgroundTint="@color/neon_blue"
                                 android:text="Save"
                                 android:textAllCaps="false"
                                 android:textColor="@color/text_primary" />
                         </LinearLayout>
 
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:text="Daily Study Goal (for Focus Widget):"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp" />
-
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
+                            android:layout_marginTop="10dp"
                             android:orientation="horizontal">
 
                             <TextView
                                 android:id="@+id/btnGoal2h"
                                 android:layout_width="0dp"
-                                android:layout_height="34dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
                                 android:background="#0F172A"
@@ -649,7 +1100,7 @@
                             <TextView
                                 android:id="@+id/btnGoal4h"
                                 android:layout_width="0dp"
-                                android:layout_height="34dp"
+                                android:layout_height="32dp"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
                                 android:background="#1E3A5F"
@@ -662,7 +1113,7 @@
                             <TextView
                                 android:id="@+id/btnGoal6h"
                                 android:layout_width="0dp"
-                                android:layout_height="34dp"
+                                android:layout_height="32dp"
                                 android:layout_weight="1"
                                 android:background="#0F172A"
                                 android:gravity="center"
@@ -673,7 +1124,7 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Formula Bank -->
+                    <!-- Exam Date-Sheet & Smart Notifications -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -682,13 +1133,77 @@
                         android:orientation="vertical"
                         android:padding="16dp">
 
-                        <TextView
-                            android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Class 12 Formula Bank"
-                            android:textColor="@color/neon_cyan"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Exam Date-Sheet Alerts"
+                                android:textColor="#FBBF24"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnAddExamAlert"
+                                android:layout_width="wrap_content"
+                                android:layout_height="34dp"
+                                android:backgroundTint="@color/neon_blue"
+                                android:text="+ Add Exam"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/examSheetContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="vertical" />
+                    </LinearLayout>
+
+                    <!-- Smart Reference Hub (Formulas / Medical Lab Values) -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvRefBankTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Class 12 Formula Bank"
+                                android:textColor="@color/neon_cyan"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnMedicalCalc"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:backgroundTint="#1E3A5F"
+                                android:text="BMI / Drip Calc"
+                                android:textAllCaps="false"
+                                android:textColor="#FBBF24"
+                                android:textSize="11sp"
+                                android:visibility="gone" />
+                        </LinearLayout>
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -710,7 +1225,7 @@
                                 android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/btnSubPhy"
+                                android:id="@+id/btnSub1"
                                 android:layout_width="0dp"
                                 android:layout_height="30dp"
                                 android:layout_marginEnd="4dp"
@@ -723,7 +1238,7 @@
                                 android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/btnSubChem"
+                                android:id="@+id/btnSub2"
                                 android:layout_width="0dp"
                                 android:layout_height="30dp"
                                 android:layout_marginEnd="4dp"
@@ -736,7 +1251,7 @@
                                 android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/btnSubMath"
+                                android:id="@+id/btnSub3"
                                 android:layout_width="0dp"
                                 android:layout_height="30dp"
                                 android:layout_weight="1"
@@ -754,7 +1269,7 @@
                             android:layout_height="38dp"
                             android:layout_marginTop="8dp"
                             android:background="#0B1628"
-                            android:hint="Search: ohm, gauss, nernst, integration..."
+                            android:hint="Search formulas, laws, or lab values..."
                             android:paddingHorizontal="10dp"
                             android:singleLine="true"
                             android:textColor="@color/text_primary"
@@ -770,7 +1285,7 @@
                             android:textSize="12sp" />
                     </LinearLayout>
 
-                    <!-- Scratchpad Sync -->
+                    <!-- Synced Rough Scratchpad -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -782,7 +1297,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Saved Rough Scratchpad"
+                            android:text="Synced Rough Scratchpad"
                             android:textColor="@color/neon_cyan"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -790,11 +1305,11 @@
                         <EditText
                             android:id="@+id/etHubScratchpad"
                             android:layout_width="match_parent"
-                            android:layout_height="96dp"
+                            android:layout_height="90dp"
                             android:layout_marginTop="8dp"
                             android:background="#0B1628"
                             android:gravity="top|start"
-                            android:hint="Yahan likhe notes floating drawer me bhi sync honge..."
+                            android:hint="Notes saved here sync with the floating drawer..."
                             android:padding="10dp"
                             android:textColor="@color/text_primary"
                             android:textColorHint="@color/text_secondary"
@@ -803,7 +1318,241 @@
                 </LinearLayout>
             </ScrollView>
 
-            <!-- TAB 4: SETTINGS, ANTI-KILL & SMART DEVELOPER PROFILE -->
+            <!-- ================= TAB 4: NOVAMUSIC (JIOSAAVN + LOCAL) ================= -->
+            <ScrollView
+                android:id="@+id/tabMusic"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <!-- Advanced Now Playing Card -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_widget_chamfered"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivPlayerArt"
+                                android:layout_width="64dp"
+                                android:layout_height="64dp"
+                                android:scaleType="centerCrop"
+                                android:src="@drawable/ic_app_logo" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="12dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="NOVAMUSIC PLAYER"
+                                    android:textColor="@color/neon_cyan"
+                                    android:textSize="10sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvPlayerTitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:text="Nothing Playing"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvPlayerArtist"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:text="Search online or play local songs"
+                                    android:textColor="#CBD5E1"
+                                    android:textSize="11.5sp" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <SeekBar
+                            android:id="@+id/seekMusic"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:max="100" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvMusicElapsed"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="0:00"
+                                android:textColor="#94A3B8"
+                                android:textSize="10.5sp" />
+
+                            <TextView
+                                android:id="@+id/tvMusicTotal"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="0:00"
+                                android:textColor="#94A3B8"
+                                android:textSize="10.5sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/btnPlayerPrev"
+                                android:layout_width="42dp"
+                                android:layout_height="42dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:padding="9dp"
+                                android:src="@android:drawable/ic_media_previous"
+                                android:tint="#F8FAFC" />
+
+                            <ImageView
+                                android:id="@+id/btnPlayerPlayPause"
+                                android:layout_width="52dp"
+                                android:layout_height="52dp"
+                                android:layout_marginHorizontal="20dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:padding="13dp"
+                                android:src="@drawable/ic_play"
+                                android:tint="#FBBF24" />
+
+                            <ImageView
+                                android:id="@+id/btnPlayerNext"
+                                android:layout_width="42dp"
+                                android:layout_height="42dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:padding="9dp"
+                                android:src="@android:drawable/ic_media_next"
+                                android:tint="#F8FAFC" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Source Switch + Search -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/btnMusicTabOnline"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:background="#1E3A5F"
+                                android:gravity="center"
+                                android:text="Online (JioSaavn)"
+                                android:textColor="#38BDF8"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/btnMusicTabLocal"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_weight="1"
+                                android:background="#0F172A"
+                                android:gravity="center"
+                                android:text="Phone Music"
+                                android:textColor="#F8FAFC"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="horizontal">
+
+                            <EditText
+                                android:id="@+id/etMusicSearch"
+                                android:layout_width="0dp"
+                                android:layout_height="40dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:background="#0B1628"
+                                android:hint="Search songs, artists, lo-fi..."
+                                android:imeOptions="actionSearch"
+                                android:paddingHorizontal="10dp"
+                                android:singleLine="true"
+                                android:textColor="@color/text_primary"
+                                android:textColorHint="@color/text_secondary"
+                                android:textSize="12.5sp" />
+
+                            <Button
+                                android:id="@+id/btnMusicSearchGo"
+                                android:layout_width="wrap_content"
+                                android:layout_height="40dp"
+                                android:backgroundTint="@color/neon_blue"
+                                android:text="Search"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvMusicStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:text="Search any song online or switch to Phone Music."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp" />
+
+                        <LinearLayout
+                            android:id="@+id/musicListContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="vertical" />
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+
+            <!-- ================= TAB 5: SETTINGS & PROFILE ================= -->
             <ScrollView
                 android:id="@+id/tabSettings"
                 android:layout_width="match_parent"
@@ -844,66 +1593,95 @@
                         <Button
                             android:id="@+id/btnOverlayPerm"
                             android:layout_width="match_parent"
-                            android:layout_height="42dp"
+                            android:layout_height="40dp"
                             android:layout_marginTop="10dp"
                             android:backgroundTint="#1E3A5F"
                             android:text="Allow Display Over Apps"
                             android:textAllCaps="false"
-                            android:textColor="@color/text_primary" />
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp" />
 
                         <Button
                             android:id="@+id/btnAccessibilityPerm"
                             android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:layout_marginTop="8dp"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="7dp"
                             android:backgroundTint="#1E3A5F"
                             android:text="Allow Instant Circle Search (No Popup)"
                             android:textAllCaps="false"
-                            android:textColor="@color/text_primary" />
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp" />
+
+                        <Button
+                            android:id="@+id/btnUsagePerm"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="7dp"
+                            android:backgroundTint="#1E3A5F"
+                            android:text="Allow Usage Access (Study &amp; Vibes Tracker)"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp" />
 
                         <Button
                             android:id="@+id/btnLocationPerm"
                             android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:layout_marginTop="8dp"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="7dp"
                             android:backgroundTint="#1E3A5F"
                             android:text="Allow Real-Time Weather (Location)"
                             android:textAllCaps="false"
-                            android:textColor="@color/text_primary" />
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp" />
 
                         <Button
                             android:id="@+id/btnMusicPerm"
                             android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:layout_marginTop="8dp"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="7dp"
                             android:backgroundTint="#1E3A5F"
-                            android:text="Allow Music Detection &amp; Control"
+                            android:text="Allow Music Detection &amp; Controls"
                             android:textAllCaps="false"
-                            android:textColor="@color/text_primary" />
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp" />
+
+                        <Button
+                            android:id="@+id/btnAudioStoragePerm"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="7dp"
+                            android:backgroundTint="#1E3A5F"
+                            android:text="Allow Phone Music Library Access"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp" />
 
                         <Button
                             android:id="@+id/btnBatteryPerm"
                             android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:layout_marginTop="8dp"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="7dp"
                             android:backgroundTint="#172554"
                             android:text="Bypass Battery Kill (Unrestricted)"
                             android:textAllCaps="false"
-                            android:textColor="#FBBF24" />
+                            android:textColor="#FBBF24"
+                            android:textSize="12.5sp" />
 
                         <androidx.appcompat.widget.SwitchCompat
                             android:id="@+id/switchAutoBoot"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
+                            android:layout_marginTop="10dp"
                             android:checked="true"
                             android:text="Auto-Restart Pill After Phone Reboot"
                             android:textColor="@color/text_primary"
-                            app:thumbTint="@color/neon_cyan"
-                            app:trackTint="#334155" />
+                            android:textSize="13sp"
+                            android:thumb="@drawable/bg_neon_switch_thumb"
+                            app:showText="false"
+                            app:track="@drawable/bg_neon_switch_track" />
                     </LinearLayout>
 
-                    <!-- Layer 3 Manual Weather City -->
+                    <!-- Manual Weather City -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -915,7 +1693,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Weather Layer 3: Manual City (Optional)"
+                            android:text="Weather Layer 3: Manual City"
                             android:textColor="@color/neon_cyan"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -924,7 +1702,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
-                            android:text="Khali chhodne par GPS + Auto-IP weather chalega."
+                            android:text="Leave empty for automatic GPS + IP location sync."
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
 
@@ -934,7 +1712,7 @@
                             android:layout_height="40dp"
                             android:layout_marginTop="8dp"
                             android:background="#0B1628"
-                            android:hint="City name (e.g. Lakhimpur, Lucknow)"
+                            android:hint="City name (e.g. Lakhimpur Kheri)"
                             android:paddingHorizontal="10dp"
                             android:singleLine="true"
                             android:textColor="@color/text_primary"
@@ -972,7 +1750,7 @@
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Smart Developer Profile Card -->
+                    <!-- User Profile & Photo -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -984,7 +1762,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Smart Developer Info &amp; Photo"
+                            android:text="Profile Card &amp; Photo"
                             android:textColor="#FBBF24"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -998,8 +1776,8 @@
 
                             <ImageView
                                 android:id="@+id/ivSettingsDevPhoto"
-                                android:layout_width="58dp"
-                                android:layout_height="58dp"
+                                android:layout_width="56dp"
+                                android:layout_height="56dp"
                                 android:src="@drawable/ic_app_logo" />
 
                             <Button
@@ -1009,7 +1787,7 @@
                                 android:layout_marginStart="12dp"
                                 android:layout_weight="1"
                                 android:backgroundTint="#1E3A5F"
-                                android:text="Choose Developer Photo"
+                                android:text="Choose Profile Photo"
                                 android:textAllCaps="false"
                                 android:textColor="@color/text_primary"
                                 android:textSize="12sp" />
@@ -1021,7 +1799,7 @@
                             android:layout_height="38dp"
                             android:layout_marginTop="10dp"
                             android:background="#0B1628"
-                            android:hint="Developer Name"
+                            android:hint="Your Name"
                             android:paddingHorizontal="10dp"
                             android:singleLine="true"
                             android:textColor="@color/text_primary"
@@ -1044,11 +1822,11 @@
                         <EditText
                             android:id="@+id/etDevBio"
                             android:layout_width="match_parent"
-                            android:layout_height="56dp"
+                            android:layout_height="54dp"
                             android:layout_marginTop="6dp"
                             android:background="#0B1628"
                             android:gravity="top|start"
-                            android:hint="Short Bio / Credit Line"
+                            android:hint="Short Bio"
                             android:padding="8dp"
                             android:textColor="@color/text_primary"
                             android:textColorHint="@color/text_secondary"
@@ -1060,7 +1838,7 @@
                             android:layout_height="40dp"
                             android:layout_marginTop="8dp"
                             android:backgroundTint="@color/neon_blue"
-                            android:text="Save Developer Profile"
+                            android:text="Save Profile"
                             android:textAllCaps="false"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp"
@@ -1074,7 +1852,7 @@
                         android:gravity="center"
                         android:paddingTop="18dp"
                         android:paddingBottom="16dp"
-                        android:text="StudyPulse v3.0 • Crafted by Dark_eio (Mohammad Arshad)"
+                        android:text="NovaPulse v4.0 • Crafted by @Dark_eio (Mohammad Arshad)"
                         android:textColor="#64748B"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -1082,14 +1860,15 @@
 
         </FrameLayout>
 
-        <!-- Bottom Navigation Bar (4 Modern Tabs) -->
+        <!-- Bottom Navigation Bar (5 Crisp 24dp Vector Tabs) -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="60dp"
-            android:background="#081326"
-            android:elevation="8dp"
+            android:layout_height="68dp"
+            android:background="#071224"
+            android:elevation="12dp"
             android:orientation="horizontal"
-            android:paddingHorizontal="6dp">
+            android:paddingHorizontal="4dp"
+            android:paddingVertical="6dp">
 
             <LinearLayout
                 android:id="@+id/navHome"
@@ -1099,33 +1878,45 @@
                 android:gravity="center"
                 android:orientation="vertical">
 
+                <ImageView
+                    android:id="@+id/ivNavHome"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:src="@drawable/ic_tab_home" />
+
                 <TextView
                     android:id="@+id/tvNavHome"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:text="⌂\nHome"
+                    android:layout_marginTop="4dp"
+                    android:text="Home"
                     android:textColor="@color/neon_cyan"
-                    android:textSize="12sp"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
             <LinearLayout
-                android:id="@+id/navStyle"
+                android:id="@+id/navWidgets"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:gravity="center"
                 android:orientation="vertical">
 
+                <ImageView
+                    android:id="@+id/ivNavWidgets"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:src="@drawable/ic_tab_widgets" />
+
                 <TextView
-                    android:id="@+id/tvNavStyle"
+                    android:id="@+id/tvNavWidgets"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:text="✦\nStyle"
+                    android:layout_marginTop="4dp"
+                    android:text="Widgets"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="10.5sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -1136,14 +1927,44 @@
                 android:gravity="center"
                 android:orientation="vertical">
 
+                <ImageView
+                    android:id="@+id/ivNavStudy"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:src="@drawable/ic_tab_study" />
+
                 <TextView
                     android:id="@+id/tvNavStudy"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:text="◈\nStudy"
+                    android:layout_marginTop="4dp"
+                    android:text="Study"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/navMusic"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/ivNavMusic"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:src="@drawable/ic_tab_music" />
+
+                <TextView
+                    android:id="@+id/tvNavMusic"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Music"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10.5sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -1154,19 +1975,25 @@
                 android:gravity="center"
                 android:orientation="vertical">
 
+                <ImageView
+                    android:id="@+id/ivNavSettings"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:src="@drawable/ic_tab_settings" />
+
                 <TextView
                     android:id="@+id/tvNavSettings"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:text="⚙\nSettings"
+                    android:layout_marginTop="4dp"
+                    android:text="Settings"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="10.5sp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Left Glass Sidebar Drawer Overlay -->
+    <!-- Left Glass Sidebar Drawer -->
     <FrameLayout
         android:id="@+id/sidebarBackdrop"
         android:layout_width="match_parent"
@@ -1176,18 +2003,17 @@
 
         <LinearLayout
             android:id="@+id/sidebarPanel"
-            android:layout_width="285dp"
+            android:layout_width="290dp"
             android:layout_height="match_parent"
             android:layout_gravity="start"
             android:background="#F5061122"
             android:orientation="vertical"
             android:padding="18dp">
 
-            <!-- Smart Developer Profile Header -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_widget_neon"
+                android:background="@drawable/bg_widget_chamfered"
                 android:orientation="vertical"
                 android:padding="14dp">
 
@@ -1227,6 +2053,16 @@
                             android:textColor="#FBBF24"
                             android:textSize="12sp"
                             android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvSideModeBadge"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Board Mode"
+                            android:textColor="@color/neon_cyan"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
                 </LinearLayout>
 
@@ -1235,29 +2071,54 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Creator of StudyPulse • Student &amp; Tech Builder"
+                    android:text="Creator of NovaPulse • Student &amp; Tech Builder"
                     android:textColor="#CBD5E1"
                     android:textSize="11sp" />
             </LinearLayout>
 
             <TextView
+                android:id="@+id/btnSideSwitchMode"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="14dp"
+                android:background="#1E3A5F"
+                android:gravity="center"
+                android:text="Switch to Medical / B.Sc. Mode"
+                android:textColor="#FDE047"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:text="QUICK STUDY MODES"
+                android:layout_marginTop="16dp"
+                android:text="QUICK PRESETS"
                 android:textColor="@color/text_secondary"
                 android:textSize="10sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/btnModeExam"
+                android:id="@+id/btnSideOpenPdf"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_glass_card"
                 android:gravity="center_vertical"
                 android:paddingHorizontal="14dp"
-                android:text="Exam Focus Mode (Clean + Screen ON)"
+                android:text="Open Full-Screen PDF Reader"
+                android:textColor="@color/neon_cyan"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnModeExam"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="7dp"
+                android:background="@drawable/bg_glass_card"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="14dp"
+                android:text="Exam Focus (Clean + Screen ON)"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -1265,12 +2126,12 @@
             <TextView
                 android:id="@+id/btnModeNight"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="8dp"
+                android:layout_height="40dp"
+                android:layout_marginTop="7dp"
                 android:background="@drawable/bg_glass_card"
                 android:gravity="center_vertical"
                 android:paddingHorizontal="14dp"
-                android:text="Night Reading Mode (Warm Shield)"
+                android:text="Night Reading (Warm Shield)"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -1278,12 +2139,12 @@
             <TextView
                 android:id="@+id/btnModeMusic"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="8dp"
+                android:layout_height="40dp"
+                android:layout_marginTop="7dp"
                 android:background="@drawable/bg_glass_card"
                 android:gravity="center_vertical"
                 android:paddingHorizontal="14dp"
-                android:text="Music Chill Mode (Anime + Smart Glow)"
+                android:text="Music Chill (Anime + Smart Glow)"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -1291,8 +2152,8 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:text="APP TOOLS &amp; INFO"
+                android:layout_marginTop="16dp"
+                android:text="INFO &amp; CREDITS"
                 android:textColor="@color/text_secondary"
                 android:textSize="10sp"
                 android:textStyle="bold" />
@@ -1300,44 +2161,33 @@
             <TextView
                 android:id="@+id/btnSideWeather"
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:layout_marginTop="6dp"
+                android:layout_height="38dp"
+                android:layout_marginTop="4dp"
                 android:gravity="center_vertical"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="6dp"
                 android:text="Detailed Live Weather Report"
                 android:textColor="@color/neon_cyan"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnSideWidgetsInfo"
-                android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:gravity="center_vertical"
-                android:paddingHorizontal="8dp"
-                android:text="How to Add 3 Home Widgets"
-                android:textColor="@color/text_primary"
-                android:textSize="13sp" />
+                android:textSize="12.5sp" />
 
             <TextView
                 android:id="@+id/btnSideTerms"
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:gravity="center_vertical"
-                android:paddingHorizontal="8dp"
-                android:text="Terms &amp; Conditions"
+                android:paddingHorizontal="6dp"
+                android:text="Terms &amp; Privacy Policy"
                 android:textColor="@color/text_primary"
-                android:textSize="13sp" />
+                android:textSize="12.5sp" />
 
             <TextView
                 android:id="@+id/btnSideAbout"
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:gravity="center_vertical"
-                android:paddingHorizontal="8dp"
-                android:text="About Developer &amp; StudyPulse v3"
+                android:paddingHorizontal="6dp"
+                android:text="About NovaPulse &amp; Developer"
                 android:textColor="#FBBF24"
-                android:textSize="13sp" />
-
+                android:textSize="12.5sp" />
         </LinearLayout>
     </FrameLayout>
 

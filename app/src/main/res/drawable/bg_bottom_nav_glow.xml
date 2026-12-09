@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Soft Neon Top/Edge Glow -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#5538BDF8"
+                android:endColor="#66FBBF24"
+                android:startColor="#660EA5E9" />
+            <corners android:radius="28dp" />
+        </shape>
+    </item>
+    <!-- Crisp Cyan-Gold Rim -->
+    <item
+        android:bottom="1.2dp"
+        android:left="1.2dp"
+        android:right="1.2dp"
+        android:top="1.2dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#BB60A5FA"
+                android:endColor="#EEFBBF24"
+                android:startColor="#EE38BDF8" />
+            <corners android:radius="26.8dp" />
+        </shape>
+    </item>
+    <!-- Deep Frosted Dock Fill -->
+    <item
+        android:bottom="2.4dp"
+        android:left="2.4dp"
+        android:right="2.4dp"
+        android:top="2.4dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="90"
+                android:centerColor="#ED071326"
+                android:endColor="#F20B1C38"
+                android:startColor="#F5040B18" />
+            <corners android:radius="25.6dp" />
+        </shape>
+    </item>
+</layer-list>

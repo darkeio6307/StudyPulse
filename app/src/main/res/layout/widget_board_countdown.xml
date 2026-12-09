@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widgetCountdownRoot"
@@ -18,12 +19,12 @@
         android:layout_height="match_parent"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="18dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="14dp"
-        android:paddingBottom="8dp">
+        android:paddingStart="24dp"
+        android:paddingTop="15dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="15dp">
 
-        <!-- Left Info & Progress -->
+        <!-- Left Info & Progress (fits cleanly inside 3D border) -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -36,6 +37,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:shadowColor="#AA000000"
                 android:shadowDx="0"
@@ -43,7 +45,7 @@
                 android:shadowRadius="4"
                 android:text="UP Board Class 12 Exam"
                 android:textColor="#7DD3FC"
-                android:textSize="13.5sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -51,16 +53,17 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:includeFontPadding="false"
                 android:text="Target: 5 Feb 2027"
                 android:textColor="#E2E8F0"
-                android:textSize="11sp" />
+                android:textSize="10sp" />
 
             <ProgressBar
                 android:id="@+id/pbCountdown"
                 style="?android:attr/progressBarStyleHorizontal"
                 android:layout_width="match_parent"
-                android:layout_height="6dp"
-                android:layout_marginTop="7dp"
+                android:layout_height="5dp"
+                android:layout_marginTop="5dp"
                 android:max="100"
                 android:progress="68"
                 android:progressDrawable="@drawable/bg_widget_progress" />
@@ -69,19 +72,20 @@
                 android:id="@+id/tvCountdownSub"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="3dp"
                 android:ellipsize="end"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:text="Stay Locked In • NovaPulse"
                 android:textColor="#94A3B8"
-                android:textSize="9.5sp" />
+                android:textSize="8.5sp" />
         </LinearLayout>
 
-        <!-- Right: Glowing Circular Days Ring Badge -->
+        <!-- Right: 3D Glowing Circular Days Ring Badge -->
         <ImageView
             android:id="@+id/ivCountdownRingBadge"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
             android:contentDescription="Days Left Ring"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_app_logo" />

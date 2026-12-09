@@ -201,10 +201,10 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
-            // 3 perfectly proportioned glowing layers inside ONE unified 4x2 widget
-            views.setImageViewBitmap(R.id.ivClockRingBg, CyberWidgetRenderer.renderClockRingOnly(prefs.themeStyle))
-            views.setImageViewBitmap(R.id.ivWeatherPanelBg, CyberWidgetRenderer.renderWeatherPanelOnly(prefs.themeStyle))
-            views.setImageViewBitmap(R.id.ivStarPillBg, CyberWidgetRenderer.renderStarPillOnly(prefs.themeStyle))
+            // 3D Textured HUD layers inside ONE unified 4x2 widget
+            views.setImageViewBitmap(R.id.ivClockRingBg, CyberWidgetRenderer.renderClockRingOnly(prefs.themeStyle, context))
+            views.setImageViewBitmap(R.id.ivWeatherPanelBg, CyberWidgetRenderer.renderWeatherPanelOnly(prefs.themeStyle, context))
+            views.setImageViewBitmap(R.id.ivStarPillBg, CyberWidgetRenderer.renderStarPillOnly(prefs.themeStyle, context))
 
             if (weather != null) {
                 views.setTextViewText(R.id.tvWidgetTemp, "${weather.tempC}°C")
@@ -269,7 +269,7 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
 
             views.setImageViewBitmap(
                 R.id.ivCountdownBg,
-                CyberWidgetRenderer.renderChamferedGlassBg(780, 230, prefs.themeStyle, 34f)
+                CyberWidgetRenderer.renderChamferedGlassBg(780, 230, prefs.themeStyle, 34f, context)
             )
             views.setImageViewBitmap(
                 R.id.ivCountdownRingBadge,
@@ -340,7 +340,7 @@ class StudyFocusWidgetProvider : AppWidgetProvider() {
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_study_focus)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(780, 230, prefs.themeStyle, 34f)
+            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(780, 230, prefs.themeStyle, 34f, context)
             views.setImageViewBitmap(R.id.ivFocusBg, bgBmp)
 
             val studiedMin = (stats.totalStudySeconds / 60L).toInt()
@@ -401,7 +401,6 @@ class SignatureNameWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_signature_name)
 
-            // Draw full golden glowing cursive font + crown directly on high-res bitmap
             val fullBmp = CyberWidgetRenderer.renderSignatureBannerFull(
                 context,
                 prefs.signatureName,
@@ -468,7 +467,7 @@ class MusicBarWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_music_bar)
 
-            val bgBmp = CyberWidgetRenderer.renderMusicBarBg(prefs.themeStyle)
+            val bgBmp = CyberWidgetRenderer.renderMusicBarBg(prefs.themeStyle, context)
             views.setImageViewBitmap(R.id.ivMusicBarBg, bgBmp)
 
             val inAppTrack = NovaMusicEngine.currentTrack
@@ -542,7 +541,7 @@ class SocialVibesWidgetProvider : AppWidgetProvider() {
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_social_vibes)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f)
+            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f, context)
             views.setImageViewBitmap(R.id.ivSocialBg, bgBmp)
 
             val chatLabel = if (prefs.socialChatLabel == "Humari Baatein") "Our Chats" else prefs.socialChatLabel
@@ -593,7 +592,7 @@ class QuickNotesWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_quick_notes)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f)
+            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f, context)
             views.setImageViewBitmap(R.id.ivNotesBg, bgBmp)
             views.setTextViewText(R.id.tvNotesBody, prefs.quickNoteText.ifBlank { "Tap to write a note..." })
 
@@ -626,7 +625,7 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_photo_frame)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f)
+            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f, context)
             views.setImageViewBitmap(R.id.ivPhotoFrameBg, bgBmp)
 
             val uriStr = prefs.photoWidgetUri
@@ -671,7 +670,7 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_google_search)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(780, 150, prefs.themeStyle, 28f)
+            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(780, 150, prefs.themeStyle, 28f, context)
             views.setImageViewBitmap(R.id.ivGoogleBg, bgBmp)
 
             views.setOnClickPendingIntent(

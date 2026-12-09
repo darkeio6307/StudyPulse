@@ -7,6 +7,8 @@ import android.app.DatePickerDialog
 import android.app.PendingIntent
 import android.app.TimePickerDialog
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -38,6 +40,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -64,6 +67,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: PrefsManager
     private lateinit var weatherManager: WeatherManager
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var uiInitialized = false
+    private val startupErrors = mutableListOf<String>()
 
     // Global Art & Top Bar
     private lateinit var ivAppCosmicBg: ImageView
@@ -231,6 +237,7 @@ class MainActivity : AppCompatActivity() {
 
     private val musicSeekTicker = object : Runnable {
         override fun run() {
+            if (!uiInitialized) return
             if (NovaMusicEngine.isPlaying && !userSeekingMusic) {
                 val pos = NovaMusicEngine.getCurrentPositionMs()
                 val dur = NovaMusicEngine.getDurationMs().coerceAtLeast(1)
@@ -254,17 +261,20 @@ class MainActivity : AppCompatActivity() {
 
     private val novaMusicListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
         runOnUiThread {
-            updateAllPlayerViews(track, playing)
-            refreshMusicStatsAndCarousels()
-            if (playing) {
-                mainHandler.removeCallbacks(musicSeekTicker)
-                mainHandler.post(musicSeekTicker)
+            if (!uiInitialized || isFinishing || isDestroyed) return@runOnUiThread
+            safeRun("musicListener") {
+                updateAllPlayerViews(track, playing)
+                refreshMusicStatsAndCarousels()
+                if (playing) {
+                    mainHandler.removeCallbacks(musicSeekTicker)
+                    mainHandler.post(musicSeekTicker)
+                }
             }
         }
     }
 
     private val mediaPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
+        if (uri != null && uiInitialized) {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {
@@ -287,7 +297,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 "widget_photo" -> {
                     prefs.photoWidgetUri = uri.toString()
-                    WidgetRefreshHelper.refreshAllWidgets(this)
+                    refreshWidgetsAsync()
                     Toast.makeText(this, "Photo Frame widget updated", Toast.LENGTH_SHORT).show()
                 }
                 "app_bg" -> {
@@ -318,6 +328,7 @@ class MainActivity : AppCompatActivity() {
     private val locationLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
+        if (!uiInitialized) return@registerForActivityResult
         val granted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
@@ -327,71 +338,170 @@ class MainActivity : AppCompatActivity() {
         } else {
             Toast.makeText(this, "Auto-IP weather layer remains active", Toast.LENGTH_SHORT).show()
         }
-        syncUiState()
+        safeRun("syncAfterLoc") { syncUiState() }
     }
 
     private val audioPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        if (!uiInitialized) return@registerForActivityResult
         if (granted) {
             Toast.makeText(this, "Phone Music library loaded", Toast.LENGTH_SHORT).show()
             loadLocalSongsIntoUnifiedList(forceShow = true)
         } else {
             Toast.makeText(this, "Audio permission denied", Toast.LENGTH_SHORT).show()
         }
-        syncUiState()
+        safeRun("syncAfterAudio") { syncUiState() }
+    }
+
+    private fun safeRun(tag: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            startupErrors.add("[$tag] ${t.javaClass.simpleName}: ${t.message}")
+        }
+    }
+
+    private fun showFatalCrashScreen(stage: String, t: Throwable) {
+        uiInitialized = false
+        val report = buildString {
+            append("NovaPulse Startup Error [$stage]\n\n")
+            append("${t.javaClass.name}: ${t.message}\n\n")
+            val cause = t.cause
+            if (cause != null) {
+                append("Cause: ${cause.javaClass.name}: ${cause.message}\n\n")
+            }
+            append(t.stackTrace.take(12).joinToString("\n") { "at $it" })
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#040B18"))
+            setPadding(dp(18), dp(48), dp(18), dp(24))
+        }
+        val title = TextView(this).apply {
+            text = "NovaPulse Crash Inspector"
+            setTextColor(Color.parseColor("#F87171"))
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val sub = TextView(this).apply {
+            text = "Screenshot or copy this error and send it so we can fix it in 1 step:"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            setPadding(0, dp(6), 0, dp(12))
+        }
+        val btnCopy = Button(this).apply {
+            text = "Copy Error Text"
+            isAllCaps = false
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("NovaPulse Crash", report))
+                Toast.makeText(this@MainActivity, "Error copied!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            ).apply { topMargin = dp(12) }
+        }
+        val tvLog = TextView(this).apply {
+            text = report
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 11.5f
+            setTextIsSelectable(true)
+        }
+        scroll.addView(tvLog)
+        root.addView(title)
+        root.addView(sub)
+        root.addView(btnCopy)
+        root.addView(scroll)
+        setContentView(root)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+
+        try {
+            setContentView(R.layout.activity_main)
+        } catch (t: Throwable) {
+            showFatalCrashScreen("setContentView", t)
+            return
+        }
 
         prefs = PrefsManager(this)
         weatherManager = WeatherManager(this)
         pendingExamMillis = prefs.boardExamDateMillis
 
-        bindViews()
-        applyTopSafeSpacing()
-        fixNeonSwitchTints()
-        setupModernPermissionRows()
-        applyStylishFonts()
-        loadAppArtwork()
-        buildWidgetGallery()
-        setupNavigationAndSidebar()
-        setupHomeAndWidgetsListeners()
-        setupMusicAndPlayerListeners()
-        setupStudyListeners()
-        setupSettingsListeners()
-        setupBackNavigation()
-        switchTab(0)
+        try {
+            bindViews()
+            uiInitialized = true
+        } catch (t: Throwable) {
+            showFatalCrashScreen("bindViews", t)
+            return
+        }
 
-        requestNotificationPermissionIfNeeded()
-        schedulePeriodicWidgetRefresh()
-        ExamReminderManager.rescheduleAll(this)
-        NovaMusicEngine.addListener(novaMusicListener)
+        safeRun("topSpacing") { applyTopSafeSpacing() }
+        safeRun("switchTints") { fixNeonSwitchTints() }
+        safeRun("permRows") { setupModernPermissionRows() }
+        safeRun("fonts") { applyStylishFonts() }
+        safeRun("artwork") { loadAppArtwork() }
+        safeRun("widgetGallery") { buildWidgetGallery() }
+        safeRun("navSidebar") { setupNavigationAndSidebar() }
+        safeRun("homeListeners") { setupHomeAndWidgetsListeners() }
+        safeRun("musicListeners") { setupMusicAndPlayerListeners() }
+        safeRun("studyListeners") { setupStudyListeners() }
+        safeRun("settingsListeners") { setupSettingsListeners() }
+        safeRun("backNav") { setupBackNavigation() }
+        safeRun("switchTab") { switchTab(0) }
 
-        if (hasAudioPermission()) {
-            loadLocalSongsIntoUnifiedList(forceShow = true)
+        safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
+        safeRun("widgetSchedule") { schedulePeriodicWidgetRefresh() }
+        safeRun("examAlerts") { ExamReminderManager.rescheduleAll(this) }
+        safeRun("musicEngine") { NovaMusicEngine.addListener(novaMusicListener) }
+
+        safeRun("localAudio") {
+            if (hasAudioPermission()) {
+                loadLocalSongsIntoUnifiedList(forceShow = true)
+            }
         }
 
         if (!prefs.termsAccepted) {
-            showTermsDialog(mandatory = true)
+            safeRun("terms") { showTermsDialog(mandatory = true) }
         }
 
-        handleWidgetLaunchIntent(intent)
-        fetchAndDisplayWeather()
+        safeRun("widgetIntent") { handleWidgetLaunchIntent(intent) }
+        safeRun("weather") { fetchAndDisplayWeather() }
+
+        if (startupErrors.isNotEmpty()) {
+            val summary = startupErrors.joinToString("\n\n")
+            AlertDialog.Builder(this)
+                .setTitle("Startup Diagnostic")
+                .setMessage(summary)
+                .setPositiveButton("Copy") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("NovaPulse Diagnostic", summary))
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleWidgetLaunchIntent(intent)
+        if (uiInitialized) {
+            safeRun("newIntent") { handleWidgetLaunchIntent(intent) }
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        syncUiState()
-        WidgetRefreshHelper.refreshAllWidgets(this)
+        if (!uiInitialized) return
+        safeRun("syncUiState") { syncUiState() }
+        refreshWidgetsAsync()
         if (NovaMusicEngine.isPlaying || currentTab == 2) {
             mainHandler.removeCallbacks(musicSeekTicker)
             mainHandler.post(musicSeekTicker)
@@ -404,10 +514,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        NovaMusicEngine.removeListener(novaMusicListener)
+        if (uiInitialized) {
+            NovaMusicEngine.removeListener(novaMusicListener)
+        }
         mainHandler.removeCallbacksAndMessages(null)
-        weatherManager.shutdown()
+        if (::weatherManager.isInitialized) {
+            weatherManager.shutdown()
+        }
         super.onDestroy()
+    }
+
+    private fun refreshWidgetsAsync() {
+        val appCtx = applicationContext
+        Thread {
+            try {
+                WidgetRefreshHelper.refreshAllWidgets(appCtx)
+            } catch (_: Throwable) {
+            }
+        }.start()
     }
 
     private fun bindViews() {
@@ -628,14 +752,9 @@ class MainActivity : AppCompatActivity() {
         audioPermLauncher.launch(perm)
     }
 
-    /**
-     * Dynamically injects sleek iOS-style glass permission rows directly below tvPermStatus
-     * (works cleanly whether legacy buttons exist in XML or not)
-     */
     private fun setupModernPermissionRows() {
         val parent = tvPermStatus.parent as? LinearLayout ?: return
 
-        // Hide any legacy Button children inside the permissions card
         for (i in 0 until parent.childCount) {
             val child = parent.getChildAt(i)
             if (child is Button) {
@@ -793,13 +912,17 @@ class MainActivity : AppCompatActivity() {
                 .override(reqW, reqH)
                 .error(fallbackDrawableRes)
 
-            if (cornerDp > 0) {
-                req.transform(CenterCrop(), RoundedCorners(dp(cornerDp))).into(target)
+            val cornerPx = dp(cornerDp)
+            if (cornerPx > 0) {
+                req.transform(CenterCrop(), RoundedCorners(cornerPx)).into(target)
             } else {
                 req.centerCrop().into(target)
             }
-        } catch (_: Exception) {
-            target.setImageResource(fallbackDrawableRes)
+        } catch (_: Throwable) {
+            try {
+                target.setImageResource(fallbackDrawableRes)
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -903,14 +1026,14 @@ class MainActivity : AppCompatActivity() {
     // ================= NAVIGATION & SIDEBAR =================
 
     private fun setupNavigationAndSidebar() {
-        findViewById<View>(R.id.navHome).setOnClickListener { switchTab(0) }
-        findViewById<View>(R.id.navWidgets).setOnClickListener { switchTab(1) }
-        findViewById<View>(R.id.navMusic).setOnClickListener { switchTab(2) }
-        findViewById<View>(R.id.navStudy).setOnClickListener { switchTab(3) }
-        findViewById<View>(R.id.navSettings).setOnClickListener { switchTab(4) }
+        findViewById<View>(R.id.navHome)?.setOnClickListener { switchTab(0) }
+        findViewById<View>(R.id.navWidgets)?.setOnClickListener { switchTab(1) }
+        findViewById<View>(R.id.navMusic)?.setOnClickListener { switchTab(2) }
+        findViewById<View>(R.id.navStudy)?.setOnClickListener { switchTab(3) }
+        findViewById<View>(R.id.navSettings)?.setOnClickListener { switchTab(4) }
 
-        findViewById<View>(R.id.btnOpenSidebar).setOnClickListener { openSidebar() }
-        findViewById<View>(R.id.btnMusicSidebar).setOnClickListener { openSidebar() }
+        findViewById<View>(R.id.btnOpenSidebar)?.setOnClickListener { openSidebar() }
+        findViewById<View>(R.id.btnMusicSidebar)?.setOnClickListener { openSidebar() }
         sidebarBackdrop.setOnClickListener { closeSidebar() }
         sidebarPanel.setOnClickListener { }
 
@@ -920,12 +1043,12 @@ class MainActivity : AppCompatActivity() {
             closeSidebar()
         }
 
-        findViewById<View>(R.id.btnSideOpenPdf).setOnClickListener {
+        findViewById<View>(R.id.btnSideOpenPdf)?.setOnClickListener {
             closeSidebar()
             launchPdfReader(resumeLast = false)
         }
 
-        findViewById<View>(R.id.btnModeExam).setOnClickListener {
+        findViewById<View>(R.id.btnModeExam)?.setOnClickListener {
             prefs.showAnime = false
             prefs.keepScreenAwake = true
             prefs.smartGlowEnabled = true
@@ -937,7 +1060,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Exam Focus preset applied", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<View>(R.id.btnModeNight).setOnClickListener {
+        findViewById<View>(R.id.btnModeNight)?.setOnClickListener {
             prefs.nightShieldEnabled = true
             prefs.ghostModeEnabled = true
             prefs.keepScreenAwake = true
@@ -947,7 +1070,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Night Reading preset applied", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<View>(R.id.btnModeMusic).setOnClickListener {
+        findViewById<View>(R.id.btnModeMusic)?.setOnClickListener {
             prefs.showAnime = true
             prefs.smartGlowEnabled = true
             prefs.nightShieldEnabled = false
@@ -958,15 +1081,15 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Music Chill preset applied", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<View>(R.id.btnSideWeather).setOnClickListener {
+        findViewById<View>(R.id.btnSideWeather)?.setOnClickListener {
             closeSidebar()
             showDetailedWeatherDialog()
         }
-        findViewById<View>(R.id.btnSideTerms).setOnClickListener {
+        findViewById<View>(R.id.btnSideTerms)?.setOnClickListener {
             closeSidebar()
             showTermsDialog(mandatory = false)
         }
-        findViewById<View>(R.id.btnSideAbout).setOnClickListener {
+        findViewById<View>(R.id.btnSideAbout)?.setOnClickListener {
             closeSidebar()
             showAboutDeveloperDialog()
         }
@@ -1048,25 +1171,25 @@ class MainActivity : AppCompatActivity() {
     // ================= HOME & WIDGETS LISTENERS =================
 
     private fun setupHomeAndWidgetsListeners() {
-        findViewById<View>(R.id.tileQuickNotes).setOnClickListener {
+        findViewById<View>(R.id.tileQuickNotes)?.setOnClickListener {
             switchTab(1)
             etQuickNote.requestFocus()
         }
-        findViewById<View>(R.id.tileQuickPdf).setOnClickListener { launchPdfReader(resumeLast = true) }
-        findViewById<View>(R.id.tileQuickLiked).setOnClickListener {
+        findViewById<View>(R.id.tileQuickPdf)?.setOnClickListener { launchPdfReader(resumeLast = true) }
+        findViewById<View>(R.id.tileQuickLiked)?.setOnClickListener {
             switchTab(2)
             showLikedSongsInUnifiedList()
         }
-        findViewById<View>(R.id.tileQuickLibrary).setOnClickListener {
+        findViewById<View>(R.id.tileQuickLibrary)?.setOnClickListener {
             switchTab(2)
             loadLocalSongsIntoUnifiedList(forceShow = true)
         }
-        findViewById<View>(R.id.btnHomeSeeAllMusic).setOnClickListener { switchTab(2) }
+        findViewById<View>(R.id.btnHomeSeeAllMusic)?.setOnClickListener { switchTab(2) }
 
-        findViewById<View>(R.id.cardHomePdf).setOnClickListener { launchPdfReader(resumeLast = true) }
-        findViewById<View>(R.id.btnHomeOpenPdf).setOnClickListener { launchPdfReader(resumeLast = false) }
-        findViewById<View>(R.id.cardHomeWeather).setOnClickListener { showDetailedWeatherDialog() }
-        findViewById<View>(R.id.cardHomeCountdown).setOnClickListener { switchTab(3) }
+        findViewById<View>(R.id.cardHomePdf)?.setOnClickListener { launchPdfReader(resumeLast = true) }
+        findViewById<View>(R.id.btnHomeOpenPdf)?.setOnClickListener { launchPdfReader(resumeLast = false) }
+        findViewById<View>(R.id.cardHomeWeather)?.setOnClickListener { showDetailedWeatherDialog() }
+        findViewById<View>(R.id.cardHomeCountdown)?.setOnClickListener { switchTab(3) }
 
         btnStartStop.setOnClickListener {
             if (!prefs.termsAccepted) {
@@ -1089,8 +1212,10 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "NovaPulse overlay active", Toast.LENGTH_SHORT).show()
             }
             btnStartStop.postDelayed({
-                syncUiState()
-                WidgetRefreshHelper.refreshAllWidgets(this)
+                if (uiInitialized) {
+                    syncUiState()
+                    refreshWidgetsAsync()
+                }
             }, 250L)
         }
 
@@ -1098,33 +1223,33 @@ class MainActivity : AppCompatActivity() {
         btnThemeEmerald.setOnClickListener { setWidgetTheme(PrefsManager.THEME_EMERALD_CYAN) }
         btnThemeRose.setOnClickListener { setWidgetTheme(PrefsManager.THEME_ROSE_VIOLET) }
 
-        findViewById<View>(R.id.btnSaveSignature).setOnClickListener {
+        findViewById<View>(R.id.btnSaveSignature)?.setOnClickListener {
             prefs.signatureName = etSigName.text.toString()
             prefs.signatureTagline = etSigTagline.text.toString()
-            WidgetRefreshHelper.refreshAllWidgets(this)
+            refreshWidgetsAsync()
             Toast.makeText(this, "Royal Signature Banner updated", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<View>(R.id.btnSaveQuickNote).setOnClickListener {
+        findViewById<View>(R.id.btnSaveQuickNote)?.setOnClickListener {
             prefs.quickNoteText = etQuickNote.text.toString()
-            WidgetRefreshHelper.refreshAllWidgets(this)
+            refreshWidgetsAsync()
             Toast.makeText(this, "Quick Note widget updated", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<View>(R.id.btnPickWidgetPhoto).setOnClickListener {
+        findViewById<View>(R.id.btnPickWidgetPhoto)?.setOnClickListener {
             pickingMode = "widget_photo"
             mediaPicker.launch(arrayOf("image/*"))
         }
-        findViewById<View>(R.id.btnClearWidgetPhoto).setOnClickListener {
+        findViewById<View>(R.id.btnClearWidgetPhoto)?.setOnClickListener {
             prefs.photoWidgetUri = null
-            WidgetRefreshHelper.refreshAllWidgets(this)
+            refreshWidgetsAsync()
             Toast.makeText(this, "Photo Frame reset", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<View>(R.id.btnSaveSocialLabels).setOnClickListener {
+        findViewById<View>(R.id.btnSaveSocialLabels)?.setOnClickListener {
             prefs.socialChatLabel = etSocialChatLabel.text.toString().trim().ifEmpty { "Our Chats" }
             prefs.socialReelsLabel = etSocialReelsLabel.text.toString().trim().ifEmpty { "Reels Vibes" }
-            WidgetRefreshHelper.refreshAllWidgets(this)
+            refreshWidgetsAsync()
             Toast.makeText(this, "Our Vibes widget labels saved", Toast.LENGTH_SHORT).show()
         }
 
@@ -1161,15 +1286,15 @@ class MainActivity : AppCompatActivity() {
             notifyOverlayRefresh()
         }
 
-        findViewById<View>(R.id.btnPickStudyGif).setOnClickListener {
+        findViewById<View>(R.id.btnPickStudyGif)?.setOnClickListener {
             pickingMode = "study_gif"
             mediaPicker.launch(arrayOf("image/gif", "image/webp", "image/png"))
         }
-        findViewById<View>(R.id.btnPickMusicGif).setOnClickListener {
+        findViewById<View>(R.id.btnPickMusicGif)?.setOnClickListener {
             pickingMode = "music_gif"
             mediaPicker.launch(arrayOf("image/gif", "image/webp", "image/png"))
         }
-        findViewById<View>(R.id.btnResetGif).setOnClickListener {
+        findViewById<View>(R.id.btnResetGif)?.setOnClickListener {
             prefs.studyGifUri = null
             prefs.musicGifUri = null
             notifyOverlayRefresh()
@@ -1180,11 +1305,11 @@ class MainActivity : AppCompatActivity() {
     // ================= UNIFIED NOVAMUSIC, MINI-PLAYER & FULL PLAYER =================
 
     private fun setupMusicAndPlayerListeners() {
-        findViewById<View>(R.id.btnMusicSearchToggle).setOnClickListener {
+        findViewById<View>(R.id.btnMusicSearchToggle)?.setOnClickListener {
             etMusicSearch.requestFocus()
         }
 
-        findViewById<View>(R.id.btnMusicApiConfig).setOnClickListener {
+        findViewById<View>(R.id.btnMusicApiConfig)?.setOnClickListener {
             showCustomMusicApiDialog()
         }
 
@@ -1218,15 +1343,15 @@ class MainActivity : AppCompatActivity() {
             loadLocalSongsIntoUnifiedList(forceShow = true)
         }
 
-        findViewById<View>(R.id.btnMusicSearchGo).setOnClickListener {
+        findViewById<View>(R.id.btnMusicSearchGo)?.setOnClickListener {
             executeOnlineMusicSearch(etMusicSearch.text.toString())
         }
 
         ivPlayerArt.setOnClickListener { openFullPlayerOverlay() }
         tvPlayerTitle.setOnClickListener { openFullPlayerOverlay() }
-        findViewById<View>(R.id.btnPlayerPrev).setOnClickListener { NovaMusicEngine.playPrevious(this) }
+        findViewById<View>(R.id.btnPlayerPrev)?.setOnClickListener { NovaMusicEngine.playPrevious(this) }
         btnPlayerPlayPause.setOnClickListener { NovaMusicEngine.togglePlayPause(this) }
-        findViewById<View>(R.id.btnPlayerNext).setOnClickListener { NovaMusicEngine.playNext(this) }
+        findViewById<View>(R.id.btnPlayerNext)?.setOnClickListener { NovaMusicEngine.playNext(this) }
 
         btnPlayerShuffle.setOnClickListener {
             NovaMusicEngine.shuffleEnabled = !NovaMusicEngine.shuffleEnabled
@@ -1240,13 +1365,13 @@ class MainActivity : AppCompatActivity() {
 
         seekMusic.setOnSeekBarChangeListener(createMusicSeekListener())
 
-        findViewById<View>(R.id.btnMusicFilterLiked).setOnClickListener { showLikedSongsInUnifiedList() }
-        findViewById<View>(R.id.btnMusicFilterLocal).setOnClickListener {
+        findViewById<View>(R.id.btnMusicFilterLiked)?.setOnClickListener { showLikedSongsInUnifiedList() }
+        findViewById<View>(R.id.btnMusicFilterLocal)?.setOnClickListener {
             etMusicSearch.setText("")
             loadLocalSongsIntoUnifiedList(forceShow = true)
         }
-        findViewById<View>(R.id.btnMusicFilterRecent).setOnClickListener { showRecentSongsInUnifiedList() }
-        findViewById<View>(R.id.btnMusicQuickOnlineMix).setOnClickListener {
+        findViewById<View>(R.id.btnMusicFilterRecent)?.setOnClickListener { showRecentSongsInUnifiedList() }
+        findViewById<View>(R.id.btnMusicQuickOnlineMix)?.setOnClickListener {
             val seed = prefs.recentMusicSeed.ifBlank { "lofi chill hindi" }
             etMusicSearch.setText(seed)
             executeOnlineMusicSearch(seed)
@@ -1254,9 +1379,9 @@ class MainActivity : AppCompatActivity() {
 
         miniPlayerBar.setOnClickListener { openFullPlayerOverlay() }
         btnMiniPlayPause.setOnClickListener { NovaMusicEngine.togglePlayPause(this) }
-        findViewById<View>(R.id.btnMiniNext).setOnClickListener { NovaMusicEngine.playNext(this) }
+        findViewById<View>(R.id.btnMiniNext)?.setOnClickListener { NovaMusicEngine.playNext(this) }
 
-        findViewById<View>(R.id.btnFullPlayerClose).setOnClickListener { closeFullPlayerOverlay() }
+        findViewById<View>(R.id.btnFullPlayerClose)?.setOnClickListener { closeFullPlayerOverlay() }
         btnFullPlayerLike.setOnClickListener {
             val t = NovaMusicEngine.currentTrack ?: return@setOnClickListener
             val liked = prefs.toggleLikedTrack(t)
@@ -1269,15 +1394,15 @@ class MainActivity : AppCompatActivity() {
             NovaMusicEngine.shuffleEnabled = !NovaMusicEngine.shuffleEnabled
             syncShuffleRepeatUi()
         }
-        findViewById<View>(R.id.btnFullPrev).setOnClickListener { NovaMusicEngine.playPrevious(this) }
+        findViewById<View>(R.id.btnFullPrev)?.setOnClickListener { NovaMusicEngine.playPrevious(this) }
         btnFullPlayPause.setOnClickListener { NovaMusicEngine.togglePlayPause(this) }
-        findViewById<View>(R.id.btnFullNext).setOnClickListener { NovaMusicEngine.playNext(this) }
+        findViewById<View>(R.id.btnFullNext)?.setOnClickListener { NovaMusicEngine.playNext(this) }
         btnFullRepeat.setOnClickListener {
             NovaMusicEngine.repeatOneEnabled = !NovaMusicEngine.repeatOneEnabled
             syncShuffleRepeatUi()
         }
         btnFullAutoNext.setOnClickListener { toggleAutoNextSimilar() }
-        findViewById<View>(R.id.btnFullStopKill).setOnClickListener {
+        findViewById<View>(R.id.btnFullStopKill)?.setOnClickListener {
             NovaMusicEngine.stopAndRelease(this)
             closeFullPlayerOverlay()
             Toast.makeText(this, "Music stopped & background cleared", Toast.LENGTH_SHORT).show()
@@ -1343,6 +1468,7 @@ class MainActivity : AppCompatActivity() {
         tvMusicStatus.setTextColor(Color.parseColor("#FBBF24"))
 
         NovaMusicEngine.searchOnlineJioSaavn(this, q) { tracks ->
+            if (isFinishing || isDestroyed) return@searchOnlineJioSaavn
             if (tracks.isEmpty()) {
                 tvMusicStatus.text = "NO RESULTS"
                 tvMusicStatus.setTextColor(Color.parseColor("#F87171"))
@@ -1372,6 +1498,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         NovaMusicEngine.loadLocalSongs(this) { songs ->
+            if (isFinishing || isDestroyed) return@loadLocalSongs
             localSongsCache = songs
             tvStatLocal.text = "${songs.size} Tracks"
             tvTileLocalCount.text = "${songs.size} Songs"
@@ -1838,11 +1965,11 @@ class MainActivity : AppCompatActivity() {
         btnModeBoard.setOnClickListener { applyAppMode(PrefsManager.MODE_BOARD) }
         btnModeMedical.setOnClickListener { applyAppMode(PrefsManager.MODE_MEDICAL) }
 
-        findViewById<View>(R.id.btnStudyOpenPdf).setOnClickListener { launchPdfReader(resumeLast = false) }
-        findViewById<View>(R.id.btnStudyResumePdf).setOnClickListener { launchPdfReader(resumeLast = true) }
+        findViewById<View>(R.id.btnStudyOpenPdf)?.setOnClickListener { launchPdfReader(resumeLast = false) }
+        findViewById<View>(R.id.btnStudyResumePdf)?.setOnClickListener { launchPdfReader(resumeLast = true) }
 
-        findViewById<View>(R.id.btnPickStudyApps).setOnClickListener { showStudyAppsPickerDialog() }
-        findViewById<View>(R.id.btnGrantUsageStudy).setOnClickListener { openUsageAccessSettings() }
+        findViewById<View>(R.id.btnPickStudyApps)?.setOnClickListener { showStudyAppsPickerDialog() }
+        findViewById<View>(R.id.btnGrantUsageStudy)?.setOnClickListener { openUsageAccessSettings() }
 
         btnPickExamDate.setOnClickListener {
             val cal = Calendar.getInstance().apply { timeInMillis = pendingExamMillis }
@@ -1863,11 +1990,11 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
 
-        findViewById<View>(R.id.btnSaveExam).setOnClickListener {
+        findViewById<View>(R.id.btnSaveExam)?.setOnClickListener {
             prefs.boardExamTitle = etExamTitle.text.toString()
             prefs.boardExamDateMillis = pendingExamMillis
             syncUiState()
-            WidgetRefreshHelper.refreshAllWidgets(this)
+            refreshWidgetsAsync()
             Toast.makeText(this, "Exam countdown saved", Toast.LENGTH_SHORT).show()
         }
 
@@ -1875,7 +2002,7 @@ class MainActivity : AppCompatActivity() {
         btnGoal4h.setOnClickListener { setDailyGoal(240) }
         btnGoal6h.setOnClickListener { setDailyGoal(360) }
 
-        findViewById<View>(R.id.btnAddExamAlert).setOnClickListener { showAddExamSheetDialog() }
+        findViewById<View>(R.id.btnAddExamAlert)?.setOnClickListener { showAddExamSheetDialog() }
         btnMedicalCalc.setOnClickListener { showMedicalCalculatorDialog() }
 
         btnSubAll.setOnClickListener { selectSubject("ALL") }
@@ -1903,23 +2030,23 @@ class MainActivity : AppCompatActivity() {
     // ================= SETTINGS TAB LISTENERS =================
 
     private fun setupSettingsListeners() {
-        findViewById<View>(R.id.btnChangeAppBg).setOnClickListener {
+        findViewById<View>(R.id.btnChangeAppBg)?.setOnClickListener {
             pickingMode = "app_bg"
             mediaPicker.launch(arrayOf("image/*"))
         }
-        findViewById<View>(R.id.btnChangeHeroBg).setOnClickListener {
+        findViewById<View>(R.id.btnChangeHeroBg)?.setOnClickListener {
             pickingMode = "hero_bg"
             mediaPicker.launch(arrayOf("image/*"))
         }
-        findViewById<View>(R.id.btnChangeWeatherBg).setOnClickListener {
+        findViewById<View>(R.id.btnChangeWeatherBg)?.setOnClickListener {
             pickingMode = "weather_bg"
             mediaPicker.launch(arrayOf("image/*"))
         }
-        findViewById<View>(R.id.btnChangeMusicBg).setOnClickListener {
+        findViewById<View>(R.id.btnChangeMusicBg)?.setOnClickListener {
             pickingMode = "music_cover_bg"
             mediaPicker.launch(arrayOf("image/*"))
         }
-        findViewById<View>(R.id.btnResetAppPhotos).setOnClickListener {
+        findViewById<View>(R.id.btnResetAppPhotos)?.setOnClickListener {
             prefs.bgAppPhotoUri = null
             prefs.heroBannerPhotoUri = null
             prefs.weatherCardPhotoUri = null
@@ -1932,7 +2059,7 @@ class MainActivity : AppCompatActivity() {
             prefs.autoStartOnBoot = isChecked
         }
 
-        findViewById<View>(R.id.btnSaveCity).setOnClickListener {
+        findViewById<View>(R.id.btnSaveCity)?.setOnClickListener {
             val city = etManualCity.text.toString().trim()
             prefs.manualCity = city
             if (city.isNotEmpty()) tvHomeCity.text = "Syncing $city..."
@@ -1945,7 +2072,7 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
 
-        findViewById<View>(R.id.btnClearCity).setOnClickListener {
+        findViewById<View>(R.id.btnClearCity)?.setOnClickListener {
             etManualCity.setText("")
             prefs.manualCity = ""
             fetchAndDisplayWeather()
@@ -1953,17 +2080,17 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Switched to Auto GPS/IP Weather", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<View>(R.id.btnPickDevPhoto).setOnClickListener {
+        findViewById<View>(R.id.btnPickDevPhoto)?.setOnClickListener {
             pickingMode = "dev_photo"
             mediaPicker.launch(arrayOf("image/*"))
         }
 
-        findViewById<View>(R.id.btnSaveDevProfile).setOnClickListener {
+        findViewById<View>(R.id.btnSaveDevProfile)?.setOnClickListener {
             prefs.devName = etDevName.text.toString()
             prefs.devHandle = etDevHandle.text.toString()
             prefs.devBio = etDevBio.text.toString()
             renderDeveloperProfile()
-            WidgetRefreshHelper.refreshAllWidgets(this)
+            refreshWidgetsAsync()
             Toast.makeText(this, "Profile saved", Toast.LENGTH_SHORT).show()
         }
     }
@@ -1995,7 +2122,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Save") { _, _ ->
                 prefs.trackedStudyPackages = saved
                 syncUiState()
-                WidgetRefreshHelper.refreshAllWidgets(this)
+                refreshWidgetsAsync()
                 Toast.makeText(this, "Study app tracker updated", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
@@ -2320,7 +2447,7 @@ class MainActivity : AppCompatActivity() {
             etExamTitle.setText(prefs.boardExamTitle)
         }
         syncUiState()
-        WidgetRefreshHelper.refreshAllWidgets(this)
+        refreshWidgetsAsync()
         Toast.makeText(
             this,
             if (mode == PrefsManager.MODE_MEDICAL) "Switched to Medical / B.Sc. Mode" else "Switched to Board Mode",
@@ -2332,7 +2459,7 @@ class MainActivity : AppCompatActivity() {
         prefs.themeStyle = style
         updateThemeChips()
         syncUiState()
-        WidgetRefreshHelper.refreshAllWidgets(this)
+        refreshWidgetsAsync()
         Toast.makeText(this, "Neon theme updated", Toast.LENGTH_SHORT).show()
     }
 
@@ -2359,7 +2486,7 @@ class MainActivity : AppCompatActivity() {
     private fun setDailyGoal(minutes: Int) {
         prefs.dailyGoalMinutes = minutes
         syncUiState()
-        WidgetRefreshHelper.refreshAllWidgets(this)
+        refreshWidgetsAsync()
     }
 
     private fun selectSubject(sub: String) {
@@ -2380,9 +2507,10 @@ class MainActivity : AppCompatActivity() {
     private fun fetchAndDisplayWeather(showErrorToast: Boolean = false) {
         if (!showErrorToast) prefs.getCachedWeather()?.let { bindWeatherUi(it) }
         weatherManager.fetchRealTimeWeather { fresh ->
+            if (!uiInitialized || isFinishing || isDestroyed) return@fetchRealTimeWeather
             if (fresh != null) {
                 bindWeatherUi(fresh)
-                WidgetRefreshHelper.refreshAllWidgets(this)
+                refreshWidgetsAsync()
                 if (showErrorToast) Toast.makeText(this, "Weather updated: ${fresh.cityName}", Toast.LENGTH_SHORT).show()
             } else if (showErrorToast) {
                 Toast.makeText(this, "City not found. Check spelling (e.g. Lakhimpur Kheri)", Toast.LENGTH_LONG).show()
@@ -2535,9 +2663,12 @@ class MainActivity : AppCompatActivity() {
         tvHomeExamTitle.text = prefs.boardExamTitle
         tvHomeExamDate.text = "Target: ${prefs.getFormattedExamDate()}"
         tvHomeDaysLeft.text = "$daysLeft ${if (daysLeft == 1) "Day" else "Days"}"
-        ivHomeCountdownRing.setImageBitmap(
-            CyberWidgetRenderer.renderCountdownRingBadge(this, daysLeft, countdownPct, prefs.themeStyle)
-        )
+        try {
+            ivHomeCountdownRing.setImageBitmap(
+                CyberWidgetRenderer.renderCountdownRingBadge(this, daysLeft, countdownPct, prefs.themeStyle)
+            )
+        } catch (_: Throwable) {
+        }
 
         if (etExamTitle.text.isNullOrEmpty()) etExamTitle.setText(prefs.boardExamTitle)
         btnPickExamDate.text = "Date: ${prefs.getFormattedExamDate()}"
@@ -2575,7 +2706,6 @@ class MainActivity : AppCompatActivity() {
         switchShowTime.isChecked = prefs.showTime
         switchKeepAwake.isChecked = prefs.keepScreenAwake
 
-        // Update Sleek iOS-style Permission Badges
         val hasOverlay = Settings.canDrawOverlays(this)
         val hasAcc = isAccessibilityEnabled()
         val hasUsage = UsageTrackerManager.hasUsageAccessPermission(this)

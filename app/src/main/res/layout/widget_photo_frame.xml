@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetPhotoRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="2dp">
+
+    <ImageView
+        android:id="@+id/ivPhotoFrameBg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Photo Frame Border"
+        android:scaleType="fitXY"
+        android:src="@drawable/bg_widget_chamfered" />
+
+    <ImageView
+        android:id="@+id/ivPhotoContent"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_margin="10dp"
+        android:contentDescription="Custom Photo"
+        android:scaleType="centerCrop"
+        android:src="@drawable/ic_app_logo" />
+
+    <TextView
+        android:id="@+id/tvPhotoHint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="12dp"
+        android:background="#99061224"
+        android:paddingStart="8dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="2dp"
+        android:text="Tap to Set Photo"
+        android:textColor="#F8FAFC"
+        android:textSize="9sp"
+        android:textStyle="bold" />
+</FrameLayout>

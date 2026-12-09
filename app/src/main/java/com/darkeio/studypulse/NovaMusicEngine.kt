@@ -13,6 +13,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
@@ -31,10 +32,12 @@ object NovaMusicEngine {
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<(NovaTrack?, Boolean) -> Unit>()
+    private val playedHistoryIds = LinkedHashSet<String>()
 
     private var player: MediaPlayer? = null
     private var queue: List<NovaTrack> = emptyList()
     private var currentIndex: Int = -1
+    private var cachedLocalTracks: List<NovaTrack> = emptyList()
 
     @Volatile
     var currentTrack: NovaTrack? = null
@@ -43,6 +46,12 @@ object NovaMusicEngine {
     @Volatile
     var isPlaying: Boolean = false
         private set
+
+    @Volatile
+    var shuffleEnabled: Boolean = false
+
+    @Volatile
+    var repeatOneEnabled: Boolean = false
 
     fun addListener(listener: (NovaTrack?, Boolean) -> Unit) {
         listeners.addIfAbsent(listener)
@@ -53,9 +62,13 @@ object NovaMusicEngine {
         listeners.remove(listener)
     }
 
-    private fun notifyState() {
+    private fun notifyState(context: Context? = null) {
         val track = currentTrack
         val playing = isPlaying
+        if (context != null) {
+            MusicPlaybackService.syncService(context)
+            WidgetRefreshHelper.refreshAllWidgets(context.applicationContext)
+        }
         mainHandler.post {
             for (l in listeners) {
                 l(track, playing)
@@ -63,7 +76,10 @@ object NovaMusicEngine {
         }
     }
 
+    fun getCachedLocalSongs(): List<NovaTrack> = cachedLocalTracks
+
     fun loadLocalSongs(context: Context, onLoaded: (List<NovaTrack>) -> Unit) {
+        val appCtx = context.applicationContext
         executor.execute {
             val list = mutableListOf<NovaTrack>()
             try {
@@ -77,7 +93,7 @@ object NovaMusicEngine {
                 val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} > 15000"
                 val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
 
-                context.contentResolver.query(
+                appCtx.contentResolver.query(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     projection,
                     selection,
@@ -91,7 +107,7 @@ object NovaMusicEngine {
                     val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
 
                     var count = 0
-                    while (cursor.moveToNext() && count < 120) {
+                    while (cursor.moveToNext() && count < 180) {
                         val id = cursor.getLong(idCol)
                         val title = cursor.getString(titleCol) ?: "Unknown Track"
                         val artist = cursor.getString(artistCol)?.takeIf { it != "<unknown>" } ?: "Local Audio"
@@ -123,7 +139,50 @@ object NovaMusicEngine {
                 }
             } catch (_: Exception) {
             }
+            cachedLocalTracks = list
             mainHandler.post { onLoaded(list) }
+        }
+    }
+
+    private fun getBaseApiMirrors(context: Context): List<String> {
+        val custom = PrefsManager(context).customMusicApiUrl
+        val defaults = listOf(
+            "https://saavn.dev",
+            "https://jiosaavn-api-privatecvc2.vercel.app"
+        )
+        return if (custom.isNotBlank()) listOf(custom) + defaults else defaults
+    }
+
+    fun testApiMirror(baseUrl: String, onResult: (Boolean, String) -> Unit) {
+        val clean = baseUrl.trim().trimEnd('/')
+        if (!clean.startsWith("http")) {
+            onResult(false, "URL must start with https://")
+            return
+        }
+        executor.execute {
+            val body = httpGet("$clean/api/search/songs?query=kesariya&limit=2")
+                ?: httpGet("$clean/search/songs?query=kesariya&limit=2")
+            val ok = body != null && parseSaavnResponse(body).isNotEmpty()
+            mainHandler.post {
+                if (ok) {
+                    onResult(true, "API Connected & Working!")
+                } else {
+                    onResult(false, "API failed to return valid songs")
+                }
+            }
+        }
+    }
+
+    fun searchOnlineJioSaavn(context: Context, query: String, onResult: (List<NovaTrack>) -> Unit) {
+        val cleanQ = query.trim()
+        if (cleanQ.isEmpty()) {
+            onResult(emptyList())
+            return
+        }
+        val mirrors = getBaseApiMirrors(context)
+        executor.execute {
+            val found = searchOnlineSync(mirrors, cleanQ, 20)
+            mainHandler.post { onResult(found) }
         }
     }
 
@@ -133,38 +192,79 @@ object NovaMusicEngine {
             onResult(emptyList())
             return
         }
+        val mirrors = listOf("https://saavn.dev", "https://jiosaavn-api-privatecvc2.vercel.app")
         executor.execute {
-            val encoded = URLEncoder.encode(cleanQ, "UTF-8")
-            val endpoints = listOf(
-                "https://saavn.dev/api/search/songs?query=$encoded&limit=15",
-                "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=$encoded&limit=15"
-            )
-            var found = emptyList<NovaTrack>()
-            for (url in endpoints) {
-                val body = httpGet(url) ?: continue
-                val parsed = parseSaavnResponse(body)
-                if (parsed.isNotEmpty()) {
-                    found = parsed
-                    break
-                }
-            }
+            val found = searchOnlineSync(mirrors, cleanQ, 20)
             mainHandler.post { onResult(found) }
         }
+    }
+
+    private fun searchOnlineSync(mirrors: List<String>, query: String, limit: Int): List<NovaTrack> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        for (base in mirrors) {
+            val urls = listOf(
+                "$base/api/search/songs?query=$encoded&limit=$limit",
+                "$base/search/songs?query=$encoded&limit=$limit"
+            )
+            for (u in urls) {
+                val body = httpGet(u) ?: continue
+                val parsed = parseSaavnResponse(body)
+                if (parsed.isNotEmpty()) return parsed
+            }
+        }
+        return emptyList()
+    }
+
+    private fun fetchSimilarTracksSync(context: Context, finishedTrack: NovaTrack): List<NovaTrack> {
+        val mirrors = getBaseApiMirrors(context)
+
+        if (!finishedTrack.isLocal && !finishedTrack.id.startsWith("s_")) {
+            val encodedId = URLEncoder.encode(finishedTrack.id, "UTF-8")
+            for (base in mirrors) {
+                val urls = listOf(
+                    "$base/api/songs/$encodedId/suggestions?limit=10",
+                    "$base/songs/$encodedId/suggestions?limit=10"
+                )
+                for (u in urls) {
+                    val body = httpGet(u) ?: continue
+                    val parsed = parseSaavnResponse(body)
+                    if (parsed.isNotEmpty()) return parsed
+                }
+            }
+        }
+
+        val primaryArtist = finishedTrack.artist
+            .substringBefore(",")
+            .takeIf { it.isNotBlank() && it != "Local Audio" && it != "JioSaavn Stream" }
+        val seedQuery = if (primaryArtist != null) {
+            "$primaryArtist songs"
+        } else {
+            val cleanTitle = finishedTrack.title
+                .replace(Regex("\\(.*?\\)|\\[.*?\\]"), "")
+                .trim()
+                .split(" ")
+                .take(3)
+                .joinToString(" ")
+            cleanTitle.ifBlank { PrefsManager(context).recentMusicSeed }
+        }
+        return searchOnlineSync(mirrors, seedQuery, 12)
     }
 
     private fun parseSaavnResponse(body: String): List<NovaTrack> {
         val list = mutableListOf<NovaTrack>()
         try {
             val root = JSONObject(body)
-            val data = root.optJSONObject("data") ?: return emptyList()
-            val results = data.optJSONArray("results") ?: return emptyList()
+            val dataObj = root.optJSONObject("data")
+            val results = dataObj?.optJSONArray("results")
+                ?: root.optJSONArray("data")
+                ?: root.optJSONArray("results")
+                ?: return emptyList()
 
             for (i in 0 until results.length()) {
-                val obj = results.getJSONObject(i)
+                val obj = results.optJSONObject(i) ?: continue
                 val id = obj.optString("id", "s_$i")
                 val rawName = obj.optString("name", obj.optString("title", "Unknown"))
                 val title = decodeHtml(rawName)
-
                 val artist = extractArtist(obj)
                 val streamUrl = extractBestMediaUrl(obj.optJSONArray("downloadUrl")) ?: continue
                 val artUrl = extractBestMediaUrl(obj.optJSONArray("image"))
@@ -226,9 +326,9 @@ object NovaMusicEngine {
         return try {
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 7000
-                readTimeout = 7000
-                setRequestProperty("User-Agent", "NovaPulse/4.0 (Android)")
+                connectTimeout = 6500
+                readTimeout = 6500
+                setRequestProperty("User-Agent", "NovaPulse/4.2 (Android)")
             }
             if (conn.responseCode == 200) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -248,10 +348,24 @@ object NovaMusicEngine {
     }
 
     private fun playTrackInternal(appContext: Context, track: NovaTrack) {
-        releasePlayer()
+        releasePlayerOnly()
         currentTrack = track
         isPlaying = false
-        notifyState()
+        playedHistoryIds.add(track.id)
+        if (playedHistoryIds.size > 40) {
+            val first = playedHistoryIds.firstOrNull()
+            if (first != null) playedHistoryIds.remove(first)
+        }
+
+        val prefs = PrefsManager(appContext)
+        prefs.addRecentTrack(track)
+        val tasteSeed = if (track.artist != "Local Audio" && track.artist != "JioSaavn Stream") {
+            track.artist.substringBefore(",")
+        } else {
+            track.title
+        }
+        prefs.recentMusicSeed = tasteSeed
+        notifyState(appContext)
 
         try {
             val mp = MediaPlayer()
@@ -269,26 +383,85 @@ object NovaMusicEngine {
             mp.setOnPreparedListener { readyPlayer ->
                 readyPlayer.start()
                 isPlaying = true
-                notifyState()
-                WidgetRefreshHelper.refreshAllWidgets(appContext)
+                notifyState(appContext)
             }
             mp.setOnCompletionListener {
-                playNext(appContext)
+                handleTrackFinished(appContext, track)
             }
             mp.setOnErrorListener { _, _, _ ->
                 isPlaying = false
-                notifyState()
+                notifyState(appContext)
                 true
             }
             mp.prepareAsync()
             player = mp
         } catch (_: Exception) {
             isPlaying = false
-            notifyState()
+            notifyState(appContext)
         }
     }
 
+    private fun handleTrackFinished(appContext: Context, finishedTrack: NovaTrack) {
+        if (repeatOneEnabled) {
+            playTrackInternal(appContext, finishedTrack)
+            return
+        }
+
+        val prefs = PrefsManager(appContext)
+        if (!prefs.musicAutoNextSimilar) {
+            stopAndRelease(appContext)
+            return
+        }
+
+        if (finishedTrack.isLocal) {
+            val pool = if (cachedLocalTracks.isNotEmpty()) cachedLocalTracks else queue.filter { it.isLocal }
+            val nextLocal = pickBestLocalMatch(pool, finishedTrack)
+            if (nextLocal != null) {
+                queue = pool
+                currentIndex = pool.indexOf(nextLocal).coerceAtLeast(0)
+                playTrackInternal(appContext, nextLocal)
+            } else {
+                stopAndRelease(appContext)
+            }
+            return
+        }
+
+        executor.execute {
+            val similar = fetchSimilarTracksSync(appContext, finishedTrack)
+            val nextPick = similar.firstOrNull { !playedHistoryIds.contains(it.id) }
+                ?: similar.firstOrNull { it.id != finishedTrack.id }
+
+            mainHandler.post {
+                if (nextPick != null) {
+                    queue = similar
+                    currentIndex = similar.indexOf(nextPick).coerceAtLeast(0)
+                    playTrackInternal(appContext, nextPick)
+                } else if (queue.size > 1 && currentIndex + 1 < queue.size) {
+                    currentIndex++
+                    playTrackInternal(appContext, queue[currentIndex])
+                } else {
+                    stopAndRelease(appContext)
+                }
+            }
+        }
+    }
+
+    private fun pickBestLocalMatch(pool: List<NovaTrack>, current: NovaTrack): NovaTrack? {
+        if (pool.isEmpty()) return null
+        val unplayed = pool.filter { !playedHistoryIds.contains(it.id) }
+        val candidates = unplayed.ifEmpty { pool.filter { it.id != current.id } }
+        if (candidates.isEmpty()) return null
+        if (shuffleEnabled) return candidates.random()
+
+        val artistLower = current.artist.lowercase(Locale.ENGLISH)
+        val sameArtist = candidates.firstOrNull {
+            artistLower != "local audio" && it.artist.lowercase(Locale.ENGLISH).contains(artistLower)
+        }
+        return sameArtist ?: candidates.first()
+    }
+
     fun togglePlayPause(context: Context) {
+        val appCtx = context.applicationContext
         val mp = player
         if (mp != null) {
             try {
@@ -299,30 +472,36 @@ object NovaMusicEngine {
                     mp.start()
                     isPlaying = true
                 }
-                notifyState()
-                WidgetRefreshHelper.refreshAllWidgets(context.applicationContext)
+                notifyState(appCtx)
                 return
             } catch (_: Exception) {
             }
         }
-        MediaListenerService.togglePlayPause(context)
+        MediaListenerService.togglePlayPause(appCtx)
     }
 
     fun playNext(context: Context) {
+        val appCtx = context.applicationContext
+        val cur = currentTrack
+        if (cur != null && PrefsManager(appCtx).musicAutoNextSimilar) {
+            handleTrackFinished(appCtx, cur)
+            return
+        }
         if (queue.isNotEmpty() && currentIndex >= 0) {
-            currentIndex = (currentIndex + 1) % queue.size
-            playTrackInternal(context.applicationContext, queue[currentIndex])
+            currentIndex = if (shuffleEnabled) queue.indices.random() else (currentIndex + 1) % queue.size
+            playTrackInternal(appCtx, queue[currentIndex])
         } else {
-            MediaListenerService.skipNext(context)
+            MediaListenerService.skipNext(appCtx)
         }
     }
 
     fun playPrevious(context: Context) {
+        val appCtx = context.applicationContext
         if (queue.isNotEmpty() && currentIndex >= 0) {
             currentIndex = if (currentIndex - 1 < 0) queue.lastIndex else currentIndex - 1
-            playTrackInternal(context.applicationContext, queue[currentIndex])
+            playTrackInternal(appCtx, queue[currentIndex])
         } else {
-            MediaListenerService.skipPrevious(context)
+            MediaListenerService.skipPrevious(appCtx)
         }
     }
 
@@ -337,14 +516,14 @@ object NovaMusicEngine {
         }
     }
 
-    fun stopAndRelease() {
-        releasePlayer()
+    fun stopAndRelease(context: Context? = null) {
+        releasePlayerOnly()
         currentTrack = null
         isPlaying = false
-        notifyState()
+        notifyState(context)
     }
 
-    private fun releasePlayer() {
+    private fun releasePlayerOnly() {
         try {
             player?.stop()
         } catch (_: Exception) {

@@ -208,13 +208,6 @@ class MainActivity : AppCompatActivity() {
 
     // Settings Tab
     private lateinit var tvPermStatus: TextView
-    private lateinit var btnOverlayPerm: Button
-    private lateinit var btnAccessibilityPerm: Button
-    private lateinit var btnUsagePerm: Button
-    private lateinit var btnLocationPerm: Button
-    private lateinit var btnMusicPerm: Button
-    private lateinit var btnAudioStoragePerm: Button
-    private lateinit var btnBatteryPerm: Button
     private lateinit var switchAutoBoot: SwitchCompat
     private lateinit var etManualCity: EditText
     private lateinit var ivSettingsDevPhoto: ImageView
@@ -553,13 +546,6 @@ class MainActivity : AppCompatActivity() {
         etHubScratchpad = findViewById(R.id.etHubScratchpad)
 
         tvPermStatus = findViewById(R.id.tvPermStatus)
-        btnOverlayPerm = findViewById(R.id.btnOverlayPerm)
-        btnAccessibilityPerm = findViewById(R.id.btnAccessibilityPerm)
-        btnUsagePerm = findViewById(R.id.btnUsagePerm)
-        btnLocationPerm = findViewById(R.id.btnLocationPerm)
-        btnMusicPerm = findViewById(R.id.btnMusicPerm)
-        btnAudioStoragePerm = findViewById(R.id.btnAudioStoragePerm)
-        btnBatteryPerm = findViewById(R.id.btnBatteryPerm)
         switchAutoBoot = findViewById(R.id.switchAutoBoot)
         etManualCity = findViewById(R.id.etManualCity)
         ivSettingsDevPhoto = findViewById(R.id.ivSettingsDevPhoto)
@@ -569,9 +555,6 @@ class MainActivity : AppCompatActivity() {
         tvFooterWatermark = findViewById(R.id.tvFooterWatermark)
     }
 
-    /**
-     * Prevents NovaMusic header & normal top bar from colliding with phone status bar icons
-     */
     private fun applyTopSafeSpacing() {
         val musicInner = (tabMusic as? ViewGroup)?.getChildAt(0)
         val topBarBaseH = dp(64)
@@ -579,7 +562,6 @@ class MainActivity : AppCompatActivity() {
         val sideBaseTop = sidebarPanel.paddingTop
         val fullBaseTop = fullPlayerCard.paddingTop
 
-        // Extra clean breathing room even when OS already offsets content
         musicInner?.setPadding(musicInner.paddingLeft, musicBaseTop + dp(10), musicInner.paddingRight, musicInner.paddingBottom)
 
         ViewCompat.setOnApplyWindowInsetsListener(topBarNormal) { _, insets ->
@@ -595,9 +577,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Strips Material purple default tint from SwitchCompat so custom Cyan-Gold Neon drawables shine
-     */
     private fun fixNeonSwitchTints() {
         val switches = listOf(
             switchSmartGlow, switchAutoShrink, switchGhostMode,
@@ -610,17 +589,61 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ================= DIRECT PERMISSION LAUNCHERS =================
+
+    private fun openOverlayPermission() {
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openAccessibilityPermission() {
+        Toast.makeText(this, "Enable 'NovaPulse Instant Circle Search' in Installed Apps", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun requestLocationPermission() {
+        locationLauncher.launch(
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        )
+    }
+
+    private fun openNotificationListenerPermission() {
+        try {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun requestAudioPermission() {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        audioPermLauncher.launch(perm)
+    }
+
     /**
-     * Replaces the 7 old chunky blue permission buttons with sleek iOS-style glass rows
+     * Dynamically injects sleek iOS-style glass permission rows directly below tvPermStatus
+     * (works cleanly whether legacy buttons exist in XML or not)
      */
     private fun setupModernPermissionRows() {
-        val parent = btnOverlayPerm.parent as? LinearLayout ?: return
-        val oldButtons = listOf(
-            btnOverlayPerm, btnAccessibilityPerm, btnUsagePerm,
-            btnLocationPerm, btnMusicPerm, btnAudioStoragePerm, btnBatteryPerm
-        )
-        val insertIndex = parent.indexOfChild(btnOverlayPerm).coerceAtLeast(1)
-        oldButtons.forEach { it.visibility = View.GONE }
+        val parent = tvPermStatus.parent as? LinearLayout ?: return
+
+        // Hide any legacy Button children inside the permissions card
+        for (i in 0 until parent.childCount) {
+            val child = parent.getChildAt(i)
+            if (child is Button) {
+                child.visibility = View.GONE
+            }
+        }
+
+        val insertIndex = (parent.indexOfChild(tvPermStatus) + 1).coerceIn(1, parent.childCount)
 
         val rowsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -633,17 +656,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val specs = listOf(
-            Triple("overlay", "Display Over Apps", "Floating pill, night shield & control drawer") to btnOverlayPerm,
-            Triple("circle", "Instant Circle Search", "Zero-popup scan outside PDF reader") to btnAccessibilityPerm,
-            Triple("usage", "Usage Access Tracker", "Auto-track study apps & Our Vibes widget") to btnUsagePerm,
-            Triple("location", "GPS Weather Location", "Live local weather sync (Auto-IP fallback)") to btnLocationPerm,
-            Triple("media", "Music Controls Sync", "Control external players from floating pill") to btnMusicPerm,
-            Triple("audio", "Phone Music Library", "Load local MP3 & audio files in NovaMusic") to btnAudioStoragePerm,
-            Triple("battery", "Anti-Kill Battery Mode", "Unrestricted background for pill & widgets") to btnBatteryPerm
+        val specs: List<Pair<Triple<String, String, String>, () -> Unit>> = listOf(
+            Triple("overlay", "Display Over Apps", "Floating pill, night shield & control drawer") to { openOverlayPermission() },
+            Triple("circle", "Instant Circle Search", "Zero-popup scan outside PDF reader") to { openAccessibilityPermission() },
+            Triple("usage", "Usage Access Tracker", "Auto-track study apps & Our Vibes widget") to { openUsageAccessSettings() },
+            Triple("location", "GPS Weather Location", "Live local weather sync (Auto-IP fallback)") to { requestLocationPermission() },
+            Triple("media", "Music Controls Sync", "Control external players from floating pill") to { openNotificationListenerPermission() },
+            Triple("audio", "Phone Music Library", "Load local MP3 & audio files in NovaMusic") to { requestAudioPermission() },
+            Triple("battery", "Anti-Kill Battery Mode", "Unrestricted background for pill & widgets") to { requestIgnoreBatteryOptimization() }
         )
 
-        for ((meta, legacyBtn) in specs) {
+        for ((meta, onClickAction) in specs) {
             val (key, title, subtitle) = meta
             val rowBg = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
@@ -659,7 +682,7 @@ class MainActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(7) }
-                setOnClickListener { legacyBtn.performClick() }
+                setOnClickListener { onClickAction() }
             }
 
             val textCol = LinearLayout(this).apply {
@@ -731,9 +754,6 @@ class MainActivity : AppCompatActivity() {
         tvFullPlayerTitle.typeface = displayTf
     }
 
-    /**
-     * Loads the 5 high-res PNG artworks via Glide with crisp RoundedCorners so NO square corners bleed outside neon borders
-     */
     private fun loadAppArtwork() {
         loadArtSafe(ivAppCosmicBg, prefs.bgAppPhotoUri, R.drawable.bg_app_cosmic, 900, 1800, cornerDp = 0)
         loadArtSafe(ivHomeHeroBanner, prefs.heroBannerPhotoUri, R.drawable.img_hero_banner, 1000, 560, cornerDp = 14)
@@ -1056,7 +1076,7 @@ class MainActivity : AppCompatActivity() {
             if (!Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Enable 'Display Over Apps' first", Toast.LENGTH_SHORT).show()
                 switchTab(4)
-                btnOverlayPerm.performClick()
+                openOverlayPermission()
                 return@setOnClickListener
             }
             if (OverlayService.isRunning) {
@@ -1907,38 +1927,6 @@ class MainActivity : AppCompatActivity() {
             loadAppArtwork()
             Toast.makeText(this, "Default high-res artwork restored", Toast.LENGTH_SHORT).show()
         }
-
-        btnOverlayPerm.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        }
-        btnAccessibilityPerm.setOnClickListener {
-            Toast.makeText(this, "Enable 'NovaPulse Instant Circle Search' in Installed Apps", Toast.LENGTH_LONG).show()
-            try {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            } catch (_: Exception) {
-            }
-        }
-        btnUsagePerm.setOnClickListener { openUsageAccessSettings() }
-        btnLocationPerm.setOnClickListener {
-            locationLauncher.launch(
-                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-            )
-        }
-        btnMusicPerm.setOnClickListener {
-            try {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            } catch (_: Exception) {
-            }
-        }
-        btnAudioStoragePerm.setOnClickListener {
-            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Manifest.permission.READ_MEDIA_AUDIO
-            } else {
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            }
-            audioPermLauncher.launch(perm)
-        }
-        btnBatteryPerm.setOnClickListener { requestIgnoreBatteryOptimization() }
 
         switchAutoBoot.setOnCheckedChangeListener { _, isChecked ->
             prefs.autoStartOnBoot = isChecked

@@ -10,6 +10,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -31,10 +32,12 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognizerIntent
@@ -81,6 +84,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
@@ -198,6 +202,14 @@ class MainActivity : AppCompatActivity() {
     private var tvPdfCountLabel: TextView? = null
     private val pdfFilterChips = mutableMapOf<String, Triple<LinearLayout, ImageView, TextView>>()
     private var activePdfFilter = "ALL"
+    private val pdfScanExecutor = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var devicePdfsCache: List<PdfLibraryEntry> = emptyList()
+    @Volatile
+    private var isScanningDevicePdfs = false
+
+    // Home Tab Smart Exam Date-Sheet Card
+    private var homeExamSheetContainer: LinearLayout? = null
 
     // Dedicated Full-Screen Collection Page Overlay
     private var collectionOverlay: FrameLayout? = null
@@ -389,6 +401,35 @@ class MainActivity : AppCompatActivity() {
                     updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
                     Toast.makeText(this, "Default music cover updated", Toast.LENGTH_SHORT).show()
                 }
+                "pdf_hero_bg" -> {
+                    customArtPrefs().edit().putString("pdf_hero_bg", uri.toString()).apply()
+                    loadAppArtwork()
+                    Toast.makeText(this, "PDF Library banner updated", Toast.LENGTH_SHORT).show()
+                }
+                "liked_card_bg" -> {
+                    customArtPrefs().edit().putString("liked_card_bg", uri.toString()).apply()
+                    refreshMusicStatsAndCarousels(force = true)
+                    if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey == "LIKED") {
+                        refreshActiveCollectionContent()
+                    }
+                    Toast.makeText(this, "Liked Card photo updated", Toast.LENGTH_SHORT).show()
+                }
+                "fav_card_bg" -> {
+                    customArtPrefs().edit().putString("fav_card_bg", uri.toString()).apply()
+                    refreshMusicStatsAndCarousels(force = true)
+                    if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey == "FAVOURITES") {
+                        refreshActiveCollectionContent()
+                    }
+                    Toast.makeText(this, "Favourites Card photo updated", Toast.LENGTH_SHORT).show()
+                }
+                "offline_card_bg" -> {
+                    customArtPrefs().edit().putString("offline_card_bg", uri.toString()).apply()
+                    refreshMusicStatsAndCarousels(force = true)
+                    if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey == "OFFLINE") {
+                        refreshActiveCollectionContent()
+                    }
+                    Toast.makeText(this, "Offline Card photo updated", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -510,7 +551,9 @@ class MainActivity : AppCompatActivity() {
         safeRun("enhanceMini") { enhanceMiniPlayerBar() }
         safeRun("redesignFullPlayer") { redesignFullPlayerOverlay() }
         safeRun("flushCards") { applyFlushHomeCards() }
+        safeRun("homeExamSheet") { injectHomeExamSheetCard() }
         safeRun("fixSettings") {
+            injectExtraArtworkPickersIntoSettings()
             setupModernPermissionRows()
             injectStudyToolsIntoSettings()
         }
@@ -539,6 +582,7 @@ class MainActivity : AppCompatActivity() {
             }
             applyMusicFilter("ALL")
         }
+        safeRun("autoScanPdfs") { scanDevicePdfsAsync(forceRefresh = true) }
 
         if (!prefs.termsAccepted) {
             safeRun("terms") { showTermsDialog(mandatory = true) }
@@ -560,6 +604,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         if (!uiInitialized) return
         safeRun("seedPdf") { seedLastPdfIntoLibraryIfNeeded() }
+        safeRun("rescanPdfs") { scanDevicePdfsAsync(forceRefresh = false) }
         safeRun("syncUiState") { syncUiState() }
         refreshWidgetsAsync()
         if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
@@ -580,6 +625,10 @@ class MainActivity : AppCompatActivity() {
         mainHandler.removeCallbacksAndMessages(null)
         if (::weatherManager.isInitialized) {
             weatherManager.shutdown()
+        }
+        try {
+            pdfScanExecutor.shutdownNow()
+        } catch (_: Throwable) {
         }
         super.onDestroy()
     }
@@ -1115,30 +1164,202 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun customArtPrefs() = getSharedPreferences("novapulse_custom_art_v1", Context.MODE_PRIVATE)
+
+    private fun getSavedPdfTimerText(uriStr: String): String? {
+        val rPrefs = getSharedPreferences("novapulse_pdf_v44", Context.MODE_PRIVATE)
+        val key = uriStr.hashCode().toUInt().toString(16)
+        val sec = rPrefs.getLong("pdf_timer_$key", 0L)
+        if (sec <= 0L) return null
+        val h = sec / 3600L
+        val m = (sec % 3600L) / 60L
+        val s = sec % 60L
+        return if (h > 0L) String.format(Locale.ENGLISH, "%d:%02d:%02d", h, m, s)
+        else String.format(Locale.ENGLISH, "%02d:%02d", m, s)
+    }
+
+    private fun formatFileSizeShort(sizeBytes: Long): String {
+        if (sizeBytes <= 0L) return "PDF File"
+        val mb = sizeBytes / (1024.0 * 1024.0)
+        return if (mb >= 1.0) String.format(Locale.ENGLISH, "%.1f MB", mb)
+        else "${(sizeBytes / 1024L).coerceAtLeast(1)} KB"
+    }
+
+    private fun hasAllFilesPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun requestAllFilesPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                Toast.makeText(this, "Allow 'All files access' to auto-load all device PDFs", Toast.LENGTH_LONG).show()
+                return
+            } catch (_: Exception) {
+            }
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                return
+            } catch (_: Exception) {
+            }
+        } else {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 102)
+        }
+    }
+
+    private fun scanDevicePdfsAsync(forceRefresh: Boolean) {
+        if (isScanningDevicePdfs) return
+        if (!forceRefresh && devicePdfsCache.isNotEmpty() && !hasAllFilesPermission()) return
+        isScanningDevicePdfs = true
+        val appCtx = applicationContext
+
+        pdfScanExecutor.execute {
+            val found = mutableListOf<Pair<Long, PdfLibraryEntry>>()
+            val seenPaths = HashSet<String>()
+            val dateFmt = SimpleDateFormat("d MMM yyyy", Locale.ENGLISH)
+
+            // 1. Scan via MediaStore.Files
+            try {
+                val filesUri = MediaStore.Files.getContentUri("external")
+                val projection = arrayOf(
+                    MediaStore.Files.FileColumns._ID,
+                    MediaStore.Files.FileColumns.DISPLAY_NAME,
+                    MediaStore.Files.FileColumns.SIZE,
+                    MediaStore.Files.FileColumns.DATE_MODIFIED,
+                    MediaStore.Files.FileColumns.DATA
+                )
+                val selection = "${MediaStore.Files.FileColumns.MIME_TYPE}=? OR ${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?"
+                val selectionArgs = arrayOf("application/pdf", "%.pdf")
+                val sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+
+                appCtx.contentResolver.query(filesUri, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+                    val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                    val dateCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                    val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+
+                    var count = 0
+                    while (cursor.moveToNext() && count < 250) {
+                        val id = if (idCol >= 0) cursor.getLong(idCol) else -1L
+                        val dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                        val fileObj = if (!dataPath.isNullOrBlank()) File(dataPath) else null
+                        val rawName = (if (nameCol >= 0) cursor.getString(nameCol) else null)
+                            ?: fileObj?.name
+                            ?: "Document.pdf"
+                        if (!rawName.lowercase(Locale.ENGLISH).endsWith(".pdf")) continue
+
+                        val sizeB = if (sizeCol >= 0) cursor.getLong(sizeCol) else (fileObj?.length() ?: 0L)
+                        val modMs = ((if (dateCol >= 0) cursor.getLong(dateCol) else 0L) * 1000L).let {
+                            if (it > 0L) it else (fileObj?.lastModified() ?: System.currentTimeMillis())
+                        }
+                        val dedupKey = (fileObj?.absolutePath ?: "${rawName}_$sizeB").lowercase(Locale.ENGLISH)
+                        if (!seenPaths.add(dedupKey)) continue
+
+                        val resolvedUri = if (fileObj != null && fileObj.exists() && fileObj.canRead()) {
+                            Uri.fromFile(fileObj).toString()
+                        } else if (id >= 0L) {
+                            ContentUris.withAppendedId(filesUri, id).toString()
+                        } else continue
+
+                        found.add(
+                            modMs to PdfLibraryEntry(
+                                uri = resolvedUri,
+                                title = rawName,
+                                dateText = dateFmt.format(Date(modMs)),
+                                sizeText = formatFileSizeShort(sizeB),
+                                isFavorite = false
+                            )
+                        )
+                        count++
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+
+            // 2. Full recursive storage scan when All Files Access is active (finds every PDF instantly!)
+            if (hasAllFilesPermission()) {
+                try {
+                    val rootDir = Environment.getExternalStorageDirectory()
+                    if (rootDir != null && rootDir.exists() && rootDir.canRead()) {
+                        val stack = ArrayDeque<Pair<File, Int>>()
+                        stack.add(rootDir to 0)
+                        while (stack.isNotEmpty() && found.size < 320) {
+                            val (dir, depth) = stack.removeFirst()
+                            if (depth > 5) continue
+                            val children = dir.listFiles() ?: continue
+                            for (child in children) {
+                                val nm = child.name
+                                if (nm.startsWith(".")) continue
+                                if (child.isDirectory) {
+                                    if (depth == 0 && (nm.equals("Android", ignoreCase = true) || nm.equals("MIUI", ignoreCase = true))) {
+                                        continue
+                                    }
+                                    stack.add(child to (depth + 1))
+                                } else if (nm.lowercase(Locale.ENGLISH).endsWith(".pdf") && child.length() > 256L) {
+                                    val key = child.absolutePath.lowercase(Locale.ENGLISH)
+                                    if (seenPaths.add(key)) {
+                                        val modMs = child.lastModified()
+                                        found.add(
+                                            modMs to PdfLibraryEntry(
+                                                uri = Uri.fromFile(child).toString(),
+                                                title = nm,
+                                                dateText = dateFmt.format(Date(modMs)),
+                                                sizeText = formatFileSizeShort(child.length()),
+                                                isFavorite = false
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+
+            val sorted = found.sortedByDescending { it.first }.map { it.second }
+            devicePdfsCache = sorted
+            isScanningDevicePdfs = false
+
+            runOnUiThread {
+                if (uiInitialized && !isFinishing && !isDestroyed && currentTab == 3) {
+                    renderPdfLibraryList()
+                }
+            }
+        }
+    }
+
     private fun recordPdfInLibrary(uri: Uri, fallbackTitle: String? = null) {
         val uriStr = uri.toString()
         var displayName = fallbackTitle ?: "Document.pdf"
         var sizeBytes = -1L
-        try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val n = c.getString(0)
-                    if (!n.isNullOrBlank()) displayName = n
-                    if (!c.isNull(1)) sizeBytes = c.getLong(1)
-                }
+        if (uri.scheme == "file" || uri.scheme == null) {
+            val f = uri.path?.let { File(it) }
+            if (f != null && f.exists()) {
+                displayName = f.name
+                sizeBytes = f.length()
             }
-        } catch (_: Exception) {
+        } else {
+            try {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val n = c.getString(0)
+                        if (!n.isNullOrBlank()) displayName = n
+                        if (!c.isNull(1)) sizeBytes = c.getLong(1)
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
         if (!displayName.lowercase(Locale.ENGLISH).endsWith(".pdf")) {
             displayName = "$displayName.pdf"
         }
-        val sizeLabel = if (sizeBytes > 0L) {
-            val mb = sizeBytes / (1024.0 * 1024.0)
-            if (mb >= 1.0) String.format(Locale.ENGLISH, "%.1f MB", mb)
-            else "${(sizeBytes / 1024L).coerceAtLeast(1)} KB"
-        } else {
-            "PDF File"
-        }
+        val sizeLabel = formatFileSizeShort(sizeBytes)
         val dateLabel = SimpleDateFormat("d MMM yyyy", Locale.ENGLISH).format(Date())
 
         val list = loadPdfLibraryList()
@@ -1313,7 +1534,7 @@ class MainActivity : AppCompatActivity() {
         }
         val customPdfHeroRes = resources.getIdentifier("img_pdf_hero", "drawable", packageName)
         val pdfHeroRes = if (customPdfHeroRes != 0) customPdfHeroRes else R.drawable.img_hero_banner
-        loadArtSafe(heroImg, null, pdfHeroRes, 800, 450)
+        loadArtSafe(heroImg, customArtPrefs().getString("pdf_hero_bg", null), pdfHeroRes, 800, 450)
         ivPdfHeroBanner = heroImg
 
         val heroScrim = View(this).apply {
@@ -1500,21 +1721,91 @@ class MainActivity : AppCompatActivity() {
         val container = pdfListContainer ?: return
         container.removeAllViews()
 
-        val allItems = loadPdfLibraryList()
-        val query = etPdfSearch?.text?.toString()?.trim()?.lowercase(Locale.ENGLISH) ?: ""
+        val savedItems = loadPdfLibraryList()
+        val favUriSet = savedItems.filter { it.isFavorite }.map { it.uri }.toSet()
+        val favNameSet = savedItems.filter { it.isFavorite }.map { it.title.lowercase(Locale.ENGLISH) }.toSet()
 
-        val filtered = allItems.filter { entry ->
-            val passTab = if (activePdfFilter == "FAV") entry.isFavorite else true
-            val passSearch = query.isEmpty() || entry.title.lowercase(Locale.ENGLISH).contains(query)
-            passTab && passSearch
-        }.let { if (activePdfFilter == "RECENT") it.take(8) else it }
+        // Merge saved PDFs + auto-scanned device PDFs for "ALL"
+        val mergedAll = LinkedHashMap<String, PdfLibraryEntry>()
+        val seenTitleSize = HashSet<String>()
+        for (s in savedItems) {
+            mergedAll[s.uri] = s
+            seenTitleSize.add("${s.title.lowercase(Locale.ENGLISH)}|${s.sizeText}")
+        }
+        for (d in devicePdfsCache) {
+            val sig = "${d.title.lowercase(Locale.ENGLISH)}|${d.sizeText}"
+            if (!mergedAll.containsKey(d.uri) && seenTitleSize.add(sig)) {
+                val isFav = favUriSet.contains(d.uri) || favNameSet.contains(d.title.lowercase(Locale.ENGLISH))
+                mergedAll[d.uri] = d.copy(isFavorite = isFav)
+            }
+        }
+
+        val sourceList = when (activePdfFilter) {
+            "RECENT" -> savedItems.take(15)
+            "FAV" -> mergedAll.values.filter { it.isFavorite }
+            else -> mergedAll.values.toList()
+        }
+
+        val query = etPdfSearch?.text?.toString()?.trim()?.lowercase(Locale.ENGLISH) ?: ""
+        val filtered = sourceList.filter { entry ->
+            query.isEmpty() || entry.title.lowercase(Locale.ENGLISH).contains(query)
+        }
 
         tvPdfSectionHeading?.text = when (activePdfFilter) {
             "FAV" -> "Favorite PDFs"
             "RECENT" -> "Recent PDFs"
-            else -> "All PDFs"
+            else -> "All Device PDFs"
         }
-        tvPdfCountLabel?.text = if (filtered.isEmpty()) "Open File" else "${filtered.size} Files"
+        tvPdfCountLabel?.text = if (isScanningDevicePdfs && filtered.isEmpty()) "Scanning..." else "${filtered.size} Files"
+
+        // One-tap All Files Access banner so every PDF on phone appears automatically without manually adding
+        if (activePdfFilter == "ALL" && !hasAllFilesPermission()) {
+            val permBanner = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#CC142542"))
+                    setStroke(dp(1), Color.parseColor("#88FBBF24"))
+                }
+                setPadding(dp(12), dp(10), dp(10), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(6); bottomMargin = dp(4) }
+                setOnClickListener { requestAllFilesPermission() }
+            }
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            textCol.addView(TextView(this).apply {
+                text = "Show All Phone PDFs Automatically"
+                setTextColor(Color.parseColor("#FDE047"))
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+            })
+            textCol.addView(TextView(this).apply {
+                text = "Tap Allow so every NCERT & study PDF loads automatically without adding."
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 10.5f
+            })
+            val btnAllow = TextView(this).apply {
+                text = "ALLOW"
+                setTextColor(Color.parseColor("#040B18"))
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#FDE047"))
+                }
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+            }
+            permBanner.addView(textCol)
+            permBanner.addView(btnAllow)
+            container.addView(permBanner)
+        }
 
         if (filtered.isEmpty()) {
             val emptyCard = LinearLayout(this).apply {
@@ -1530,13 +1821,17 @@ class MainActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(8) }
-                setOnClickListener { pdfLibraryPicker.launch(arrayOf("application/pdf")) }
+                setOnClickListener {
+                    if (!hasAllFilesPermission() && activePdfFilter == "ALL") requestAllFilesPermission()
+                    else pdfLibraryPicker.launch(arrayOf("application/pdf"))
+                }
             }
             emptyCard.addView(TextView(this).apply {
-                text = if (activePdfFilter == "FAV") {
-                    "No favorite PDFs yet. Tap the star icon on any PDF to save it here."
-                } else {
-                    "No PDFs added yet. Tap 'Open File' or '+' to pick your NCERT / Study PDFs."
+                text = when {
+                    isScanningDevicePdfs -> "Scanning your phone storage for PDFs..."
+                    activePdfFilter == "FAV" -> "No favorite PDFs yet. Tap the star icon on any PDF to save it here."
+                    activePdfFilter == "RECENT" -> "No recently opened PDFs yet. Open any PDF from All PDFs."
+                    else -> "No PDFs found yet. Grant All Files Access above or tap '+' to open a PDF."
                 }
                 setTextColor(Color.parseColor("#CBD5E1"))
                 textSize = 12.5f
@@ -1546,7 +1841,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        for (entry in filtered) {
+        for (entry in filtered.take(120)) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1561,10 +1856,10 @@ class MainActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(8) }
                 setOnClickListener {
-                    val uri = Uri.parse(entry.uri)
+                    val uri = if (entry.uri.startsWith("/")) Uri.fromFile(File(entry.uri)) else Uri.parse(entry.uri)
                     recordPdfInLibrary(uri, entry.title)
                     val i = Intent(this@MainActivity, PdfReaderActivity::class.java).apply {
-                        putExtra(PdfReaderActivity.EXTRA_PDF_URI, entry.uri)
+                        putExtra(PdfReaderActivity.EXTRA_PDF_URI, uri.toString())
                     }
                     startActivity(i)
                 }
@@ -1600,9 +1895,15 @@ class MainActivity : AppCompatActivity() {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
+            val savedTimer = getSavedPdfTimerText(entry.uri)
+            val metaText = if (savedTimer != null) {
+                "${entry.dateText}  •  ${entry.sizeText}  •  ⏱ $savedTimer"
+            } else {
+                "${entry.dateText}  •  ${entry.sizeText}"
+            }
             col.addView(TextView(this).apply {
-                text = "${entry.dateText}  •  ${entry.sizeText}"
-                setTextColor(Color.parseColor("#94A3B8"))
+                text = metaText
+                setTextColor(Color.parseColor(if (savedTimer != null) "#7DD3FC" else "#94A3B8"))
                 textSize = 11f
                 setPadding(0, dp(3), 0, 0)
             })
@@ -1622,18 +1923,9 @@ class MainActivity : AppCompatActivity() {
                     if (idx >= 0) {
                         val old = list[idx]
                         list[idx] = old.copy(isFavorite = !old.isFavorite)
-                        savePdfLibraryList(list)
-                        renderPdfLibraryList()
+                    } else {
+                        list.add(0, entry.copy(isFavorite = true))
                     }
-                }
-            }
-
-            val btnRemove = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(2) }
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-                setImageDrawable(VectorGlyphDrawable("close", Color.parseColor("#64748B")))
-                setOnClickListener {
-                    val list = loadPdfLibraryList().filterNot { it.uri == entry.uri }
                     savePdfLibraryList(list)
                     renderPdfLibraryList()
                 }
@@ -1642,7 +1934,21 @@ class MainActivity : AppCompatActivity() {
             row.addView(pdfBadge)
             row.addView(col)
             row.addView(btnStar)
-            row.addView(btnRemove)
+
+            if (activePdfFilter == "RECENT") {
+                val btnRemove = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(2) }
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    setImageDrawable(VectorGlyphDrawable("close", Color.parseColor("#64748B")))
+                    setOnClickListener {
+                        val list = loadPdfLibraryList().filterNot { it.uri == entry.uri }
+                        savePdfLibraryList(list)
+                        renderPdfLibraryList()
+                    }
+                }
+                row.addView(btnRemove)
+            }
+
             container.addView(row)
         }
     }
@@ -2286,10 +2592,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val customArtKey = when (key) {
+            "LIKED" -> "liked_card_bg"
+            "FAVOURITES" -> "fav_card_bg"
+            "OFFLINE" -> "offline_card_bg"
+            else -> null
+        }
+        val customArtUri = customArtKey?.let { customArtPrefs().getString(it, null) }
         activeCollectionTracks = tracks
         tvCollectionTitle?.text = title
         tvCollectionSubtitle?.text = "${tracks.size} Tracks • $subSuffix"
-        ivCollectionHero?.let { loadArtSafe(it, null, fixedHeroRes, 760, 420) }
+        ivCollectionHero?.let { loadArtSafe(it, customArtUri, fixedHeroRes, 760, 420) }
         collectionTracksContainer?.let { renderTrackRowsInto(it, tracks, limit = 100) }
     }
 
@@ -2617,21 +2930,396 @@ class MainActivity : AppCompatActivity() {
         audioPermLauncher.launch(perm)
     }
 
+    private fun viewContainsAny(root: View, targets: Set<View>): Boolean {
+        if (targets.contains(root)) return true
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                if (viewContainsAny(root.getChildAt(i), targets)) return true
+            }
+        }
+        return false
+    }
+
+    private fun triggerTestExamAlert(subject: String = "Physics Paper 1 (Test Alert)") {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermissionIfNeeded()
+            Toast.makeText(this, "Allow Notification permission first, then tap Test 24H again!", Toast.LENGTH_LONG).show()
+            return
+        }
+        ExamReminderManager.triggerTest24hNotification(this, subject = subject, hoursFromNow = 24L)
+        Toast.makeText(this, "24H Live Exam Countdown pinned in notifications! Close via '✕ Dismiss'.", Toast.LENGTH_LONG).show()
+    }
+
+    /**
+     * Adds a sleek Smart Exam Date-Sheet Card directly on the Home Tab with Live Countdown badges,
+     * '+ Add' button, per-exam 'Test' button, and global 'Test 24H' preview button
+     */
+    private fun injectHomeExamSheetCard() {
+        val homeInner = (tabHome as? ViewGroup)?.getChildAt(0) as? LinearLayout ?: return
+        if (homeInner.findViewWithTag<View>("home_exam_sheet_card") != null) return
+
+        val countdownView = findViewById<View>(R.id.cardHomeCountdown)
+        var insertIdx = homeInner.childCount
+        if (countdownView != null) {
+            for (i in 0 until homeInner.childCount) {
+                if (viewContainsAny(homeInner.getChildAt(i), setOf(countdownView))) {
+                    insertIdx = i + 1
+                    break
+                }
+            }
+        }
+
+        val card = LinearLayout(this).apply {
+            tag = "home_exam_sheet_card"
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#CC061326"))
+                setStroke(dp(1), Color.parseColor("#7738BDF8"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
+                bottomMargin = dp(4)
+            }
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "Exam Date-Sheet"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "24H pinned live countdown alerts"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10.5f
+        })
+
+        val btnTest24h = TextView(this).apply {
+            text = "Test 24H"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#33FBBF24"))
+                setStroke(dp(1), Color.parseColor("#BBFBBF24"))
+            }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener { triggerTestExamAlert() }
+        }
+
+        val btnAdd = TextView(this).apply {
+            text = "+ Add"
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+            }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { showAddExamSheetDialog() }
+        }
+
+        topRow.addView(titleCol)
+        topRow.addView(btnTest24h)
+        topRow.addView(btnAdd)
+        card.addView(topRow)
+
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        card.addView(listBox)
+        homeExamSheetContainer = listBox
+
+        homeInner.addView(card, insertIdx.coerceIn(0, homeInner.childCount))
+        renderHomeExamSheetList()
+    }
+
+    private fun renderHomeExamSheetList() {
+        val container = homeExamSheetContainer ?: return
+        container.removeAllViews()
+
+        val items = prefs.getExamSheetList().sortedBy { it.dateMillis }
+        if (items.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "No exam dates added yet. Tap '+ Add' for automatic 24h sticky countdown alerts, or tap 'Test 24H' to preview now."
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 11.5f
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#88040C1C"))
+                    setStroke(dp(1), Color.parseColor("#2A38BDF8"))
+                }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            container.addView(emptyTv)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val dateFmt = SimpleDateFormat("EEE, d MMM • h:mm a", Locale.ENGLISH)
+
+        for (item in items) {
+            val diffMs = item.dateMillis - now
+            val isLiveWindow = diffMs in 1L..(24L * 3_600_000L)
+            val isPast = diffMs <= 0L
+
+            val badgeText = when {
+                isPast -> "DONE"
+                isLiveWindow -> {
+                    val h = diffMs / 3_600_000L
+                    val m = (diffMs % 3_600_000L) / 60_000L
+                    "${h}h ${m}m"
+                }
+                else -> {
+                    val d = (diffMs / (24L * 3_600_000L)).coerceAtLeast(1L)
+                    "In ${d}d"
+                }
+            }
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(Color.parseColor(if (isLiveWindow) "#CC14294A" else "#99071429"))
+                    setStroke(dp(1), Color.parseColor(if (isLiveWindow) "#BBFBBF24" else "#3838BDF8"))
+                }
+                setPadding(dp(11), dp(9), dp(9), dp(9))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(7) }
+            }
+
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            col.addView(TextView(this).apply {
+                text = item.subject
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            val subText = dateFmt.format(Date(item.dateMillis)) + if (item.note.isNotBlank()) " • ${item.note}" else ""
+            col.addView(TextView(this).apply {
+                text = subText
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 10.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, 0)
+            })
+
+            val pillBadge = TextView(this).apply {
+                text = badgeText
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(
+                    Color.parseColor(
+                        when {
+                            isPast -> "#94A3B8"
+                            isLiveWindow -> "#FDE047"
+                            else -> "#7DD3FC"
+                        }
+                    )
+                )
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor(if (isLiveWindow) "#3B2809" else "#152B49"))
+                    setStroke(dp(1), Color.parseColor(if (isLiveWindow) "#FBBF24" else "#38BDF8"))
+                }
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6)
+                }
+            }
+
+            val btnTestRow = TextView(this).apply {
+                text = "Test"
+                setTextColor(Color.parseColor("#4ADE80"))
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#143B2E"))
+                    setStroke(dp(1), Color.parseColor("#22C55E"))
+                }
+                setPadding(dp(7), dp(4), dp(7), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(4)
+                }
+                setOnClickListener { triggerTestExamAlert(item.subject) }
+            }
+
+            val btnDel = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                setPadding(dp(5), dp(5), dp(5), dp(5))
+                setImageDrawable(VectorGlyphDrawable("close", Color.parseColor("#F87171")))
+                setOnClickListener {
+                    ExamReminderManager.cancelExamReminder(this@MainActivity, item.id)
+                    val updated = prefs.getExamSheetList().filterNot { it.id == item.id }
+                    prefs.saveExamSheetList(updated)
+                    renderHomeExamSheetList()
+                    Toast.makeText(this@MainActivity, "Removed ${item.subject}", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            row.addView(col)
+            row.addView(pillBadge)
+            row.addView(btnTestRow)
+            row.addView(btnDel)
+            container.addView(row)
+        }
+    }
+
+    /**
+     * Injects 4 extra card-artwork pickers inside Settings -> App & Card Artwork card
+     * (PDF Library Hero, Liked Card, Favourites Card, Offline Card)
+     */
+    private fun injectExtraArtworkPickersIntoSettings() {
+        val resetBtn = findViewById<View>(R.id.btnResetAppPhotos) ?: return
+        val artCard = resetBtn.parent as? LinearLayout ?: return
+        if (artCard.findViewWithTag<View>("extra_art_row_1") != null) return
+
+        val insertIdx = artCard.indexOfChild(resetBtn).coerceAtLeast(0)
+
+        val row1 = LinearLayout(this).apply {
+            tag = "extra_art_row_1"
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        }
+        val btnPdfHero = makeArtworkSlotBtn("PDF Library Hero") {
+            pickingMode = "pdf_hero_bg"
+            mediaPicker.launch(arrayOf("image/*"))
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
+        val btnLikedCard = makeArtworkSlotBtn("Liked Card") {
+            pickingMode = "liked_card_bg"
+            mediaPicker.launch(arrayOf("image/*"))
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6) }
+        row1.addView(btnPdfHero)
+        row1.addView(btnLikedCard)
+
+        val row2 = LinearLayout(this).apply {
+            tag = "extra_art_row_2"
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(6)
+            }
+        }
+        val btnFavCard = makeArtworkSlotBtn("Favourites Card") {
+            pickingMode = "fav_card_bg"
+            mediaPicker.launch(arrayOf("image/*"))
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
+        val btnOfflineCard = makeArtworkSlotBtn("Offline Card") {
+            pickingMode = "offline_card_bg"
+            mediaPicker.launch(arrayOf("image/*"))
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6) }
+        row2.addView(btnFavCard)
+        row2.addView(btnOfflineCard)
+
+        artCard.addView(row1, insertIdx)
+        artCard.addView(row2, insertIdx + 1)
+    }
+
+    private fun makeArtworkSlotBtn(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#CC0D2342"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /**
+     * 100% eliminates ALL empty/blank space above tvPermStatus in Settings and renders all 8 sleek permission rows
+     */
     private fun setupModernPermissionRows() {
         val parent = tvPermStatus.parent as? LinearLayout ?: return
         if (parent.findViewWithTag<View>("modern_perm_rows") != null) return
 
-        // Eliminate any blank spacer / minHeight / hidden buttons inside Permissions card
+        val protectedViews = setOfNotNull<View>(
+            tvPermStatus,
+            switchAutoBoot,
+            etManualCity,
+            ivSettingsDevPhoto,
+            etDevName,
+            etDevHandle,
+            etDevBio,
+            tvFooterWatermark,
+            findViewById(R.id.btnChangeAppBg),
+            findViewById(R.id.btnResetAppPhotos)
+        )
+
+        // Remove EVERY legacy empty wrapper / invisible button / spacer inside the permissions card
+        for (i in parent.childCount - 1 downTo 0) {
+            val child = parent.getChildAt(i)
+            if (!viewContainsAny(child, protectedViews)) {
+                parent.removeViewAt(i)
+            }
+        }
+
+        // Force zero minimum height & strict WRAP_CONTENT up the container chain to kill any blank gap
         parent.orientation = LinearLayout.VERTICAL
         parent.gravity = Gravity.START
         parent.minimumHeight = 0
-        (parent.parent as? View)?.minimumHeight = 0
+        parent.setPadding(dp(14), dp(14), dp(14), dp(14))
+        parent.layoutParams = parent.layoutParams?.apply {
+            height = ViewGroup.LayoutParams.WRAP_CONTENT
+        }
 
-        for (i in parent.childCount - 1 downTo 0) {
-            val child = parent.getChildAt(i)
-            if (child is Button || child is android.widget.Space) {
-                parent.removeViewAt(i)
+        var ancestor = parent.parent as? View
+        var hops = 0
+        while (ancestor != null && ancestor !is ScrollView && hops < 2) {
+            ancestor.minimumHeight = 0
+            if (ancestor.layoutParams != null && ancestor.layoutParams.height > 0) {
+                ancestor.layoutParams = ancestor.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
             }
+            ancestor = ancestor.parent as? View
+            hops++
         }
 
         tvPermStatus.layoutParams = LinearLayout.LayoutParams(
@@ -2641,17 +3329,17 @@ class MainActivity : AppCompatActivity() {
             topMargin = dp(4)
             bottomMargin = dp(4)
         }
+        tvPermStatus.setPadding(0, 0, 0, 0)
         tvPermStatus.gravity = Gravity.START
 
-        if (parent.indexOfChild(tvPermStatus) == 0) {
-            val heading = TextView(this).apply {
-                text = "Permissions & Anti-Kill Engine"
-                setTextColor(Color.parseColor("#7DD3FC"))
-                textSize = 14.5f
-                setTypeface(null, Typeface.BOLD)
-            }
-            parent.addView(heading, 0)
+        val statusIdx = parent.indexOfChild(tvPermStatus).coerceAtLeast(0)
+        val heading = TextView(this).apply {
+            text = "Permissions & Anti-Kill Engine"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
         }
+        parent.addView(heading, statusIdx)
 
         val rowsContainer = LinearLayout(this).apply {
             tag = "modern_perm_rows"
@@ -2660,7 +3348,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(8)
+                topMargin = dp(6)
                 bottomMargin = dp(6)
             }
         }
@@ -2672,6 +3360,7 @@ class MainActivity : AppCompatActivity() {
             Triple("location", "GPS Weather Location", "Live local weather sync (Auto-IP fallback)") to { requestLocationPermission() },
             Triple("media", "Music Controls Sync", "Control external players from floating pill") to { openNotificationListenerPermission() },
             Triple("audio", "Phone Music Library", "Load local MP3 & audio files in NovaMusic") to { requestAudioPermission() },
+            Triple("all_files", "All Device PDFs Access", "Auto-show every PDF on phone without adding") to { requestAllFilesPermission() },
             Triple("battery", "Anti-Kill Battery Mode", "Unrestricted background for pill & widgets") to { requestIgnoreBatteryOptimization() }
         )
 
@@ -2793,7 +3482,7 @@ class MainActivity : AppCompatActivity() {
         }.apply {
             (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
         }
-        val btnAlerts = makeSettingsPillBtn("Exam Date Alerts") {
+        val btnAlerts = makeSettingsPillBtn("Add Exam Alert") {
             showAddExamSheetDialog()
         }.apply {
             (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
@@ -2801,6 +3490,25 @@ class MainActivity : AppCompatActivity() {
         row2.addView(btnApps)
         row2.addView(btnAlerts)
         card.addView(row2)
+
+        val btnTestBanner = TextView(this).apply {
+            text = "Test 24H Live Exam Notification"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#33FBBF24"))
+                setStroke(dp(1), Color.parseColor("#BBFBBF24"))
+            }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+            setOnClickListener { triggerTestExamAlert() }
+        }
+        card.addView(btnTestBanner)
 
         val insertAt = if (settingsInner === tvPermStatus.parent) {
             settingsInner.childCount
@@ -3034,6 +3742,11 @@ class MainActivity : AppCompatActivity() {
         loadArtSafe(ivMusicHeroBanner, prefs.defaultMusicCoverUri, R.drawable.img_music_cover_default, 760, 420)
         loadArtSafe(ivFullPlayerArt, prefs.defaultMusicCoverUri, R.drawable.img_music_cover_default, 600, 600)
         loadArtSafe(ivMiniArt, prefs.defaultMusicCoverUri, R.drawable.img_music_cover_default, 140, 140)
+        ivPdfHeroBanner?.let { banner ->
+            val customPdfHeroRes = resources.getIdentifier("img_pdf_hero", "drawable", packageName)
+            val fallback = if (customPdfHeroRes != 0) customPdfHeroRes else R.drawable.img_hero_banner
+            loadArtSafe(banner, customArtPrefs().getString("pdf_hero_bg", null), fallback, 800, 450)
+        }
     }
 
     private fun resolveTrackArtSource(track: NovaTrack?): Any? {
@@ -3284,6 +3997,7 @@ class MainActivity : AppCompatActivity() {
             }
             refreshMusicStatsAndCarousels(force = false)
         } else if (index == 3) {
+            if (devicePdfsCache.isEmpty()) scanDevicePdfsAsync(forceRefresh = true)
             renderPdfLibraryList()
         }
         updateMiniPlayerVisibility()
@@ -3996,6 +4710,7 @@ class MainActivity : AppCompatActivity() {
         recentCount: Int,
         offlineCount: Int
     ) {
+        val cArt = customArtPrefs()
         val specs = listOf(
             MixCardSpec(
                 title = "Liked",
@@ -4003,7 +4718,7 @@ class MainActivity : AppCompatActivity() {
                 topIconKind = "heart_filled",
                 topBadgeText = null,
                 topColor = Color.parseColor("#F472B6"),
-                artSource = null,
+                artSource = cArt.getString("liked_card_bg", null),
                 fallbackRes = R.drawable.img_music_cover_default,
                 borderStart = Color.parseColor("#AA38BDF8"),
                 borderEnd = Color.parseColor("#BBF472B6")
@@ -4016,7 +4731,7 @@ class MainActivity : AppCompatActivity() {
                 topIconKind = "star",
                 topBadgeText = null,
                 topColor = Color.parseColor("#FDE047"),
-                artSource = null,
+                artSource = cArt.getString("fav_card_bg", null),
                 fallbackRes = R.drawable.img_mix_card_bg,
                 borderStart = Color.parseColor("#AAFBBF24"),
                 borderEnd = Color.parseColor("#BB38BDF8")
@@ -4029,7 +4744,7 @@ class MainActivity : AppCompatActivity() {
                 topIconKind = "download",
                 topBadgeText = null,
                 topColor = Color.parseColor("#4ADE80"),
-                artSource = null,
+                artSource = cArt.getString("offline_card_bg", null),
                 fallbackRes = R.drawable.img_weather_card_bg,
                 borderStart = Color.parseColor("#AA38BDF8"),
                 borderEnd = Color.parseColor("#BB22C55E")
@@ -4347,8 +5062,10 @@ class MainActivity : AppCompatActivity() {
             prefs.heroBannerPhotoUri = null
             prefs.weatherCardPhotoUri = null
             prefs.defaultMusicCoverUri = null
+            customArtPrefs().edit().clear().apply()
             loadAppArtwork()
-            Toast.makeText(this, "Default high-res artwork restored", Toast.LENGTH_SHORT).show()
+            refreshMusicStatsAndCarousels(force = true)
+            Toast.makeText(this, "All default high-res artworks restored", Toast.LENGTH_SHORT).show()
         }
 
         switchAutoBoot.setOnCheckedChangeListener { _, isChecked ->
@@ -4495,7 +5212,8 @@ class MainActivity : AppCompatActivity() {
                 list.add(newItem)
                 prefs.saveExamSheetList(list)
                 ExamReminderManager.scheduleExamReminder(this, newItem)
-                Toast.makeText(this, "Alert scheduled 1 hour before $sub", Toast.LENGTH_SHORT).show()
+                renderHomeExamSheetList()
+                Toast.makeText(this, "24H Live Countdown alert scheduled for $sub", Toast.LENGTH_LONG).show()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -4783,7 +5501,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAboutDeveloperDialog() {
-        val msg = "App: NovaPulse v4.5 Mega Pro\n" +
+        val msg = "App: NovaPulse v4.6 Mega Pro\n" +
             "Created by: Mohammad Arshad (@Dark_eio)\n\n" +
             "Highlights:\n" +
             "• 10 3D Textured Cyber-HUD Home Widgets\n" +
@@ -4801,7 +5519,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTermsDialog(mandatory: Boolean) {
-        val message = "Welcome to NovaPulse v4.5!\n" +
+        val message = "Welcome to NovaPulse v4.6!\n" +
             "Crafted by Mohammad Arshad (@Dark_eio)\n\n" +
             "1. Purpose\n" +
             "Personal floating companion, HD vector-zoom PDF library & reader, 3D glass widgets, offline-capable music player, and study tracker.\n\n" +
@@ -4837,7 +5555,7 @@ class MainActivity : AppCompatActivity() {
         tvSideDevBio.text = prefs.devBio
         tvSideModeBadge.text = if (isMedicalMode()) "Medical / B.Sc. Mode" else "Board Mode (Class 12)"
         btnSideSwitchMode.text = if (isMedicalMode()) "Switch to Board (Class 12) Mode" else "Switch to Medical / B.Sc. Mode"
-        tvFooterWatermark.text = "NovaPulse v4.5 • Crafted by @Dark_eio (Mohammad Arshad)"
+        tvFooterWatermark.text = "NovaPulse v4.6 • Crafted by @Dark_eio (Mohammad Arshad)"
 
         val photoStr = prefs.devPhotoUri
         if (!photoStr.isNullOrBlank()) {
@@ -4857,7 +5575,7 @@ class MainActivity : AppCompatActivity() {
         val running = OverlayService.isRunning
         val med = isMedicalMode()
 
-        tvTopModeBadge.text = if (med) "Medical Mode • NovaPulse v4.5" else "Board Mode • NovaPulse v4.5"
+        tvTopModeBadge.text = if (med) "Medical Mode • NovaPulse v4.6" else "Board Mode • NovaPulse v4.6"
         tvTopStatusBadge.text = if (running) "● LIVE" else "● OFF"
         tvTopStatusBadge.setTextColor(Color.parseColor(if (running) "#22C55E" else "#FBBF24"))
         tvHomeStatus.text = if (running) "Floating Pill is LIVE over screen" else "Tap Start to launch floating overlay"
@@ -4919,11 +5637,12 @@ class MainActivity : AppCompatActivity() {
         val hasLoc = hasLocationPermission()
         val hasMusic = isNotificationServiceEnabled()
         val hasAudio = hasAudioPermission()
+        val hasAllFiles = hasAllFilesPermission()
         val hasBattery = isIgnoringBatteryOptimizations()
 
-        val activeCount = listOf(hasOverlay, hasAcc, hasUsage, hasLoc, hasMusic, hasAudio, hasBattery).count { it }
-        tvPermStatus.text = "$activeCount / 7 Permissions Active • Tap any row to configure"
-        tvPermStatus.setTextColor(Color.parseColor(if (activeCount >= 6) "#4ADE80" else "#FBBF24"))
+        val activeCount = listOf(hasOverlay, hasAcc, hasUsage, hasLoc, hasMusic, hasAudio, hasAllFiles, hasBattery).count { it }
+        tvPermStatus.text = "$activeCount / 8 Permissions Active • Tap any row to configure"
+        tvPermStatus.setTextColor(Color.parseColor(if (activeCount >= 7) "#4ADE80" else "#FBBF24"))
 
         updatePermissionBadge("overlay", hasOverlay)
         updatePermissionBadge("circle", hasAcc)
@@ -4931,6 +5650,7 @@ class MainActivity : AppCompatActivity() {
         updatePermissionBadge("location", hasLoc, softOptionalLabel = "AUTO-IP")
         updatePermissionBadge("media", hasMusic)
         updatePermissionBadge("audio", hasAudio)
+        updatePermissionBadge("all_files", hasAllFiles)
         updatePermissionBadge("battery", hasBattery)
         switchAutoBoot.isChecked = prefs.autoStartOnBoot
 
@@ -4940,6 +5660,7 @@ class MainActivity : AppCompatActivity() {
         if (etDevBio.text.isNullOrEmpty()) etDevBio.setText(prefs.devBio)
 
         renderDeveloperProfile()
+        renderHomeExamSheetList()
         refreshMusicStatsAndCarousels(force = false)
         updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
         if (currentTab == 3) renderPdfLibraryList()

@@ -11,6 +11,7 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -42,32 +43,21 @@ class WeatherManager(private val context: Context) {
     fun fetchRealTimeWeather(onResult: (WeatherData?) -> Unit) {
         val manualCity = prefs.manualCity
         if (manualCity.isNotEmpty()) {
-            // Layer 3: User's explicit manual city override
             fetchByCityName(manualCity) { data ->
-                if (data != null) {
-                    deliver(data, onResult)
-                } else {
-                    fetchViaIpFallback(onResult)
-                }
+                if (data != null) deliver(data, onResult) else mainHandler.post { onResult(null) }
             }
             return
         }
 
-        // Layer 1: Try Device GPS / Network Location
-        val hasFine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
         if (hasFine || hasCoarse) {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             val bestLast = getBestLastKnownLocation(lm)
+            val isFresh = bestLast != null && (System.currentTimeMillis() - bestLast.time) < 20 * 60 * 1000L
 
-            if (bestLast != null) {
+            if (bestLast != null && isFresh) {
                 fetchOpenMeteoWithReverseCity(bestLast.latitude, bestLast.longitude, onResult)
                 return
             }
@@ -85,8 +75,9 @@ class WeatherManager(private val context: Context) {
                         lm.getCurrentLocation(provider, signal, context.mainExecutor) { freshLoc ->
                             if (freshLoc != null) {
                                 fetchOpenMeteoWithReverseCity(freshLoc.latitude, freshLoc.longitude, onResult)
+                            } else if (bestLast != null) {
+                                fetchOpenMeteoWithReverseCity(bestLast.latitude, bestLast.longitude, onResult)
                             } else {
-                                // Layer 2: Auto IP Fallback if GPS returned null
                                 fetchViaIpFallback(onResult)
                             }
                         }
@@ -95,25 +86,23 @@ class WeatherManager(private val context: Context) {
                     }
                 }
             }
+
+            if (bestLast != null) {
+                fetchOpenMeteoWithReverseCity(bestLast.latitude, bestLast.longitude, onResult)
+                return
+            }
         }
 
-        // Layer 2: Automatic IP Geolocation (works even when GPS is OFF)
         fetchViaIpFallback(onResult)
     }
 
     private fun getBestLastKnownLocation(lm: LocationManager): Location? {
-        val providers = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER
-        )
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
         var best: Location? = null
         for (p in providers) {
             try {
                 val loc = lm.getLastKnownLocation(p) ?: continue
-                if (best == null || loc.time > best.time) {
-                    best = loc
-                }
+                if (best == null || loc.time > best.time) best = loc
             } catch (_: Exception) {
             }
         }
@@ -124,18 +113,49 @@ class WeatherManager(private val context: Context) {
         executor.execute {
             try {
                 val encoded = URLEncoder.encode(city, "UTF-8")
-                val url = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=en&format=json"
-                val body = httpGet(url)
-                if (body != null) {
-                    val results = JSONObject(body).optJSONArray("results")
+                val omUrl = "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=5&language=en&format=json"
+                val omBody = httpGet(omUrl)
+                if (omBody != null) {
+                    val results = JSONObject(omBody).optJSONArray("results")
                     if (results != null && results.length() > 0) {
-                        val first = results.getJSONObject(0)
-                        val lat = first.getDouble("latitude")
-                        val lon = first.getDouble("longitude")
-                        val resolvedName = first.optString("name", city)
-                        val data = queryOpenMeteoSync(lat, lon, resolvedName)
-                        onDone(data)
-                        return@execute
+                        var chosen = results.getJSONObject(0)
+                        for (i in 0 until results.length()) {
+                            val item = results.getJSONObject(i)
+                            if (item.optString("country_code").equals("IN", ignoreCase = true)) {
+                                chosen = item
+                                break
+                            }
+                        }
+                        val data = queryOpenMeteoSync(
+                            chosen.getDouble("latitude"),
+                            chosen.getDouble("longitude"),
+                            chosen.optString("name", city)
+                        )
+                        if (data != null) {
+                            onDone(data)
+                            return@execute
+                        }
+                    }
+                }
+
+                val nomUrl = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=1"
+                val nomBody = httpGet(nomUrl)
+                if (nomBody != null) {
+                    val arr = JSONArray(nomBody)
+                    if (arr.length() > 0) {
+                        val first = arr.getJSONObject(0)
+                        val lat = first.getString("lat").toDoubleOrNull()
+                        val lon = first.getString("lon").toDoubleOrNull()
+                        val niceName = city.split(" ")
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ") { p -> p.replaceFirstChar { it.uppercase(Locale.ENGLISH) } }
+                        if (lat != null && lon != null) {
+                            val data = queryOpenMeteoSync(lat, lon, niceName.ifBlank { city })
+                            if (data != null) {
+                                onDone(data)
+                                return@execute
+                            }
+                        }
                     }
                 }
                 onDone(null)
@@ -145,11 +165,7 @@ class WeatherManager(private val context: Context) {
         }
     }
 
-    private fun fetchOpenMeteoWithReverseCity(
-        lat: Double,
-        lon: Double,
-        onResult: (WeatherData?) -> Unit
-    ) {
+    private fun fetchOpenMeteoWithReverseCity(lat: Double, lon: Double, onResult: (WeatherData?) -> Unit) {
         executor.execute {
             val cityName = resolveCityNameSync(lat, lon) ?: "Your Location"
             val data = queryOpenMeteoSync(lat, lon, cityName)
@@ -165,7 +181,8 @@ class WeatherManager(private val context: Context) {
                     val json = JSONObject(body)
                     val lat = json.optString("latitude").toDoubleOrNull()
                     val lon = json.optString("longitude").toDoubleOrNull()
-                    val city = json.optString("city").ifBlank { json.optString("region", "Local Weather") }
+                    val rawCity = json.optString("city").ifBlank { json.optString("region", "Local Weather") }
+                    val city = if (isWeirdLandmark(rawCity)) json.optString("region", "Local Weather") else rawCity
                     if (lat != null && lon != null) {
                         val data = queryOpenMeteoSync(lat, lon, city)
                         if (data != null) {
@@ -180,16 +197,43 @@ class WeatherManager(private val context: Context) {
         }
     }
 
+    private fun isWeirdLandmark(name: String?): Boolean {
+        if (name.isNullOrBlank()) return true
+        val lower = name.lowercase(Locale.ENGLISH)
+        return lower.contains("airport") || lower.contains("airfield") || lower.contains("airstrip") || lower.contains("station")
+    }
+
     private fun resolveCityNameSync(lat: Double, lon: Double): String? {
-        return try {
+        try {
             val geocoder = Geocoder(context, Locale.ENGLISH)
             @Suppress("DEPRECATION")
             val list = geocoder.getFromLocation(lat, lon, 1)
             val addr = list?.firstOrNull()
-            addr?.locality ?: addr?.subAdminArea ?: addr?.adminArea
+            if (addr != null) {
+                val clean = listOf(addr.locality, addr.subAdminArea, addr.adminArea).firstOrNull { !isWeirdLandmark(it) }
+                if (!clean.isNullOrBlank()) return clean
+            }
         } catch (_: Exception) {
-            null
         }
+
+        try {
+            val body = httpGet("https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lon&format=json")
+            if (body != null) {
+                val address = JSONObject(body).optJSONObject("address")
+                if (address != null) {
+                    val clean = listOf(
+                        address.optString("city"),
+                        address.optString("town"),
+                        address.optString("county"),
+                        address.optString("state_district"),
+                        address.optString("state")
+                    ).firstOrNull { !isWeirdLandmark(it) }
+                    if (!clean.isNullOrBlank()) return clean
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return null
     }
 
     private fun queryOpenMeteoSync(lat: Double, lon: Double, cityName: String): WeatherData? {
@@ -220,19 +264,7 @@ class WeatherManager(private val context: Context) {
             val minT = if (minArr != null && minArr.length() > 0) minArr.getDouble(0).roundToInt() else temp
             val rain = if (rainArr != null && rainArr.length() > 0 && !rainArr.isNull(0)) rainArr.getInt(0) else 0
 
-            WeatherData(
-                tempC = temp,
-                weatherCode = code,
-                isDay = isDay,
-                feelsLikeC = feels,
-                humidity = humidity,
-                windKmh = wind,
-                minTempC = minT,
-                maxTempC = maxT,
-                rainChance = rain,
-                cityName = cityName,
-                updatedAt = System.currentTimeMillis()
-            )
+            WeatherData(temp, code, isDay, feels, humidity, wind, minT, maxT, rain, cityName, System.currentTimeMillis())
         } catch (_: Exception) {
             null
         }
@@ -245,13 +277,9 @@ class WeatherManager(private val context: Context) {
                 requestMethod = "GET"
                 connectTimeout = 6500
                 readTimeout = 6500
-                setRequestProperty("User-Agent", "StudyPulse/3.0")
+                setRequestProperty("User-Agent", "NovaPulseApp/4.0 (Android)")
             }
-            if (conn.responseCode == 200) {
-                conn.inputStream.bufferedReader().use { it.readText() }
-            } else {
-                null
-            }
+            if (conn.responseCode == 200) conn.inputStream.bufferedReader().use { it.readText() } else null
         } catch (_: Exception) {
             null
         } finally {
@@ -260,9 +288,7 @@ class WeatherManager(private val context: Context) {
     }
 
     private fun deliver(data: WeatherData?, onResult: (WeatherData?) -> Unit) {
-        if (data != null) {
-            prefs.saveWeather(data)
-        }
+        if (data != null) prefs.saveWeather(data)
         mainHandler.post { onResult(data) }
     }
 

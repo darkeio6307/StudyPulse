@@ -1,33 +1,78 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <path
-        android:fillColor="#07111F"
-        android:pathData="M0,0h108v108h-108z" />
+    <!-- Deep Cyber Dark Base -->
+    <path android:pathData="M24,8 L84,8 L100,24 L100,84 L84,100 L24,100 L8,84 L8,24 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="100"
+                android:endY="100"
+                android:startX="8"
+                android:startY="8"
+                android:type="linear">
+                <item android:color="#07162E" android:offset="0.0" />
+                <item android:color="#050C1A" android:offset="0.55" />
+                <item android:color="#1A140C" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 
+    <!-- Sharp-Cut Dual-Tone Neon Chamfered Frame -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,18 A36,36 0 1,1 53.99,18 Z"
-        android:strokeWidth="4.5"
-        android:strokeColor="#38BDF8" />
-
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,32 L54,54 L70,62"
-        android:strokeWidth="5"
-        android:strokeColor="#F8FAFC"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M24,78 L36,78 L42,66 L50,86 L58,72 L64,78 L84,78"
+        android:pathData="M26,12 L82,12 L96,26 L96,82 L82,96 L26,96 L12,82 L12,26 Z"
         android:strokeWidth="3.5"
-        android:strokeColor="#38BDF8"
+        android:strokeLineJoin="miter">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="96"
+                android:endY="96"
+                android:startX="12"
+                android:startY="12"
+                android:type="linear">
+                <item android:color="#0EA5E9" android:offset="0.0" />
+                <item android:color="#38BDF8" android:offset="0.4" />
+                <item android:color="#FBBF24" android:offset="0.82" />
+                <item android:color="#FDE047" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner Orbit Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,23 A31,31 0 1,1 53.9,23 Z"
+        android:strokeWidth="2.2"
+        android:strokeColor="#4038BDF8" />
+
+    <!-- NovaPulse Geometric N + Pulse Wave -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,58 L36,58 L44,36 L55,72 L64,46 L72,58 L84,58"
+        android:strokeWidth="5.2"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="84"
+                android:endY="58"
+                android:startX="24"
+                android:startY="58"
+                android:type="linear">
+                <item android:color="#38BDF8" android:offset="0.0" />
+                <item android:color="#60A5FA" android:offset="0.5" />
+                <item android:color="#FBBF24" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Top Golden Star Spark -->
+    <path
+        android:fillColor="#FDE047"
+        android:pathData="M54,19 L56.2,24.8 L62,27 L56.2,29.2 L54,35 L51.8,29.2 L46,27 L51.8,24.8 Z" />
 </vector>

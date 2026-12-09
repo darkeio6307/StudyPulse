@@ -23,6 +23,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 data class NovaTrack(
     val id: String,
@@ -37,6 +38,7 @@ data class NovaTrack(
 object NovaMusicEngine {
 
     private const val CACHE_EXPIRY_MS = 20L * 24L * 60L * 60L * 1000L // 20 days auto-delete
+    private const val LOADING_LOCK_TIMEOUT_MS = 6500L
 
     private val executor = Executors.newSingleThreadExecutor()
     private val cacheExecutor = Executors.newSingleThreadExecutor()
@@ -45,6 +47,7 @@ object NovaMusicEngine {
     private val playedHistoryIds = LinkedHashSet<String>()
     private val cachingInFlight = ConcurrentHashMap.newKeySet<String>()
     private val downloadingInFlight = ConcurrentHashMap.newKeySet<String>()
+    private val playbackToken = AtomicLong(0L)
 
     private var player: MediaPlayer? = null
     private var queue: List<NovaTrack> = emptyList()
@@ -52,11 +55,18 @@ object NovaMusicEngine {
     private var cachedLocalTracks: List<NovaTrack> = emptyList()
 
     @Volatile
+    private var loadingStartedAtMs: Long = 0L
+
+    @Volatile
     var currentTrack: NovaTrack? = null
         private set
 
     @Volatile
     var isPlaying: Boolean = false
+        private set
+
+    @Volatile
+    var isLoading: Boolean = false
         private set
 
     @Volatile
@@ -72,6 +82,10 @@ object NovaMusicEngine {
 
     fun removeListener(listener: (NovaTrack?, Boolean) -> Unit) {
         listeners.remove(listener)
+    }
+
+    private fun isTransitionLocked(): Boolean {
+        return isLoading && (System.currentTimeMillis() - loadingStartedAtMs) < LOADING_LOCK_TIMEOUT_MS
     }
 
     private fun notifyState(context: Context? = null) {
@@ -116,9 +130,6 @@ object NovaMusicEngine {
         return if (f.exists() && f.length() > 512L) f.absolutePath else null
     }
 
-    /**
-     * Automatically removes any cached song older than 20 days to keep storage clean
-     */
     fun cleanupExpiredCacheAsync(context: Context) {
         val appCtx = context.applicationContext
         cacheExecutor.execute {
@@ -138,7 +149,6 @@ object NovaMusicEngine {
                     File(dir, "$base.art").delete()
                 }
             }
-            // Remove orphan temp files older than 1 day
             dir.listFiles { f -> f.name.endsWith(".tmp") || f.name.endsWith(".arttmp") }?.forEach {
                 if (now - it.lastModified() > 24L * 60L * 60L * 1000L) it.delete()
             }
@@ -146,9 +156,6 @@ object NovaMusicEngine {
         }
     }
 
-    /**
-     * Permanently saves any online/cached song to device storage (Music/NovaPulse)
-     */
     fun downloadTrackToDevice(
         context: Context,
         track: NovaTrack,
@@ -295,7 +302,7 @@ object NovaMusicEngine {
                 connectTimeout = 9000
                 readTimeout = 15000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "NovaPulse/4.4 (Android)")
+                setRequestProperty("User-Agent", "NovaPulse/4.5 (Android)")
             }
             if (conn.responseCode !in 200..299) return false
             var total = 0L
@@ -571,7 +578,7 @@ object NovaMusicEngine {
                 requestMethod = "GET"
                 connectTimeout = 6500
                 readTimeout = 6500
-                setRequestProperty("User-Agent", "NovaPulse/4.4 (Android)")
+                setRequestProperty("User-Agent", "NovaPulse/4.5 (Android)")
             }
             if (conn.responseCode == 200) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -583,19 +590,24 @@ object NovaMusicEngine {
         }
     }
 
-    // ================= PLAYBACK & SMART AUTO-NEXT =================
+    // ================= STRICT ONE-CLICK = ONE-SONG PLAYBACK ENGINE =================
 
     fun playFromQueue(context: Context, tracks: List<NovaTrack>, index: Int) {
         if (tracks.isEmpty() || index !in tracks.indices) return
-        queue = tracks
+        val token = playbackToken.incrementAndGet()
+        queue = tracks.toList()
         currentIndex = index
-        playTrackInternal(context.applicationContext, tracks[index])
+        playTrackInternal(context.applicationContext, queue[index], token)
     }
 
-    private fun playTrackInternal(appContext: Context, track: NovaTrack) {
+    private fun playTrackInternal(appContext: Context, track: NovaTrack, token: Long) {
+        if (token != playbackToken.get()) return
         releasePlayerOnly()
         currentTrack = track
         isPlaying = false
+        isLoading = true
+        loadingStartedAtMs = System.currentTimeMillis()
+
         playedHistoryIds.add(track.id)
         if (playedHistoryIds.size > 40) {
             val first = playedHistoryIds.firstOrNull()
@@ -635,17 +647,31 @@ object NovaMusicEngine {
             }
 
             mp.setOnPreparedListener { readyPlayer ->
+                if (token != playbackToken.get()) {
+                    try {
+                        readyPlayer.release()
+                    } catch (_: Exception) {
+                    }
+                    return@setOnPreparedListener
+                }
                 try {
                     readyPlayer.start()
+                    isLoading = false
                     isPlaying = true
                     notifyState(appContext)
                 } catch (_: Exception) {
+                    isLoading = false
+                    isPlaying = false
+                    notifyState(appContext)
                 }
             }
             mp.setOnCompletionListener {
-                handleTrackFinished(appContext, track)
+                if (token != playbackToken.get()) return@setOnCompletionListener
+                handleTrackFinished(appContext, track, forceAutoNext = false)
             }
             mp.setOnErrorListener { _, _, _ ->
+                if (token != playbackToken.get()) return@setOnErrorListener true
+                isLoading = false
                 isPlaying = false
                 notifyState(appContext)
                 true
@@ -653,19 +679,21 @@ object NovaMusicEngine {
             mp.prepareAsync()
             player = mp
         } catch (_: Exception) {
+            isLoading = false
             isPlaying = false
             notifyState(appContext)
         }
     }
 
-    private fun handleTrackFinished(appContext: Context, finishedTrack: NovaTrack) {
-        if (repeatOneEnabled) {
-            playTrackInternal(appContext, finishedTrack)
+    private fun handleTrackFinished(appContext: Context, finishedTrack: NovaTrack, forceAutoNext: Boolean) {
+        if (!forceAutoNext && repeatOneEnabled) {
+            val token = playbackToken.incrementAndGet()
+            playTrackInternal(appContext, finishedTrack, token)
             return
         }
 
         val prefs = PrefsManager(appContext)
-        if (!prefs.musicAutoNextSimilar) {
+        if (!forceAutoNext && !prefs.musicAutoNextSimilar) {
             stopAndRelease(appContext)
             return
         }
@@ -674,35 +702,49 @@ object NovaMusicEngine {
             val pool = if (cachedLocalTracks.isNotEmpty()) cachedLocalTracks else queue.filter { it.isLocal }
             val nextLocal = pickBestLocalMatch(pool, finishedTrack)
             if (nextLocal != null) {
+                val token = playbackToken.incrementAndGet()
                 queue = pool
                 currentIndex = pool.indexOf(nextLocal).coerceAtLeast(0)
-                playTrackInternal(appContext, nextLocal)
+                playTrackInternal(appContext, nextLocal, token)
             } else {
                 stopAndRelease(appContext)
             }
             return
         }
 
+        // Lock state immediately so extra rapid clicks never stack up!
+        val token = playbackToken.incrementAndGet()
+        releasePlayerOnly()
+        isPlaying = false
+        isLoading = true
+        loadingStartedAtMs = System.currentTimeMillis()
+        notifyState(appContext)
+
         executor.execute {
+            if (token != playbackToken.get()) return@execute
             val similar = fetchSimilarTracksSync(appContext, finishedTrack)
+            if (token != playbackToken.get()) return@execute
+
             val nextPick = similar.firstOrNull { !playedHistoryIds.contains(it.id) }
                 ?: similar.firstOrNull { it.id != finishedTrack.id }
 
             mainHandler.post {
+                if (token != playbackToken.get()) return@post
                 if (nextPick != null) {
                     queue = similar
                     currentIndex = similar.indexOf(nextPick).coerceAtLeast(0)
-                    playTrackInternal(appContext, nextPick)
+                    playTrackInternal(appContext, nextPick, token)
                 } else {
                     val cachedFallback = prefs.getRecentTracks().firstOrNull {
                         it.id != finishedTrack.id && isTrackCachedOffline(appContext, it)
                     }
                     if (cachedFallback != null) {
-                        playTrackInternal(appContext, cachedFallback)
+                        playTrackInternal(appContext, cachedFallback, token)
                     } else if (queue.size > 1 && currentIndex + 1 < queue.size) {
                         currentIndex++
-                        playTrackInternal(appContext, queue[currentIndex])
+                        playTrackInternal(appContext, queue[currentIndex], token)
                     } else {
+                        isLoading = false
                         stopAndRelease(appContext)
                     }
                 }
@@ -725,6 +767,7 @@ object NovaMusicEngine {
     }
 
     fun togglePlayPause(context: Context) {
+        if (isTransitionLocked()) return
         val appCtx = context.applicationContext
         val mp = player
         if (mp != null) {
@@ -744,26 +787,53 @@ object NovaMusicEngine {
         MediaListenerService.togglePlayPause(appCtx)
     }
 
+    /**
+     * Strict 1-click = 1-song skip! Ignores spam clicks while loading and jumps instantly inside queue
+     */
     fun playNext(context: Context) {
+        if (isTransitionLocked()) return
         val appCtx = context.applicationContext
+
+        if (queue.size > 1 && currentIndex in queue.indices) {
+            val nextIdx = if (shuffleEnabled) {
+                val others = queue.indices.filter { it != currentIndex }
+                others.random()
+            } else if (currentIndex + 1 < queue.size) {
+                currentIndex + 1
+            } else {
+                -1
+            }
+
+            if (nextIdx in queue.indices) {
+                val token = playbackToken.incrementAndGet()
+                currentIndex = nextIdx
+                playTrackInternal(appCtx, queue[nextIdx], token)
+                return
+            }
+        }
+
         val cur = currentTrack
         if (cur != null && PrefsManager(appCtx).musicAutoNextSimilar) {
-            handleTrackFinished(appCtx, cur)
+            handleTrackFinished(appCtx, cur, forceAutoNext = true)
             return
         }
-        if (queue.isNotEmpty() && currentIndex >= 0) {
-            currentIndex = if (shuffleEnabled) queue.indices.random() else (currentIndex + 1) % queue.size
-            playTrackInternal(appCtx, queue[currentIndex])
+
+        if (queue.isNotEmpty()) {
+            val token = playbackToken.incrementAndGet()
+            currentIndex = 0
+            playTrackInternal(appCtx, queue[0], token)
         } else {
             MediaListenerService.skipNext(appCtx)
         }
     }
 
     fun playPrevious(context: Context) {
+        if (isTransitionLocked()) return
         val appCtx = context.applicationContext
         if (queue.isNotEmpty() && currentIndex >= 0) {
+            val token = playbackToken.incrementAndGet()
             currentIndex = if (currentIndex - 1 < 0) queue.lastIndex else currentIndex - 1
-            playTrackInternal(appCtx, queue[currentIndex])
+            playTrackInternal(appCtx, queue[currentIndex], token)
         } else {
             MediaListenerService.skipPrevious(appCtx)
         }
@@ -774,6 +844,7 @@ object NovaMusicEngine {
     fun getDurationMs(): Int = try { player?.duration ?: 0 } catch (_: Exception) { 0 }
 
     fun seekTo(ms: Int) {
+        if (isLoading) return
         try {
             player?.seekTo(ms.coerceAtLeast(0))
         } catch (_: Exception) {
@@ -781,9 +852,11 @@ object NovaMusicEngine {
     }
 
     fun stopAndRelease(context: Context? = null) {
+        playbackToken.incrementAndGet()
         releasePlayerOnly()
         currentTrack = null
         isPlaying = false
+        isLoading = false
         notifyState(context)
     }
 

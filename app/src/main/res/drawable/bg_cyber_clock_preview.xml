@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="360dp"
+    android:height="156dp"
+    android:viewportWidth="360"
+    android:viewportHeight="156">
+
+    <!-- Center/Right Sharp-Cut Chamfered Weather Panel -->
+    <path android:pathData="M112,24 L276,24 L298,46 L298,110 L276,132 L112,132 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="298"
+                android:endY="132"
+                android:startX="112"
+                android:startY="24"
+                android:type="linear">
+                <item android:color="#8C071B36" android:offset="0.0" />
+                <item android:color="#800B1628" android:offset="0.55" />
+                <item android:color="#8C1E1912" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M112,24 L276,24 L298,46 L298,110 L276,132 L112,132 Z"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="miter">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="298"
+                android:endY="132"
+                android:startX="112"
+                android:startY="24"
+                android:type="linear">
+                <item android:color="#38BDF8" android:offset="0.0" />
+                <item android:color="#60A5FA" android:offset="0.55" />
+                <item android:color="#FBBF24" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Left Outer Subtle Halo Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M78,10 A68,68 0 1,1 77.9,10 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#5538BDF8" />
+
+    <!-- Left Main Cyber Clock Circle Fill -->
+    <path
+        android:fillColor="#B8061224"
+        android:pathData="M78,20 A58,58 0 1,1 77.9,20 Z" />
+
+    <!-- Left Main Dual-Tone Neon Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M78,20 A58,58 0 1,1 77.9,20 Z"
+        android:strokeWidth="3.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="136"
+                android:endY="136"
+                android:startX="20"
+                android:startY="20"
+                android:type="linear">
+                <item android:color="#38BDF8" android:offset="0.0" />
+                <item android:color="#FDE047" android:offset="0.45" />
+                <item android:color="#0EA5E9" android:offset="0.85" />
+                <item android:color="#FBBF24" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Small Cyan Star Inside Top of Ring -->
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M78,32 L79.5,37.5 L85,39 L79.5,40.5 L78,46 L76.5,40.5 L71,39 L76.5,37.5 Z" />
+
+    <!-- Far-Right Vertical Cyber Star + Dots Pill -->
+    <path
+        android:fillColor="#8C07172E"
+        android:pathData="M312,44 C312,33 321,24 332,24 C343,24 352,33 352,44 L352,112 C352,123 343,132 332,132 C321,132 312,123 312,112 Z"
+        android:strokeWidth="1.6"
+        android:strokeColor="#9938BDF8" />
+
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M332,34 L334.2,42.8 L343,45 L334.2,47.2 L332,56 L329.8,47.2 L321,45 L329.8,42.8 Z" />
+
+    <path android:fillColor="#64748B" android:pathData="M332,70 A2.5,2.5 0 1,1 331.9,70 Z" />
+    <path android:fillColor="#64748B" android:pathData="M332,83 A2.5,2.5 0 1,1 331.9,83 Z" />
+    <path android:fillColor="#94A3B8" android:pathData="M332,96 A2.5,2.5 0 1,1 331.9,96 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M332,109 A3.2,3.2 0 1,1 331.9,109 Z" />
+</vector>

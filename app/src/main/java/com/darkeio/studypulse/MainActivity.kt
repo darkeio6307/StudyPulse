@@ -109,7 +109,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ivHomeHeroBanner: ImageView
     private lateinit var tvHomeWelcomeName: TextView
     private lateinit var tvHomeQuote: TextView
-    private lateinit var btnStartStop: Button
+    private lateinit var btnStartStop: TextView
     private lateinit var tvHomeStatus: TextView
     private lateinit var tvTileLikedCount: TextView
     private lateinit var tvTileLocalCount: TextView

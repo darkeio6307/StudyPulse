@@ -9,11 +9,15 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -103,7 +107,10 @@ object WidgetRefreshHelper {
         }
     }
 
-    fun loadChamferedPhotoBitmap(context: Context, uriStr: String): Bitmap? {
+    /**
+     * Renders a crisp, smooth iOS-rounded photo with an exact flush Cyan-Gold border (ZERO gap!)
+     */
+    fun loadFlushRoundedPhotoFrame(context: Context, uriStr: String): Bitmap? {
         return try {
             val uri = Uri.parse(uriStr)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -113,7 +120,7 @@ object WidgetRefreshHelper {
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
             var sample = 1
-            while (bounds.outWidth / sample > 480 || bounds.outHeight / sample > 480) {
+            while (bounds.outWidth / sample > 560 || bounds.outHeight / sample > 560) {
                 sample *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -121,30 +128,42 @@ object WidgetRefreshHelper {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: return null
 
-            val target = 340
+            val target = 420
+            val radius = 52f
+            val stroke = 7f
             val out = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val c = 28f
-            val maskPath = Path().apply {
-                moveTo(c, 0f)
-                lineTo(target - c, 0f)
-                lineTo(target.toFloat(), c)
-                lineTo(target.toFloat(), target - c)
-                lineTo(target - c, target.toFloat())
-                lineTo(c, target.toFloat())
-                lineTo(0f, target - c)
-                lineTo(0f, c)
-                close()
-            }
-            canvas.drawPath(maskPath, paint)
-            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
 
+            val photoRect = RectF(stroke / 2f, stroke / 2f, target - stroke / 2f, target - stroke / 2f)
+            val clipPath = Path().apply { addRoundRect(photoRect, radius, radius, Path.Direction.CW) }
+
+            // Draw photo flush inside exact rounded rect
+            canvas.save()
+            canvas.clipPath(clipPath)
             val minSide = minOf(raw.width, raw.height)
             val left = (raw.width - minSide) / 2
             val top = (raw.height - minSide) / 2
-            canvas.drawBitmap(raw, Rect(left, top, left + minSide, top + minSide), Rect(0, 0, target, target), paint)
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(raw, Rect(left, top, left + minSide, top + minSide), photoRect, imgPaint)
+            canvas.restore()
             raw.recycle()
+
+            // Crisp Cyan -> Gold metallic rounded border drawn directly on the perimeter
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = stroke
+                shader = LinearGradient(
+                    0f, 0f, target.toFloat(), target.toFloat(),
+                    intArrayOf(
+                        Color.parseColor("#38BDF8"),
+                        Color.parseColor("#60A5FA"),
+                        Color.parseColor("#FBBF24")
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRoundRect(photoRect, radius, radius, borderPaint)
             out
         } catch (_: Exception) {
             null
@@ -201,7 +220,6 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
-            // 3D Textured HUD layers inside ONE unified 4x2 widget
             views.setImageViewBitmap(R.id.ivClockRingBg, CyberWidgetRenderer.renderClockRingOnly(prefs.themeStyle, context))
             views.setImageViewBitmap(R.id.ivWeatherPanelBg, CyberWidgetRenderer.renderWeatherPanelOnly(prefs.themeStyle, context))
             views.setImageViewBitmap(R.id.ivStarPillBg, CyberWidgetRenderer.renderStarPillOnly(prefs.themeStyle, context))
@@ -625,18 +643,20 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_photo_frame)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f, context)
-            views.setImageViewBitmap(R.id.ivPhotoFrameBg, bgBmp)
-
             val uriStr = prefs.photoWidgetUri
-            val photoBmp = if (!uriStr.isNullOrBlank()) {
-                WidgetRefreshHelper.loadChamferedPhotoBitmap(context, uriStr)
+            val flushBmp = if (!uriStr.isNullOrBlank()) {
+                WidgetRefreshHelper.loadFlushRoundedPhotoFrame(context, uriStr)
             } else null
 
-            if (photoBmp != null) {
-                views.setImageViewBitmap(R.id.ivPhotoContent, photoBmp)
+            if (flushBmp != null) {
+                // Full-bleed flush rounded photo + Cyan-Gold border directly on frame (ZERO edge gap!)
+                views.setImageViewBitmap(R.id.ivPhotoFrameBg, flushBmp)
+                views.setViewVisibility(R.id.ivPhotoContent, View.GONE)
                 views.setViewVisibility(R.id.tvPhotoHint, View.GONE)
             } else {
+                val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f, context)
+                views.setImageViewBitmap(R.id.ivPhotoFrameBg, bgBmp)
+                views.setViewVisibility(R.id.ivPhotoContent, View.VISIBLE)
                 views.setImageViewResource(R.id.ivPhotoContent, R.drawable.ic_app_logo)
                 views.setViewVisibility(R.id.tvPhotoHint, View.VISIBLE)
             }

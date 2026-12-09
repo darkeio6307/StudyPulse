@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -13,6 +14,13 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
 
     <queries>
         <package android:name="com.google.android.googlequicksearchbox" />
@@ -32,7 +40,7 @@
         android:allowBackup="true"
         android:icon="@drawable/ic_app_logo"
         android:roundIcon="@drawable/ic_app_logo"
-        android:label="StudyPulse"
+        android:label="NovaPulse"
         android:supportsRtl="true"
         android:theme="@style/Theme.StudyPulse">
 
@@ -44,6 +52,28 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Built-in Zero-Lag PDF Reader + System-Wide "Open with NovaPulse" -->
+        <activity
+            android:name=".PdfReaderActivity"
+            android:exported="true"
+            android:label="NovaPulse PDF Reader"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
 
@@ -71,7 +101,7 @@
         <service
             android:name=".StudyAccessibilityService"
             android:exported="true"
-            android:label="StudyPulse Instant Circle Search"
+            android:label="NovaPulse Instant Circle Search"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -103,9 +133,14 @@
         </receiver>
 
         <receiver
+            android:name=".ExamReminderReceiver"
+            android:exported="false" />
+
+        <!-- 10 Sharp-Cut Cyber Glass Home Screen Widgets -->
+        <receiver
             android:name=".ClockWeatherWidgetProvider"
             android:exported="true"
-            android:label="StudyPulse Neon Clock &amp; Weather">
+            android:label="NovaPulse Cyber Clock &amp; Weather">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -120,7 +155,7 @@
         <receiver
             android:name=".BoardCountdownWidgetProvider"
             android:exported="true"
-            android:label="StudyPulse Board Countdown">
+            android:label="NovaPulse Exam Countdown">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -135,7 +170,7 @@
         <receiver
             android:name=".StudyFocusWidgetProvider"
             android:exported="true"
-            android:label="StudyPulse Study Focus">
+            android:label="NovaPulse Study Focus">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -145,6 +180,100 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_study_focus_info" />
+        </receiver>
+
+        <receiver
+            android:name=".SignatureNameWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Royal Name Banner">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_signature_name_info" />
+        </receiver>
+
+        <receiver
+            android:name=".AnalogWatchWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Analog Watch (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_analog_watch_info" />
+        </receiver>
+
+        <receiver
+            android:name=".MusicBarWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Music Bar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="com.darkeio.studypulse.WIDGET_MUSIC_PREV" />
+                <action android:name="com.darkeio.studypulse.WIDGET_MUSIC_PLAY_PAUSE" />
+                <action android:name="com.darkeio.studypulse.WIDGET_MUSIC_NEXT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_music_bar_info" />
+        </receiver>
+
+        <receiver
+            android:name=".SocialVibesWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Our Vibes (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_social_vibes_info" />
+        </receiver>
+
+        <receiver
+            android:name=".QuickNotesWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Quick Notes (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_notes_info" />
+        </receiver>
+
+        <receiver
+            android:name=".PhotoFrameWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Photo Frame (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_photo_frame_info" />
+        </receiver>
+
+        <receiver
+            android:name=".GoogleSearchWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Google Search Bar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_google_search_info" />
         </receiver>
 
         <provider

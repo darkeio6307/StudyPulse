@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -202,9 +203,8 @@ object NovaMusicEngine {
         return "JioSaavn Stream"
     }
 
-    private fun extractBestMediaUrl(arr: org.json.JSONArray?): String? {
+    private fun extractBestMediaUrl(arr: JSONArray?): String? {
         if (arr == null || arr.length() == 0) return null
-        // Last item in Saavn arrays is usually highest quality (320kbps / 500x500)
         for (i in arr.length() - 1 downTo 0) {
             val item = arr.optJSONObject(i) ?: continue
             val u = item.optString("url").ifBlank { item.optString("link") }
@@ -254,34 +254,33 @@ object NovaMusicEngine {
         notifyState()
 
         try {
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                if (track.isLocal) {
-                    setDataSource(appContext, Uri.parse(track.streamUrl))
-                } else {
-                    setDataSource(track.streamUrl)
-                }
-                setOnPreparedListener { readyPlayer ->
-                    readyPlayer.start()
-                    isPlaying = true
-                    notifyState()
-                    WidgetRefreshHelper.refreshAllWidgets(appContext)
-                }
-                setOnCompletionListener {
-                    playNext(appContext)
-                }
-                setOnErrorListener { _, _, _ ->
-                    isPlaying = false
-                    notifyState()
-                    true
-                }
-                prepareAsync()
+            val mp = MediaPlayer()
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+            if (track.isLocal) {
+                mp.setDataSource(appContext, Uri.parse(track.streamUrl))
+            } else {
+                mp.setDataSource(track.streamUrl)
             }
+            mp.setOnPreparedListener { readyPlayer ->
+                readyPlayer.start()
+                isPlaying = true
+                notifyState()
+                WidgetRefreshHelper.refreshAllWidgets(appContext)
+            }
+            mp.setOnCompletionListener {
+                playNext(appContext)
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                isPlaying = false
+                notifyState()
+                true
+            }
+            mp.prepareAsync()
             player = mp
         } catch (_: Exception) {
             isPlaying = false
@@ -306,7 +305,6 @@ object NovaMusicEngine {
             } catch (_: Exception) {
             }
         }
-        // Fallback to external music player (Spotify / YT Music) if in-app player is idle
         MediaListenerService.togglePlayPause(context)
     }
 

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="200dp"
+    android:height="200dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+
+    <path android:pathData="M100,14 A86,86 0 1,1 99.9,14 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="186"
+                android:endY="186"
+                android:startX="14"
+                android:startY="14"
+                android:type="linear">
+                <item android:color="#C806152B" android:offset="0.0" />
+                <item android:color="#C0081324" android:offset="0.55" />
+                <item android:color="#C81C150F" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M100,14 A86,86 0 1,1 99.9,14 Z"
+        android:strokeWidth="6">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="186"
+                android:endY="186"
+                android:startX="14"
+                android:startY="14"
+                android:type="linear">
+                <item android:color="#4038BDF8" android:offset="0.0" />
+                <item android:color="#45FBBF24" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M100,14 A86,86 0 1,1 99.9,14 Z"
+        android:strokeWidth="2.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="186"
+                android:endY="186"
+                android:startX="14"
+                android:startY="14"
+                android:type="linear">
+                <item android:color="#38BDF8" android:offset="0.0" />
+                <item android:color="#60A5FA" android:offset="0.45" />
+                <item android:color="#FBBF24" android:offset="0.82" />
+                <item android:color="#FDE047" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 12, 3, 6, 9 Major Golden Ticks -->
+    <path
+        android:pathData="M100,24 L100,36 M176,100 L164,100 M100,176 L100,164 M24,100 L36,100"
+        android:strokeWidth="3.2"
+        android:strokeColor="#FBBF24"
+        android:strokeLineCap="round" />
+
+    <!-- Minor Hour Dots -->
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M138,34 A2.2,2.2 0 1,1 137.9,34 Z M166,62 A2.2,2.2 0 1,1 165.9,62 Z M166,138 A2.2,2.2 0 1,1 165.9,138 Z M138,166 A2.2,2.2 0 1,1 137.9,166 Z M62,166 A2.2,2.2 0 1,1 61.9,166 Z M34,138 A2.2,2.2 0 1,1 33.9,138 Z M34,62 A2.2,2.2 0 1,1 33.9,62 Z M62,34 A2.2,2.2 0 1,1 61.9,34 Z" />
+
+    <!-- Top Cyan Accent Star -->
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M100,48 L101.8,54.2 L108,56 L101.8,57.8 L100,64 L98.2,57.8 L92,56 L98.2,54.2 Z" />
+</vector>

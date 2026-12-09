@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetGoogleRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="2dp">
+
+    <ImageView
+        android:id="@+id/ivGoogleBg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Search Bar Glass"
+        android:scaleType="fitXY"
+        android:src="@drawable/bg_widget_chamfered" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="14dp">
+
+        <LinearLayout
+            android:id="@+id/btnGoogleTextSearch"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:background="@drawable/bg_glass_card"
+                android:gravity="center"
+                android:text="G"
+                android:textColor="@color/neon_cyan"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:text="Search Google..."
+                android:textColor="#CBD5E1"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/btnGoogleVoice"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:contentDescription="Voice Search"
+            android:padding="6dp"
+            android:src="@android:drawable/ic_btn_speak_now"
+            android:tint="#38BDF8" />
+
+        <ImageView
+            android:id="@+id/btnGoogleLens"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:contentDescription="Lens Search"
+            android:padding="6dp"
+            android:src="@android:drawable/ic_menu_camera"
+            android:tint="#FBBF24" />
+    </LinearLayout>
+</FrameLayout>

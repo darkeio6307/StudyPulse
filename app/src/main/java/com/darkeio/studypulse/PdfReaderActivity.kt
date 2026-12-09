@@ -95,6 +95,7 @@ class PdfReaderActivity : AppCompatActivity() {
 
     private var fileDescriptor: ParcelFileDescriptor? = null
     private var pdfRenderer: PdfRenderer? = null
+    private var currentPdfStorageKey: String = ""
     private var currentPageIndex = 0
     private var totalPages = 0
     private var darkInvertOn = false // Default OFF!
@@ -110,13 +111,11 @@ class PdfReaderActivity : AppCompatActivity() {
             if (!timerActive) return
             sessionSeconds++
             pendingFlushSeconds++
-            val m = sessionSeconds / 60
-            val s = sessionSeconds % 60
-            val timerStr = String.format(Locale.ENGLISH, "%02d:%02d", m, s)
-            tvSessionTimer.text = "Study Session • $timerStr"
-            tvFloatingClockTime.text = clockFmt.format(Date())
-            tvFloatingClockTimer.text = timerStr
+            updateTimerLabels()
 
+            if (sessionSeconds % 5L == 0L) {
+                savePerPdfProgress()
+            }
             if (pendingFlushSeconds >= 15L) {
                 prefs.addStudySeconds(pendingFlushSeconds)
                 pendingFlushSeconds = 0L
@@ -133,7 +132,7 @@ class PdfReaderActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
             closeDrawer()
-            openPdfUri(uri, 0)
+            openPdfUri(uri)
         } else if (pdfRenderer == null) {
             finish()
         }
@@ -144,7 +143,6 @@ class PdfReaderActivity : AppCompatActivity() {
         prefs = PrefsManager(this)
         readerPrefs = getSharedPreferences("novapulse_pdf_v44", Context.MODE_PRIVATE)
 
-        // Default Dark Reading Mode = OFF
         darkInvertOn = readerPrefs.getBoolean("dark_mode_v2", false)
         clockVisible = readerPrefs.getBoolean("clock_visible", true)
         orientationMode = readerPrefs.getInt("orientation_mode", 0)
@@ -180,7 +178,7 @@ class PdfReaderActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyImmersiveFullScreen()
-        tvFloatingClockTime.text = clockFmt.format(Date())
+        updateTimerLabels()
         if (pdfRenderer != null) {
             timerActive = true
             mainHandler.removeCallbacks(sessionTicker)
@@ -191,6 +189,7 @@ class PdfReaderActivity : AppCompatActivity() {
     override fun onPause() {
         timerActive = false
         mainHandler.removeCallbacks(sessionTicker)
+        savePerPdfProgress()
         if (pendingFlushSeconds > 0L) {
             prefs.addStudySeconds(pendingFlushSeconds)
             pendingFlushSeconds = 0L
@@ -199,11 +198,47 @@ class PdfReaderActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        savePerPdfProgress()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        savePerPdfProgress()
         pdfView.releaseResources()
         closePdfSafely()
         renderExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun makePdfStorageKey(uriStr: String): String {
+        return uriStr.hashCode().toUInt().toString(16)
+    }
+
+    private fun savePerPdfProgress() {
+        if (currentPdfStorageKey.isBlank()) return
+        readerPrefs.edit()
+            .putLong("pdf_timer_$currentPdfStorageKey", sessionSeconds)
+            .putInt("pdf_page_$currentPdfStorageKey", currentPageIndex)
+            .apply()
+    }
+
+    private fun formatTimer(sec: Long): String {
+        val h = sec / 3600L
+        val m = (sec % 3600L) / 60L
+        val s = sec % 60L
+        return if (h > 0L) {
+            String.format(Locale.ENGLISH, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.ENGLISH, "%02d:%02d", m, s)
+        }
+    }
+
+    private fun updateTimerLabels() {
+        val timerStr = formatTimer(sessionSeconds)
+        tvSessionTimer.text = "PDF Study Time • $timerStr"
+        tvFloatingClockTime.text = clockFmt.format(Date())
+        tvFloatingClockTimer.text = timerStr
     }
 
     private fun applyOrientationMode() {
@@ -251,7 +286,6 @@ class PdfReaderActivity : AppCompatActivity() {
             setBackgroundColor(if (darkInvertOn) Color.parseColor("#0B0E14") else Color.parseColor("#DDE3EC"))
         }
 
-        // 1. Crisp Vector-Zoom Continuous PDF View
         pdfView = ContinuousPdfView(
             context = this,
             renderExecutor = renderExecutor,
@@ -260,6 +294,7 @@ class PdfReaderActivity : AppCompatActivity() {
                 if (pageIdx != currentPageIndex) {
                     currentPageIndex = pageIdx
                     prefs.lastPdfPage = pageIdx
+                    savePerPdfProgress()
                     tvPageInfo.text = "Page ${pageIdx + 1} of $totalPages"
                     if (seekPage.progress != pageIdx) seekPage.progress = pageIdx
                 }
@@ -273,7 +308,7 @@ class PdfReaderActivity : AppCompatActivity() {
         }
         rootStage.addView(pdfView)
 
-        // 2. Movable In-Built Floating Clock Pill (Works in Portrait & Landscape)
+        // Movable In-Built Floating Clock Pill
         floatingClockPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -367,7 +402,7 @@ class PdfReaderActivity : AppCompatActivity() {
         rootStage.addView(floatingClockPill)
         rootStage.post { positionClockFromRatios() }
 
-        // 3. Modern Scrollable Side Bar (Supports BOTH Portrait & Landscape cleanly)
+        // Responsive Scrollable Side Drawer
         drawerBackdrop = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -426,18 +461,42 @@ class PdfReaderActivity : AppCompatActivity() {
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(4), 0, 0)
         }
+        val timerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(14))
+        }
         tvSessionTimer = TextView(this).apply {
-            text = "Study Session • 00:00"
+            text = "PDF Study Time • 00:00"
             setTextColor(Color.parseColor("#FBBF24"))
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(4), 0, dp(14))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val btnResetTimer = TextView(this).apply {
+            text = "Reset"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#22FFFFFF"))
+            }
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            setOnClickListener {
+                sessionSeconds = 0L
+                savePerPdfProgress()
+                updateTimerLabels()
+                Toast.makeText(this@PdfReaderActivity, "This PDF timer reset to 00:00", Toast.LENGTH_SHORT).show()
+            }
+        }
+        timerRow.addView(tvSessionTimer)
+        timerRow.addView(btnResetTimer)
+
         drawerPanel.addView(lblHeader)
         drawerPanel.addView(tvDocTitle)
-        drawerPanel.addView(tvSessionTimer)
+        drawerPanel.addView(timerRow)
 
-        // Page Navigation Card
         val pageCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -498,7 +557,6 @@ class PdfReaderActivity : AppCompatActivity() {
         pageCard.addView(navRow)
         drawerPanel.addView(pageCard)
 
-        // Highlighted Instant Circle Search Button
         val btnCircle = TextView(this).apply {
             text = "✦  Circle to Search (Instant)"
             setTextColor(Color.parseColor("#040B18"))
@@ -520,7 +578,6 @@ class PdfReaderActivity : AppCompatActivity() {
         }
         drawerPanel.addView(btnCircle)
 
-        // Sleek Toggle Rows
         val darkRow = makeToggleRow("Dark Reading Mode", "Invert white PDF pages") {
             darkInvertOn = !darkInvertOn
             readerPrefs.edit().putBoolean("dark_mode_v2", darkInvertOn).apply()
@@ -532,7 +589,7 @@ class PdfReaderActivity : AppCompatActivity() {
         badgeDarkMode = darkRow.second
         drawerPanel.addView(darkRow.first)
 
-        val clockRow = makeToggleRow("Floating Clock", "Movable live time & timer") {
+        val clockRow = makeToggleRow("Floating Clock", "Saved timer resumes per PDF") {
             clockVisible = !clockVisible
             readerPrefs.edit().putBoolean("clock_visible", clockVisible).apply()
             floatingClockPill.visibility = if (clockVisible) View.VISIBLE else View.GONE
@@ -559,7 +616,6 @@ class PdfReaderActivity : AppCompatActivity() {
         badgeKeepAwake = awakeRow.second
         drawerPanel.addView(awakeRow.first)
 
-        // Bottom Utility Row (Open PDF + Close)
         val utilRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -600,7 +656,7 @@ class PdfReaderActivity : AppCompatActivity() {
         drawerPanel.addView(utilRow)
 
         val tipText = TextView(this).apply {
-            text = "Pinch up to 5x for sharp HD text • Drag clock anywhere • Tap page once to hide/show menu"
+            text = "Each PDF saves its own timer & page automatically • Pinch up to 5x for sharp HD text"
             setTextColor(Color.parseColor("#64748B"))
             textSize = 10.5f
             setPadding(dp(2), dp(12), dp(2), 0)
@@ -657,19 +713,17 @@ class PdfReaderActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
-        val tvT = TextView(this).apply {
+        col.addView(TextView(this).apply {
             text = title
             setTextColor(Color.WHITE)
             textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
-        }
-        val tvS = TextView(this).apply {
+        })
+        col.addView(TextView(this).apply {
             text = sub
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 10f
-        }
-        col.addView(tvT)
-        col.addView(tvS)
+        })
 
         val pill = TextView(this).apply {
             textSize = 10f
@@ -817,22 +871,33 @@ class PdfReaderActivity : AppCompatActivity() {
         val externalUri = if (intent?.action == Intent.ACTION_VIEW) intent.data else null
         val extraUriStr = intent?.getStringExtra(EXTRA_PDF_URI)
         val uriToOpen = externalUri
-            ?: extraUriStr?.let { Uri.parse(it) }
-            ?: prefs.lastPdfUri?.let { Uri.parse(it) }
+            ?: extraUriStr?.let { parsePdfSourceUri(it) }
+            ?: prefs.lastPdfUri?.let { parsePdfSourceUri(it) }
 
         if (uriToOpen != null) {
-            val resumePage = if (uriToOpen.toString() == prefs.lastPdfUri) prefs.lastPdfPage else 0
-            openPdfUri(uriToOpen, resumePage)
+            openPdfUri(uriToOpen)
         } else {
             pdfPicker.launch(arrayOf("application/pdf"))
         }
     }
 
-    private fun openPdfUri(uri: Uri, startPage: Int) {
+    private fun parsePdfSourceUri(raw: String): Uri {
+        return if (raw.startsWith("/")) Uri.fromFile(File(raw)) else Uri.parse(raw)
+    }
+
+    private fun openPdfUri(uri: Uri) {
+        savePerPdfProgress()
         pdfView.releaseResources()
         closePdfSafely()
         try {
-            val pfd = contentResolver.openFileDescriptor(uri, "r")
+            val pfd = if (uri.scheme == "file" || uri.scheme == null) {
+                val path = uri.path ?: ""
+                val f = File(path)
+                if (!f.exists()) null else ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+            } else {
+                contentResolver.openFileDescriptor(uri, "r")
+            }
+
             if (pfd == null) {
                 Toast.makeText(this, "Unable to open this PDF file", Toast.LENGTH_SHORT).show()
                 return
@@ -842,9 +907,21 @@ class PdfReaderActivity : AppCompatActivity() {
             pdfRenderer = renderer
             totalPages = renderer.pageCount
 
+            val uriStr = uri.toString()
+            currentPdfStorageKey = makePdfStorageKey(uriStr)
+
+            // Restore THIS PDF's exact saved timer & exact saved page!
+            sessionSeconds = readerPrefs.getLong("pdf_timer_$currentPdfStorageKey", 0L)
+            val savedPerPdfPage = readerPrefs.getInt("pdf_page_$currentPdfStorageKey", -1)
+            val startPage = when {
+                savedPerPdfPage >= 0 -> savedPerPdfPage
+                uriStr == prefs.lastPdfUri -> prefs.lastPdfPage
+                else -> 0
+            }
+
             val name = queryFileName(uri) ?: "PDF Document"
             tvDocTitle.text = name
-            prefs.lastPdfUri = uri.toString()
+            prefs.lastPdfUri = uriStr
             prefs.lastPdfTitle = name
 
             val safeStart = startPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
@@ -852,6 +929,7 @@ class PdfReaderActivity : AppCompatActivity() {
             seekPage.max = (totalPages - 1).coerceAtLeast(0)
             seekPage.progress = safeStart
             tvPageInfo.text = "Page ${safeStart + 1} of $totalPages"
+            updateTimerLabels()
 
             pdfView.setDocument(renderer, safeStart)
 
@@ -864,6 +942,9 @@ class PdfReaderActivity : AppCompatActivity() {
     }
 
     private fun queryFileName(uri: Uri): String? {
+        if (uri.scheme == "file" || uri.scheme == null) {
+            return uri.path?.let { File(it).name }
+        }
         try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) return c.getString(0)
@@ -1111,9 +1192,6 @@ class PdfReaderActivity : AppCompatActivity() {
             }
         }
 
-        /**
-         * Renders the exact zoomed viewport directly from PDF vector data -> razor-sharp text at 2x-5x zoom!
-         */
         private fun renderVisibleHiResTiles() {
             val docRenderer = renderer ?: return
             if (pageCount <= 0 || pageTops.isEmpty() || width <= 0 || height <= 0 || zoom <= 1.18f) return
@@ -1203,7 +1281,6 @@ class PdfReaderActivity : AppCompatActivity() {
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             if (w > 0 && renderer != null && pageCount > 0) {
-                // Keep exact reading page when rotating between Portrait & Landscape!
                 if (oldw > 0 && pageTops.isNotEmpty()) {
                     pendingStartPage = findPageAtDocY(((scrollYPos + oldh * 0.25f) / zoom).coerceAtLeast(0f))
                     zoom = 1f
@@ -1364,7 +1441,6 @@ class PdfReaderActivity : AppCompatActivity() {
                     if (!forceLightOriginal) requestPageRender(i)
                 }
 
-                // Draw crisp vector-rendered zoomed tile directly over base bitmap!
                 val hiRes = hiResTiles[i]
                 if (hiRes != null && !hiRes.bitmap.isRecycled && zoom > 1.15f) {
                     val tileDst = RectF(

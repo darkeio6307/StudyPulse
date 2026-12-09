@@ -1,19 +1,24 @@
 package com.darkeio.studypulse
 
+import android.annotation.SuppressLint
 import android.app.ActivityOptions
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
@@ -34,6 +39,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.OverScroller
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -46,36 +52,53 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class PdfReaderActivity : AppCompatActivity() {
 
     private lateinit var prefs: PrefsManager
+    private lateinit var readerPrefs: android.content.SharedPreferences
     private lateinit var rootStage: FrameLayout
     private lateinit var pdfView: ContinuousPdfView
 
+    // Movable In-Built Floating Clock Pill
+    private lateinit var floatingClockPill: LinearLayout
+    private lateinit var tvFloatingClockTime: TextView
+    private lateinit var tvFloatingClockTimer: TextView
+    private var clockVisible = true
+    private var clockRatioX = 0.04f
+    private var clockRatioY = 0.03f
+
+    // Responsive Side Drawer (Works in Portrait & Landscape)
     private lateinit var drawerBackdrop: FrameLayout
-    private lateinit var drawerPanel: LinearLayout
+    private lateinit var drawerContainer: FrameLayout
     private lateinit var tvDocTitle: TextView
     private lateinit var tvSessionTimer: TextView
     private lateinit var tvPageInfo: TextView
     private lateinit var seekPage: SeekBar
-    private lateinit var btnDarkInvert: TextView
-    private lateinit var btnKeepAwake: TextView
+    private lateinit var badgeDarkMode: TextView
+    private lateinit var badgeClockMode: TextView
+    private lateinit var badgeOrientation: TextView
+    private lateinit var badgeKeepAwake: TextView
 
     private var localCircleView: CircleOverlayView? = null
 
     private val renderExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val clockFmt = SimpleDateFormat("h:mm a", Locale.ENGLISH)
 
     private var fileDescriptor: ParcelFileDescriptor? = null
     private var pdfRenderer: PdfRenderer? = null
     private var currentPageIndex = 0
     private var totalPages = 0
-    private var darkInvertOn = true
+    private var darkInvertOn = false // Default OFF!
+    private var orientationMode = 0  // 0=Auto, 1=Portrait, 2=Landscape
     private var drawerOpen = false
 
     private var sessionSeconds = 0L
@@ -89,7 +112,11 @@ class PdfReaderActivity : AppCompatActivity() {
             pendingFlushSeconds++
             val m = sessionSeconds / 60
             val s = sessionSeconds % 60
-            tvSessionTimer.text = String.format(Locale.ENGLISH, "Study Session: %02d:%02d", m, s)
+            val timerStr = String.format(Locale.ENGLISH, "%02d:%02d", m, s)
+            tvSessionTimer.text = "Study Session • $timerStr"
+            tvFloatingClockTime.text = clockFmt.format(Date())
+            tvFloatingClockTimer.text = timerStr
+
             if (pendingFlushSeconds >= 15L) {
                 prefs.addStudySeconds(pendingFlushSeconds)
                 pendingFlushSeconds = 0L
@@ -115,13 +142,28 @@ class PdfReaderActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = PrefsManager(this)
-        darkInvertOn = prefs.pdfDarkMode
+        readerPrefs = getSharedPreferences("novapulse_pdf_v44", Context.MODE_PRIVATE)
 
+        // Default Dark Reading Mode = OFF
+        darkInvertOn = readerPrefs.getBoolean("dark_mode_v2", false)
+        clockVisible = readerPrefs.getBoolean("clock_visible", true)
+        orientationMode = readerPrefs.getInt("orientation_mode", 0)
+        clockRatioX = readerPrefs.getFloat("clock_rx", 0.04f)
+        clockRatioY = readerPrefs.getFloat("clock_ry", 0.03f)
+
+        applyOrientationMode()
         applyImmersiveFullScreen()
         syncKeepScreenOnFlag()
         buildFullScreenUi()
         setupBackHandler()
         handleIncomingIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyImmersiveFullScreen()
+        updateResponsiveDrawerWidth()
+        rootStage.post { positionClockFromRatios() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -138,6 +180,7 @@ class PdfReaderActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyImmersiveFullScreen()
+        tvFloatingClockTime.text = clockFmt.format(Date())
         if (pdfRenderer != null) {
             timerActive = true
             mainHandler.removeCallbacks(sessionTicker)
@@ -161,6 +204,14 @@ class PdfReaderActivity : AppCompatActivity() {
         closePdfSafely()
         renderExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun applyOrientationMode() {
+        requestedOrientation = when (orientationMode) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        }
     }
 
     private fun applyImmersiveFullScreen() {
@@ -190,15 +241,17 @@ class PdfReaderActivity : AppCompatActivity() {
         })
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildFullScreenUi() {
         rootStage = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(if (darkInvertOn) Color.parseColor("#0B0E14") else Color.parseColor("#E2E8F0"))
+            setBackgroundColor(if (darkInvertOn) Color.parseColor("#0B0E14") else Color.parseColor("#DDE3EC"))
         }
 
+        // 1. Crisp Vector-Zoom Continuous PDF View
         pdfView = ContinuousPdfView(
             context = this,
             renderExecutor = renderExecutor,
@@ -207,7 +260,7 @@ class PdfReaderActivity : AppCompatActivity() {
                 if (pageIdx != currentPageIndex) {
                     currentPageIndex = pageIdx
                     prefs.lastPdfPage = pageIdx
-                    tvPageInfo.text = "Page ${pageIdx + 1} / $totalPages"
+                    tvPageInfo.text = "Page ${pageIdx + 1} of $totalPages"
                     if (seekPage.progress != pageIdx) seekPage.progress = pageIdx
                 }
             }
@@ -220,65 +273,184 @@ class PdfReaderActivity : AppCompatActivity() {
         }
         rootStage.addView(pdfView)
 
+        // 2. Movable In-Built Floating Clock Pill (Works in Portrait & Landscape)
+        floatingClockPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#DD061224"))
+                setStroke(dp(1), Color.parseColor("#AA38BDF8"))
+            }
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            elevation = dp(8).toFloat()
+            visibility = if (clockVisible) View.VISIBLE else View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val liveDot = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#38BDF8"))
+            }
+        }
+        tvFloatingClockTime = TextView(this).apply {
+            text = clockFmt.format(Date())
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val sep = TextView(this).apply {
+            text = " • "
+            setTextColor(Color.parseColor("#64748B"))
+            textSize = 11f
+        }
+        tvFloatingClockTimer = TextView(this).apply {
+            text = "00:00"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+        }
+        floatingClockPill.addView(liveDot)
+        floatingClockPill.addView(tvFloatingClockTime)
+        floatingClockPill.addView(sep)
+        floatingClockPill.addView(tvFloatingClockTimer)
+
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0f
+        var startY = 0f
+        var moved = false
+
+        floatingClockPill.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = v.x
+                    startY = v.y
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (abs(dx) > dp(4) || abs(dy) > dp(4)) moved = true
+                    val maxX = (rootStage.width - v.width - dp(8)).coerceAtLeast(dp(8)).toFloat()
+                    val maxY = (rootStage.height - v.height - dp(8)).coerceAtLeast(dp(8)).toFloat()
+                    v.x = (startX + dx).coerceIn(dp(8).toFloat(), maxX)
+                    v.y = (startY + dy).coerceIn(dp(8).toFloat(), maxY)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moved) {
+                        val availW = (rootStage.width - v.width).coerceAtLeast(1).toFloat()
+                        val availH = (rootStage.height - v.height).coerceAtLeast(1).toFloat()
+                        clockRatioX = (v.x / availW).coerceIn(0f, 1f)
+                        clockRatioY = (v.y / availH).coerceIn(0f, 1f)
+                        readerPrefs.edit()
+                            .putFloat("clock_rx", clockRatioX)
+                            .putFloat("clock_ry", clockRatioY)
+                            .apply()
+                    } else {
+                        toggleDrawer()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        rootStage.addView(floatingClockPill)
+        rootStage.post { positionClockFromRatios() }
+
+        // 3. Modern Scrollable Side Bar (Supports BOTH Portrait & Landscape cleanly)
         drawerBackdrop = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#75020617"))
+            setBackgroundColor(Color.parseColor("#80020617"))
             visibility = View.GONE
             setOnClickListener { closeDrawer() }
         }
 
-        drawerPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        drawerContainer = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
-                dp(294),
+                computeDrawerWidthPx(),
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.END
             )
-            setBackgroundColor(Color.parseColor("#F5061226"))
-            setPadding(dp(18), dp(42), dp(18), dp(26))
+            background = GradientDrawable().apply {
+                cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f, dp(22).toFloat(), dp(22).toFloat())
+                setColor(Color.parseColor("#F5051022"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
             setOnClickListener { }
         }
 
+        val drawerScroll = ScrollView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+
+        val drawerPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(16), dp(26), dp(16), dp(26))
+        }
+
         val lblHeader = TextView(this).apply {
-            text = "NOVAPULSE READER"
+            text = "NOVAPULSE READER PRO"
             setTextColor(Color.parseColor("#38BDF8"))
-            textSize = 10.5f
+            textSize = 10f
             setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.12f
+            letterSpacing = 0.14f
         }
         tvDocTitle = TextView(this).apply {
             text = "PDF Document"
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(4), 0, 0)
         }
         tvSessionTimer = TextView(this).apply {
-            text = "Study Session: 00:00"
+            text = "Study Session • 00:00"
             setTextColor(Color.parseColor("#FBBF24"))
-            textSize = 12f
+            textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(6), 0, dp(16))
+            setPadding(0, dp(4), 0, dp(14))
         }
-
         drawerPanel.addView(lblHeader)
         drawerPanel.addView(tvDocTitle)
         drawerPanel.addView(tvSessionTimer)
 
+        // Page Navigation Card
         val pageCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_glass_card)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#B80A1933"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
 
         tvPageInfo = TextView(this).apply {
-            text = "Page 0 / 0"
-            setTextColor(Color.parseColor("#F8FAFC"))
+            text = "Page 0 of 0"
+            setTextColor(Color.WHITE)
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -292,15 +464,13 @@ class PdfReaderActivity : AppCompatActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser && totalPages > 0) {
-                        tvPageInfo.text = "Page ${progress + 1} / $totalPages"
+                        tvPageInfo.text = "Page ${progress + 1} of $totalPages"
                     }
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {
                     val idx = sb?.progress ?: return
-                    if (idx in 0 until totalPages) {
-                        pdfView.scrollToPage(idx)
-                    }
+                    if (idx in 0 until totalPages) pdfView.scrollToPage(idx)
                 }
             })
         }
@@ -312,10 +482,10 @@ class PdfReaderActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
         }
-        val btnPrev = makeRowBtn("Previous") {
+        val btnPrev = makeRowBtn("‹ Previous") {
             if (currentPageIndex > 0) pdfView.scrollToPage(currentPageIndex - 1)
         }
-        val btnNext = makeRowBtn("Next") {
+        val btnNext = makeRowBtn("Next ›") {
             if (currentPageIndex + 1 < totalPages) pdfView.scrollToPage(currentPageIndex + 1)
         }
         (btnPrev.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
@@ -328,59 +498,210 @@ class PdfReaderActivity : AppCompatActivity() {
         pageCard.addView(navRow)
         drawerPanel.addView(pageCard)
 
-        val btnCircle = makeDrawerActionBtn("Circle to Search (Instant)", true) {
-            closeDrawer()
-            mainHandler.postDelayed({ startZeroPopupCircleSearch() }, 180L)
+        // Highlighted Instant Circle Search Button
+        val btnCircle = TextView(this).apply {
+            text = "✦  Circle to Search (Instant)"
+            setTextColor(Color.parseColor("#040B18"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44)
+            ).apply { topMargin = dp(12) }
+            setOnClickListener {
+                closeDrawer()
+                mainHandler.postDelayed({ startZeroPopupCircleSearch() }, 180L)
+            }
         }
+        drawerPanel.addView(btnCircle)
 
-        btnDarkInvert = makeDrawerActionBtn(
-            if (darkInvertOn) "Dark Reading Mode: ON" else "Dark Reading Mode: OFF",
-            false
-        ) {
+        // Sleek Toggle Rows
+        val darkRow = makeToggleRow("Dark Reading Mode", "Invert white PDF pages") {
             darkInvertOn = !darkInvertOn
+            readerPrefs.edit().putBoolean("dark_mode_v2", darkInvertOn).apply()
             prefs.pdfDarkMode = darkInvertOn
             pdfView.setDarkInvertMode(darkInvertOn)
-            rootStage.setBackgroundColor(if (darkInvertOn) Color.parseColor("#0B0E14") else Color.parseColor("#E2E8F0"))
-            btnDarkInvert.text = if (darkInvertOn) "Dark Reading Mode: ON" else "Dark Reading Mode: OFF"
+            rootStage.setBackgroundColor(if (darkInvertOn) Color.parseColor("#0B0E14") else Color.parseColor("#DDE3EC"))
+            refreshToggleBadges()
         }
+        badgeDarkMode = darkRow.second
+        drawerPanel.addView(darkRow.first)
 
-        btnKeepAwake = makeDrawerActionBtn(
-            if (prefs.keepScreenAwake) "Keep Screen ON: ON" else "Keep Screen ON: OFF",
-            false
-        ) {
+        val clockRow = makeToggleRow("Floating Clock", "Movable live time & timer") {
+            clockVisible = !clockVisible
+            readerPrefs.edit().putBoolean("clock_visible", clockVisible).apply()
+            floatingClockPill.visibility = if (clockVisible) View.VISIBLE else View.GONE
+            if (clockVisible) rootStage.post { positionClockFromRatios() }
+            refreshToggleBadges()
+        }
+        badgeClockMode = clockRow.second
+        drawerPanel.addView(clockRow.first)
+
+        val rotRow = makeToggleRow("Screen Orientation", "Auto / Portrait / Landscape") {
+            orientationMode = (orientationMode + 1) % 3
+            readerPrefs.edit().putInt("orientation_mode", orientationMode).apply()
+            applyOrientationMode()
+            refreshToggleBadges()
+        }
+        badgeOrientation = rotRow.second
+        drawerPanel.addView(rotRow.first)
+
+        val awakeRow = makeToggleRow("Keep Screen Awake", "Prevent sleep while reading") {
             prefs.keepScreenAwake = !prefs.keepScreenAwake
             syncKeepScreenOnFlag()
-            btnKeepAwake.text = if (prefs.keepScreenAwake) "Keep Screen ON: ON" else "Keep Screen ON: OFF"
+            refreshToggleBadges()
         }
+        badgeKeepAwake = awakeRow.second
+        drawerPanel.addView(awakeRow.first)
 
-        val btnOpenPdf = makeDrawerActionBtn("Open Another PDF", false) {
-            pdfPicker.launch(arrayOf("application/pdf"))
+        // Bottom Utility Row (Open PDF + Close)
+        val utilRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
         }
-
-        val btnExit = makeDrawerActionBtn("Close Reader", false) {
-            finish()
-        }.apply {
-            setTextColor(Color.parseColor("#F87171"))
+        val btnOpenPdf = TextView(this).apply {
+            text = "Open PDF"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#1E3A5F"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
+            setOnClickListener { pdfPicker.launch(arrayOf("application/pdf")) }
         }
+        val btnExit = TextView(this).apply {
+            text = "Close"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#3B1219"))
+                setStroke(dp(1), Color.parseColor("#88F87171"))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginStart = dp(6) }
+            setOnClickListener { finish() }
+        }
+        utilRow.addView(btnOpenPdf)
+        utilRow.addView(btnExit)
+        drawerPanel.addView(utilRow)
 
         val tipText = TextView(this).apply {
-            text = "Scroll smoothly up/down like Drive • Pinch or double-tap to zoom • Tap once for controls"
+            text = "Pinch up to 5x for sharp HD text • Drag clock anywhere • Tap page once to hide/show menu"
             setTextColor(Color.parseColor("#64748B"))
             textSize = 10.5f
-            setPadding(dp(4), dp(14), dp(4), 0)
+            setPadding(dp(2), dp(12), dp(2), 0)
         }
-
-        drawerPanel.addView(btnCircle)
-        drawerPanel.addView(btnDarkInvert)
-        drawerPanel.addView(btnKeepAwake)
-        drawerPanel.addView(btnOpenPdf)
-        drawerPanel.addView(btnExit)
         drawerPanel.addView(tipText)
 
-        drawerBackdrop.addView(drawerPanel)
+        drawerScroll.addView(drawerPanel)
+        drawerContainer.addView(drawerScroll)
+        drawerBackdrop.addView(drawerContainer)
         rootStage.addView(drawerBackdrop)
 
+        refreshToggleBadges()
         setContentView(rootStage)
+    }
+
+    private fun computeDrawerWidthPx(): Int {
+        val screenW = resources.displayMetrics.widthPixels
+        return minOf(dp(310), (screenW * 0.80f).toInt())
+    }
+
+    private fun updateResponsiveDrawerWidth() {
+        val lp = drawerContainer.layoutParams as FrameLayout.LayoutParams
+        lp.width = computeDrawerWidthPx()
+        drawerContainer.layoutParams = lp
+    }
+
+    private fun positionClockFromRatios() {
+        if (rootStage.width <= 0 || rootStage.height <= 0) return
+        val cw = floatingClockPill.width.coerceAtLeast(dp(118))
+        val ch = floatingClockPill.height.coerceAtLeast(dp(32))
+        val maxX = (rootStage.width - cw - dp(8)).coerceAtLeast(dp(8)).toFloat()
+        val maxY = (rootStage.height - ch - dp(8)).coerceAtLeast(dp(8)).toFloat()
+        floatingClockPill.x = (clockRatioX * (rootStage.width - cw)).coerceIn(dp(8).toFloat(), maxX)
+        floatingClockPill.y = (clockRatioY * (rootStage.height - ch)).coerceIn(dp(8).toFloat(), maxY)
+    }
+
+    private fun makeToggleRow(title: String, sub: String, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#A609172E"))
+                setStroke(dp(1), Color.parseColor("#3338BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            setOnClickListener { onClick() }
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        val tvT = TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val tvS = TextView(this).apply {
+            text = sub
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10f
+        }
+        col.addView(tvT)
+        col.addView(tvS)
+
+        val pill = TextView(this).apply {
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+        }
+        row.addView(col)
+        row.addView(pill)
+        return Pair(row, pill)
+    }
+
+    private fun stylePill(pill: TextView, text: String, active: Boolean, accentColor: String = "#38BDF8") {
+        pill.text = text
+        pill.background = GradientDrawable().apply {
+            cornerRadius = dp(16).toFloat()
+            setColor(Color.parseColor(if (active) "#143B2E" else "#1A2333"))
+            setStroke(dp(1), Color.parseColor(if (active) accentColor else "#475569"))
+        }
+        pill.setTextColor(Color.parseColor(if (active) accentColor else "#94A3B8"))
+    }
+
+    private fun refreshToggleBadges() {
+        stylePill(badgeDarkMode, if (darkInvertOn) "ON" else "OFF", darkInvertOn, "#4ADE80")
+        stylePill(badgeClockMode, if (clockVisible) "ON" else "OFF", clockVisible, "#38BDF8")
+        val rotLabel = when (orientationMode) {
+            1 -> "PORTRAIT"
+            2 -> "LANDSCAPE"
+            else -> "AUTO"
+        }
+        stylePill(badgeOrientation, rotLabel, true, "#FDE047")
+        stylePill(badgeKeepAwake, if (prefs.keepScreenAwake) "ON" else "OFF", prefs.keepScreenAwake, "#4ADE80")
     }
 
     private fun toggleDrawer() {
@@ -390,16 +711,17 @@ class PdfReaderActivity : AppCompatActivity() {
     private fun openDrawer() {
         if (drawerOpen) return
         drawerOpen = true
+        updateResponsiveDrawerWidth()
         drawerBackdrop.visibility = View.VISIBLE
-        drawerPanel.translationX = dp(300).toFloat()
-        drawerPanel.animate().translationX(0f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
+        drawerContainer.translationX = computeDrawerWidthPx().toFloat()
+        drawerContainer.animate().translationX(0f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
     }
 
     private fun closeDrawer() {
         if (!drawerOpen) return
         drawerOpen = false
-        drawerPanel.animate()
-            .translationX(dp(300).toFloat())
+        drawerContainer.animate()
+            .translationX(computeDrawerWidthPx().toFloat())
             .setDuration(170L)
             .withEndAction {
                 drawerBackdrop.visibility = View.GONE
@@ -421,9 +743,7 @@ class PdfReaderActivity : AppCompatActivity() {
                     Toast.makeText(this, "Could not capture selected area", Toast.LENGTH_SHORT).show()
                 }
             },
-            onCancelled = {
-                removeLocalCircleOverlay()
-            }
+            onCancelled = { removeLocalCircleOverlay() }
         )
         localCircleView = selector
         rootStage.addView(
@@ -445,9 +765,7 @@ class PdfReaderActivity : AppCompatActivity() {
     private fun sendBitmapToGoogleLens(bmp: Bitmap) {
         try {
             val outFile = File(cacheDir, "novapulse_pdf_crop.png")
-            FileOutputStream(outFile).use { fos ->
-                bmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
-            }
+            FileOutputStream(outFile).use { fos -> bmp.compress(Bitmap.CompressFormat.PNG, 95, fos) }
             bmp.recycle()
 
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
@@ -533,7 +851,7 @@ class PdfReaderActivity : AppCompatActivity() {
             currentPageIndex = safeStart
             seekPage.max = (totalPages - 1).coerceAtLeast(0)
             seekPage.progress = safeStart
-            tvPageInfo.text = "Page ${safeStart + 1} / $totalPages"
+            tvPageInfo.text = "Page ${safeStart + 1} of $totalPages"
 
             pdfView.setDocument(renderer, safeStart)
 
@@ -571,8 +889,11 @@ class PdfReaderActivity : AppCompatActivity() {
     private fun makeRowBtn(label: String, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             text = label
-            setTextColor(Color.parseColor("#E2E8F0"))
-            setBackgroundColor(Color.parseColor("#1E3A5F"))
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#1E3A5F"))
+            }
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -581,25 +902,16 @@ class PdfReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeDrawerActionBtn(label: String, highlight: Boolean, onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            setTextColor(Color.parseColor(if (highlight) "#FDE047" else "#F8FAFC"))
-            setBackgroundResource(if (highlight) R.drawable.bg_neon_card_glow else R.drawable.bg_glass_card)
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(46)
-            ).apply { topMargin = dp(10) }
-            setOnClickListener { onClick() }
-        }
-    }
-
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    // ================= ZERO-FLICKER GOOGLE DRIVE-STYLE CONTINUOUS PDF VIEW =================
+    // ================= VECTOR-SHARP ZOOM CONTINUOUS PDF VIEW =================
+
+    private data class HiResTile(
+        val pageIndex: Int,
+        val docRect: RectF,
+        val zoomLevel: Float,
+        val bitmap: Bitmap
+    )
 
     private class ContinuousPdfView(
         context: Context,
@@ -621,9 +933,17 @@ class PdfReaderActivity : AppCompatActivity() {
         private var scrollXPos = 0f
         private var scrollYPos = 0f
 
-        private var darkInvert = true
+        private var darkInvert = false
         private val scroller = OverScroller(context)
         private val inFlightPages = ConcurrentHashMap.newKeySet<Int>()
+        private val hiResTiles = ConcurrentHashMap<Int, HiResTile>()
+        private val tileHandler = Handler(Looper.getMainLooper())
+        @Volatile
+        private var tileGeneration = 0
+
+        private val hiResRefreshRunnable = Runnable {
+            renderVisibleHiResTiles()
+        }
 
         private val invertFilter = ColorMatrixColorFilter(
             ColorMatrix(
@@ -644,7 +964,6 @@ class PdfReaderActivity : AppCompatActivity() {
             textAlign = Paint.Align.CENTER
         }
 
-        // Large 64 MB Cache + RGB_565 bitmaps = holds 14+ full pages simultaneously (0% flickering!)
         private val cacheKb = minOf(64 * 1024, (Runtime.getRuntime().maxMemory() / 1024 / 4).toInt().coerceAtLeast(32 * 1024))
         private val bitmapCache = object : LruCache<Int, Bitmap>(cacheKb) {
             override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
@@ -653,16 +972,21 @@ class PdfReaderActivity : AppCompatActivity() {
         private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val oldZoom = zoom
-                val newZoom = (zoom * detector.scaleFactor).coerceIn(1f, 4.0f)
+                val newZoom = (zoom * detector.scaleFactor).coerceIn(1f, 5.0f)
                 if (newZoom != oldZoom) {
                     val ratio = newZoom / oldZoom
                     scrollXPos = (scrollXPos + detector.focusX) * ratio - detector.focusX
                     scrollYPos = (scrollYPos + detector.focusY) * ratio - detector.focusY
                     zoom = newZoom
                     clampScroll()
+                    if (zoom <= 1.15f) clearHiResTiles()
                     invalidate()
                 }
                 return true
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                scheduleHiResRefresh()
             }
         })
 
@@ -679,12 +1003,13 @@ class PdfReaderActivity : AppCompatActivity() {
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 val oldZoom = zoom
-                val targetZoom = if (zoom > 1.35f) 1f else 2.25f
+                val targetZoom = if (zoom > 1.35f) 1f else 2.5f
                 val ratio = targetZoom / oldZoom
                 scrollXPos = if (targetZoom == 1f) 0f else (scrollXPos + e.x) * ratio - e.x
                 scrollYPos = (scrollYPos + e.y) * ratio - e.y
                 zoom = targetZoom
                 clampScroll()
+                if (zoom <= 1.15f) clearHiResTiles() else scheduleHiResRefresh()
                 invalidate()
                 return true
             }
@@ -695,6 +1020,7 @@ class PdfReaderActivity : AppCompatActivity() {
                 scrollYPos += distanceY
                 clampScroll()
                 notifyCenterPage()
+                if (zoom > 1.2f) scheduleHiResRefresh()
                 invalidate()
                 return true
             }
@@ -737,6 +1063,7 @@ class PdfReaderActivity : AppCompatActivity() {
             scrollYPos = pageTops[index] * zoom
             clampScroll()
             onVisiblePageChanged(index)
+            if (zoom > 1.2f) scheduleHiResRefresh()
             invalidate()
         }
 
@@ -761,6 +1088,8 @@ class PdfReaderActivity : AppCompatActivity() {
         }
 
         fun releaseResources() {
+            tileHandler.removeCallbacks(hiResRefreshRunnable)
+            clearHiResTiles()
             inFlightPages.clear()
             bitmapCache.evictAll()
             renderer = null
@@ -770,9 +1099,121 @@ class PdfReaderActivity : AppCompatActivity() {
             totalDocHeight = 0f
         }
 
+        private fun clearHiResTiles() {
+            tileGeneration++
+            hiResTiles.clear()
+        }
+
+        private fun scheduleHiResRefresh() {
+            tileHandler.removeCallbacks(hiResRefreshRunnable)
+            if (zoom > 1.18f) {
+                tileHandler.postDelayed(hiResRefreshRunnable, 140L)
+            }
+        }
+
+        /**
+         * Renders the exact zoomed viewport directly from PDF vector data -> razor-sharp text at 2x-5x zoom!
+         */
+        private fun renderVisibleHiResTiles() {
+            val docRenderer = renderer ?: return
+            if (pageCount <= 0 || pageTops.isEmpty() || width <= 0 || height <= 0 || zoom <= 1.18f) return
+
+            val gen = ++tileGeneration
+            val snapZoom = zoom
+            val snapScrollX = scrollXPos
+            val snapScrollY = scrollYPos
+            val viewW = width.toFloat()
+            val viewH = height.toFloat()
+            val pageScreenW = viewW * snapZoom
+
+            val viewTopDoc = (snapScrollY / snapZoom).coerceAtLeast(0f)
+            val viewBotDoc = ((snapScrollY + viewH) / snapZoom).coerceAtMost(totalDocHeight)
+            val firstIdx = findPageAtDocY(viewTopDoc)
+            val lastIdx = findPageAtDocY(viewBotDoc)
+
+            val jobs = mutableListOf<Triple<Int, RectF, RectF>>()
+            for (i in firstIdx..lastIdx) {
+                val pageLeft = -snapScrollX
+                val pageTop = pageTops[i] * snapZoom - snapScrollY
+                val pageScreenH = pageHeights[i] * snapZoom
+                val dst = RectF(pageLeft, pageTop, pageLeft + pageScreenW, pageTop + pageScreenH)
+
+                val vis = RectF(
+                    maxOf(0f, dst.left),
+                    maxOf(0f, dst.top),
+                    minOf(viewW, dst.right),
+                    minOf(viewH, dst.bottom)
+                )
+                if (vis.width() > 24f && vis.height() > 24f) {
+                    val docRect = RectF(
+                        (vis.left - dst.left) / snapZoom,
+                        (vis.top - dst.top) / snapZoom,
+                        (vis.right - dst.left) / snapZoom,
+                        (vis.bottom - dst.top) / snapZoom
+                    )
+                    jobs.add(Triple(i, vis, docRect))
+                }
+            }
+
+            renderExecutor.execute {
+                for ((idx, vis, docRect) in jobs) {
+                    if (gen != tileGeneration || renderer !== docRenderer) return@execute
+                    try {
+                        val maxSide = maxOf(vis.width(), vis.height())
+                        val tileScale = if (maxSide > 1440f) 1440f / maxSide else 1.0f
+                        val bmpW = (vis.width() * tileScale).roundToInt().coerceAtLeast(32)
+                        val bmpH = (vis.height() * tileScale).roundToInt().coerceAtLeast(32)
+
+                        var compactTile: Bitmap? = null
+                        synchronized(docRenderer) {
+                            val page = docRenderer.openPage(idx)
+                            val pageLeft = -snapScrollX
+                            val pageTop = pageTops[idx] * snapZoom - snapScrollY
+                            val pageScreenH = pageHeights[idx] * snapZoom
+
+                            val sx = (pageScreenW / page.width.coerceAtLeast(1).toFloat()) * tileScale
+                            val sy = (pageScreenH / page.height.coerceAtLeast(1).toFloat()) * tileScale
+
+                            val matrix = Matrix()
+                            matrix.setScale(sx, sy)
+                            matrix.postTranslate((pageLeft - vis.left) * tileScale, (pageTop - vis.top) * tileScale)
+
+                            val argb = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                            argb.eraseColor(Color.WHITE)
+                            page.render(argb, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            page.close()
+
+                            compactTile = argb.copy(Bitmap.Config.RGB_565, false)
+                            argb.recycle()
+                        }
+
+                        val ready = compactTile
+                        if (ready != null && gen == tileGeneration && renderer === docRenderer) {
+                            hiResTiles[idx] = HiResTile(idx, docRect, snapZoom, ready)
+                            postInvalidateOnAnimation()
+                        } else {
+                            ready?.recycle()
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            if (w > 0 && renderer != null && pageCount > 0) initPageGeometry()
+            if (w > 0 && renderer != null && pageCount > 0) {
+                // Keep exact reading page when rotating between Portrait & Landscape!
+                if (oldw > 0 && pageTops.isNotEmpty()) {
+                    pendingStartPage = findPageAtDocY(((scrollYPos + oldh * 0.25f) / zoom).coerceAtLeast(0f))
+                    zoom = 1f
+                    scrollXPos = 0f
+                    clearHiResTiles()
+                    inFlightPages.clear()
+                    bitmapCache.evictAll()
+                }
+                initPageGeometry()
+            }
         }
 
         private fun initPageGeometry() {
@@ -812,7 +1253,7 @@ class PdfReaderActivity : AppCompatActivity() {
                             val h = viewW * (page.height.toFloat() / page.width.coerceAtLeast(1))
                             page.close()
                             measured[i] = h
-                            if (kotlin.math.abs(h - defaultH) > 4f) changed = true
+                            if (abs(h - defaultH) > 4f) changed = true
                         }
                     }
                 } catch (_: Exception) {
@@ -879,12 +1320,16 @@ class PdfReaderActivity : AppCompatActivity() {
                 clampScroll()
                 notifyCenterPage()
                 postInvalidateOnAnimation()
+                if (scroller.isFinished && zoom > 1.2f) scheduleHiResRefresh()
             }
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             scaleDetector.onTouchEvent(event)
             gestureDetector.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP && zoom > 1.2f && scroller.isFinished) {
+                scheduleHiResRefresh()
+            }
             return true
         }
 
@@ -918,9 +1363,20 @@ class PdfReaderActivity : AppCompatActivity() {
                     canvas.drawText("Page ${i + 1}", dst.centerX(), dst.centerY(), badgePaint)
                     if (!forceLightOriginal) requestPageRender(i)
                 }
+
+                // Draw crisp vector-rendered zoomed tile directly over base bitmap!
+                val hiRes = hiResTiles[i]
+                if (hiRes != null && !hiRes.bitmap.isRecycled && zoom > 1.15f) {
+                    val tileDst = RectF(
+                        left + hiRes.docRect.left * zoom,
+                        top + hiRes.docRect.top * zoom,
+                        left + hiRes.docRect.right * zoom,
+                        top + hiRes.docRect.bottom * zoom
+                    )
+                    canvas.drawBitmap(hiRes.bitmap, null, tileDst, pagePaint)
+                }
             }
 
-            // Smoothly pre-render 1 page ahead without ever thrashing visible pages
             if (!forceLightOriginal && lastIdx + 1 < pageCount && bitmapCache.get(lastIdx + 1) == null) {
                 requestPageRender(lastIdx + 1)
             }
@@ -931,8 +1387,7 @@ class PdfReaderActivity : AppCompatActivity() {
             if (index !in 0 until pageCount) return
             if (bitmapCache.get(index) != null || !inFlightPages.add(index)) return
 
-            // Crisp 1.15x width capped at 1280px, then compressed to RGB_565 (~4 MB per page)
-            val targetW = (width * 1.15f).roundToInt().coerceIn(720, 1280)
+            val targetW = (width * 1.25f).roundToInt().coerceIn(800, 1440)
             renderExecutor.execute {
                 try {
                     if (renderer !== docRenderer) return@execute
@@ -945,7 +1400,6 @@ class PdfReaderActivity : AppCompatActivity() {
                         argb.eraseColor(Color.WHITE)
                         page.render(argb, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         page.close()
-                        // Convert to RGB_565 to cut RAM usage in HALF with identical crispness
                         compactBmp = argb.copy(Bitmap.Config.RGB_565, false)
                         argb.recycle()
                     }

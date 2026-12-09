@@ -13,12 +13,11 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -27,6 +26,7 @@ import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 object WidgetRefreshHelper {
 
@@ -108,9 +108,15 @@ object WidgetRefreshHelper {
     }
 
     /**
-     * Renders a crisp, smooth iOS-rounded photo with an exact flush Cyan-Gold border (ZERO gap!)
+     * Renders true HD (up to 840px) aspect-ratio-matched photo with crisp rounded corners & metallic border
+     * Fixes both blurriness and stretching/squishing on ANY widget size!
      */
-    fun loadFlushRoundedPhotoFrame(context: Context, uriStr: String): Bitmap? {
+    fun loadHdRoundedPhotoFrame(
+        context: Context,
+        uriStr: String,
+        widgetWidthDp: Int,
+        widgetHeightDp: Int
+    ): Bitmap? {
         return try {
             val uri = Uri.parse(uriStr)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -119,41 +125,67 @@ object WidgetRefreshHelper {
             }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
+            val ratio = (widgetWidthDp.coerceAtLeast(80).toFloat() / widgetHeightDp.coerceAtLeast(80).toFloat())
+                .coerceIn(0.45f, 2.2f)
+
+            val maxSide = 820
+            val targetW: Int
+            val targetH: Int
+            if (ratio >= 1f) {
+                targetW = maxSide
+                targetH = (maxSide / ratio).roundToInt().coerceAtLeast(320)
+            } else {
+                targetH = maxSide
+                targetW = (maxSide * ratio).roundToInt().coerceAtLeast(320)
+            }
+
+            // Decode high-resolution source (>= 1200px) so downscaling stays razor sharp
             var sample = 1
-            while (bounds.outWidth / sample > 560 || bounds.outHeight / sample > 560) {
+            while (bounds.outWidth / (sample * 2) >= targetW && bounds.outHeight / (sample * 2) >= targetH) {
                 sample *= 2
             }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             val raw = context.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             } ?: return null
 
-            val target = 420
-            val radius = 52f
-            val stroke = 7f
-            val out = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)
+            val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
 
-            val photoRect = RectF(stroke / 2f, stroke / 2f, target - stroke / 2f, target - stroke / 2f)
+            val minDim = minOf(targetW, targetH).toFloat()
+            val radius = minDim * 0.115f
+            val stroke = (minDim * 0.015f).coerceIn(6f, 11f)
+            val photoRect = RectF(stroke / 2f, stroke / 2f, targetW - stroke / 2f, targetH - stroke / 2f)
             val clipPath = Path().apply { addRoundRect(photoRect, radius, radius, Path.Direction.CW) }
 
-            // Draw photo flush inside exact rounded rect
+            // Exact aspect-preserving center crop so photo NEVER stretches or looks distorted
+            val srcRatio = raw.width.toFloat() / raw.height.coerceAtLeast(1).toFloat()
+            val dstRatio = photoRect.width() / photoRect.height().coerceAtLeast(1f)
+            val srcRect = if (srcRatio > dstRatio) {
+                val cropW = (raw.height * dstRatio).roundToInt().coerceIn(1, raw.width)
+                val left = (raw.width - cropW) / 2
+                Rect(left, 0, left + cropW, raw.height)
+            } else {
+                val cropH = (raw.width / dstRatio).roundToInt().coerceIn(1, raw.height)
+                val top = (raw.height - cropH) / 2
+                Rect(0, top, raw.width, top + cropH)
+            }
+
             canvas.save()
             canvas.clipPath(clipPath)
-            val minSide = minOf(raw.width, raw.height)
-            val left = (raw.width - minSide) / 2
-            val top = (raw.height - minSide) / 2
-            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(raw, Rect(left, top, left + minSide, top + minSide), photoRect, imgPaint)
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            canvas.drawBitmap(raw, srcRect, photoRect, imgPaint)
             canvas.restore()
             raw.recycle()
 
-            // Crisp Cyan -> Gold metallic rounded border drawn directly on the perimeter
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = stroke
                 shader = LinearGradient(
-                    0f, 0f, target.toFloat(), target.toFloat(),
+                    0f, 0f, targetW.toFloat(), targetH.toFloat(),
                     intArrayOf(
                         Color.parseColor("#38BDF8"),
                         Color.parseColor("#60A5FA"),
@@ -165,7 +197,7 @@ object WidgetRefreshHelper {
             }
             canvas.drawRoundRect(photoRect, radius, radius, borderPaint)
             out
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -634,23 +666,41 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingle(context, appWidgetManager, appWidgetId, newOptions)
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         for (id in appWidgetIds) updateSingle(context, appWidgetManager, id)
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        fun updateSingle(
+            context: Context,
+            manager: AppWidgetManager,
+            widgetId: Int,
+            overrideOpts: Bundle? = null
+        ) {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_photo_frame)
 
+            val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
+            val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160).coerceAtLeast(100)
+            val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160).coerceAtLeast(100)
+
             val uriStr = prefs.photoWidgetUri
-            val flushBmp = if (!uriStr.isNullOrBlank()) {
-                WidgetRefreshHelper.loadFlushRoundedPhotoFrame(context, uriStr)
+            val hdBmp = if (!uriStr.isNullOrBlank()) {
+                WidgetRefreshHelper.loadHdRoundedPhotoFrame(context, uriStr, wDp, hDp)
             } else null
 
-            if (flushBmp != null) {
-                // Full-bleed flush rounded photo + Cyan-Gold border directly on frame (ZERO edge gap!)
-                views.setImageViewBitmap(R.id.ivPhotoFrameBg, flushBmp)
+            if (hdBmp != null) {
+                views.setImageViewBitmap(R.id.ivPhotoFrameBg, hdBmp)
                 views.setViewVisibility(R.id.ivPhotoContent, View.GONE)
                 views.setViewVisibility(R.id.tvPhotoHint, View.GONE)
             } else {

@@ -1342,7 +1342,6 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
-        // Always include quick visual mix cards matching mockup
         cards.add(
             Triple(
                 "Favourite Mix",
@@ -1518,7 +1517,7 @@ class MainActivity : AppCompatActivity() {
         val etUrl = EditText(this).apply {
             hint = "https://saavn.dev"
             setText(prefs.customMusicApiUrl)
-            singleLine = true
+            setSingleLine(true)
         }
         val tvTestStatus = TextView(this).apply {
             text = if (prefs.customMusicApiUrl.isBlank()) "Active: Built-in Fallback Mirrors" else "Custom API: ${prefs.customMusicApiUrl}"

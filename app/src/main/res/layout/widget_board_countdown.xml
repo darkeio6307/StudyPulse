@@ -17,91 +17,74 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:gravity="center_vertical"
-        android:orientation="vertical"
+        android:orientation="horizontal"
         android:paddingStart="18dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="18dp"
-        android:paddingBottom="10dp">
+        android:paddingTop="8dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="8dp">
 
+        <!-- Left Info & Progress -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingEnd="10dp">
 
-            <LinearLayout
-                android:layout_width="0dp"
+            <TextView
+                android:id="@+id/tvCountdownTitle"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#AA000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="4"
+                android:text="UP Board Class 12 Exam"
+                android:textColor="#7DD3FC"
+                android:textSize="13.5sp"
+                android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/tvCountdownTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="UP Board Class 12 Exam"
-                    android:textColor="@color/neon_cyan"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvCountdownTargetDate"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="Target: 5 Feb 2027"
-                    android:textColor="#CBD5E1"
-                    android:textSize="11sp" />
-            </LinearLayout>
-
-            <LinearLayout
+            <TextView
+                android:id="@+id/tvCountdownTargetDate"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="end|bottom"
-                android:orientation="horizontal">
+                android:layout_marginTop="2dp"
+                android:text="Target: 5 Feb 2027"
+                android:textColor="#E2E8F0"
+                android:textSize="11sp" />
 
-                <TextView
-                    android:id="@+id/tvCountdownDays"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:includeFontPadding="false"
-                    android:text="58"
-                    android:textColor="#FBBF24"
-                    android:textSize="28sp"
-                    android:textStyle="bold" />
+            <ProgressBar
+                android:id="@+id/pbCountdown"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_marginTop="7dp"
+                android:max="100"
+                android:progress="68"
+                android:progressDrawable="@drawable/bg_widget_progress" />
 
-                <TextView
-                    android:id="@+id/tvCountdownUnit"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:includeFontPadding="false"
-                    android:text="DAYS"
-                    android:textColor="@color/text_primary"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+            <TextView
+                android:id="@+id/tvCountdownSub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Stay Locked In • NovaPulse"
+                android:textColor="#94A3B8"
+                android:textSize="9.5sp" />
         </LinearLayout>
 
-        <ProgressBar
-            android:id="@+id/pbCountdown"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="6dp"
-            android:layout_marginTop="8dp"
-            android:max="100"
-            android:progress="65"
-            android:progressDrawable="@drawable/bg_widget_progress" />
+        <!-- Right: Glowing Circular Days Ring Badge -->
+        <ImageView
+            android:id="@+id/ivCountdownRingBadge"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:contentDescription="Days Left Ring"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_app_logo" />
 
-        <TextView
-            android:id="@+id/tvCountdownSub"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Stay locked in • NovaPulse"
-            android:textColor="#94A3B8"
-            android:textSize="10sp" />
     </LinearLayout>
 </FrameLayout>

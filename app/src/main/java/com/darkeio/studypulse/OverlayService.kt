@@ -38,7 +38,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -60,7 +59,7 @@ class OverlayService : Service() {
     private lateinit var themedInflater: LayoutInflater
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    // 1. Pill Views
+    // Pill Views
     private var pillView: View? = null
     private var pillParams: WindowManager.LayoutParams? = null
     private var expandedPillGroup: View? = null
@@ -84,12 +83,12 @@ class OverlayService : Service() {
     private var isMiniMode = false
     private var isCharging = false
 
-    // 2. Bottom Drag-to-Close × Zone & Night Reading Shield
+    // Close Zone & Night Shield
     private var closeZoneView: CloseZoneView? = null
     private var isHoveringClose = false
     private var nightShieldView: View? = null
 
-    // 3. Study Drawer Views
+    // Control-Center Drawer Views
     private var drawerView: View? = null
     private var tvTrackTitle: TextView? = null
     private var btnPlayPause: ImageView? = null
@@ -100,10 +99,9 @@ class OverlayService : Service() {
     private var btnToggleGhost: TextView? = null
     private var btnToggleNight: TextView? = null
 
-    // 4. Circle Selection View
+    // Circle Selection View
     private var circleView: CircleOverlayView? = null
 
-    // 5. Timers
     private val autoShrinkRunnable = Runnable {
         if (prefs.autoShrinkEnabled && !isCollapsed && !isMiniMode && drawerView == null && circleView == null) {
             setMiniMode(true)
@@ -133,11 +131,12 @@ class OverlayService : Service() {
         }
     }
 
-    private val mediaStateListener: (Boolean, String) -> Unit = { playing, track ->
-        mainHandler.post {
-            applyMusicUi(playing, track)
-            updateSmartGlowState()
-        }
+    private val externalMediaListener: (Boolean, String) -> Unit = { _, _ ->
+        mainHandler.post { syncCombinedMusicUi() }
+    }
+
+    private val novaMusicListener: (NovaTrack?, Boolean) -> Unit = { _, _ ->
+        mainHandler.post { syncCombinedMusicUi() }
     }
 
     private val systemReceiver = object : BroadcastReceiver() {
@@ -174,7 +173,8 @@ class OverlayService : Service() {
         startOverlayForeground()
         createFloatingPill()
         registerSystemReceiver()
-        MediaListenerService.addListener(mediaStateListener)
+        MediaListenerService.addListener(externalMediaListener)
+        NovaMusicEngine.addListener(novaMusicListener)
         prefs.getCachedWeather()?.let { applyWeatherToPill(it) }
         mainHandler.post(weatherRefreshRunnable)
         WidgetRefreshHelper.refreshAllWidgets(this)
@@ -190,6 +190,9 @@ class OverlayService : Service() {
                 } else {
                     scheduleAutoShrink()
                 }
+            }
+            ACTION_TRIGGER_CIRCLE -> {
+                mainHandler.postDelayed({ startCircleSelectionOverlay() }, 180L)
             }
             ACTION_CAPTURE_READY -> {
                 val path = intent.getStringExtra(EXTRA_IMAGE_PATH)
@@ -212,6 +215,35 @@ class OverlayService : Service() {
         return START_STICKY
     }
 
+    private fun isAnyMusicPlaying(): Boolean =
+        NovaMusicEngine.isPlaying || MediaListenerService.isPlaying
+
+    private fun getActiveTrackTitle(): String {
+        NovaMusicEngine.currentTrack?.let { return "${it.title} — ${it.artist}" }
+        return MediaListenerService.currentTrack
+    }
+
+    private fun syncCombinedMusicUi() {
+        val playing = isAnyMusicPlaying()
+        val track = getActiveTrackTitle()
+        tvTrackTitle?.text = track
+        btnPlayPause?.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+
+        if (playing) {
+            tvDate?.visibility = View.GONE
+            musicBeatView?.visibility = View.VISIBLE
+            musicBeatView?.setActive(true)
+        } else {
+            musicBeatView?.setActive(false)
+            musicBeatView?.visibility = View.GONE
+            tvDate?.visibility = View.VISIBLE
+        }
+
+        animeChibiView?.setMusicMode(playing)
+        loadAnimeVisual(playing)
+        updateSmartGlowState()
+    }
+
     private fun checkInitialChargingState(): Boolean {
         return try {
             val status = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -224,7 +256,7 @@ class OverlayService : Service() {
 
     private fun updateSmartGlowState() {
         val shouldGlow = prefs.smartGlowEnabled &&
-            (MediaListenerService.isPlaying || stopwatchRunning || isCharging)
+            (isAnyMusicPlaying() || stopwatchRunning || isCharging)
         neonPillFrame?.setGlowActive(shouldGlow)
         miniPillGroup?.setGlowActive(shouldGlow)
     }
@@ -258,30 +290,22 @@ class OverlayService : Service() {
     private fun startOverlayForeground() {
         val channelId = "studypulse_overlay"
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(
-            channelId,
-            "StudyPulse Active Overlay",
-            NotificationManager.IMPORTANCE_LOW
+        nm.createNotificationChannel(
+            NotificationChannel(channelId, "NovaPulse Active Overlay", NotificationManager.IMPORTANCE_LOW)
         )
-        nm.createNotificationChannel(channel)
 
         val openAppIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-
         val stopIntent = PendingIntent.getService(
-            this,
-            1,
+            this, 1,
             Intent(this, OverlayService::class.java).apply { action = ACTION_STOP_SERVICE },
             PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("StudyPulse v3 Active")
-            .setContentText("Long-press for Circle Search • Drag to × to close")
+            .setContentTitle("NovaPulse Active")
+            .setContentText("Long-press pill for Circle Search • Drag to × to close")
             .setSmallIcon(R.drawable.ic_clock)
             .setContentIntent(openAppIntent)
             .addAction(R.drawable.ic_close, "Stop", stopIntent)
@@ -331,11 +355,8 @@ class OverlayService : Service() {
         tvMiniTemp = view.findViewById(R.id.tvMiniTemp)
 
         val screenW = resources.displayMetrics.widthPixels
-        var baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        if (prefs.keepScreenAwake) {
-            baseFlags = baseFlags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        }
+        var baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (prefs.keepScreenAwake) baseFlags = baseFlags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -383,7 +404,6 @@ class OverlayService : Service() {
                     mainHandler.postDelayed(longPressRunnable, 450L)
                     true
                 }
-
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
@@ -403,25 +423,18 @@ class OverlayService : Service() {
                         params.y = (startY + dy).coerceIn(dp(20), metrics.heightPixels - dp(60))
                         safeUpdateView(view, params)
 
-                        // Check proximity to bottom center × close zone
                         val zoneCenterX = metrics.widthPixels / 2f
                         val zoneCenterY = metrics.heightPixels - dp(72).toFloat()
-                        val dist = hypot(
-                            (event.rawX - zoneCenterX).toDouble(),
-                            (event.rawY - zoneCenterY).toDouble()
-                        )
+                        val dist = hypot((event.rawX - zoneCenterX).toDouble(), (event.rawY - zoneCenterY).toDouble())
                         val nowHovering = dist < dp(78)
                         if (nowHovering != isHoveringClose) {
                             isHoveringClose = nowHovering
                             closeZoneView?.setHovered(nowHovering)
-                            if (nowHovering) {
-                                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            }
+                            if (nowHovering) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         }
                     }
                     true
                 }
-
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     mainHandler.removeCallbacks(longPressRunnable)
                     animeGifView?.animate()?.rotation(0f)?.setDuration(220)?.start()
@@ -429,7 +442,7 @@ class OverlayService : Service() {
 
                     if (moved && isHoveringClose && !longPressTriggered) {
                         prefs.overlayWasRunning = false
-                        Toast.makeText(this, "StudyPulse closed", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "NovaPulse overlay closed", Toast.LENGTH_SHORT).show()
                         stopSelf()
                         return@setOnTouchListener true
                     }
@@ -438,32 +451,24 @@ class OverlayService : Service() {
 
                     if (!longPressTriggered) {
                         if (!moved) {
-                            // Floating Pill taps NEVER launch external apps (only widgets do)
                             when {
                                 isCollapsed -> {
                                     setCollapsedState(false)
                                     scheduleAutoShrink()
                                 }
-                                isMiniMode -> {
-                                    setMiniMode(false)
-                                }
-                                else -> {
-                                    openStudyDrawer()
-                                }
+                                isMiniMode -> setMiniMode(false)
+                                else -> openStudyDrawer()
                             }
                         } else {
-                            if (isCollapsed) {
-                                snapHandleToNearestEdge()
-                            } else if (isMiniMode) {
-                                snapMiniPillToNearestEdge()
-                            } else {
-                                scheduleAutoShrink()
+                            when {
+                                isCollapsed -> snapHandleToNearestEdge()
+                                isMiniMode -> snapMiniPillToNearestEdge()
+                                else -> scheduleAutoShrink()
                             }
                         }
                     }
                     true
                 }
-
                 else -> false
             }
         }
@@ -475,21 +480,17 @@ class OverlayService : Service() {
 
         updateClockText()
         applyPreferencesToPill()
-        applyMusicUi(MediaListenerService.isPlaying, MediaListenerService.currentTrack)
+        syncCombinedMusicUi()
         scheduleAutoShrink()
     }
-
-    // ===================== BOTTOM × CLOSE ZONE =====================
 
     private fun showCloseZone() {
         if (closeZoneView != null) return
         val zone = CloseZoneView(this)
         closeZoneView = zone
-
         val size = dp(74)
         val params = WindowManager.LayoutParams(
-            size,
-            size,
+            size, size,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
@@ -497,17 +498,11 @@ class OverlayService : Service() {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = dp(36)
         }
-
         try {
             windowManager.addView(zone, params)
             zone.translationY = dp(80).toFloat()
             zone.alpha = 0f
-            zone.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .setDuration(180L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
+            zone.animate().translationY(0f).alpha(1f).setDuration(180L).setInterpolator(DecelerateInterpolator()).start()
         } catch (_: Exception) {
             closeZoneView = null
         }
@@ -519,14 +514,10 @@ class OverlayService : Service() {
         safeRemoveView(zone)
     }
 
-    // ===================== NIGHT READING SHIELD =====================
-
     private fun syncNightShield() {
         if (prefs.nightShieldEnabled) {
             if (nightShieldView != null) return
-            val shield = View(this).apply {
-                setBackgroundColor(Color.parseColor("#24FF9E2C"))
-            }
+            val shield = View(this).apply { setBackgroundColor(Color.parseColor("#24FF9E2C")) }
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -574,8 +565,7 @@ class OverlayService : Service() {
             miniPillGroup?.visibility = View.GONE
             expandedPillGroup?.visibility = View.VISIBLE
             val screenW = resources.displayMetrics.widthPixels
-            val maxSafeX = (screenW - dp(296)).coerceAtLeast(dp(6))
-            params.x = params.x.coerceIn(dp(6), maxSafeX)
+            params.x = params.x.coerceIn(dp(6), (screenW - dp(296)).coerceAtLeast(dp(6)))
             safeUpdateView(view, params)
             expandedPillGroup?.apply {
                 scaleX = 0.9f
@@ -622,26 +612,8 @@ class OverlayService : Service() {
         applyGhostAlpha()
         syncNightShield()
         updateSmartGlowState()
-        loadAnimeVisual(MediaListenerService.isPlaying)
+        loadAnimeVisual(isAnyMusicPlaying())
         updateDrawerToggleLabels()
-    }
-
-    private fun applyMusicUi(playing: Boolean, track: String) {
-        tvTrackTitle?.text = track
-        btnPlayPause?.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
-
-        if (playing) {
-            tvDate?.visibility = View.GONE
-            musicBeatView?.visibility = View.VISIBLE
-            musicBeatView?.setActive(true)
-        } else {
-            musicBeatView?.setActive(false)
-            musicBeatView?.visibility = View.GONE
-            tvDate?.visibility = View.VISIBLE
-        }
-
-        animeChibiView?.setMusicMode(playing)
-        loadAnimeVisual(playing)
     }
 
     private fun loadAnimeVisual(playing: Boolean) {
@@ -692,8 +664,6 @@ class OverlayService : Service() {
         pillView?.let { safeUpdateView(it, params) }
     }
 
-    // ===================== SIDE-ANIMATED STUDY DRAWER =====================
-
     private fun openStudyDrawer() {
         if (drawerView != null) {
             closeStudyDrawer()
@@ -711,6 +681,8 @@ class OverlayService : Service() {
         val btnCircle = view.findViewById<View>(R.id.btnCircleSearch)
         btnToggleAnime = view.findViewById(R.id.btnToggleAnime)
         btnToggleAwake = view.findViewById(R.id.btnToggleAwake)
+        btnToggleGhost = view.findViewById(R.id.btnToggleGhost)
+        btnToggleNight = view.findViewById(R.id.btnToggleNight)
         tvTrackTitle = view.findViewById(R.id.tvTrackTitle)
         val btnPrev = view.findViewById<View>(R.id.btnPrev)
         btnPlayPause = view.findViewById(R.id.btnPlayPause)
@@ -718,61 +690,21 @@ class OverlayService : Service() {
         tvStopwatch = view.findViewById(R.id.tvStopwatch)
         btnTimerStartPause = view.findViewById(R.id.btnTimerStartPause)
         val btnTimerReset = view.findViewById<View>(R.id.btnTimerReset)
+        val tvRefTitle = view.findViewById<TextView>(R.id.tvDrawerRefTitle)
         val etFormula = view.findViewById<EditText>(R.id.etFormulaSearch)
         val tvFormula = view.findViewById<TextView>(R.id.tvFormulaResult)
         val etScratch = view.findViewById<EditText>(R.id.etScratchpad)
         val btnCollapse = view.findViewById<View>(R.id.btnCollapseEdge)
+        val tvWatermark = view.findViewById<TextView>(R.id.tvDrawerWatermark)
 
-        // Add Ghost Mode + Night Shield quick toggles directly into drawer
-        val themedCtx = ContextThemeWrapper(this, R.style.Theme_StudyPulse)
-        val scrollInner = (panel.getChildAt(1) as? ScrollView)?.getChildAt(0) as? LinearLayout
-        if (scrollInner != null) {
-            val extraRow = LinearLayout(themedCtx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(8) }
-            }
-            btnToggleGhost = TextView(themedCtx).apply {
-                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) }
-                setBackgroundResource(R.drawable.bg_glass_card)
-                gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#F8FAFC"))
-                textSize = 11.5f
-                setOnClickListener {
-                    prefs.ghostModeEnabled = !prefs.ghostModeEnabled
-                    applyPreferencesToPill()
-                }
-            }
-            btnToggleNight = TextView(themedCtx).apply {
-                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(4) }
-                setBackgroundResource(R.drawable.bg_glass_card)
-                gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#F8FAFC"))
-                textSize = 11.5f
-                setOnClickListener {
-                    prefs.nightShieldEnabled = !prefs.nightShieldEnabled
-                    applyPreferencesToPill()
-                }
-            }
-            extraRow.addView(btnToggleGhost)
-            extraRow.addView(btnToggleNight)
-            scrollInner.addView(extraRow, 2)
-        }
-
-        val drawerWatermark = TextView(themedCtx).apply {
-            text = "StudyPulse v3 • by ${prefs.devHandle} (${prefs.devName})"
-            setTextColor(Color.parseColor("#64748B"))
-            textSize = 10f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
-        }
-        panel.addView(drawerWatermark)
+        val isMed = prefs.appMode == PrefsManager.MODE_MEDICAL
+        tvRefTitle.text = if (isMed) "MEDICAL QUICK HUB (LAB / RX)" else "CLASS 12 FORMULA BANK"
+        tvFormula.text = PrefsManager.searchFormulas("", "ALL", isMed)
+        tvWatermark.text = "NovaPulse v4 • Crafted by ${prefs.devHandle}"
 
         updateDrawerToggleLabels()
-        tvTrackTitle?.text = MediaListenerService.currentTrack
-        btnPlayPause?.setImageResource(if (MediaListenerService.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        tvTrackTitle?.text = getActiveTrackTitle()
+        btnPlayPause?.setImageResource(if (isAnyMusicPlaying()) R.drawable.ic_pause else R.drawable.ic_play)
         updateStopwatchLabel()
         btnTimerStartPause?.text = if (stopwatchRunning) "Pause" else "Start"
         etScratch.setText(prefs.scratchpadText)
@@ -785,20 +717,26 @@ class OverlayService : Service() {
             closeStudyDrawer()
             startCircleSelectionOverlay()
         }
-
         btnToggleAnime?.setOnClickListener {
             prefs.showAnime = !prefs.showAnime
             applyPreferencesToPill()
         }
-
         btnToggleAwake?.setOnClickListener {
             prefs.keepScreenAwake = !prefs.keepScreenAwake
             applyPreferencesToPill()
         }
+        btnToggleGhost?.setOnClickListener {
+            prefs.ghostModeEnabled = !prefs.ghostModeEnabled
+            applyPreferencesToPill()
+        }
+        btnToggleNight?.setOnClickListener {
+            prefs.nightShieldEnabled = !prefs.nightShieldEnabled
+            applyPreferencesToPill()
+        }
 
-        btnPrev.setOnClickListener { MediaListenerService.skipPrevious(this) }
-        btnPlayPause?.setOnClickListener { MediaListenerService.togglePlayPause(this) }
-        btnNext.setOnClickListener { MediaListenerService.skipNext(this) }
+        btnPrev.setOnClickListener { NovaMusicEngine.playPrevious(this) }
+        btnPlayPause?.setOnClickListener { NovaMusicEngine.togglePlayPause(this) }
+        btnNext.setOnClickListener { NovaMusicEngine.playNext(this) }
 
         btnTimerStartPause?.setOnClickListener {
             stopwatchRunning = !stopwatchRunning
@@ -812,7 +750,6 @@ class OverlayService : Service() {
             }
             updateSmartGlowState()
         }
-
         btnTimerReset.setOnClickListener {
             stopwatchRunning = false
             stopwatchSeconds = 0L
@@ -825,7 +762,7 @@ class OverlayService : Service() {
         etFormula.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                tvFormula.text = PrefsManager.searchFormulas(s?.toString() ?: "")
+                tvFormula.text = PrefsManager.searchFormulas(s?.toString() ?: "", "ALL", isMed)
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -857,12 +794,7 @@ class OverlayService : Service() {
             windowManager.addView(view, params)
             panel.translationX = dp(330).toFloat()
             panel.alpha = 0f
-            panel.animate()
-                .translationX(0f)
-                .alpha(1f)
-                .setDuration(250L)
-                .setInterpolator(OvershootInterpolator(0.75f))
-                .start()
+            panel.animate().translationX(0f).alpha(1f).setDuration(240L).setInterpolator(OvershootInterpolator(0.7f)).start()
         } catch (_: Exception) {
             drawerView = null
         }
@@ -898,8 +830,6 @@ class OverlayService : Service() {
         val secs = stopwatchSeconds % 60
         tvStopwatch?.text = String.format(Locale.ENGLISH, "%02d:%02d:%02d", hrs, mins, secs)
     }
-
-    // ===================== INSTANT CIRCLE TO SEARCH =====================
 
     private fun startCircleSelectionOverlay() {
         if (circleView != null) return
@@ -947,11 +877,7 @@ class OverlayService : Service() {
         if (StudyAccessibilityService.isReady()) {
             val started = StudyAccessibilityService.captureInstant(rect) { file ->
                 pillView?.visibility = View.VISIBLE
-                if (file != null && file.exists()) {
-                    launchGoogleLensDirect(file)
-                } else {
-                    launchScreenCaptureFallback(rect)
-                }
+                if (file != null && file.exists()) launchGoogleLensDirect(file) else launchScreenCaptureFallback(rect)
                 scheduleAutoShrink()
             }
             if (started) return
@@ -976,7 +902,7 @@ class OverlayService : Service() {
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                clipData = ClipData.newUri(contentResolver, "StudyPulse Circle", uri)
+                clipData = ClipData.newUri(contentResolver, "NovaPulse Circle", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -1004,10 +930,7 @@ class OverlayService : Service() {
             }
 
             if (exactLens != null) {
-                shareIntent.component = ComponentName(
-                    exactLens.activityInfo.packageName,
-                    exactLens.activityInfo.name
-                )
+                shareIntent.component = ComponentName(exactLens.activityInfo.packageName, exactLens.activityInfo.name)
                 try {
                     if (launchBundle != null) startActivity(shareIntent, launchBundle) else startActivity(shareIntent)
                 } catch (_: Exception) {
@@ -1019,7 +942,7 @@ class OverlayService : Service() {
                 startActivity(chooser)
             }
         } catch (_: Exception) {
-            Toast.makeText(this, "Google Lens open nahi ho saka", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Could not open Google Lens", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1037,15 +960,14 @@ class OverlayService : Service() {
         }
     }
 
-    private fun dp(value: Int): Int {
-        return (value * resources.displayMetrics.density).toInt()
-    }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
         isRunning = false
         mainHandler.removeCallbacksAndMessages(null)
         weatherManager.shutdown()
-        MediaListenerService.removeListener(mediaStateListener)
+        MediaListenerService.removeListener(externalMediaListener)
+        NovaMusicEngine.removeListener(novaMusicListener)
         try {
             unregisterReceiver(systemReceiver)
         } catch (_: Exception) {
@@ -1064,6 +986,7 @@ class OverlayService : Service() {
     companion object {
         private const val NOTIF_ID = 201
         const val ACTION_REFRESH_UI = "com.darkeio.studypulse.REFRESH_UI"
+        const val ACTION_TRIGGER_CIRCLE = "com.darkeio.studypulse.TRIGGER_CIRCLE"
         const val ACTION_CAPTURE_READY = "com.darkeio.studypulse.CAPTURE_READY"
         const val ACTION_CAPTURE_CANCELLED = "com.darkeio.studypulse.CAPTURE_CANCELLED"
         const val ACTION_STOP_SERVICE = "com.darkeio.studypulse.STOP_SERVICE"

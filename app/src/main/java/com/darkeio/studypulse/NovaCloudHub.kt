@@ -58,6 +58,9 @@ import com.onesignal.OneSignal
 import com.onesignal.debug.LogLevel
 import org.json.JSONArray
 import org.json.JSONObject
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
@@ -102,6 +105,13 @@ object NovaCloudHub {
         val isAdmin: Boolean
     )
 
+    data class AppUpdateInfo(
+        val versionName: String,
+        val changelog: String,
+        val apkUrl: String,
+        val updatedAtMs: Long = 0L
+    )
+
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -122,6 +132,9 @@ object NovaCloudHub {
 
     @Volatile
     private var syncedMusicApiUrl: String = ""
+
+    @Volatile
+    private var latestAppUpdate: AppUpdateInfo? = null
 
     private var onStateChangedCallback: (() -> Unit)? = null
     private var resetLoginButtonCallback: (() -> Unit)? = null
@@ -504,6 +517,25 @@ object NovaCloudHub {
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
+            // 3b. In-App Update Metadata Listener
+            db.getReference("app_config").child("latest_update")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val ver = snapshot.child("versionName").getValue(String::class.java)?.trim() ?: ""
+                        val log = snapshot.child("changelog").getValue(String::class.java)?.trim() ?: ""
+                        val url = snapshot.child("apkUrl").getValue(String::class.java)?.trim() ?: ""
+                        val ts = snapshot.child("updatedAtMs").getValue(Long::class.java) ?: 0L
+                        latestAppUpdate = if (ver.isNotEmpty() && url.startsWith("http")) {
+                            AppUpdateInfo(ver, log, url, ts)
+                        } else {
+                            null
+                        }
+                        notifyUiChanged()
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+
             // 4. Registered Users Listener (for Admin Panel)
             db.getReference("users").limitToLast(200)
                 .addValueEventListener(object : ValueEventListener {
@@ -758,6 +790,267 @@ object NovaCloudHub {
                 }
         } catch (t: Throwable) {
             onResult(false, "Error: ${t.message}")
+        }
+    }
+
+    fun getInstalledVersionName(context: Context): String {
+        return try {
+            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            pInfo.versionName ?: "5.0"
+        } catch (_: Throwable) {
+            "5.0"
+        }
+    }
+
+    private fun isNewerVersion(remoteVer: String, localVer: String): Boolean {
+        val rParts = remoteVer.replace(Regex("[^0-9.]"), "").split(".").mapNotNull { it.toIntOrNull() }
+        val lParts = localVer.replace(Regex("[^0-9.]"), "").split(".").mapNotNull { it.toIntOrNull() }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = lParts.getOrElse(i) { 0 }
+            if (r > l) return true
+            if (r < l) return false
+        }
+        return false
+    }
+
+    fun publishAppUpdate(
+        versionName: String,
+        changelog: String,
+        apkUrl: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (!isCurrentUserAdmin()) {
+            onResult(false, "Unauthorized: Admin access required")
+            return
+        }
+        val cleanVer = versionName.trim().removePrefix("v").removePrefix("V")
+        val cleanUrl = apkUrl.trim()
+        if (cleanVer.isEmpty() || !cleanUrl.startsWith("http")) {
+            onResult(false, "Enter valid Version (e.g. 5.1) and direct https:// APK URL")
+            return
+        }
+        try {
+            val payload = hashMapOf<String, Any>(
+                "versionName" to cleanVer,
+                "changelog" to changelog.trim().ifEmpty { "Performance improvements & new features." },
+                "apkUrl" to cleanUrl,
+                "updatedAtMs" to System.currentTimeMillis()
+            )
+            FirebaseDatabase.getInstance()
+                .getReference("app_config")
+                .child("latest_update")
+                .setValue(payload)
+                .addOnSuccessListener { onResult(true, "Update v$cleanVer published to all users!") }
+                .addOnFailureListener { e -> onResult(false, "Failed: ${e.message}") }
+        } catch (t: Throwable) {
+            onResult(false, "Error: ${t.message}")
+        }
+    }
+
+    fun checkForAppUpdate(activity: Activity, silentOnLatest: Boolean = false) {
+        val localVer = getInstalledVersionName(activity)
+        if (!silentOnLatest) {
+            Toast.makeText(activity, "Checking for updates (Current: v$localVer)...", Toast.LENGTH_SHORT).show()
+        }
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("app_config")
+                .child("latest_update")
+                .get()
+                .addOnSuccessListener { snap ->
+                    if (activity.isFinishing || activity.isDestroyed) return@addOnSuccessListener
+                    val ver = snap.child("versionName").getValue(String::class.java)?.trim() ?: ""
+                    val log = snap.child("changelog").getValue(String::class.java)?.trim() ?: ""
+                    val url = snap.child("apkUrl").getValue(String::class.java)?.trim() ?: ""
+
+                    if (ver.isNotEmpty() && url.startsWith("http") && isNewerVersion(ver, localVer)) {
+                        showUpdateAvailableDialog(activity, localVer, AppUpdateInfo(ver, log, url))
+                    } else if (!silentOnLatest) {
+                        Toast.makeText(activity, "You are on the latest version (v$localVer)!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .addOnFailureListener { e ->
+                    if (!silentOnLatest && !activity.isFinishing && !activity.isDestroyed) {
+                        Toast.makeText(activity, "Update check failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun showUpdateAvailableDialog(activity: Activity, localVer: String, info: AppUpdateInfo) {
+        val msg = "Installed: v$localVer  →  Latest: v${info.versionName}\n\n" +
+            "What's New:\n${info.changelog}\n\n" +
+            "Your login, liked songs, PDFs & widgets stay 100% safe."
+        AlertDialog.Builder(activity)
+            .setTitle("NovaPulse Update Available (v${info.versionName})")
+            .setMessage(msg)
+            .setPositiveButton("Update Now") { _, _ ->
+                downloadAndInstallApk(activity, info.apkUrl, info.versionName)
+            }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    /**
+     * Downloads APK directly inside app cache (following GitHub Release redirects) & launches Android Installer
+     */
+    fun downloadAndInstallApk(activity: Activity, apkUrl: String, versionName: String) {
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(14))
+        }
+        val tvStatus = TextView(activity).apply {
+            text = "Connecting to update server..."
+            textSize = 13f
+        }
+        val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        box.addView(tvStatus)
+        box.addView(progressBar)
+
+        @Volatile
+        var cancelled = false
+        val dlg = AlertDialog.Builder(activity)
+            .setTitle("Downloading NovaPulse v$versionName")
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton("Cancel") { _, _ -> cancelled = true }
+            .create()
+        dlg.show()
+
+        bgExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                var currentUrl = apkUrl
+                var redirects = 0
+                while (redirects < 6) {
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        setRequestProperty("User-Agent", "NovaPulse-Updater/5.0")
+                    }
+                    val code = c.responseCode
+                    if (code in 301..308) {
+                        val next = c.getHeaderField("Location") ?: break
+                        c.disconnect()
+                        currentUrl = URL(URL(currentUrl), next).toString()
+                        redirects++
+                    } else {
+                        conn = c
+                        break
+                    }
+                }
+
+                val activeConn = conn ?: throw Exception("Could not follow download link")
+                val status = activeConn.responseCode
+                if (status !in 200..299) {
+                    throw Exception("Server returned HTTP $status")
+                }
+
+                val totalBytes = activeConn.contentLengthLong
+                val updateDir = File(activity.cacheDir, "updates").apply { mkdirs() }
+                val outApk = File(updateDir, "NovaPulse_v${versionName.replace(".", "_")}.apk")
+                if (outApk.exists()) outApk.delete()
+
+                activeConn.inputStream.use { input ->
+                    FileOutputStream(outApk).use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastUiMs = 0L
+                        while (true) {
+                            if (cancelled) return@execute
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                            downloaded += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastUiMs > 220L) {
+                                lastUiMs = now
+                                val dlMb = String.format(Locale.ENGLISH, "%.1f", downloaded / (1024.0 * 1024.0))
+                                val pct = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+                                val totalMb = if (totalBytes > 0L) String.format(Locale.ENGLISH, " / %.1f MB", totalBytes / (1024.0 * 1024.0)) else ""
+                                mainHandler.post {
+                                    if (!activity.isFinishing && !activity.isDestroyed) {
+                                        tvStatus.text = if (pct >= 0) "Downloaded $dlMb$totalMb ($pct%)" else "Downloaded $dlMb MB..."
+                                        if (pct >= 0) {
+                                            progressBar.isIndeterminate = false
+                                            progressBar.progress = pct
+                                        } else {
+                                            progressBar.isIndeterminate = true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                mainHandler.post {
+                    if (activity.isFinishing || activity.isDestroyed) return@post
+                    try {
+                        dlg.dismiss()
+                    } catch (_: Throwable) {
+                    }
+                    launchApkPackageInstaller(activity, outApk)
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    if (activity.isFinishing || activity.isDestroyed) return@post
+                    try {
+                        dlg.dismiss()
+                    } catch (_: Throwable) {
+                    }
+                    Toast.makeText(activity, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
+    private fun launchApkPackageInstaller(activity: Activity, apkFile: File) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
+                Toast.makeText(
+                    activity,
+                    "Enable 'Allow from this source' once, then tap Update Now again!",
+                    Toast.LENGTH_LONG
+                ).show()
+                val permIntent = Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${activity.packageName}")
+                )
+                activity.startActivity(permIntent)
+                return
+            }
+
+            val apkUri = FileProvider.getUriForFile(
+                activity,
+                "${activity.packageName}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(installIntent)
+        } catch (t: Throwable) {
+            Toast.makeText(activity, "Installer error: ${t.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1465,7 +1758,7 @@ object NovaCloudHub {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
         }
-        val tabTitles = listOf("Notify", "Date-Sheet", "API Sync", "Users")
+        val tabTitles = listOf("Notify", "Date-Sheet", "API Sync", "Users", "Update")
 
         fun selectAdminTab(idx: Int) {
             activeAdminTab = idx
@@ -1925,6 +2218,116 @@ object NovaCloudHub {
         tabContainers.add(usersBox)
         inner.addView(usersBox)
 
+        // --- TAB 4: IN-APP UPDATE PUBLISHER ---
+        val updateBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#CC071326"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        updateBox.addView(TextView(activity).apply {
+            text = "Publish In-App OTA Update"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        val tvCurPublished = TextView(activity).apply {
+            text = "Installed: v${getInstalledVersionName(activity)}"
+            setTextColor(Color.parseColor("#4ADE80"))
+            textSize = 11.5f
+            setPadding(0, dp(3), 0, dp(10))
+        }
+        val etUpdVer = EditText(activity).apply {
+            hint = "New Version (e.g. 5.1)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val etUpdNotes = EditText(activity).apply {
+            hint = "What's New (e.g. Smooth 120Hz scroll + Smart Room Link)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            minLines = 2
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val etUpdApkUrl = EditText(activity).apply {
+            hint = "Direct APK URL (https://github.com/.../NovaPulse.apk)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 12.5f
+            setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#55FBBF24"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val btnPublishUpd = TextView(activity).apply {
+            text = "Publish Update to All Users"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                publishAppUpdate(
+                    etUpdVer.text.toString(),
+                    etUpdNotes.text.toString(),
+                    etUpdApkUrl.text.toString()
+                ) { ok, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        tvCurPublished.text = "Published Live: v${etUpdVer.text.toString().trim()}"
+                    }
+                }
+            }
+        }
+        updateBox.addView(tvCurPublished)
+        updateBox.addView(etUpdVer)
+        updateBox.addView(etUpdNotes)
+        updateBox.addView(etUpdApkUrl)
+        updateBox.addView(btnPublishUpd)
+        tabContainers.add(updateBox)
+        inner.addView(updateBox)
+
         scroll.addView(inner)
         overlay.addView(scroll)
 
@@ -1933,6 +2336,13 @@ object NovaCloudHub {
         selectAdminTab(0)
 
         val refreshAdminFn: () -> Unit = {
+            val pub = latestAppUpdate
+            if (pub != null) {
+                tvCurPublished.text = "Installed: v${getInstalledVersionName(activity)}  •  Cloud Live: v${pub.versionName}"
+                if (etUpdVer.text.isNullOrBlank()) etUpdVer.setText(pub.versionName)
+                if (etUpdNotes.text.isNullOrBlank()) etUpdNotes.setText(pub.changelog)
+                if (etUpdApkUrl.text.isNullOrBlank()) etUpdApkUrl.setText(pub.apkUrl)
+            }
             val apiNow = getSyncedApiUrl()
             tvCurrentApi.text = if (apiNow.isBlank()) "Active Global API: Built-in Mirrors" else "Active Global API: $apiNow"
 

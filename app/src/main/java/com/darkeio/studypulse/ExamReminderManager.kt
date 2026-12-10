@@ -15,13 +15,11 @@ object ExamReminderManager {
         val now = System.currentTimeMillis()
         if (item.dateMillis <= now) return
 
-        // Trigger exactly 24 hours before exam time
         val triggerAtMs = item.dateMillis - WINDOW_24H_MS
 
         if (triggerAtMs <= now) {
-            // Already inside the 24-hour window -> launch sticky live countdown immediately!
             if (!ExamAlertService.isExplicitlyDismissed(appCtx, item.id)) {
-                ExamAlertService.startLiveAlert(appCtx, item.id, item.subject, item.dateMillis, item.note)
+                ExamAlertService.startLiveAlert(appCtx, item.id, item.subject, item.dateMillis, "")
             }
             return
         }
@@ -71,12 +69,9 @@ object ExamReminderManager {
         }
     }
 
-    /**
-     * Instant Test System so user can preview & test the sticky 24H Live Countdown notification anytime
-     */
     fun triggerTest24hNotification(
         context: Context,
-        subject: String = "Physics Paper 1 (Test Alert)",
+        subject: String = "Physics Paper 1",
         hoursFromNow: Long = 24L
     ) {
         val targetMs = System.currentTimeMillis() + (hoursFromNow * 60L * 60L * 1000L)
@@ -85,7 +80,7 @@ object ExamReminderManager {
             examId = 7777,
             subject = subject,
             targetMillis = targetMs,
-            note = "Live 24H Countdown Test • Room 12 • Admit Card Ready"
+            note = ""
         )
     }
 
@@ -95,7 +90,7 @@ object ExamReminderManager {
             putExtra(ExamAlertService.EXTRA_EXAM_ID, item.id)
             putExtra(ExamAlertService.EXTRA_EXAM_SUBJECT, item.subject)
             putExtra(ExamAlertService.EXTRA_EXAM_TARGET_MS, item.dateMillis)
-            putExtra(ExamAlertService.EXTRA_EXAM_NOTE, item.note)
+            putExtra(ExamAlertService.EXTRA_EXAM_NOTE, "")
         }
         return PendingIntent.getBroadcast(
             context,

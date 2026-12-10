@@ -1023,7 +1023,24 @@ object NovaCloudHub {
                 )
             }
 
-            nm.notify(notifId, builder.build())
+            try {
+                nm.notify(notifId, builder.build())
+            } catch (_: Throwable) {
+                // Bulletproof OEM fallback: clean text+logo notification if large bitmap exceeds OEM limit
+                val safeBuilder = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_clock)
+                    .setLargeIcon(logoBmp)
+                    .setColor(Color.parseColor(style.primaryHex))
+                    .setSubText("● ${style.tag}")
+                    .setContentTitle(displayTitle)
+                    .setContentText(displayBody)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
+                    .setContentIntent(openPi)
+                    .setAutoCancel(true)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                nm.notify(notifId, safeBuilder.build())
+            }
         } catch (_: Throwable) {
         }
     }

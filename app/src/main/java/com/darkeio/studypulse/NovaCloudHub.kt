@@ -69,6 +69,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * NovaCloudHub:
@@ -920,13 +921,12 @@ object NovaCloudHub {
         box.addView(tvStatus)
         box.addView(progressBar)
 
-        @Volatile
-        var cancelled = false
+        val cancelled = AtomicBoolean(false)
         val dlg = AlertDialog.Builder(activity)
             .setTitle("Downloading NovaPulse v$versionName")
             .setView(box)
             .setCancelable(false)
-            .setNegativeButton("Cancel") { _, _ -> cancelled = true }
+            .setNegativeButton("Cancel") { _, _ -> cancelled.set(true) }
             .create()
         dlg.show()
 
@@ -971,7 +971,7 @@ object NovaCloudHub {
                         var downloaded = 0L
                         var lastUiMs = 0L
                         while (true) {
-                            if (cancelled) return@execute
+                            if (cancelled.get()) return@execute
                             val n = input.read(buf)
                             if (n <= 0) break
                             output.write(buf, 0, n)

@@ -1,4 +1,4 @@
-// NovaPulse v5.0 — Part 3 (Google Login + Bell Inbox + Admin Panel + Help)
+// NovaPulse v5.0 — Part 4A (Google Login + Bell Inbox + Admin + Help + Music Rooms & Live Radio)
 package com.darkeio.studypulse
 
 import android.Manifest
@@ -222,6 +222,9 @@ class MainActivity : AppCompatActivity() {
     private var adminOverlay: FrameLayout? = null
     private var refreshAdminFn: (() -> Unit)? = null
     private var helpOverlay: FrameLayout? = null
+    private var liveRoomsOverlay: FrameLayout? = null
+    private var selectLiveHubSectionFn: ((Int) -> Unit)? = null
+    private var refreshLiveHubFn: (() -> Unit)? = null
     private var btnTopBell: FrameLayout? = null
     private var tvBellUnreadBadge: TextView? = null
     private var btnTopAdmin: TextView? = null
@@ -680,6 +683,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         if (uiInitialized) {
             NovaMusicEngine.removeListener(novaMusicListener)
+            NovaLiveHub.shutdown()
         }
         mainHandler.removeCallbacksAndMessages(null)
         if (::weatherManager.isInitialized) {
@@ -2410,6 +2414,110 @@ class MainActivity : AppCompatActivity() {
         chipScroll.addView(chipRow)
         musicRootLinear.addView(chipScroll)
 
+        // Photo-backed Public Music Rooms & Bulletproof Live Radio Banner
+        val liveHubCard = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(118)
+            ).apply { topMargin = dp(12) }
+        }
+        applyFlushRoundedCard(
+            view = liveHubCard,
+            cornerDp = 18,
+            startColor = Color.parseColor("#AA38BDF8"),
+            endColor = Color.parseColor("#CCFBBF24"),
+            strokeDp = 1.5f,
+            zeroPadding = true
+        )
+        val liveBgImg = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        val roomBgRes = resources.getIdentifier("img_music_room_bg", "drawable", packageName)
+        loadArtSafe(liveBgImg, null, if (roomBgRes != 0) roomBgRes else R.drawable.img_mix_card_bg, 720, 320, rgb565 = true)
+
+        val liveScrim = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#EB040B1B"), Color.parseColor("#B8040B1B"), Color.parseColor("#44040B1B"))
+            )
+        }
+
+        val liveContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        liveContent.addView(TextView(this).apply {
+            text = "Music Rooms & Live Radio"
+            setTextColor(Color.WHITE)
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        liveContent.addView(TextView(this).apply {
+            text = "Listen together in Lock/Unlock rooms or tune into 24×7 Radio"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 10.5f
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        val liveBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnOpenRooms = TextView(this).apply {
+            text = "Music Rooms"
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+            }
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener { openLiveRoomsAndRadio(0) }
+        }
+        val btnOpenRadio = TextView(this).apply {
+            text = "Live Radio"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+            }
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            setOnClickListener { openLiveRoomsAndRadio(1) }
+        }
+        liveBtnRow.addView(btnOpenRooms)
+        liveBtnRow.addView(btnOpenRadio)
+        liveContent.addView(liveBtnRow)
+
+        liveHubCard.addView(liveBgImg)
+        liveHubCard.addView(liveScrim)
+        liveHubCard.addView(liveContent)
+        musicRootLinear.addView(liveHubCard)
+
         val songsHeader = makeSectionHeader("Your Songs", "See All") {
             openCollectionPage("ALL")
         }
@@ -3859,6 +3967,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val btnSideRooms = TextView(this).apply {
+            tag = "sidebar_rooms_btn"
+            text = "Music Rooms & Live Radio"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99091A36"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(7) }
+            setOnClickListener {
+                closeSidebar()
+                openLiveRoomsAndRadio(0)
+            }
+        }
+
         val btnSideHelp = TextView(this).apply {
             tag = "sidebar_help_btn"
             text = "Help & User Guide"
@@ -3909,8 +4039,9 @@ class MainActivity : AppCompatActivity() {
         sidebarPanel.addView(btnFormulas, insertIdx)
         sidebarPanel.addView(btnScratch, insertIdx + 1)
         sidebarPanel.addView(btnSideInbox, insertIdx + 2)
-        sidebarPanel.addView(btnSideHelp, insertIdx + 3)
-        sidebarPanel.addView(btnAdminSide, insertIdx + 4)
+        sidebarPanel.addView(btnSideRooms, insertIdx + 3)
+        sidebarPanel.addView(btnSideHelp, insertIdx + 4)
+        sidebarPanel.addView(btnAdminSide, insertIdx + 5)
     }
 
     /**
@@ -4027,6 +4158,19 @@ class MainActivity : AppCompatActivity() {
                 makeBackBtn = makeBack,
                 onClose = { closeHelpSection() }
             )
+        }
+
+        if (liveRoomsOverlay == null) {
+            val (ov, selectFn, refreshFn) = NovaLiveHub.buildLiveRoomsAndRadioOverlay(
+                activity = this,
+                rootFrame = rootFrame,
+                insertBefore = fullPlayerOverlay,
+                makeBackBtn = makeBack,
+                onClose = { closeLiveRoomsAndRadio() }
+            )
+            liveRoomsOverlay = ov
+            selectLiveHubSectionFn = selectFn
+            refreshLiveHubFn = refreshFn
         }
 
         if (loginOverlay == null) {
@@ -4170,6 +4314,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun closeHelpSection() {
         val ov = helpOverlay ?: return
+        if (ov.visibility != View.VISIBLE) return
+        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+    }
+
+    private fun openLiveRoomsAndRadio(sectionIndex: Int) {
+        val ov = liveRoomsOverlay ?: return
+        NovaLiveHub.attachDirectoryListeners()
+        selectLiveHubSectionFn?.invoke(sectionIndex)
+        refreshLiveHubFn?.invoke()
+        ov.visibility = View.VISIBLE
+        ov.alpha = 0f
+        ov.animate().alpha(1f).setDuration(180L).start()
+    }
+
+    private fun closeLiveRoomsAndRadio() {
+        val ov = liveRoomsOverlay ?: return
         if (ov.visibility != View.VISIBLE) return
         ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
     }
@@ -4652,6 +4812,7 @@ class MainActivity : AppCompatActivity() {
                     fullPlayerOverlay.visibility == View.VISIBLE -> closeFullPlayerOverlay()
                     adminOverlay?.visibility == View.VISIBLE -> closeAdminPanel()
                     inboxOverlay?.visibility == View.VISIBLE -> closeNotificationInbox()
+                    liveRoomsOverlay?.visibility == View.VISIBLE -> closeLiveRoomsAndRadio()
                     helpOverlay?.visibility == View.VISIBLE -> closeHelpSection()
                     collectionOverlay?.visibility == View.VISIBLE -> closeCollectionPage()
                     sidebarBackdrop.visibility == View.VISIBLE -> closeSidebar()

@@ -8,6 +8,15 @@ android {
     namespace = "com.darkeio.studypulse"
     compileSdk = 34
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("novapulse.keystore")
+            storePassword = "novapulse123"
+            keyAlias = "novapulse"
+            keyPassword = "novapulse123"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.darkeio.studypulse"
         minSdk = 26

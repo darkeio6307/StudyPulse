@@ -69,7 +69,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="darkeio6307.github.io" android:pathPrefix="/NovaPulse" />
+                <data android:scheme="https" android:host="darkeio6307.github.io" android:pathPrefix="/StudyPulse" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

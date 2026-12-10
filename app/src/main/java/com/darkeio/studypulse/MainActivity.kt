@@ -323,6 +323,7 @@ class MainActivity : AppCompatActivity() {
     private var lastPdfListSignature = ""
     @Volatile
     private var lastUsageRefreshMs = 0L
+    private var lastUiSyncMs = 0L
 
     private val pdfLibraryPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null && uiInitialized) {
@@ -652,6 +653,11 @@ class MainActivity : AppCompatActivity() {
 
         safeRun("widgetIntent") { handleWidgetLaunchIntent(intent) }
         safeRun("weather") { fetchAndDisplayWeather() }
+        mainHandler.postDelayed({
+            if (uiInitialized && !isFinishing && !isDestroyed) {
+                NovaCloudHub.checkForAppUpdate(this, silentOnLatest = true)
+            }
+        }, 3200L)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1181,6 +1187,7 @@ class MainActivity : AppCompatActivity() {
                 endColor = endColor
             )
         }
+        view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     }
 
     private fun clipViewRounded(view: View, cornerDp: Int) {
@@ -1220,6 +1227,16 @@ class MainActivity : AppCompatActivity() {
                 v.overScrollMode = View.OVER_SCROLL_NEVER
                 v.isVerticalFadingEdgeEnabled = false
                 v.isDrawingCacheEnabled = false
+                v.isNestedScrollingEnabled = true
+                (v.getChildAt(0) as? ViewGroup)?.let { inner ->
+                    inner.clipToPadding = false
+                    for (i in 0 until inner.childCount) {
+                        val child = inner.getChildAt(i)
+                        if (child.background != null) {
+                            child.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                        }
+                    }
+                }
             }
             optimizeHorizontalChildren(v)
         }
@@ -4183,12 +4200,35 @@ class MainActivity : AppCompatActivity() {
         }
         btnSideAdmin = btnAdminSide
 
+        val btnSideUpdate = TextView(this).apply {
+            tag = "sidebar_update_btn"
+            text = "Check for Update (v${NovaCloudHub.getInstalledVersionName(this@MainActivity)})"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99091A36"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(7) }
+            setOnClickListener {
+                closeSidebar()
+                NovaCloudHub.checkForAppUpdate(this@MainActivity, silentOnLatest = false)
+            }
+        }
+
         sidebarPanel.addView(btnFormulas, insertIdx)
         sidebarPanel.addView(btnScratch, insertIdx + 1)
         sidebarPanel.addView(btnSideInbox, insertIdx + 2)
         sidebarPanel.addView(btnSideRooms, insertIdx + 3)
         sidebarPanel.addView(btnSideHelp, insertIdx + 4)
-        sidebarPanel.addView(btnAdminSide, insertIdx + 5)
+        sidebarPanel.addView(btnSideUpdate, insertIdx + 5)
+        sidebarPanel.addView(btnAdminSide, insertIdx + 6)
     }
 
     /**
@@ -4269,71 +4309,17 @@ class MainActivity : AppCompatActivity() {
         // 2. Inject Google Account & Help Card at the top of Settings
         injectCloudAccountCardIntoSettings()
 
-        // 3. Build Overlays (Notification Inbox, Admin Control Center, Help Center, Google Login Gate)
-        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
-
-        if (inboxOverlay == null) {
-            val (ov, renderFn) = NovaCloudHub.buildNotificationInboxOverlay(
-                activity = this,
-                rootFrame = rootFrame,
-                insertBefore = fullPlayerOverlay,
-                makeBackBtn = makeBack,
-                onClose = { closeNotificationInbox() }
-            )
-            inboxOverlay = ov
-            refreshInboxFn = renderFn
-        }
-
-        if (adminOverlay == null) {
-            val (ov, refreshFn) = NovaCloudHub.buildAdminPanelOverlay(
-                activity = this,
-                rootFrame = rootFrame,
-                insertBefore = fullPlayerOverlay,
-                makeBackBtn = makeBack,
-                onTestApiUrl = { url, cb -> NovaMusicEngine.testApiMirror(url, cb) },
-                onClose = { closeAdminPanel() }
-            )
-            adminOverlay = ov
-            refreshAdminFn = refreshFn
-        }
-
-        if (helpOverlay == null) {
-            helpOverlay = NovaCloudHub.buildHelpOverlay(
-                activity = this,
-                rootFrame = rootFrame,
-                insertBefore = fullPlayerOverlay,
-                makeBackBtn = makeBack,
-                onClose = { closeHelpSection() }
-            )
-        }
-
-        if (liveRoomsOverlay == null) {
-            val (ov, selectFn, refreshFn) = NovaLiveHub.buildLiveRoomsAndRadioOverlay(
-                activity = this,
-                rootFrame = rootFrame,
-                insertBefore = fullPlayerOverlay,
-                makeBackBtn = makeBack,
-                onClose = { closeLiveRoomsAndRadio() },
-                onPickSongInMusicTab = {
-                    closeLiveRoomsAndRadio()
-                    switchTab(2)
-                    Toast.makeText(this, "Play any online song — it syncs live to your room!", Toast.LENGTH_SHORT).show()
-                }
-            )
-            liveRoomsOverlay = ov
-            selectLiveHubSectionFn = selectFn
-            refreshLiveHubFn = refreshFn
-            NovaLiveHub.setRoomStatusListener {
-                val activeRoom = NovaLiveHub.getActiveRoom()
-                tvMusicLiveRoomBadge?.let { tv ->
-                    if (activeRoom != null) {
-                        val mode = if (activeRoom.locked) "🔒 Locked" else "🔓 Open"
-                        tv.text = "● LIVE IN ROOM: ${activeRoom.name} ($mode • ${activeRoom.memberCount} live)"
-                        tv.setTextColor(Color.parseColor("#4ADE80"))
-                    } else {
-                        tv.text = "Play songs here — auto-syncs live to your Music Room!"
-                        tv.setTextColor(Color.parseColor("#CBD5E1"))
-                    }
+        // 3. Register lightweight Music Room status listener + lazy-inflate overlays only when opened
+        NovaLiveHub.setRoomStatusListener {
+            val activeRoom = NovaLiveHub.getActiveRoom()
+            tvMusicLiveRoomBadge?.let { tv ->
+                if (activeRoom != null) {
+                    val mode = if (activeRoom.locked) "🔒 Locked" else "🔓 Open"
+                    tv.text = "● LIVE IN ROOM: ${activeRoom.name} ($mode • ${activeRoom.memberCount} live)"
+                    tv.setTextColor(Color.parseColor("#4ADE80"))
+                } else {
+                    tv.text = "Play songs here — auto-syncs live to your Music Room!"
+                    tv.setTextColor(Color.parseColor("#CBD5E1"))
                 }
             }
         }
@@ -4428,9 +4414,29 @@ class MainActivity : AppCompatActivity() {
         btnRow.addView(btnHelpCenter)
         btnRow.addView(btnSignOut)
 
+        val btnCheckUpdate = TextView(this).apply {
+            text = "Check for Update  (v${NovaCloudHub.getInstalledVersionName(this@MainActivity)})"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#990A2444"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            setOnClickListener { NovaCloudHub.checkForAppUpdate(this@MainActivity, silentOnLatest = false) }
+        }
+
         card.addView(topRow)
         card.addView(tvAccInfo)
         card.addView(btnRow)
+        card.addView(btnCheckUpdate)
         settingsInner.addView(card, 0)
     }
 
@@ -4444,9 +4450,79 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun ensureInboxOverlay(): FrameLayout? {
+        inboxOverlay?.let { return it }
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
+        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+        val (ov, renderFn) = NovaCloudHub.buildNotificationInboxOverlay(
+            activity = this,
+            rootFrame = rootFrame,
+            insertBefore = fullPlayerOverlay,
+            makeBackBtn = makeBack,
+            onClose = { closeNotificationInbox() }
+        )
+        inboxOverlay = ov
+        refreshInboxFn = renderFn
+        return ov
+    }
+
+    private fun ensureAdminOverlay(): FrameLayout? {
+        adminOverlay?.let { return it }
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
+        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+        val (ov, refreshFn) = NovaCloudHub.buildAdminPanelOverlay(
+            activity = this,
+            rootFrame = rootFrame,
+            insertBefore = fullPlayerOverlay,
+            makeBackBtn = makeBack,
+            onTestApiUrl = { url, cb -> NovaMusicEngine.testApiMirror(url, cb) },
+            onClose = { closeAdminPanel() }
+        )
+        adminOverlay = ov
+        refreshAdminFn = refreshFn
+        return ov
+    }
+
+    private fun ensureHelpOverlay(): FrameLayout? {
+        helpOverlay?.let { return it }
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
+        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+        val ov = NovaCloudHub.buildHelpOverlay(
+            activity = this,
+            rootFrame = rootFrame,
+            insertBefore = fullPlayerOverlay,
+            makeBackBtn = makeBack,
+            onClose = { closeHelpSection() }
+        )
+        helpOverlay = ov
+        return ov
+    }
+
+    private fun ensureLiveRoomsOverlay(): FrameLayout? {
+        liveRoomsOverlay?.let { return it }
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
+        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+        val (ov, selectFn, refreshFn) = NovaLiveHub.buildLiveRoomsAndRadioOverlay(
+            activity = this,
+            rootFrame = rootFrame,
+            insertBefore = fullPlayerOverlay,
+            makeBackBtn = makeBack,
+            onClose = { closeLiveRoomsAndRadio() },
+            onPickSongInMusicTab = {
+                closeLiveRoomsAndRadio()
+                switchTab(2)
+                Toast.makeText(this, "Play any online song — it syncs live to your room!", Toast.LENGTH_SHORT).show()
+            }
+        )
+        liveRoomsOverlay = ov
+        selectLiveHubSectionFn = selectFn
+        refreshLiveHubFn = refreshFn
+        return ov
+    }
+
     private fun openNotificationInbox() {
         hideSoftKeyboard()
-        val ov = inboxOverlay ?: return
+        val ov = ensureInboxOverlay() ?: return
         NovaCloudHub.markAllNotificationsRead(this)
         refreshInboxFn?.invoke()
         ov.visibility = View.VISIBLE
@@ -4469,7 +4545,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Admin access restricted", Toast.LENGTH_SHORT).show()
             return
         }
-        val ov = adminOverlay ?: return
+        val ov = ensureAdminOverlay() ?: return
         refreshAdminFn?.invoke()
         ov.visibility = View.VISIBLE
         ov.alpha = 0f
@@ -4484,7 +4560,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openHelpSection() {
         hideSoftKeyboard()
-        val ov = helpOverlay ?: return
+        val ov = ensureHelpOverlay() ?: return
         ov.visibility = View.VISIBLE
         ov.alpha = 0f
         ov.animate().alpha(1f).setDuration(180L).start()
@@ -4498,7 +4574,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openLiveRoomsAndRadio(sectionIndex: Int) {
         hideSoftKeyboard()
-        val ov = liveRoomsOverlay ?: return
+        val ov = ensureLiveRoomsOverlay() ?: return
         NovaLiveHub.attachDirectoryListeners()
         selectLiveHubSectionFn?.invoke(sectionIndex)
         refreshLiveHubFn?.invoke()
@@ -6259,7 +6335,10 @@ class MainActivity : AppCompatActivity() {
             val scheme = incomingData.scheme?.lowercase(Locale.ENGLISH) ?: ""
             val host = incomingData.host?.lowercase(Locale.ENGLISH) ?: ""
             val path = incomingData.path ?: ""
-            if ((scheme == "novapulse" && host == "room") || (host == "novapulse.app" && path.startsWith("/room/"))) {
+            val isRoomLink = (scheme == "novapulse" && host == "room") ||
+                (host == "novapulse.app" && path.startsWith("/room/")) ||
+                (host == "darkeio6307.github.io" && (path.contains("/NovaPulse", ignoreCase = true) || incomingData.getQueryParameter("room") != null))
+            if (isRoomLink) {
                 intent.data = null
                 val rawLink = incomingData.toString()
                 openLiveRoomsAndRadio(0)
@@ -6669,10 +6748,15 @@ class MainActivity : AppCompatActivity() {
         if (etDevBio.text.isNullOrEmpty()) etDevBio.setText(prefs.devBio)
 
         renderDeveloperProfile()
-        renderHomeExamSheetList(force = false)
-        refreshMusicStatsAndCarousels(force = false)
+        if (currentTab == 0) {
+            renderHomeExamSheetList(force = false)
+            refreshMusicStatsAndCarousels(force = false)
+        } else if (currentTab == 2) {
+            refreshMusicStatsAndCarousels(force = false)
+        } else if (currentTab == 3) {
+            renderPdfLibraryList(force = false)
+        }
         updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
-        if (currentTab == 3) renderPdfLibraryList(force = false)
     }
 
     private fun openUsageAccessSettings() {

@@ -15,13 +15,30 @@ import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.content.ContextCompat
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class MusicPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
+    private val artExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var cachedArtTrackId: String? = null
+
+    @Volatile
+    private var cachedArtBitmap: Bitmap? = null
+
+    @Volatile
+    private var fetchingArtTrackId: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -33,9 +50,18 @@ class MusicPlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PREV -> NovaMusicEngine.playPrevious(this)
-            ACTION_TOGGLE -> NovaMusicEngine.togglePlayPause(this)
-            ACTION_NEXT -> NovaMusicEngine.playNext(this)
+            ACTION_PREV -> {
+                updateNotificationAndSession()
+                NovaMusicEngine.playPrevious(this)
+            }
+            ACTION_TOGGLE -> {
+                NovaMusicEngine.togglePlayPause(this)
+                updateNotificationAndSession()
+            }
+            ACTION_NEXT -> {
+                updateNotificationAndSession()
+                NovaMusicEngine.playNext(this)
+            }
             ACTION_STOP -> {
                 NovaMusicEngine.stopAndRelease(this)
                 stopCleanly()
@@ -46,9 +72,15 @@ class MusicPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Real music app behavior: swiping the app from Recents will NOT kill active playback.
+     * It only cleans up if the player is already paused/idle.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        NovaMusicEngine.stopAndRelease(this)
-        stopCleanly()
+        if (!NovaMusicEngine.isPlaying && !NovaMusicEngine.isLoading) {
+            NovaMusicEngine.stopAndRelease(this)
+            stopCleanly()
+        }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -88,17 +120,7 @@ class MusicPlaybackService : Service() {
         }
     }
 
-    private fun loadSafeArtBitmap(track: NovaTrack): Bitmap {
-        try {
-            val cachedArt = NovaMusicEngine.getCachedArtPath(this, track)
-            if (!cachedArt.isNullOrBlank()) {
-                val decoded = BitmapFactory.decodeFile(cachedArt)
-                if (decoded != null) return decoded
-            }
-        } catch (_: Exception) {
-        }
-
-        // Safely render vector logo into a real Bitmap (BitmapFactory returns null on VectorDrawable!)
+    private fun renderFallbackLogoBitmap(): Bitmap {
         val bmp = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
         try {
             val drawable = ContextCompat.getDrawable(this, R.drawable.ic_app_logo)
@@ -112,11 +134,89 @@ class MusicPlaybackService : Service() {
         return bmp
     }
 
+    /**
+     * Loads track album art in RAM only (zero disk cache bloat) and updates the notification once ready.
+     */
+    private fun loadSafeArtBitmap(track: NovaTrack): Bitmap {
+        if (cachedArtTrackId == track.id && cachedArtBitmap != null) {
+            return cachedArtBitmap!!
+        }
+
+        val artUrl = track.artworkUrl
+        if (!artUrl.isNullOrBlank() && fetchingArtTrackId != track.id) {
+            fetchingArtTrackId = track.id
+            val targetId = track.id
+            artExecutor.execute {
+                val bmp = decodeArtworkInMemory(artUrl)
+                if (bmp != null) {
+                    cachedArtTrackId = targetId
+                    cachedArtBitmap = bmp
+                    mainHandler.post {
+                        if (NovaMusicEngine.currentTrack?.id == targetId) {
+                            updateNotificationAndSession()
+                        }
+                    }
+                }
+                if (fetchingArtTrackId == targetId) {
+                    fetchingArtTrackId = null
+                }
+            }
+        }
+
+        return renderFallbackLogoBitmap()
+    }
+
+    private fun decodeArtworkInMemory(artSource: String): Bitmap? {
+        return try {
+            if (artSource.startsWith("http")) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(artSource).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 5000
+                        readTimeout = 7000
+                        instanceFollowRedirects = true
+                    }
+                    if (conn.responseCode in 200..299) {
+                        val raw = conn.inputStream.use { it.readBytes() }
+                        decodeScaledBitmap(raw)
+                    } else null
+                } finally {
+                    conn?.disconnect()
+                }
+            } else {
+                contentResolver.openInputStream(Uri.parse(artSource))?.use { inp ->
+                    decodeScaledBitmap(inp.readBytes())
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun decodeScaledBitmap(bytes: ByteArray): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
     private fun updateNotificationAndSession() {
         val track = NovaMusicEngine.currentTrack
         val playing = NovaMusicEngine.isPlaying
+        val loading = NovaMusicEngine.isLoading
 
-        if (track == null || !playing) {
+        // Only stop when the user explicitly stopped/cleared playback (track == null).
+        // Pressing Pause keeps the player, MediaSession, and notification alive like Spotify/YT Music!
+        if (track == null) {
             stopCleanly()
             return
         }
@@ -124,6 +224,11 @@ class MusicPlaybackService : Service() {
         try {
             val artBitmap = loadSafeArtBitmap(track)
             val durMs = NovaMusicEngine.getDurationMs().toLong().coerceAtLeast(track.durationMs)
+            val playbackStateCode = when {
+                loading -> PlaybackState.STATE_BUFFERING
+                playing -> PlaybackState.STATE_PLAYING
+                else -> PlaybackState.STATE_PAUSED
+            }
 
             val state = PlaybackState.Builder()
                 .setActions(
@@ -136,9 +241,9 @@ class MusicPlaybackService : Service() {
                         PlaybackState.ACTION_STOP
                 )
                 .setState(
-                    PlaybackState.STATE_PLAYING,
+                    playbackStateCode,
                     NovaMusicEngine.getCurrentPositionMs().toLong(),
-                    1.0f
+                    if (playing) 1.0f else 0.0f
                 )
                 .build()
 
@@ -168,9 +273,11 @@ class MusicPlaybackService : Service() {
                 servicePi(ACTION_PREV, 602)
             ).build()
 
-            val pauseAction = Notification.Action.Builder(
-                Icon.createWithResource(this, android.R.drawable.ic_media_pause),
-                "Pause",
+            val toggleIconRes = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            val toggleTitle = if (playing) "Pause" else "Play"
+            val toggleAction = Notification.Action.Builder(
+                Icon.createWithResource(this, toggleIconRes),
+                toggleTitle,
                 servicePi(ACTION_TOGGLE, 603)
             ).build()
 
@@ -182,7 +289,7 @@ class MusicPlaybackService : Service() {
 
             val stopAction = Notification.Action.Builder(
                 Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
-                "Stop",
+                "Close",
                 servicePi(ACTION_STOP, 605)
             ).build()
 
@@ -190,9 +297,10 @@ class MusicPlaybackService : Service() {
                 .setMediaSession(mediaSession?.sessionToken)
                 .setShowActionsInCompactView(0, 1, 2)
 
-            val modeLabel = when {
+            val statusLabel = when {
+                loading -> "LOADING..."
+                !playing -> "PAUSED"
                 track.isLocal -> "LOCAL"
-                NovaMusicEngine.isTrackCachedOffline(this, track) -> "OFFLINE CACHED"
                 else -> "ONLINE"
             }
 
@@ -200,20 +308,29 @@ class MusicPlaybackService : Service() {
                 .setSmallIcon(R.drawable.ic_clock)
                 .setLargeIcon(artBitmap)
                 .setContentTitle(track.title)
-                .setContentText("${track.artist} • $modeLabel")
+                .setContentText("${track.artist} • $statusLabel")
                 .setContentIntent(openAppPi)
+                .setDeleteIntent(servicePi(ACTION_STOP, 606))
                 .setStyle(style)
                 .addAction(prevAction)
-                .addAction(pauseAction)
+                .addAction(toggleAction)
                 .addAction(nextAction)
                 .addAction(stopAction)
-                .setOngoing(true)
+                .setOngoing(playing || loading)
                 .build()
 
+            // Always bind foreground first to satisfy Android 12+ startForegroundService() contract cleanly
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else {
                 startForeground(NOTIF_ID, notif)
+            }
+
+            // When paused, detach foreground lock so the notification stays alive & resumable (and swipeable if user wants to dismiss)
+            if (!playing && !loading) {
+                stopForeground(STOP_FOREGROUND_DETACH)
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(NOTIF_ID, notif)
             }
         } catch (_: Exception) {
             // Never crash the app if system restricts foreground notification
@@ -223,6 +340,11 @@ class MusicPlaybackService : Service() {
     private fun stopCleanly() {
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
         } catch (_: Exception) {
         }
         try {
@@ -256,6 +378,11 @@ class MusicPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+            artExecutor.shutdownNow()
+        } catch (_: Exception) {
+        }
         try {
             mediaSession?.isActive = false
             mediaSession?.release()
@@ -277,7 +404,8 @@ class MusicPlaybackService : Service() {
 
         fun syncService(context: Context) {
             val appCtx = context.applicationContext
-            if (NovaMusicEngine.isPlaying && NovaMusicEngine.currentTrack != null) {
+            // Keep service & notification alive as long as a track is loaded (Playing, Loading, or Paused)
+            if (NovaMusicEngine.currentTrack != null) {
                 try {
                     ContextCompat.startForegroundService(
                         appCtx,

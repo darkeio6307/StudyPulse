@@ -1,3 +1,4 @@
+// NovaPulse v5.0 — Part 3 (Google Login + Bell Inbox + Admin Panel + Help)
 package com.darkeio.studypulse
 
 import android.Manifest
@@ -209,8 +210,24 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var isScanningDevicePdfs = false
 
-    // Home Tab Smart Exam Date-Sheet Card
+    // Home Tab Smart Exam Date-Sheet Card (Admin-only buttons gated by NovaCloudHub.isCurrentUserAdmin())
     private var homeExamSheetContainer: LinearLayout? = null
+    private var btnHomeTest24h: TextView? = null
+    private var btnHomeAddExam: TextView? = null
+
+    // Cloud Hub: Google Login, Bell Notification Inbox, Admin Control Center & Help Section
+    private var loginOverlay: FrameLayout? = null
+    private var inboxOverlay: FrameLayout? = null
+    private var refreshInboxFn: (() -> Unit)? = null
+    private var adminOverlay: FrameLayout? = null
+    private var refreshAdminFn: (() -> Unit)? = null
+    private var helpOverlay: FrameLayout? = null
+    private var btnTopBell: FrameLayout? = null
+    private var tvBellUnreadBadge: TextView? = null
+    private var btnTopAdmin: TextView? = null
+    private var btnSideAdmin: TextView? = null
+    private var tvSettingsAccountSummary: TextView? = null
+    private var tvSettingsAccountRole: TextView? = null
 
     // Dedicated Full-Screen Collection Page Overlay
     private var collectionOverlay: FrameLayout? = null
@@ -456,6 +473,28 @@ class MainActivity : AppCompatActivity() {
         safeRun("syncAfterLoc") { syncUiState() }
     }
 
+    private val googleSignInLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        NovaCloudHub.handleGoogleSignInResult(this, result.data) { ok, msg ->
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            if (ok) {
+                loginOverlay?.visibility = View.GONE
+            }
+            safeRun("syncAfterGoogleLogin") { syncCloudAuthUiState() }
+        }
+    }
+
+    private val inboxTimerTicker = object : Runnable {
+        override fun run() {
+            if (!uiInitialized) return
+            if (inboxOverlay?.visibility == View.VISIBLE) {
+                refreshInboxFn?.invoke()
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
+
     private val audioPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -565,6 +604,17 @@ class MainActivity : AppCompatActivity() {
             injectStudyToolsIntoSettings()
         }
         safeRun("sidebarTools") { injectStudyToolsIntoSidebar() }
+        safeRun("cloudHubInit") {
+            NovaCloudHub.init(this) {
+                if (uiInitialized && !isFinishing && !isDestroyed) {
+                    syncCloudAuthUiState()
+                    renderHomeExamSheetList(force = true)
+                    if (inboxOverlay?.visibility == View.VISIBLE) refreshInboxFn?.invoke()
+                    if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
+                }
+            }
+            setupCloudHubUi()
+        }
         safeRun("topSpacing") { applyTopSafeSpacing() }
         safeRun("switchTints") { fixNeonSwitchTints() }
         safeRun("fonts") { applyStylishFonts() }
@@ -612,6 +662,7 @@ class MainActivity : AppCompatActivity() {
         if (!uiInitialized) return
         safeRun("seedPdf") { seedLastPdfIntoLibraryIfNeeded() }
         safeRun("rescanPdfs") { scanDevicePdfsAsync(forceRefresh = false) }
+        safeRun("cloudSyncResume") { syncCloudAuthUiState() }
         safeRun("syncUiState") { syncUiState() }
         refreshWidgetsAsync()
         if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
@@ -622,6 +673,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         mainHandler.removeCallbacks(musicSeekTicker)
+        mainHandler.removeCallbacks(inboxTimerTicker)
         super.onPause()
     }
 
@@ -981,6 +1033,18 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawRoundRect(RectF(4f, 13.5f, 20f, 19f), 2f, 2f, strokePaint)
                     canvas.drawCircle(7.5f, 7.8f, 1.1f, fillPaint)
                     canvas.drawCircle(7.5f, 16.3f, 1.1f, fillPaint)
+                }
+                "bell" -> {
+                    val bellPath = Path().apply {
+                        moveTo(18f, 8f)
+                        cubicTo(18f, 4.7f, 15.3f, 2.5f, 12f, 2.5f)
+                        cubicTo(8.7f, 2.5f, 6f, 4.7f, 6f, 8f)
+                        cubicTo(6f, 14f, 3.5f, 16f, 3.5f, 16f)
+                        lineTo(20.5f, 16f)
+                        cubicTo(20.5f, 16f, 18f, 14f, 18f, 8f)
+                    }
+                    canvas.drawPath(bellPath, strokePaint)
+                    canvas.drawLine(10f, 19.5f, 14f, 19.5f, strokePaint)
                 }
             }
             canvas.restore()
@@ -3146,12 +3210,14 @@ class MainActivity : AppCompatActivity() {
             textSize = 10.5f
         })
 
+        val isAdminNow = NovaCloudHub.isCurrentUserAdmin()
         val btnTest24h = TextView(this).apply {
             text = "Test 24H"
             setTextColor(Color.parseColor("#FDE047"))
             textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
+            visibility = if (isAdminNow) View.VISIBLE else View.GONE
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(Color.parseColor("#33FBBF24"))
@@ -3163,6 +3229,7 @@ class MainActivity : AppCompatActivity() {
             }
             setOnClickListener { triggerTestExamAlert() }
         }
+        btnHomeTest24h = btnTest24h
 
         val btnAdd = TextView(this).apply {
             text = "+ Add"
@@ -3170,6 +3237,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
+            visibility = if (isAdminNow) View.VISIBLE else View.GONE
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
@@ -3179,6 +3247,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             setOnClickListener { showAddExamSheetDialog() }
         }
+        btnHomeAddExam = btnAdd
 
         topRow.addView(titleCol)
         topRow.addView(btnTest24h)
@@ -3202,16 +3271,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderHomeExamSheetList(force: Boolean = false) {
         val container = homeExamSheetContainer ?: return
+        val isAdminNow = NovaCloudHub.isCurrentUserAdmin()
+        btnHomeTest24h?.visibility = if (isAdminNow) View.VISIBLE else View.GONE
+        btnHomeAddExam?.visibility = if (isAdminNow) View.VISIBLE else View.GONE
 
-        val items = prefs.getExamSheetList().sortedBy { it.dateMillis }
+        val cloudItems = NovaCloudHub.getGlobalDateSheet()
+        val items = (if (cloudItems.isNotEmpty()) cloudItems else prefs.getExamSheetList()).sortedBy { it.dateMillis }
         val minuteBucket = System.currentTimeMillis() / 60_000L
-        val sig = "$minuteBucket|" + items.joinToString(";") { "${it.id}:${it.subject}:${it.dateMillis}" }
+        val sig = "$isAdminNow|$minuteBucket|" + items.joinToString(";") { "${it.id}:${it.subject}:${it.dateMillis}" }
         if (!force && sig == lastExamSheetSignature && container.childCount > 0) return
         lastExamSheetSignature = sig
         container.removeAllViews()
         if (items.isEmpty()) {
             val emptyTv = TextView(this).apply {
-                text = "No exam dates added yet. Tap '+ Add' for automatic 24h sticky countdown alerts, or tap 'Test 24H' to preview now."
+                text = if (isAdminNow) {
+                    "No global exam dates yet. Tap '+ Add' or open Admin Panel to publish Date-Sheet for everyone."
+                } else {
+                    "Exam Date-Sheet will appear here automatically once Admin publishes the schedule."
+                }
                 setTextColor(Color.parseColor("#94A3B8"))
                 textSize = 11.5f
                 background = GradientDrawable().apply {
@@ -3307,40 +3384,43 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val btnTestRow = TextView(this).apply {
-                text = "Test"
-                setTextColor(Color.parseColor("#4ADE80"))
-                textSize = 10f
-                setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(10).toFloat()
-                    setColor(Color.parseColor("#143B2E"))
-                    setStroke(dp(1), Color.parseColor("#22C55E"))
-                }
-                setPadding(dp(7), dp(4), dp(7), dp(4))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(4)
-                }
-                setOnClickListener { triggerTestExamAlert(item.subject) }
-            }
-
-            val btnDel = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
-                setPadding(dp(5), dp(5), dp(5), dp(5))
-                setImageDrawable(VectorGlyphDrawable("close", Color.parseColor("#F87171")))
-                setOnClickListener {
-                    ExamReminderManager.cancelExamReminder(this@MainActivity, item.id)
-                    val updated = prefs.getExamSheetList().filterNot { it.id == item.id }
-                    prefs.saveExamSheetList(updated)
-                    renderHomeExamSheetList(force = true)
-                    Toast.makeText(this@MainActivity, "Removed ${item.subject}", Toast.LENGTH_SHORT).show()
-                }
-            }
-
             row.addView(col)
             row.addView(pillBadge)
-            row.addView(btnTestRow)
-            row.addView(btnDel)
+
+            if (isAdminNow) {
+                val btnTestRow = TextView(this).apply {
+                    text = "Test"
+                    setTextColor(Color.parseColor("#4ADE80"))
+                    textSize = 10f
+                    setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(Color.parseColor("#143B2E"))
+                        setStroke(dp(1), Color.parseColor("#22C55E"))
+                    }
+                    setPadding(dp(7), dp(4), dp(7), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(4)
+                    }
+                    setOnClickListener { triggerTestExamAlert(item.subject) }
+                }
+
+                val btnDel = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                    setPadding(dp(5), dp(5), dp(5), dp(5))
+                    setImageDrawable(VectorGlyphDrawable("close", Color.parseColor("#F87171")))
+                    setOnClickListener {
+                        ExamReminderManager.cancelExamReminder(this@MainActivity, item.id)
+                        val updated = prefs.getExamSheetList().filterNot { it.id == item.id }
+                        prefs.saveExamSheetList(updated)
+                        NovaCloudHub.removeGlobalExamDate(item) { _, _ -> }
+                        renderHomeExamSheetList(force = true)
+                        Toast.makeText(this@MainActivity, "Removed ${item.subject}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                row.addView(btnTestRow)
+                row.addView(btnDel)
+            }
             container.addView(row)
         }
     }
@@ -3663,6 +3743,8 @@ class MainActivity : AppCompatActivity() {
         card.addView(row2)
 
         val btnTestBanner = TextView(this).apply {
+            tag = "settings_admin_test_notif_btn"
+            visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
             text = "Test 24H Live Exam Notification"
             setTextColor(Color.parseColor("#FDE047"))
             textSize = 12f
@@ -3755,8 +3837,375 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val btnSideInbox = TextView(this).apply {
+            tag = "sidebar_inbox_btn"
+            text = "Bell Notifications & Alerts"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99091A36"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(7) }
+            setOnClickListener {
+                closeSidebar()
+                openNotificationInbox()
+            }
+        }
+
+        val btnSideHelp = TextView(this).apply {
+            tag = "sidebar_help_btn"
+            text = "Help & User Guide"
+            setTextColor(Color.parseColor("#4ADE80"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99091A36"))
+                setStroke(dp(1), Color.parseColor("#4422C55E"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(7) }
+            setOnClickListener {
+                closeSidebar()
+                openHelpSection()
+            }
+        }
+
+        val btnAdminSide = TextView(this).apply {
+            tag = "sidebar_admin_btn"
+            text = "Admin Control Center"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+            ).apply {
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(7) }
+            setOnClickListener {
+                closeSidebar()
+                openAdminPanel()
+            }
+        }
+        btnSideAdmin = btnAdminSide
+
         sidebarPanel.addView(btnFormulas, insertIdx)
         sidebarPanel.addView(btnScratch, insertIdx + 1)
+        sidebarPanel.addView(btnSideInbox, insertIdx + 2)
+        sidebarPanel.addView(btnSideHelp, insertIdx + 3)
+        sidebarPanel.addView(btnAdminSide, insertIdx + 4)
+    }
+
+    /**
+     * Builds Top Bar Bell Icon, Admin Lock Button, Notification Inbox, Admin Panel, Help Section,
+     * Google Account Settings Card, and Full-Screen Google Sign-In Gate
+     */
+    private fun setupCloudHubUi() {
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
+
+        // 1. Add Bell Icon + Unread Dot & Admin Button into topBarNormal
+        val topBarGroup = topBarNormal as? ViewGroup
+        if (topBarGroup != null && topBarGroup.findViewWithTag<View>("top_bell_btn") == null) {
+            val statusIdx = topBarGroup.indexOfChild(tvTopStatusBadge).let {
+                if (it >= 0) it else topBarGroup.childCount
+            }
+
+            // Admin Button (Strictly visible ONLY for moharshad687@gmail.com & mohammadarshad6307@gmail.com)
+            val adminPill = TextView(this).apply {
+                tag = "top_admin_btn"
+                text = "ADMIN"
+                setTextColor(Color.parseColor("#030917"))
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+                ).apply {
+                    cornerRadius = dp(14).toFloat()
+                }
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener { openAdminPanel() }
+            }
+            btnTopAdmin = adminPill
+
+            // Bell Icon Button with Unread Dot Badge
+            val bellWrap = FrameLayout(this).apply {
+                tag = "top_bell_btn"
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(6) }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#CC08152C"))
+                    setStroke(dp(1), Color.parseColor("#8838BDF8"))
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                    setImageDrawable(VectorGlyphDrawable("bell", Color.WHITE, 2.1f))
+                })
+                setOnClickListener { openNotificationInbox() }
+            }
+            val unreadDot = TextView(this).apply {
+                text = "1"
+                setTextColor(Color.WHITE)
+                textSize = 8.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                visibility = View.GONE
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#EF4444"))
+                    setStroke(dp(1), Color.parseColor("#030917"))
+                }
+                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.TOP or Gravity.END)
+            }
+            bellWrap.addView(unreadDot)
+            btnTopBell = bellWrap
+            tvBellUnreadBadge = unreadDot
+
+            topBarGroup.addView(adminPill, statusIdx)
+            topBarGroup.addView(bellWrap, statusIdx + 1)
+        }
+
+        // 2. Inject Google Account & Help Card at the top of Settings
+        injectCloudAccountCardIntoSettings()
+
+        // 3. Build Overlays (Notification Inbox, Admin Control Center, Help Center, Google Login Gate)
+        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+
+        if (inboxOverlay == null) {
+            val (ov, renderFn) = NovaCloudHub.buildNotificationInboxOverlay(
+                activity = this,
+                rootFrame = rootFrame,
+                insertBefore = fullPlayerOverlay,
+                makeBackBtn = makeBack,
+                onClose = { closeNotificationInbox() }
+            )
+            inboxOverlay = ov
+            refreshInboxFn = renderFn
+        }
+
+        if (adminOverlay == null) {
+            val (ov, refreshFn) = NovaCloudHub.buildAdminPanelOverlay(
+                activity = this,
+                rootFrame = rootFrame,
+                insertBefore = fullPlayerOverlay,
+                makeBackBtn = makeBack,
+                onTestApiUrl = { url, cb -> NovaMusicEngine.testApiMirror(url, cb) },
+                onClose = { closeAdminPanel() }
+            )
+            adminOverlay = ov
+            refreshAdminFn = refreshFn
+        }
+
+        if (helpOverlay == null) {
+            helpOverlay = NovaCloudHub.buildHelpOverlay(
+                activity = this,
+                rootFrame = rootFrame,
+                insertBefore = fullPlayerOverlay,
+                makeBackBtn = makeBack,
+                onClose = { closeHelpSection() }
+            )
+        }
+
+        if (loginOverlay == null) {
+            loginOverlay = NovaCloudHub.buildGoogleLoginOverlay(
+                activity = this,
+                rootFrame = rootFrame,
+                onLaunchGoogleSignIn = {
+                    val signInIntent = NovaCloudHub.buildGoogleSignInIntent(this)
+                    if (signInIntent != null) {
+                        googleSignInLauncher.launch(signInIntent)
+                    } else {
+                        Toast.makeText(this, "Google Sign-In unavailable on this device", Toast.LENGTH_LONG).show()
+                    }
+                }
+            )
+        }
+
+        syncCloudAuthUiState()
+    }
+
+    private fun injectCloudAccountCardIntoSettings() {
+        val permCard = (tvPermStatus.parent as? View)?.parent as? ViewGroup ?: return
+        val settingsInner = (permCard.parent as? LinearLayout) ?: (tvPermStatus.parent as? LinearLayout) ?: return
+        if (settingsInner.findViewWithTag<View>("settings_cloud_account_card") != null) return
+
+        val card = LinearLayout(this).apply {
+            tag = "settings_cloud_account_card"
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_glass_card)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tvHead = TextView(this).apply {
+            text = "Google Account & Cloud Sync"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val tvRole = TextView(this).apply {
+            text = "MEMBER"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#152B49"))
+                setStroke(dp(1), Color.parseColor("#38BDF8"))
+            }
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+        }
+        tvSettingsAccountRole = tvRole
+        topRow.addView(tvHead)
+        topRow.addView(tvRole)
+
+        val tvAccInfo = TextView(this).apply {
+            text = "Not signed in"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            setPadding(0, dp(6), 0, dp(10))
+        }
+        tvSettingsAccountSummary = tvAccInfo
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val btnHelpCenter = makeSettingsPillBtn("Help & User Guide") {
+            openHelpSection()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
+        }
+        val btnSignOut = makeSettingsPillBtn("Sign Out / Switch") {
+            NovaCloudHub.signOut(this) {
+                syncCloudAuthUiState()
+                loginOverlay?.visibility = View.VISIBLE
+                Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show()
+            }
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
+        }
+        btnRow.addView(btnHelpCenter)
+        btnRow.addView(btnSignOut)
+
+        card.addView(topRow)
+        card.addView(tvAccInfo)
+        card.addView(btnRow)
+        settingsInner.addView(card, 0)
+    }
+
+    private fun openNotificationInbox() {
+        val ov = inboxOverlay ?: return
+        NovaCloudHub.markAllNotificationsRead(this)
+        refreshInboxFn?.invoke()
+        ov.visibility = View.VISIBLE
+        ov.alpha = 0f
+        ov.animate().alpha(1f).setDuration(180L).start()
+        mainHandler.removeCallbacks(inboxTimerTicker)
+        mainHandler.post(inboxTimerTicker)
+    }
+
+    private fun closeNotificationInbox() {
+        mainHandler.removeCallbacks(inboxTimerTicker)
+        val ov = inboxOverlay ?: return
+        if (ov.visibility != View.VISIBLE) return
+        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+    }
+
+    private fun openAdminPanel() {
+        if (!NovaCloudHub.isCurrentUserAdmin()) {
+            Toast.makeText(this, "Admin access restricted", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ov = adminOverlay ?: return
+        refreshAdminFn?.invoke()
+        ov.visibility = View.VISIBLE
+        ov.alpha = 0f
+        ov.animate().alpha(1f).setDuration(180L).start()
+    }
+
+    private fun closeAdminPanel() {
+        val ov = adminOverlay ?: return
+        if (ov.visibility != View.VISIBLE) return
+        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+    }
+
+    private fun openHelpSection() {
+        val ov = helpOverlay ?: return
+        ov.visibility = View.VISIBLE
+        ov.alpha = 0f
+        ov.animate().alpha(1f).setDuration(180L).start()
+    }
+
+    private fun closeHelpSection() {
+        val ov = helpOverlay ?: return
+        if (ov.visibility != View.VISIBLE) return
+        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+    }
+
+    private fun syncCloudAuthUiState() {
+        val user = NovaCloudHub.getCurrentUser()
+        val isAdmin = NovaCloudHub.isCurrentUserAdmin()
+
+        loginOverlay?.visibility = if (user != null) View.GONE else View.VISIBLE
+        btnTopAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        btnSideAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        btnHomeTest24h?.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        btnHomeAddExam?.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        tabSettings.findViewWithTag<View>("settings_admin_test_notif_btn")?.visibility =
+            if (isAdmin) View.VISIBLE else View.GONE
+
+        val unread = NovaCloudHub.getUnreadNotificationCount(this)
+        tvBellUnreadBadge?.let { badge ->
+            if (unread > 0) {
+                badge.visibility = View.VISIBLE
+                badge.text = if (unread > 9) "9+" else unread.toString()
+            } else {
+                badge.visibility = View.GONE
+            }
+        }
+
+        if (user != null) {
+            val dispName = user.displayName ?: user.email?.substringBefore("@") ?: "Student"
+            val mail = user.email ?: ""
+            tvSettingsAccountSummary?.text = "$dispName\n$mail"
+            tvSettingsAccountRole?.text = if (isAdmin) "ADMIN" else "MEMBER"
+            tvSettingsAccountRole?.setTextColor(Color.parseColor(if (isAdmin) "#FDE047" else "#7DD3FC"))
+        } else {
+            tvSettingsAccountSummary?.text = "Not signed in"
+            tvSettingsAccountRole?.text = "GUEST"
+        }
     }
 
     private fun showExamAndGoalConfigDialog() {
@@ -4201,6 +4650,9 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     fullPlayerOverlay.visibility == View.VISIBLE -> closeFullPlayerOverlay()
+                    adminOverlay?.visibility == View.VISIBLE -> closeAdminPanel()
+                    inboxOverlay?.visibility == View.VISIBLE -> closeNotificationInbox()
+                    helpOverlay?.visibility == View.VISIBLE -> closeHelpSection()
                     collectionOverlay?.visibility == View.VISIBLE -> closeCollectionPage()
                     sidebarBackdrop.visibility == View.VISIBLE -> closeSidebar()
                     currentTab != 0 -> switchTab(0)
@@ -5384,8 +5836,11 @@ class MainActivity : AppCompatActivity() {
                 list.add(newItem)
                 prefs.saveExamSheetList(list)
                 ExamReminderManager.scheduleExamReminder(this, newItem)
+                if (NovaCloudHub.isCurrentUserAdmin()) {
+                    NovaCloudHub.addGlobalExamDate(sub, cal.timeInMillis) { _, _ -> }
+                }
                 renderHomeExamSheetList(force = true)
-                Toast.makeText(this, "24H Live Countdown alert scheduled for $sub", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "24H Live Countdown synced for $sub", Toast.LENGTH_LONG).show()
             }
             .setNegativeButton("Cancel", null)
             .show()

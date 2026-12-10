@@ -10,10 +10,20 @@ import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.TextPaint
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -34,6 +44,7 @@ import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -41,6 +52,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
@@ -94,8 +106,30 @@ object NovaCloudHub {
         val body: String,
         val createdAtMs: Long,
         val targetAtMs: Long = 0L,
-        val senderEmail: String = ""
+        val senderEmail: String = "",
+        val badge: String = "NOTICE"
     )
+
+    data class BadgeStyle(
+        val tag: String,
+        val primaryHex: String,
+        val textHex: String,
+        val pillBgHex: String,
+        val oneSignalHex: String
+    )
+
+    val NOTIFICATION_BADGES = listOf("IMPORTANT", "UPDATE", "NOTICE", "EXAM", "EVENT", "GENERAL")
+
+    private fun resolveBadgeStyle(rawBadge: String?): BadgeStyle {
+        return when (rawBadge?.trim()?.uppercase(Locale.ENGLISH)) {
+            "IMPORTANT" -> BadgeStyle("IMPORTANT", "#EF4444", "#FCA5A5", "#3B1219", "FFEF4444")
+            "UPDATE" -> BadgeStyle("UPDATE", "#38BDF8", "#7DD3FC", "#0E2A47", "FF38BDF8")
+            "EXAM" -> BadgeStyle("EXAM", "#F97316", "#FDBA74", "#3B1F0B", "FFF97316")
+            "EVENT" -> BadgeStyle("EVENT", "#A855F7", "#D8B4FE", "#2A1340", "FFA855F7")
+            "GENERAL" -> BadgeStyle("GENERAL", "#22C55E", "#4ADE80", "#143B2E", "FF22C55E")
+            else -> BadgeStyle("NOTICE", "#FBBF24", "#FDE047", "#3B2809", "FFFBBF24")
+        }
+    }
 
     data class CloudUser(
         val uid: String,
@@ -136,6 +170,9 @@ object NovaCloudHub {
 
     @Volatile
     private var latestAppUpdate: AppUpdateInfo? = null
+
+    private val appStartMs: Long = System.currentTimeMillis()
+    private val alreadyNotifiedIds = HashSet<String>()
 
     private var onStateChangedCallback: (() -> Unit)? = null
     private var resetLoginButtonCallback: (() -> Unit)? = null
@@ -456,7 +493,14 @@ object NovaCloudHub {
                             val createdAt = child.child("createdAtMs").getValue(Long::class.java) ?: 0L
                             val targetAt = child.child("targetAtMs").getValue(Long::class.java) ?: 0L
                             val sender = child.child("senderEmail").getValue(String::class.java) ?: ""
-                            list.add(CloudNotification(id, heading, body, createdAt, targetAt, sender))
+                            val badge = child.child("badge").getValue(String::class.java)?.trim()?.ifBlank { "NOTICE" } ?: "NOTICE"
+                            val item = CloudNotification(id, heading, body, createdAt, targetAt, sender, badge)
+                            list.add(item)
+
+                            // Instant branded system notification if a brand-new announcement arrives live
+                            if (createdAt > appStartMs && alreadyNotifiedIds.add(id)) {
+                                postBrandedAnnouncementNotification(appCtx, item.heading, item.body, item.badge, notifId = (id.hashCode() and 0x7FFF) + 720)
+                            }
                         }
                         val sorted = list.sortedByDescending { it.createdAtMs }
                         notificationsList = sorted
@@ -567,6 +611,7 @@ object NovaCloudHub {
         context: Context,
         heading: String,
         body: String,
+        badge: String = "NOTICE",
         onResult: (Boolean, String) -> Unit
     ) {
         if (!isCurrentUserAdmin()) {
@@ -575,6 +620,7 @@ object NovaCloudHub {
         }
         val cleanHead = heading.trim()
         val cleanBody = body.trim()
+        val cleanBadge = resolveBadgeStyle(badge).tag
         if (cleanHead.isEmpty()) {
             onResult(false, "Enter a Bold Main Heading first")
             return
@@ -587,9 +633,11 @@ object NovaCloudHub {
         try {
             val db = FirebaseDatabase.getInstance()
             val ref = db.getReference("notifications").push()
+            ref.key?.let { alreadyNotifiedIds.add(it) }
             val payload = hashMapOf<String, Any>(
                 "heading" to cleanHead,
                 "body" to cleanBody,
+                "badge" to cleanBadge,
                 "createdAtMs" to now,
                 "targetAtMs" to 0L,
                 "senderEmail" to sender
@@ -598,17 +646,17 @@ object NovaCloudHub {
                 .addOnSuccessListener {
                     val restKey = getSavedOneSignalRestKey(appCtx)
                     if (restKey.isNotBlank()) {
-                        sendOneSignalPushAsync(restKey, cleanHead, cleanBody) { pushOk, pushMsg ->
+                        sendOneSignalPushAsync(restKey, cleanHead, cleanBody, cleanBadge) { pushOk, pushMsg ->
                             mainHandler.post {
                                 if (pushOk) {
-                                    onResult(true, "Sent to Bell Inbox + OneSignal Push to all users!")
+                                    onResult(true, "[$cleanBadge] Sent to Bell Inbox + OneSignal Push!")
                                 } else {
                                     onResult(true, "Saved in Bell Inbox! (OneSignal Push note: $pushMsg)")
                                 }
                             }
                         }
                     } else {
-                        onResult(true, "Sent to all users' Bell Inbox! (Add OneSignal REST Key above for background push)")
+                        onResult(true, "[$cleanBadge] Sent to all users' Bell Inbox!")
                     }
                 }
                 .addOnFailureListener { e ->
@@ -623,6 +671,7 @@ object NovaCloudHub {
         restApiKey: String,
         heading: String,
         body: String,
+        badge: String,
         onDone: (Boolean, String) -> Unit
     ) {
         bgExecutor.execute {
@@ -644,13 +693,17 @@ object NovaCloudHub {
                     setRequestProperty("Authorization", authHeader)
                 }
 
-                val boldHeading = toUnicodeBold(heading.replace("**", "").trim())
+                val style = resolveBadgeStyle(badge)
+                val boldHeading = toUnicodeBold("[${style.tag}] ${heading.replace("**", "").trim()}")
                 val formattedBody = formatPushBodyWithBold(body).ifBlank { "Tap to open NovaPulse Bell Inbox" }
                 val json = JSONObject().apply {
                     put("app_id", ONESIGNAL_APP_ID)
                     put("included_segments", JSONArray().put("All"))
                     put("headings", JSONObject().put("en", boldHeading))
                     put("contents", JSONObject().put("en", formattedBody))
+                    put("android_accent_color", style.oneSignalHex)
+                    put("large_icon", "ic_app_logo")
+                    put("data", JSONObject().put("badge", style.tag))
                 }
 
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
@@ -677,13 +730,214 @@ object NovaCloudHub {
         }
     }
 
-    fun triggerLocalAdminTestNotification(context: Context, heading: String, body: String) {
-        if (!isCurrentUserAdmin()) return
+    private fun loadAppLogoBitmap(context: Context): Bitmap? {
+        return try {
+            val d = ContextCompat.getDrawable(context, R.drawable.ic_app_logo)
+            if (d != null) {
+                val sz = 160
+                val out = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+                val c = Canvas(out)
+                d.setBounds(0, 0, sz, sz)
+                d.draw(c)
+                out
+            } else {
+                BitmapFactory.decodeResource(context.resources, R.drawable.ic_app_logo)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun renderBrandedNotificationLogo(context: Context, style: BadgeStyle): Bitmap {
+        val size = 192
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val r = 84f
+        val accentColor = Color.parseColor(style.primaryHex)
+
+        c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy - 18f, r * 1.2f,
+                intArrayOf(Color.parseColor("#0D2345"), Color.parseColor("#030917")),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        val logo = loadAppLogoBitmap(context)
+        if (logo != null) {
+            val inset = 24f
+            val dst = RectF(cx - r + inset, cy - r + inset, cx + r - inset, cy + r - inset)
+            c.save()
+            c.clipPath(Path().apply { addCircle(cx, cy, r - 8f, Path.Direction.CW) })
+            c.drawBitmap(logo, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            c.restore()
+            logo.recycle()
+        }
+
+        c.drawCircle(cx, cy, r - 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 9f
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                intArrayOf(accentColor, Color.WHITE, accentColor),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        return bmp
+    }
+
+    private fun renderAnnouncementBanner(
+        context: Context,
+        style: BadgeStyle,
+        heading: String,
+        body: String
+    ): Bitmap {
+        val w = 960
+        val h = 320
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val accentColor = Color.parseColor(style.primaryHex)
+        val textTint = Color.parseColor(style.textHex)
+
+        val rect = RectF(10f, 10f, w - 10f, h - 10f)
+        val radius = 32f
+        val cardPath = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+
+        c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(Color.parseColor("#0A1D3D"), Color.parseColor("#040B1B"), Color.parseColor("#0E1428")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        c.save()
+        c.clipPath(cardPath)
+
+        // Ambient glow matching badge category color
+        c.drawCircle(w - 100f, 60f, 250f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w - 100f, 60f, 250f, Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+
+        // Left vertical accent stripe
+        c.drawRoundRect(RectF(28f, 34f, 38f, h - 34f), 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+        })
+
+        // Top-left NovaPulse Logo + Brand
+        val logo = loadAppLogoBitmap(context)
+        val logoRect = RectF(58f, 34f, 114f, 90f)
+        if (logo != null) {
+            c.save()
+            c.clipPath(Path().apply { addCircle(logoRect.centerX(), logoRect.centerY(), 28f, Path.Direction.CW) })
+            c.drawBitmap(logo, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            c.restore()
+            logo.recycle()
+        }
+        c.drawCircle(logoRect.centerX(), logoRect.centerY(), 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = accentColor
+        })
+        c.drawText("NOVAPULSE ANNOUNCEMENT", 130f, 70f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#94A3B8")
+            textSize = 20f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.1f
+        })
+
+        // Top-right Glowing Category Badge Pill (IMPORTANT / UPDATE / NOTICE / EXAM)
+        val pillLabel = "● ${style.tag}"
+        val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textTint
+            textSize = 22f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val pillW = (pillTextPaint.measureText(pillLabel) + 52f).coerceAtLeast(168f)
+        val pillRect = RectF(w - 38f - pillW, 38f, w - 38f, 86f)
+        c.drawRoundRect(pillRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor(style.pillBgHex)
+        })
+        c.drawRoundRect(pillRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+            color = accentColor
+        })
+        c.drawText(pillLabel, pillRect.centerX(), pillRect.centerY() + 8f, pillTextPaint)
+
+        // Main Bold Heading
+        val headPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 40f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val cleanHead = TextUtils.ellipsize(heading.replace("**", ""), headPaint, w - 110f, TextUtils.TruncateAt.END).toString()
+        c.drawText(cleanHead, 58f, 166f, headPaint)
+
+        // Clean Body Lines (up to 2 lines cleanly wrapped)
+        val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            textSize = 25f
+        }
+        val cleanBody = body.replace("**", "").trim()
+        if (cleanBody.isNotEmpty()) {
+            val maxW = w - 112f
+            val words = cleanBody.split(Regex("\\s+"))
+            val line1 = StringBuilder()
+            val line2 = StringBuilder()
+            var onSecond = false
+            for (word in words) {
+                if (!onSecond) {
+                    val trial = if (line1.isEmpty()) word else "$line1 $word"
+                    if (bodyPaint.measureText(trial) <= maxW) {
+                        if (line1.isNotEmpty()) line1.append(" ")
+                        line1.append(word)
+                    } else {
+                        onSecond = true
+                        line2.append(word)
+                    }
+                } else {
+                    if (line2.isNotEmpty()) line2.append(" ")
+                    line2.append(word)
+                }
+            }
+            c.drawText(line1.toString(), 58f, 218f, bodyPaint)
+            if (line2.isNotEmpty()) {
+                val ell2 = TextUtils.ellipsize(line2.toString(), bodyPaint, maxW, TextUtils.TruncateAt.END).toString()
+                c.drawText(ell2, 58f, 256f, bodyPaint)
+            }
+        }
+
+        c.restore()
+
+        c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), accentColor, Color.parseColor("#38BDF8"), Shader.TileMode.CLAMP)
+        })
+        return bmp
+    }
+
+    fun postBrandedAnnouncementNotification(
+        context: Context,
+        heading: String,
+        body: String,
+        badge: String = "NOTICE",
+        notifId: Int = 711
+    ) {
         val appCtx = context.applicationContext
-        val rawTitle = heading.trim().ifEmpty { "NovaPulse Test Announcement" }
-        val title = toUnicodeBold(rawTitle.replace("**", ""))
-        val rawBody = body.trim().ifEmpty { "This is how your **Bold Heading** & message text appears to students." }
-        val text = formatPushBodyWithBold(rawBody)
+        val style = resolveBadgeStyle(badge)
+        val rawTitle = heading.trim().ifEmpty { "NovaPulse Announcement" }
+        val cleanTitle = rawTitle.replace("**", "")
+        val displayTitle = toUnicodeBold("[${style.tag}] $cleanTitle")
+        val rawBody = body.trim().ifEmpty { "Tap to read full details in NovaPulse Bell Inbox." }
+        val displayBody = formatPushBodyWithBold(rawBody)
 
         try {
             val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -693,29 +947,62 @@ object NovaCloudHub {
                         PUSH_CHANNEL_ID,
                         "NovaPulse Announcements",
                         NotificationManager.IMPORTANCE_HIGH
-                    )
+                    ).apply {
+                        enableLights(true)
+                        lightColor = Color.parseColor(style.primaryHex)
+                        enableVibration(true)
+                    }
                 )
             }
             val openPi = PendingIntent.getActivity(
                 appCtx,
-                711,
+                notifId,
                 Intent(appCtx, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val notif = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
+
+            val logoBmp = renderBrandedNotificationLogo(appCtx, style)
+            val builder = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_clock)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setLargeIcon(logoBmp)
+                .setColor(Color.parseColor(style.primaryHex))
+                .setSubText("● ${style.tag}")
+                .setContentTitle(displayTitle)
+                .setContentText(displayBody)
                 .setContentIntent(openPi)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .build()
-            nm.notify(711, notif)
+
+            // Short announcements get the ultra-crisp Branded Graphic Card; long announcements get readable BigTextStyle
+            if (rawBody.length <= 125) {
+                val bannerBmp = renderAnnouncementBanner(appCtx, style, cleanTitle, rawBody)
+                builder.setStyle(
+                    NotificationCompat.BigPictureStyle()
+                        .bigPicture(bannerBmp)
+                        .bigLargeIcon(null as Bitmap?)
+                        .setBigContentTitle(displayTitle)
+                        .setSummaryText(displayBody)
+                )
+            } else {
+                builder.setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(displayTitle)
+                        .bigText(displayBody)
+                )
+            }
+
+            nm.notify(notifId, builder.build())
         } catch (_: Throwable) {
         }
+    }
+
+    fun triggerLocalAdminTestNotification(context: Context, heading: String, body: String, badge: String = "IMPORTANT") {
+        if (!isCurrentUserAdmin()) return
+        val h = heading.trim().ifEmpty { "Tomorrow Physics Test!" }
+        val b = body.trim().ifEmpty { "Bring your **Admit Card** & formula sheet before **8:30 AM**." }
+        postBrandedAnnouncementNotification(context, h, b, badge, notifId = 711)
     }
 
     fun addGlobalExamDate(
@@ -1068,6 +1355,7 @@ object NovaCloudHub {
                         put("createdAtMs", n.createdAtMs)
                         put("targetAtMs", n.targetAtMs)
                         put("senderEmail", n.senderEmail)
+                        put("badge", n.badge)
                     }
                 )
             }
@@ -1090,7 +1378,8 @@ object NovaCloudHub {
                         body = o.optString("body"),
                         createdAtMs = o.optLong("createdAtMs"),
                         targetAtMs = o.optLong("targetAtMs"),
-                        senderEmail = o.optString("senderEmail")
+                        senderEmail = o.optString("senderEmail"),
+                        badge = o.optString("badge", "NOTICE").ifBlank { "NOTICE" }
                     )
                 )
             }
@@ -1432,12 +1721,30 @@ object NovaCloudHub {
         topRow.addView(btnClearAll)
         inner.addView(topRow)
 
+        // Category Filter Chips (All / Important / Update / Notice / Exam)
+        var selectedInboxFilter = "ALL"
+        val filterChipsMap = mutableMapOf<String, TextView>()
+        val filterScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val filterRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        filterScroll.addView(filterRow)
+        inner.addView(filterScroll)
+
         val listContainer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(8) }
         }
         inner.addView(listContainer)
         scroll.addView(inner)
@@ -1447,6 +1754,47 @@ object NovaCloudHub {
         rootFrame.addView(overlay, idx)
 
         lateinit var renderFn: () -> Unit
+
+        fun updateFilterChipStyles() {
+            for ((key, tv) in filterChipsMap) {
+                val active = key == selectedInboxFilter
+                val accent = if (key == "ALL") "#38BDF8" else resolveBadgeStyle(key).primaryHex
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    if (active) {
+                        setColor(Color.parseColor(accent))
+                    } else {
+                        setColor(Color.parseColor("#CC08152C"))
+                        setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                    }
+                }
+                tv.setTextColor(if (active) Color.parseColor("#030917") else Color.parseColor("#CBD5E1"))
+            }
+        }
+
+        val inboxFilters = listOf("ALL" to "All", "IMPORTANT" to "Important", "UPDATE" to "Update", "NOTICE" to "Notice", "EXAM" to "Exam")
+        for ((key, label) in inboxFilters) {
+            val chip = TextView(activity).apply {
+                text = label
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(13), dp(7), dp(13), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(7) }
+                setOnClickListener {
+                    selectedInboxFilter = key
+                    updateFilterChipStyles()
+                    renderFn()
+                }
+            }
+            filterChipsMap[key] = chip
+            filterRow.addView(chip)
+        }
+        updateFilterChipStyles()
+
         btnClearAll.setOnClickListener {
             if (getVisibleNotifications(activity).isEmpty()) return@setOnClickListener
             AlertDialog.Builder(activity)
@@ -1463,8 +1811,13 @@ object NovaCloudHub {
 
         renderFn = {
             listContainer.removeAllViews()
-            val items = getVisibleNotifications(activity)
-            btnClearAll.visibility = if (items.isNotEmpty()) View.VISIBLE else View.INVISIBLE
+            val allVisible = getVisibleNotifications(activity)
+            btnClearAll.visibility = if (allVisible.isNotEmpty()) View.VISIBLE else View.INVISIBLE
+            val items = if (selectedInboxFilter == "ALL") {
+                allVisible
+            } else {
+                allVisible.filter { it.badge.equals(selectedInboxFilter, ignoreCase = true) }
+            }
 
             if (items.isEmpty()) {
                 val emptyBox = LinearLayout(activity).apply {
@@ -1483,8 +1836,12 @@ object NovaCloudHub {
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = dp(14) }
                 }
+                emptyBox.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(10) }
+                    setImageResource(R.drawable.ic_app_logo)
+                })
                 emptyBox.addView(TextView(activity).apply {
-                    text = "All Caught Up"
+                    text = if (selectedInboxFilter == "ALL") "All Caught Up" else "No $selectedInboxFilter Alerts"
                     setTextColor(Color.WHITE)
                     textSize = 15.5f
                     setTypeface(null, Typeface.BOLD)
@@ -1503,14 +1860,17 @@ object NovaCloudHub {
                 val isAdminNow = isCurrentUserAdmin()
 
                 for (n in items) {
+                    val bStyle = resolveBadgeStyle(n.badge)
+                    val accentInt = Color.parseColor(bStyle.primaryHex)
+
                     val outerCard = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         background = GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
-                            intArrayOf(Color.parseColor("#E00A1B36"), Color.parseColor("#E0050E20"))
+                            intArrayOf(Color.parseColor("#E60B1D3B"), Color.parseColor("#E6050E20"))
                         ).apply {
                             cornerRadius = dp(18).toFloat()
-                            setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                            setStroke(dp(1), Color.argb(145, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
                         }
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1518,14 +1878,14 @@ object NovaCloudHub {
                         ).apply { topMargin = dp(10) }
                     }
 
-                    // Glowing Cyan-to-Gold Left Accent Bar
+                    // Badge-Colored Left Neon Accent Bar
                     val accentBar = View(activity).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT).apply {
                             setMargins(dp(8), dp(12), dp(10), dp(12))
                         }
                         background = GradientDrawable(
                             GradientDrawable.Orientation.TOP_BOTTOM,
-                            intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FBBF24"))
+                            intArrayOf(accentInt, Color.parseColor("#38BDF8"))
                         ).apply {
                             cornerRadius = dp(4).toFloat()
                         }
@@ -1537,8 +1897,8 @@ object NovaCloudHub {
                         setPadding(0, dp(12), dp(12), dp(13))
                     }
 
-                    // Top Row: Left = Date & Time | Right = Live Timer + Delete Button
-                    val metaRow = LinearLayout(activity).apply {
+                    // Top Branded Header Row: NovaPulse Logo + Glowing Category Badge Pill + Timer + Delete
+                    val topMetaRow = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                         layoutParams = LinearLayout.LayoutParams(
@@ -1547,28 +1907,53 @@ object NovaCloudHub {
                         )
                     }
 
-                    val tvDateTime = TextView(activity).apply {
-                        text = if (n.createdAtMs > 0L) dateTimeFmt.format(Date(n.createdAtMs)) else "Just now"
-                        setTextColor(Color.parseColor("#7DD3FC"))
-                        textSize = 11f
-                        setTypeface(null, Typeface.BOLD)
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            marginEnd = dp(6)
+                    val logoWrap = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) }
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(Color.parseColor("#040B1B"))
+                            setStroke(dp(1), accentInt)
                         }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                            setImageResource(R.drawable.ic_app_logo)
+                        })
+                    }
+
+                    val tvBadgePill = TextView(activity).apply {
+                        text = "● ${bStyle.tag}"
+                        setTextColor(Color.parseColor(bStyle.textHex))
+                        textSize = 9.5f
+                        setTypeface(null, Typeface.BOLD)
+                        letterSpacing = 0.06f
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(Color.parseColor(bStyle.pillBgHex))
+                            setStroke(dp(1), accentInt)
+                        }
+                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = dp(6) }
+                    }
+
+                    val spacer = View(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
                     }
 
                     val timerText = formatRelativeOrTargetTimer(now, n.createdAtMs, n.targetAtMs)
                     val tvTimer = TextView(activity).apply {
                         text = "⏱ $timerText"
                         setTextColor(Color.parseColor("#FDE047"))
-                        textSize = 10f
+                        textSize = 9.5f
                         setTypeface(null, Typeface.BOLD)
                         background = GradientDrawable().apply {
                             cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor("#30FBBF24"))
-                            setStroke(dp(1), Color.parseColor("#88FBBF24"))
+                            setColor(Color.parseColor("#26FBBF24"))
+                            setStroke(dp(1), Color.parseColor("#66FBBF24"))
                         }
-                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                        setPadding(dp(7), dp(3), dp(7), dp(3))
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1614,10 +1999,12 @@ object NovaCloudHub {
                         }
                     }
 
-                    metaRow.addView(tvDateTime)
-                    metaRow.addView(tvTimer)
-                    metaRow.addView(btnDelete)
-                    contentCol.addView(metaRow)
+                    topMetaRow.addView(logoWrap)
+                    topMetaRow.addView(tvBadgePill)
+                    topMetaRow.addView(spacer)
+                    topMetaRow.addView(tvTimer)
+                    topMetaRow.addView(btnDelete)
+                    contentCol.addView(topMetaRow)
 
                     // Subtle glowing divider
                     contentCol.addView(View(activity).apply {
@@ -1627,7 +2014,7 @@ object NovaCloudHub {
                         ).apply { topMargin = dp(8); bottomMargin = dp(7) }
                         background = GradientDrawable(
                             GradientDrawable.Orientation.LEFT_RIGHT,
-                            intArrayOf(Color.parseColor("#5538BDF8"), Color.parseColor("#22FBBF24"), Color.TRANSPARENT)
+                            intArrayOf(accentInt, Color.parseColor("#2238BDF8"), Color.TRANSPARENT)
                         )
                     })
 
@@ -1649,6 +2036,14 @@ object NovaCloudHub {
                             setPadding(0, dp(4), 0, 0)
                         })
                     }
+
+                    // Footer Date & Time stamp
+                    contentCol.addView(TextView(activity).apply {
+                        text = if (n.createdAtMs > 0L) dateTimeFmt.format(Date(n.createdAtMs)) else "Just now"
+                        setTextColor(Color.parseColor("#64748B"))
+                        textSize = 10.5f
+                        setPadding(0, dp(6), 0, 0)
+                    })
 
                     outerCard.addView(accentBar)
                     outerCard.addView(contentCol)
@@ -1817,11 +2212,63 @@ object NovaCloudHub {
             setTypeface(null, Typeface.BOLD)
         })
         notifyBox.addView(TextView(activity).apply {
-            text = "Sends to every student's Bell Inbox + OneSignal Push notification."
+            text = "Choose a Badge (Important / Update / Notice / Exam) — shows with NovaPulse Logo."
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 11f
-            setPadding(0, dp(2), 0, dp(10))
+            setPadding(0, dp(2), 0, dp(8))
         })
+
+        var selectedBadge = "IMPORTANT"
+        val badgePickerMap = mutableMapOf<String, TextView>()
+        val badgeScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        val badgeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun refreshBadgePickerStyles() {
+            for ((tag, tv) in badgePickerMap) {
+                val st = resolveBadgeStyle(tag)
+                val active = tag == selectedBadge
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    if (active) {
+                        setColor(Color.parseColor(st.primaryHex))
+                    } else {
+                        setColor(Color.parseColor("#99040C1C"))
+                        setStroke(dp(1), Color.parseColor(st.primaryHex))
+                    }
+                }
+                tv.setTextColor(if (active) Color.parseColor("#030917") else Color.parseColor(st.textHex))
+            }
+        }
+        for (tag in NOTIFICATION_BADGES) {
+            val tv = TextView(activity).apply {
+                text = "● $tag"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(11), dp(7), dp(11), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    selectedBadge = tag
+                    refreshBadgePickerStyles()
+                }
+            }
+            badgePickerMap[tag] = tv
+            badgeRow.addView(tv)
+        }
+        refreshBadgePickerStyles()
+        badgeScroll.addView(badgeRow)
+        notifyBox.addView(badgeScroll)
 
         val etHeading = EditText(activity).apply {
             hint = "Bold Main Heading (e.g. Tomorrow Physics Test!)"
@@ -1900,7 +2347,8 @@ object NovaCloudHub {
                 triggerLocalAdminTestNotification(
                     activity,
                     etHeading.text.toString(),
-                    etBody.text.toString()
+                    etBody.text.toString(),
+                    selectedBadge
                 )
                 Toast.makeText(activity, "Test notification triggered on your device!", Toast.LENGTH_SHORT).show()
             }
@@ -1926,7 +2374,8 @@ object NovaCloudHub {
                 publishCustomNotification(
                     activity,
                     etHeading.text.toString(),
-                    etBody.text.toString()
+                    etBody.text.toString(),
+                    selectedBadge
                 ) { ok, msg ->
                     Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                     if (ok) {

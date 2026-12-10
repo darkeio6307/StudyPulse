@@ -305,6 +305,16 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingle(context, appWidgetManager, appWidgetId)
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         for (id in appWidgetIds) updateSingle(context, appWidgetManager, id)
     }
@@ -319,7 +329,7 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
 
             views.setImageViewBitmap(
                 R.id.ivCountdownBg,
-                CyberWidgetRenderer.renderChamferedGlassBg(780, 230, prefs.themeStyle, 34f, context)
+                CyberWidgetRenderer.renderCountdownWidgetBg(840, 250, prefs.themeStyle, context)
             )
             views.setImageViewBitmap(
                 R.id.ivCountdownRingBadge,
@@ -327,17 +337,24 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
             )
 
             views.setTextViewText(R.id.tvCountdownTitle, prefs.boardExamTitle)
-            views.setTextViewText(R.id.tvCountdownTargetDate, "Target: ${prefs.getFormattedExamDate()}")
+            views.setTextViewText(R.id.tvCountdownTargetDate, "Target: ${prefs.getFormattedExamDate()}  •  $progress%")
             views.setProgressBar(R.id.pbCountdown, 100, progress, false)
-            views.setTextViewText(
-                R.id.tvCountdownSub,
-                if (daysLeft == 0) "Exam Day! Give your best • NovaPulse"
-                else "Stay Locked In • ${prefs.devHandle}"
-            )
+
+            val nowMs = System.currentTimeMillis()
+            val nextPaper = prefs.getExamSheetList()
+                .filter { it.dateMillis > nowMs }
+                .minByOrNull { it.dateMillis }
+
+            val subLine = when {
+                daysLeft == 0 -> "EXAM DAY! Give your best • NovaPulse"
+                nextPaper != null -> "Next Paper: ${nextPaper.subject}"
+                else -> "Stay Locked In • ${prefs.devHandle}"
+            }
+            views.setTextViewText(R.id.tvCountdownSub, subLine)
 
             views.setOnClickPendingIntent(
                 R.id.widgetCountdownRoot,
-                WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_STUDY_HUB, 304)
+                WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_HOME, 304)
             )
             WidgetRefreshHelper.safeUpdate(manager, widgetId, views)
         }

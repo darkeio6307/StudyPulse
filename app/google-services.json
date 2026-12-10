@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "876218610329",
+    "firebase_url": "https://novapulse-3aafc-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "novapulse-3aafc",
+    "storage_bucket": "novapulse-3aafc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:876218610329:android:2d485a1a8881f45f40be08",
+        "android_client_info": {
+          "package_name": "com.darkeio.studypulse"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "876218610329-kb55lgruqr0m7ecjgphuu8d8g3mii727.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.darkeio.studypulse",
+            "certificate_hash": "d34f56d34e6f7e3d577e4f195669c516478eef15"
+          }
+        },
+        {
+          "client_id": "876218610329-39dhe71kccstn7t6hslo3g48piqhefag.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBNDN_qaTyyE46jWQsmmPuWY8J0sD8_KzQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "876218610329-39dhe71kccstn7t6hslo3g48piqhefag.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

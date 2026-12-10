@@ -397,7 +397,7 @@ object NovaLiveHub {
             ref.setValue(payload)
                 .addOnSuccessListener {
                     ref.child("members").child(user.uid).setValue(displayName)
-                    onDone(true, "Room "$cleanName" created!", roomId)
+                    onDone(true, "Room '$cleanName' created!", roomId)
                 }
                 .addOnFailureListener { e ->
                     onDone(false, "Failed: ${e.message}", null)
@@ -1307,7 +1307,7 @@ object NovaLiveHub {
                             if (q.isEmpty()) return@setOnClickListener
                             activeRoomSongResults.removeAllViews()
                             activeRoomSongResults.addView(TextView(activity).apply {
-                                text = "Searching "$q"..."
+                                text = "Searching '$q'..."
                                 setTextColor(Color.parseColor("#7DD3FC"))
                                 textSize = 11.5f
                             })

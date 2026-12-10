@@ -74,6 +74,17 @@ class PdfReaderActivity : AppCompatActivity() {
     private var clockVisible = true
     private var clockRatioX = 0.04f
     private var clockRatioY = 0.03f
+    private var isClockDimmed = false
+
+    // Smart Auto-Dim: after 4.5s of reading, fade floating timer subtly so text stays distraction-free
+    private val clockAutoDimRunnable = Runnable {
+        if (!clockVisible || drawerOpen || isFinishing || isDestroyed) return@Runnable
+        isClockDimmed = true
+        floatingClockPill.animate()
+            .alpha(0.36f)
+            .setDuration(420L)
+            .start()
+    }
 
     // Responsive Side Drawer (Works in Portrait & Landscape)
     private lateinit var drawerBackdrop: FrameLayout
@@ -183,12 +194,14 @@ class PdfReaderActivity : AppCompatActivity() {
             timerActive = true
             mainHandler.removeCallbacks(sessionTicker)
             mainHandler.postDelayed(sessionTicker, 1000L)
+            wakeAndScheduleClockDim(4500L)
         }
     }
 
     override fun onPause() {
         timerActive = false
         mainHandler.removeCallbacks(sessionTicker)
+        mainHandler.removeCallbacks(clockAutoDimRunnable)
         savePerPdfProgress()
         if (pendingFlushSeconds > 0L) {
             prefs.addStudySeconds(pendingFlushSeconds)
@@ -228,9 +241,24 @@ class PdfReaderActivity : AppCompatActivity() {
         val m = (sec % 3600L) / 60L
         val s = sec % 60L
         return if (h > 0L) {
-            String.format(Locale.ENGLISH, "%d:%02d:%02d", h, m, s)
+            String.format(Locale.ENGLISH, "%02d:%02d:%02d", h, m, s)
         } else {
             String.format(Locale.ENGLISH, "%02d:%02d", m, s)
+        }
+    }
+
+    private fun wakeAndScheduleClockDim(delayMs: Long = 4500L) {
+        mainHandler.removeCallbacks(clockAutoDimRunnable)
+        if (!clockVisible) return
+        if (isClockDimmed || floatingClockPill.alpha < 0.95f) {
+            isClockDimmed = false
+            floatingClockPill.animate()
+                .alpha(1.0f)
+                .setDuration(180L)
+                .start()
+        }
+        if (!drawerOpen) {
+            mainHandler.postDelayed(clockAutoDimRunnable, delayMs)
         }
     }
 
@@ -364,6 +392,9 @@ class PdfReaderActivity : AppCompatActivity() {
         floatingClockPill.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    mainHandler.removeCallbacks(clockAutoDimRunnable)
+                    isClockDimmed = false
+                    v.animate().alpha(1.0f).setDuration(120L).start()
                     downRawX = event.rawX
                     downRawY = event.rawY
                     startX = v.x
@@ -391,6 +422,7 @@ class PdfReaderActivity : AppCompatActivity() {
                             .putFloat("clock_rx", clockRatioX)
                             .putFloat("clock_ry", clockRatioY)
                             .apply()
+                        wakeAndScheduleClockDim(4500L)
                     } else {
                         toggleDrawer()
                     }
@@ -593,7 +625,12 @@ class PdfReaderActivity : AppCompatActivity() {
             clockVisible = !clockVisible
             readerPrefs.edit().putBoolean("clock_visible", clockVisible).apply()
             floatingClockPill.visibility = if (clockVisible) View.VISIBLE else View.GONE
-            if (clockVisible) rootStage.post { positionClockFromRatios() }
+            if (clockVisible) {
+                rootStage.post { positionClockFromRatios() }
+                wakeAndScheduleClockDim(4500L)
+            } else {
+                mainHandler.removeCallbacks(clockAutoDimRunnable)
+            }
             refreshToggleBadges()
         }
         badgeClockMode = clockRow.second
@@ -765,6 +802,11 @@ class PdfReaderActivity : AppCompatActivity() {
     private fun openDrawer() {
         if (drawerOpen) return
         drawerOpen = true
+        mainHandler.removeCallbacks(clockAutoDimRunnable)
+        if (clockVisible) {
+            isClockDimmed = false
+            floatingClockPill.animate().alpha(1.0f).setDuration(160L).start()
+        }
         updateResponsiveDrawerWidth()
         drawerBackdrop.visibility = View.VISIBLE
         drawerContainer.translationX = computeDrawerWidthPx().toFloat()
@@ -780,6 +822,7 @@ class PdfReaderActivity : AppCompatActivity() {
             .withEndAction {
                 drawerBackdrop.visibility = View.GONE
                 applyImmersiveFullScreen()
+                wakeAndScheduleClockDim(4500L)
             }
             .start()
     }
@@ -936,6 +979,7 @@ class PdfReaderActivity : AppCompatActivity() {
             timerActive = true
             mainHandler.removeCallbacks(sessionTicker)
             mainHandler.postDelayed(sessionTicker, 1000L)
+            wakeAndScheduleClockDim(4500L)
         } catch (_: Exception) {
             Toast.makeText(this, "Could not read PDF. Try selecting it again.", Toast.LENGTH_LONG).show()
         }

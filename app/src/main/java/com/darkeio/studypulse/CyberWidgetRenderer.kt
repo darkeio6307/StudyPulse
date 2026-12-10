@@ -431,7 +431,157 @@ object CyberWidgetRenderer {
     }
 
     /**
-     * 3D Metallic Sunken Countdown Ring Badge (with 24 Micro-Ticks + Specular Dome)
+     * Premium Photo-Backed Luxury Countdown Card Background (uses img_countdown_card_bg if uploaded,
+     * else bg_app_cosmic) with dual-tone cyan/gold orbital arcs, frosted glass depth & crisp metallic border
+     */
+    fun renderCountdownWidgetBg(
+        widthPx: Int,
+        heightPx: Int,
+        themeStyle: String,
+        context: Context? = null
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val pal = palette(themeStyle)
+
+        val pad = minOf(26f, minOf(widthPx, heightPx) * 0.11f)
+        val rect = RectF(pad, pad, widthPx - pad, heightPx - pad)
+        val radius = 38f
+        val cardPath = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+
+        // 1. Elevated 3D Drop Shadow
+        canvas.save()
+        canvas.translate(0f, 9f)
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#C2000000")
+            maskFilter = BlurMaskFilter(15f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawPath(cardPath, shadow)
+        canvas.restore()
+
+        // 2. Deep Luxury Obsidian Base
+        val baseFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(
+                    Color.parseColor("#F0040E21"),
+                    Color.parseColor("#EB08162E"),
+                    Color.parseColor("#F0130E1A")
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawPath(cardPath, baseFill)
+
+        // 3. Clipped Interior: Photo Backdrop + Orbital Energy Rings + Glass Reflection
+        canvas.save()
+        canvas.clipPath(cardPath)
+
+        val tex = loadTextureSampled(context, "img_countdown_card_bg", widthPx / 2, heightPx / 2)
+            ?: loadTextureSampled(context, "bg_app_cosmic", widthPx / 2, heightPx / 2)
+        if (tex != null) {
+            drawTextureCenterCrop(canvas, tex, rect, alpha = 128)
+        }
+
+        // Readability obsidian scrim so countdown title & target date pop cleanly
+        val scrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(Color.parseColor("#BA030917"), Color.parseColor("#88040D1E"), Color.parseColor("#AA080D1A")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(rect, scrim)
+
+        // Ambient Cyan Aura behind the left countdown ring + Warm Gold Aura on right
+        val leftAura = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                rect.left + rect.height() * 0.52f, rect.centerY(), rect.height() * 0.85f,
+                intArrayOf(Color.parseColor("#4438BDF8"), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(rect, leftAura)
+
+        val rightAura = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                rect.right - 60f, rect.top + 30f, rect.height() * 0.95f,
+                intArrayOf(Color.parseColor("#3AFBBF24"), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(rect, rightAura)
+
+        // Subtle Futuristic Orbital Ring Lines in background
+        val orbitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.parseColor("#2438BDF8")
+        }
+        canvas.drawCircle(rect.right - 30f, rect.top + 10f, rect.height() * 0.65f, orbitPaint)
+        orbitPaint.color = Color.parseColor("#22FBBF24")
+        canvas.drawCircle(rect.right - 30f, rect.top + 10f, rect.height() * 0.92f, orbitPaint)
+
+        // Top Frosted Glass Specular Sheen
+        val topSheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                rect.left, rect.top, rect.left + 20f, rect.top + rect.height() * 0.45f,
+                intArrayOf(Color.parseColor("#34FFFFFF"), Color.parseColor("#0AFFFFFF"), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.45f, topSheen)
+
+        // Subtle Star Sparkle on Top-Right
+        drawFourPointStar(canvas, rect.right - 46f, rect.top + 38f, 14f, 3.6f, pal.flareGold)
+
+        canvas.restore()
+
+        // 4. Dual-Tone Luminous Metallic Border (Cyan -> White Specular -> Royal Gold)
+        val borderShader = LinearGradient(
+            rect.left, rect.top, rect.right, rect.bottom,
+            intArrayOf(pal.mid, Color.parseColor("#BAE6FD"), pal.accent, pal.flareGold),
+            floatArrayOf(0f, 0.35f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        val outerGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 10f
+            shader = borderShader
+            maskFilter = BlurMaskFilter(11f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawPath(cardPath, outerGlow)
+
+        val crispBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4.2f
+            shader = borderShader
+        }
+        canvas.drawPath(cardPath, crispBorder)
+
+        val innerHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f
+            color = Color.parseColor("#AAFFFFFF")
+        }
+        canvas.drawRoundRect(
+            RectF(rect.left + 2f, rect.top + 2f, rect.right - 2f, rect.bottom - 2f),
+            radius - 2f, radius - 2f, innerHighlight
+        )
+
+        return bmp
+    }
+
+    /**
+     * Flagship 3D Metallic Luxury Countdown Dial (Outer Orbital Halo + 36 Precision Ticks +
+     * Glowing Arc Tip Orb + Sapphire Glass Dome + Metallic Gold/White Numerals)
      */
     fun renderCountdownRingBadge(
         context: Context,
@@ -439,75 +589,102 @@ object CyberWidgetRenderer {
         progressPct: Int,
         themeStyle: String
     ): Bitmap {
-        val size = 250
+        val size = 280
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val pal = palette(themeStyle)
         val cx = size / 2f
         val cy = size / 2f
-        val r = 86f
+        val outerOrbR = 114f
+        val r = 96f
 
-        // 3D Shadow
+        // 1. Deep 3D Floating Shadow
         val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#B0000000")
-            maskFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
+            color = Color.parseColor("#C8000000")
+            maskFilter = BlurMaskFilter(14f, BlurMaskFilter.Blur.NORMAL)
         }
-        canvas.drawCircle(cx, cy + 5f, r + 4f, shadow)
+        canvas.drawCircle(cx, cy + 6f, r + 5f, shadow)
 
-        // Sunken Metallic Dial Fill
+        // 2. Outer Thin Broken Orbital HUD Arcs
+        val hudArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.6f
+            strokeCap = Paint.Cap.ROUND
+            shader = SweepGradient(
+                cx, cy,
+                intArrayOf(pal.mid, pal.flareGold, pal.primary, pal.accent, pal.mid),
+                floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+            )
+        }
+        val hudOval = RectF(cx - outerOrbR, cy - outerOrbR, cx + outerOrbR, cy + outerOrbR)
+        canvas.drawArc(hudOval, -55f, 42f, false, hudArc)
+        canvas.drawArc(hudOval, 35f, 42f, false, hudArc)
+        canvas.drawArc(hudOval, 125f, 42f, false, hudArc)
+        canvas.drawArc(hudOval, 215f, 42f, false, hudArc)
+
+        // 3. Sunken Obsidian Metallic Dial Fill
         val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             shader = RadialGradient(
-                cx, cy - 20f, r * 1.1f,
-                intArrayOf(Color.parseColor("#EB0C203D"), Color.parseColor("#F5040A16")),
-                floatArrayOf(0f, 1f),
+                cx, cy - 26f, r * 1.15f,
+                intArrayOf(Color.parseColor("#F20F284D"), Color.parseColor("#F5050E20"), Color.parseColor("#FA030712")),
+                floatArrayOf(0f, 0.62f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawCircle(cx, cy, r, bg)
 
-        // 24 Subtle HUD Ticks inside track
-        val tickP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#5594A3B8")
-            strokeWidth = 2f
-            strokeCap = Paint.Cap.ROUND
-        }
-        for (i in 0 until 24) {
-            val a = (i * 15.0 - 90.0) * PI / 180.0
+        // 4. 36 Watch-Grade Precision Micro-Ticks
+        val tickP = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+        for (i in 0 until 36) {
+            val a = (i * 10.0 - 90.0) * PI / 180.0
+            val isCardinal = i % 9 == 0
+            val isMajor = i % 3 == 0
+            tickP.strokeWidth = when {
+                isCardinal -> 3.0f
+                isMajor -> 2.1f
+                else -> 1.3f
+            }
+            tickP.color = when {
+                isCardinal -> pal.flareGold
+                isMajor -> pal.mid
+                else -> Color.parseColor("#5094A3B8")
+            }
+            val innerLen = if (isCardinal) r - 21f else if (isMajor) r - 17f else r - 14f
             canvas.drawLine(
-                cx + (cos(a) * (r - 17f)).toFloat(),
-                cy + (sin(a) * (r - 17f)).toFloat(),
-                cx + (cos(a) * (r - 11f)).toFloat(),
-                cy + (sin(a) * (r - 11f)).toFloat(),
+                cx + (cos(a) * innerLen).toFloat(),
+                cy + (sin(a) * innerLen).toFloat(),
+                cx + (cos(a) * (r - 9f)).toFloat(),
+                cy + (sin(a) * (r - 9f)).toFloat(),
                 tickP
             )
         }
 
-        // Recessed Track Ring
+        // 5. Recessed Track Ring
         val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 11f
-            color = Color.parseColor("#3B64748B")
+            strokeWidth = 11.5f
+            color = Color.parseColor("#3564748B")
         }
         canvas.drawCircle(cx, cy, r, track)
 
-        // Glowing 3D Progress Arc
-        val sweepAngle = ((progressPct.coerceIn(8, 100) / 100f) * 360f)
+        // 6. Luminous 3D Progress Arc (Cyan -> Gold) + Glowing Tip Orb
+        val sweepAngle = ((progressPct.coerceIn(10, 100) / 100f) * 360f)
         val oval = RectF(cx - r, cy - r, cx + r, cy + r)
         val arcShader = LinearGradient(cx - r, cy - r, cx + r, cy + r, pal.mid, pal.flareGold, Shader.TileMode.CLAMP)
 
         val arcGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 18f
+            strokeWidth = 20f
             strokeCap = Paint.Cap.ROUND
             shader = arcShader
-            maskFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
+            maskFilter = BlurMaskFilter(13f, BlurMaskFilter.Blur.NORMAL)
         }
         canvas.drawArc(oval, -90f, sweepAngle, false, arcGlow)
 
         val arcCrisp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 10f
+            strokeWidth = 10.5f
             strokeCap = Paint.Cap.ROUND
             shader = arcShader
         }
@@ -515,39 +692,52 @@ object CyberWidgetRenderer {
 
         val arcHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.4f
+            strokeWidth = 2.6f
             strokeCap = Paint.Cap.ROUND
-            color = Color.parseColor("#CCFFFFFF")
+            color = Color.parseColor("#DDFFFFFF")
         }
         canvas.drawArc(oval, -90f, sweepAngle, false, arcHighlight)
 
-        // Top Specular Glass Sheen inside dial
+        // Glowing Tip Orb right at the leading edge of the progress arc
+        val tipRad = ((-90.0 + sweepAngle.toDouble()) * PI) / 180.0
+        val tipX = cx + (cos(tipRad) * r).toFloat()
+        val tipY = cy + (sin(tipRad) * r).toFloat()
+        val tipHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.flareGold
+            maskFilter = BlurMaskFilter(9f, BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawCircle(tipX, tipY, 8.5f, tipHalo)
+        val tipCore = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        canvas.drawCircle(tipX, tipY, 5.2f, tipCore)
+
+        // 7. Curved Sapphire Glass Dome Reflection inside dial
         canvas.save()
         canvas.clipPath(Path().apply { addCircle(cx, cy, r - 6f, Path.Direction.CW) })
         val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(cx, cy - r, cx, cy, Color.parseColor("#30FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            shader = LinearGradient(cx, cy - r, cx, cy + 4f, Color.parseColor("#36FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         }
-        canvas.drawOval(RectF(cx - r * 0.8f, cy - r * 0.9f, cx + r * 0.8f, cy + 6f), sheen)
+        canvas.drawOval(RectF(cx - r * 0.84f, cy - r * 0.94f, cx + r * 0.84f, cy + 8f), sheen)
         canvas.restore()
 
+        // 8. Sharp Metallic Countdown Numerals & Label
         val displayTf = loadSafeFont(context, "font_display", Typeface.create("sans-serif-condensed", Typeface.BOLD))
         val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = displayTf
-            textSize = if (daysLeft >= 100) 52f else 62f
+            textSize = if (daysLeft >= 100) 60f else 72f
             textAlign = Paint.Align.CENTER
-            shader = LinearGradient(cx, cy - 34f, cx, cy + 16f, Color.WHITE, pal.flareGold, Shader.TileMode.CLAMP)
-            setShadowLayer(8f, 0f, 3f, Color.parseColor("#AA000000"))
+            shader = LinearGradient(cx, cy - 38f, cx, cy + 20f, Color.WHITE, pal.flareGold, Shader.TileMode.CLAMP)
+            setShadowLayer(10f, 0f, 4f, Color.parseColor("#CC000000"))
         }
-        canvas.drawText(daysLeft.toString(), cx, cy + 12f, numPaint)
+        canvas.drawText(daysLeft.toString(), cx, cy + 16f, numPaint)
 
         val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 20f
-            letterSpacing = 0.14f
+            textSize = 18.5f
+            letterSpacing = 0.16f
             textAlign = Paint.Align.CENTER
             color = pal.mid
         }
-        canvas.drawText(if (daysLeft == 1) "DAY" else "DAYS", cx, cy + 40f, unitPaint)
+        canvas.drawText(if (daysLeft == 1) "DAY LEFT" else "DAYS LEFT", cx, cy + 44f, unitPaint)
 
         return bmp
     }

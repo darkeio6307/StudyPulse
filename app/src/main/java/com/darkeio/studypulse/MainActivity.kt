@@ -56,6 +56,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -210,9 +211,9 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var isScanningDevicePdfs = false
 
-    // Home Tab Smart Exam Date-Sheet Card (Admin-only buttons gated by NovaCloudHub.isCurrentUserAdmin())
+    // Home Tab Flagship Exam Date-Sheet Card (Zero Test clutter; Admin +Add only)
     private var homeExamSheetContainer: LinearLayout? = null
-    private var btnHomeTest24h: TextView? = null
+    private var tvHomeExamCountBadge: TextView? = null
     private var btnHomeAddExam: TextView? = null
 
     // Cloud Hub: Google Login, Bell Notification Inbox, Admin Control Center & Help Section
@@ -225,6 +226,7 @@ class MainActivity : AppCompatActivity() {
     private var liveRoomsOverlay: FrameLayout? = null
     private var selectLiveHubSectionFn: ((Int) -> Unit)? = null
     private var refreshLiveHubFn: (() -> Unit)? = null
+    private var tvMusicLiveRoomBadge: TextView? = null
     private var btnTopBell: FrameLayout? = null
     private var tvBellUnreadBadge: TextView? = null
     private var btnTopAdmin: TextView? = null
@@ -2465,12 +2467,14 @@ class MainActivity : AppCompatActivity() {
             textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
         })
-        liveContent.addView(TextView(this).apply {
-            text = "Listen together in Lock/Unlock rooms or tune into 24×7 Radio"
+        val tvRoomSub = TextView(this).apply {
+            text = "Play songs here — auto-syncs live to your Music Room!"
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 10.5f
             setPadding(0, dp(2), 0, dp(10))
-        })
+        }
+        tvMusicLiveRoomBadge = tvRoomSub
+        liveContent.addView(tvRoomSub)
 
         val liveBtnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3261,8 +3265,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Adds a sleek Smart Exam Date-Sheet Card directly on the Home Tab with Live Countdown badges,
-     * '+ Add' button, per-exam 'Test' button, and global 'Test 24H' preview button
+     * Flagship Calendar-Tile Exam Date-Sheet Card on Home Tab:
+     * Zero 'Test' clutter, sleek calendar date blocks, NEXT paper highlight, clean Date/Time & Live Timer badge
      */
     private fun injectHomeExamSheetCard() {
         val homeInner = (tabHome as? ViewGroup)?.getChildAt(0) as? LinearLayout ?: return
@@ -3282,10 +3286,12 @@ class MainActivity : AppCompatActivity() {
         val card = LinearLayout(this).apply {
             tag = "home_exam_sheet_card"
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#CC061326"))
-                setStroke(dp(1), Color.parseColor("#7738BDF8"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#DD091A35"), Color.parseColor("#E0040D1E"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#8838BDF8"))
             }
             setPadding(dp(14), dp(14), dp(14), dp(14))
             layoutParams = LinearLayout.LayoutParams(
@@ -3302,43 +3308,51 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
+
+        // Glowing vertical cyan-gold accent pill
+        val accentPill = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(4), dp(28)).apply { marginEnd = dp(10) }
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FBBF24"))
+            ).apply { cornerRadius = dp(4).toFloat() }
+        }
+
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
         titleCol.addView(TextView(this).apply {
             text = "Exam Date-Sheet"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 15f
+            setTextColor(Color.WHITE)
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
         })
         titleCol.addView(TextView(this).apply {
-            text = "24H pinned live countdown alerts"
+            text = "Live synced schedule • 24H auto alerts"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 10.5f
         })
 
-        val isAdminNow = NovaCloudHub.isCurrentUserAdmin()
-        val btnTest24h = TextView(this).apply {
-            text = "Test 24H"
-            setTextColor(Color.parseColor("#FDE047"))
+        val countBadge = TextView(this).apply {
+            text = "0 Papers"
+            setTextColor(Color.parseColor("#7DD3FC"))
             textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            visibility = if (isAdminNow) View.VISIBLE else View.GONE
             background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(Color.parseColor("#33FBBF24"))
-                setStroke(dp(1), Color.parseColor("#BBFBBF24"))
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#2638BDF8"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
             }
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(6)
-            }
-            setOnClickListener { triggerTestExamAlert() }
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
         }
-        btnHomeTest24h = btnTest24h
+        tvHomeExamCountBadge = countBadge
 
+        val isAdminNow = NovaCloudHub.isCurrentUserAdmin()
         val btnAdd = TextView(this).apply {
             text = "+ Add"
             setTextColor(Color.WHITE)
@@ -3350,73 +3364,109 @@ class MainActivity : AppCompatActivity() {
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
             ).apply {
-                cornerRadius = dp(16).toFloat()
+                cornerRadius = dp(14).toFloat()
             }
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(11), dp(5), dp(11), dp(5))
             setOnClickListener { showAddExamSheetDialog() }
         }
         btnHomeAddExam = btnAdd
 
+        topRow.addView(accentPill)
         topRow.addView(titleCol)
-        topRow.addView(btnTest24h)
+        topRow.addView(countBadge)
         topRow.addView(btnAdd)
         card.addView(topRow)
+
+        // Subtle glowing header divider
+        card.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1)
+            ).apply { topMargin = dp(11); bottomMargin = dp(4) }
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#6638BDF8"), Color.parseColor("#33FBBF24"), Color.TRANSPARENT)
+            )
+        })
 
         val listBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { topMargin = dp(4) }
         }
         card.addView(listBox)
         homeExamSheetContainer = listBox
 
         homeInner.addView(card, insertIdx.coerceIn(0, homeInner.childCount))
-        attachPhotoBackdropToCard(card, "img_datesheet_card_bg", cornerDp = 18)
+        attachPhotoBackdropToCard(card, "img_datesheet_card_bg", cornerDp = 20)
         renderHomeExamSheetList(force = true)
     }
 
     private fun renderHomeExamSheetList(force: Boolean = false) {
         val container = homeExamSheetContainer ?: return
         val isAdminNow = NovaCloudHub.isCurrentUserAdmin()
-        btnHomeTest24h?.visibility = if (isAdminNow) View.VISIBLE else View.GONE
         btnHomeAddExam?.visibility = if (isAdminNow) View.VISIBLE else View.GONE
 
         val cloudItems = NovaCloudHub.getGlobalDateSheet()
         val items = (if (cloudItems.isNotEmpty()) cloudItems else prefs.getExamSheetList()).sortedBy { it.dateMillis }
-        val minuteBucket = System.currentTimeMillis() / 60_000L
+        val now = System.currentTimeMillis()
+        val upcomingCount = items.count { it.dateMillis > now }
+        tvHomeExamCountBadge?.text = if (items.isEmpty()) "0 Papers" else "$upcomingCount Left"
+
+        val minuteBucket = now / 60_000L
         val sig = "$isAdminNow|$minuteBucket|" + items.joinToString(";") { "${it.id}:${it.subject}:${it.dateMillis}" }
         if (!force && sig == lastExamSheetSignature && container.childCount > 0) return
         lastExamSheetSignature = sig
         container.removeAllViews()
+
         if (items.isEmpty()) {
-            val emptyTv = TextView(this).apply {
+            val emptyCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#99040C1C"))
+                    setStroke(dp(1), Color.parseColor("#3338BDF8"))
+                }
+                setPadding(dp(14), dp(16), dp(14), dp(16))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
+            }
+            emptyCard.addView(TextView(this).apply {
+                text = if (isAdminNow) "No exam dates published yet" else "Schedule coming soon"
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+            })
+            emptyCard.addView(TextView(this).apply {
                 text = if (isAdminNow) {
-                    "No global exam dates yet. Tap '+ Add' or open Admin Panel to publish Date-Sheet for everyone."
+                    "Tap '+ Add' above or open Admin Panel to publish the official Date-Sheet for everyone."
                 } else {
-                    "Exam Date-Sheet will appear here automatically once Admin publishes the schedule."
+                    "Exam Date-Sheet will sync automatically once published by Admin."
                 }
                 setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 11.5f
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(Color.parseColor("#88040C1C"))
-                    setStroke(dp(1), Color.parseColor("#2A38BDF8"))
-                }
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-            }
-            container.addView(emptyTv)
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(3), 0, 0)
+            })
+            container.addView(emptyCard)
             return
         }
 
-        val now = System.currentTimeMillis()
-        val dateFmt = SimpleDateFormat("EEE, d MMM • h:mm a", Locale.ENGLISH)
+        val monthFmt = SimpleDateFormat("MMM", Locale.ENGLISH)
+        val dayFmt = SimpleDateFormat("dd", Locale.ENGLISH)
+        val dayTimeFmt = SimpleDateFormat("EEEE • h:mm a", Locale.ENGLISH)
+        val nextUpcomingId = items.firstOrNull { it.dateMillis > now }?.id
 
         for (item in items) {
             val diffMs = item.dateMillis - now
             val isLiveWindow = diffMs in 1L..(24L * 3_600_000L)
             val isPast = diffMs <= 0L
+            val isNextPaper = !isPast && item.id == nextUpcomingId
 
             val badgeText = when {
                 isPast -> "DONE"
@@ -3427,94 +3477,192 @@ class MainActivity : AppCompatActivity() {
                 }
                 else -> {
                     val d = (diffMs / (24L * 3_600_000L)).coerceAtLeast(1L)
-                    "In ${d}d"
+                    "${d}d left"
                 }
             }
 
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(13).toFloat()
-                    setColor(Color.parseColor(if (isLiveWindow) "#CC14294A" else "#99071429"))
-                    setStroke(dp(1), Color.parseColor(if (isLiveWindow) "#BBFBBF24" else "#3838BDF8"))
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    when {
+                        isLiveWindow -> intArrayOf(Color.parseColor("#DD1D1B12"), Color.parseColor("#DD0C1F3E"))
+                        isNextPaper -> intArrayOf(Color.parseColor("#DD0B2447"), Color.parseColor("#DD07152C"))
+                        isPast -> intArrayOf(Color.parseColor("#88060E1D"), Color.parseColor("#88040A16"))
+                        else -> intArrayOf(Color.parseColor("#CC08172E"), Color.parseColor("#CC050F21"))
+                    }
+                ).apply {
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(
+                        dp(1),
+                        Color.parseColor(
+                            when {
+                                isLiveWindow -> "#CCFBBF24"
+                                isNextPaper -> "#9938BDF8"
+                                isPast -> "#2264748B"
+                                else -> "#4438BDF8"
+                            }
+                        )
+                    )
                 }
-                setPadding(dp(11), dp(9), dp(9), dp(9))
+                setPadding(dp(10), dp(10), dp(10), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(7) }
+                ).apply { topMargin = dp(8) }
             }
 
+            // Left: Premium Calendar Date Tile (Month header + Big bold Day)
+            val dateObj = Date(item.dateMillis)
+            val dateTile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(52)).apply { marginEnd = dp(12) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#F0040B18"))
+                    setStroke(
+                        dp(1),
+                        Color.parseColor(
+                            when {
+                                isLiveWindow -> "#BBFBBF24"
+                                isNextPaper -> "#8838BDF8"
+                                isPast -> "#33475569"
+                                else -> "#5538BDF8"
+                            }
+                        )
+                    )
+                }
+            }
+            val tvMonth = TextView(this).apply {
+                text = monthFmt.format(dateObj).uppercase(Locale.ENGLISH)
+                setTextColor(Color.parseColor(if (isLiveWindow || isNextPaper) "#030917" else "#E2E8F0"))
+                textSize = 9f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.08f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(18))
+                background = GradientDrawable().apply {
+                    cornerRadii = floatArrayOf(dp(11).toFloat(), dp(11).toFloat(), dp(11).toFloat(), dp(11).toFloat(), 0f, 0f, 0f, 0f)
+                    setColor(
+                        Color.parseColor(
+                            when {
+                                isLiveWindow -> "#FBBF24"
+                                isNextPaper -> "#38BDF8"
+                                isPast -> "#334155"
+                                else -> "#1E3A5F"
+                            }
+                        )
+                    )
+                }
+            }
+            val tvDay = TextView(this).apply {
+                text = dayFmt.format(dateObj)
+                setTextColor(Color.parseColor(if (isPast) "#64748B" else "#FFFFFF"))
+                textSize = 18f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            dateTile.addView(tvMonth)
+            dateTile.addView(tvDay)
+
+            // Center: Bold Subject + Optional NEXT/LIVE micro-tag + Clean Day & Time
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
             }
-            col.addView(TextView(this).apply {
+
+            val subTopRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            subTopRow.addView(TextView(this).apply {
                 text = item.subject
-                setTextColor(Color.WHITE)
-                textSize = 13f
+                setTextColor(Color.parseColor(if (isPast) "#94A3B8" else "#FFFFFF"))
+                textSize = 14f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            val subText = dateFmt.format(Date(item.dateMillis))
+            if (isLiveWindow || isNextPaper) {
+                subTopRow.addView(TextView(this).apply {
+                    text = if (isLiveWindow) "LIVE" else "NEXT"
+                    setTextColor(Color.parseColor(if (isLiveWindow) "#030917" else "#7DD3FC"))
+                    textSize = 8.5f
+                    setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(6).toFloat()
+                        setColor(Color.parseColor(if (isLiveWindow) "#FDE047" else "#2638BDF8"))
+                    }
+                    setPadding(dp(5), dp(2), dp(5), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(5) }
+                })
+            }
+            col.addView(subTopRow)
+
             col.addView(TextView(this).apply {
-                text = subText
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 10.5f
+                text = dayTimeFmt.format(dateObj)
+                setTextColor(Color.parseColor(if (isPast) "#64748B" else "#94A3B8"))
+                textSize = 11f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(2), 0, 0)
+                setPadding(0, dp(3), 0, 0)
             })
 
+            // Right: Sleek Countdown Badge (NO Test button!)
             val pillBadge = TextView(this).apply {
                 text = badgeText
-                textSize = 10f
+                textSize = 10.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(
                     Color.parseColor(
                         when {
-                            isPast -> "#94A3B8"
+                            isPast -> "#64748B"
                             isLiveWindow -> "#FDE047"
+                            isNextPaper -> "#FFFFFF"
                             else -> "#7DD3FC"
                         }
                     )
                 )
                 background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
-                    setColor(Color.parseColor(if (isLiveWindow) "#3B2809" else "#152B49"))
-                    setStroke(dp(1), Color.parseColor(if (isLiveWindow) "#FBBF24" else "#38BDF8"))
+                    setColor(
+                        Color.parseColor(
+                            when {
+                                isPast -> "#1E293B"
+                                isLiveWindow -> "#3B2809"
+                                isNextPaper -> "#12345B"
+                                else -> "#0D2442"
+                            }
+                        )
+                    )
+                    setStroke(
+                        dp(1),
+                        Color.parseColor(
+                            when {
+                                isPast -> "#334155"
+                                isLiveWindow -> "#FBBF24"
+                                else -> "#38BDF8"
+                            }
+                        )
+                    )
                 }
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(6)
-                }
+                setPadding(dp(10), dp(6), dp(10), dp(6))
             }
 
+            row.addView(dateTile)
             row.addView(col)
             row.addView(pillBadge)
 
             if (isAdminNow) {
-                val btnTestRow = TextView(this).apply {
-                    text = "Test"
-                    setTextColor(Color.parseColor("#4ADE80"))
-                    textSize = 10f
-                    setTypeface(null, Typeface.BOLD)
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(10).toFloat()
-                        setColor(Color.parseColor("#143B2E"))
-                        setStroke(dp(1), Color.parseColor("#22C55E"))
-                    }
-                    setPadding(dp(7), dp(4), dp(7), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(4)
-                    }
-                    setOnClickListener { triggerTestExamAlert(item.subject) }
-                }
-
                 val btnDel = ImageView(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(6) }
                     setPadding(dp(5), dp(5), dp(5), dp(5))
                     setImageDrawable(VectorGlyphDrawable("close", Color.parseColor("#F87171")))
                     setOnClickListener {
@@ -3526,7 +3674,6 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this@MainActivity, "Removed ${item.subject}", Toast.LENGTH_SHORT).show()
                     }
                 }
-                row.addView(btnTestRow)
                 row.addView(btnDel)
             }
             container.addView(row)
@@ -4166,11 +4313,29 @@ class MainActivity : AppCompatActivity() {
                 rootFrame = rootFrame,
                 insertBefore = fullPlayerOverlay,
                 makeBackBtn = makeBack,
-                onClose = { closeLiveRoomsAndRadio() }
+                onClose = { closeLiveRoomsAndRadio() },
+                onPickSongInMusicTab = {
+                    closeLiveRoomsAndRadio()
+                    switchTab(2)
+                    Toast.makeText(this, "Play any online song — it syncs live to your room!", Toast.LENGTH_SHORT).show()
+                }
             )
             liveRoomsOverlay = ov
             selectLiveHubSectionFn = selectFn
             refreshLiveHubFn = refreshFn
+            NovaLiveHub.setRoomStatusListener {
+                val activeRoom = NovaLiveHub.getActiveRoom()
+                tvMusicLiveRoomBadge?.let { tv ->
+                    if (activeRoom != null) {
+                        val mode = if (activeRoom.locked) "🔒 Locked" else "🔓 Open"
+                        tv.text = "● LIVE IN ROOM: ${activeRoom.name} ($mode • ${activeRoom.memberCount} live)"
+                        tv.setTextColor(Color.parseColor("#4ADE80"))
+                    } else {
+                        tv.text = "Play songs here — auto-syncs live to your Music Room!"
+                        tv.setTextColor(Color.parseColor("#CBD5E1"))
+                    }
+                }
+            }
         }
 
         if (loginOverlay == null) {
@@ -4269,7 +4434,18 @@ class MainActivity : AppCompatActivity() {
         settingsInner.addView(card, 0)
     }
 
+    private fun hideSoftKeyboard() {
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+            val target = currentFocus ?: window.decorView
+            target.clearFocus()
+            imm.hideSoftInputFromWindow(target.windowToken, 0)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun openNotificationInbox() {
+        hideSoftKeyboard()
         val ov = inboxOverlay ?: return
         NovaCloudHub.markAllNotificationsRead(this)
         refreshInboxFn?.invoke()
@@ -4288,6 +4464,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openAdminPanel() {
+        hideSoftKeyboard()
         if (!NovaCloudHub.isCurrentUserAdmin()) {
             Toast.makeText(this, "Admin access restricted", Toast.LENGTH_SHORT).show()
             return
@@ -4306,6 +4483,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openHelpSection() {
+        hideSoftKeyboard()
         val ov = helpOverlay ?: return
         ov.visibility = View.VISIBLE
         ov.alpha = 0f
@@ -4319,6 +4497,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openLiveRoomsAndRadio(sectionIndex: Int) {
+        hideSoftKeyboard()
         val ov = liveRoomsOverlay ?: return
         NovaLiveHub.attachDirectoryListeners()
         selectLiveHubSectionFn?.invoke(sectionIndex)
@@ -4341,7 +4520,6 @@ class MainActivity : AppCompatActivity() {
         loginOverlay?.visibility = if (user != null) View.GONE else View.VISIBLE
         btnTopAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         btnSideAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
-        btnHomeTest24h?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         btnHomeAddExam?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         tabSettings.findViewWithTag<View>("settings_admin_test_notif_btn")?.visibility =
             if (isAdmin) View.VISIBLE else View.GONE
@@ -6076,6 +6254,22 @@ class MainActivity : AppCompatActivity() {
     // ================= WIDGET LAUNCH HANDLERS =================
 
     private fun handleWidgetLaunchIntent(intent: Intent?) {
+        val incomingData = intent?.data
+        if (incomingData != null) {
+            val scheme = incomingData.scheme?.lowercase(Locale.ENGLISH) ?: ""
+            val host = incomingData.host?.lowercase(Locale.ENGLISH) ?: ""
+            val path = incomingData.path ?: ""
+            if ((scheme == "novapulse" && host == "room") || (host == "novapulse.app" && path.startsWith("/room/"))) {
+                intent.data = null
+                val rawLink = incomingData.toString()
+                openLiveRoomsAndRadio(0)
+                NovaLiveHub.joinRoomByInviteInput(this, rawLink) { _, msg ->
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+        }
+
         val actionTag = intent?.getStringExtra(WidgetRefreshHelper.EXTRA_WIDGET_ACTION) ?: return
         intent.removeExtra(WidgetRefreshHelper.EXTRA_WIDGET_ACTION)
 

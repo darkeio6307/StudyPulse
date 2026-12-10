@@ -9,11 +9,23 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -111,12 +123,220 @@ class ExamAlertService : Service() {
         return sb.toString()
     }
 
+    private fun loadAppLogoBitmap(): Bitmap? {
+        return try {
+            val d = ContextCompat.getDrawable(this, R.drawable.ic_app_logo)
+            if (d != null) {
+                val sz = 160
+                val out = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+                val c = Canvas(out)
+                d.setBounds(0, 0, sz, sz)
+                d.draw(c)
+                out
+            } else {
+                BitmapFactory.decodeResource(resources, R.drawable.ic_app_logo)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun renderNeonLogoLargeIcon(): Bitmap {
+        val size = 192
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val cx = size / 2f
+        val cy = size / 2f
+        val r = 84f
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy - 20f, r * 1.2f,
+                intArrayOf(Color.parseColor("#0D274D"), Color.parseColor("#030917")),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        c.drawCircle(cx, cy, r, bgPaint)
+
+        val logo = loadAppLogoBitmap()
+        if (logo != null) {
+            val inset = 24f
+            val dst = RectF(cx - r + inset, cy - r + inset, cx + r - inset, cy + r - inset)
+            c.save()
+            c.clipPath(Path().apply { addCircle(cx, cy, r - 8f, Path.Direction.CW) })
+            c.drawBitmap(logo, null, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            c.restore()
+            logo.recycle()
+        }
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 9f
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"), Color.parseColor("#F59E0B")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        c.drawCircle(cx, cy, r - 4f, ringPaint)
+        return bmp
+    }
+
+    private fun renderExamCountdownBanner(
+        subject: String,
+        dateStr: String,
+        hrs: Long,
+        mins: Long,
+        progressPct: Int
+    ): Bitmap {
+        val w = 960
+        val h = 340
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+
+        val rect = RectF(10f, 10f, w - 10f, h - 10f)
+        val radius = 34f
+        val cardPath = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(Color.parseColor("#0A1D3D"), Color.parseColor("#040C1E"), Color.parseColor("#141222")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        c.drawPath(cardPath, bgPaint)
+
+        c.save()
+        c.clipPath(cardPath)
+
+        c.drawCircle(130f, 60f, 240f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(130f, 60f, 240f, Color.parseColor("#4438BDF8"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+        c.drawCircle(w - 110f, h - 40f, 260f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w - 110f, h - 40f, 260f, Color.parseColor("#3AFBBF24"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 34f, 0f, h - 34f, Color.parseColor("#38BDF8"), Color.parseColor("#FBBF24"), Shader.TileMode.CLAMP)
+        }
+        c.drawRoundRect(RectF(28f, 36f, 38f, h - 36f), 6f, 6f, accentPaint)
+
+        val logo = loadAppLogoBitmap()
+        val logoBox = RectF(58f, 36f, 118f, 96f)
+        if (logo != null) {
+            c.save()
+            c.clipPath(Path().apply { addCircle(logoBox.centerX(), logoBox.centerY(), 30f, Path.Direction.CW) })
+            c.drawBitmap(logo, null, logoBox, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            c.restore()
+            logo.recycle()
+        }
+        c.drawCircle(logoBox.centerX(), logoBox.centerY(), 30f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = Color.parseColor("#7DD3FC")
+        })
+
+        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#7DD3FC")
+            textSize = 24f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.08f
+        }
+        c.drawText("NOVAPULSE", 134f, 64f, brandPaint)
+        c.drawText("24H LIVE EXAM COUNTDOWN", 134f, 91f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#94A3B8")
+            textSize = 18f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        })
+
+        val badgeRect = RectF(w - 252f, 40f, w - 38f, 88f)
+        c.drawRoundRect(badgeRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38FBBF24")
+        })
+        c.drawRoundRect(badgeRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+            color = Color.parseColor("#FDE047")
+        })
+        val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FDE047")
+            textSize = 21f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        c.drawText("● EXAM ALERT", badgeRect.centerX(), badgeRect.centerY() + 7f, badgeTextPaint)
+
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 42f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val ellipsizedSub = TextUtils.ellipsize(subject, subPaint, 570f, TextUtils.TruncateAt.END).toString()
+        c.drawText(ellipsizedSub, 58f, 174f, subPaint)
+
+        c.drawText(dateStr, 58f, 218f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            textSize = 24f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        })
+
+        val timerText = String.format(Locale.ENGLISH, "%02dh %02dm", hrs, mins)
+        val timerRect = RectF(w - 270f, 128f, w - 38f, 232f)
+        c.drawRoundRect(timerRect, 22f, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CC07152C")
+        })
+        c.drawRoundRect(timerRect, 22f, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            shader = LinearGradient(timerRect.left, timerRect.top, timerRect.right, timerRect.bottom, Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"), Shader.TileMode.CLAMP)
+        })
+        c.drawText(timerText, timerRect.centerX(), timerRect.top + 56f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 38f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            shader = LinearGradient(0f, timerRect.top + 14f, 0f, timerRect.top + 60f, Color.WHITE, Color.parseColor("#FDE047"), Shader.TileMode.CLAMP)
+        })
+        c.drawText("REMAINING", timerRect.centerX(), timerRect.bottom - 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#7DD3FC")
+            textSize = 16f
+            letterSpacing = 0.14f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        })
+
+        val barLeft = 58f
+        val barRight = w - 38f
+        val barTop = 266f
+        val barBot = 286f
+        c.drawRoundRect(RectF(barLeft, barTop, barRight, barBot), 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2A64748B")
+        })
+        val fillRight = barLeft + ((barRight - barLeft) * (progressPct.coerceIn(5, 100) / 100f))
+        c.drawRoundRect(RectF(barLeft, barTop, fillRight, barBot), 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(barLeft, 0f, barRight, 0f, Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"), Shader.TileMode.CLAMP)
+        })
+
+        c.restore()
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.parseColor("#38BDF8"), Color.parseColor("#FBBF24"), Shader.TileMode.CLAMP)
+        }
+        c.drawPath(cardPath, borderPaint)
+        return bmp
+    }
+
     private fun postStickyCountdownNotification() {
         try {
             val now = System.currentTimeMillis()
             val remainingMs = (activeTargetMs - now).coerceAtLeast(1000L)
             val total24h = 24L * 60L * 60L * 1000L
-            val elapsedPct = (((total24h - remainingMs.coerceAtMost(total24h)) * 100L) / total24h).toInt().coerceIn(2, 100)
+            val elapsedPct = (((total24h - remainingMs.coerceAtMost(total24h)) * 100L) / total24h).toInt().coerceIn(4, 100)
 
             val hrs = remainingMs / 3_600_000L
             val mins = (remainingMs % 3_600_000L) / 60_000L
@@ -158,10 +378,11 @@ class ExamAlertService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            // Clean Date & Time | Live Timer layout — ZERO Room no. / Note clutter!
+            val logoIcon = renderNeonLogoLargeIcon()
+            val bannerBmp = renderExamCountdownBanner(activeSubject, dateStr, hrs, mins, elapsedPct)
+
             val boldTitle = toBoldUnicode(activeSubject)
-            val compactLine = "$dateStr   •   ⏱ $timerStr"
-            val expandedBody = "$dateStr\n⏱ ${toBoldUnicode(timerStr)}"
+            val compactLine = "$dateStr  •  ⏱ $timerStr"
 
             val dismissAction = Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
@@ -175,14 +396,22 @@ class ExamAlertService : Service() {
                 openPi
             ).build()
 
+            val bigPicStyle = Notification.BigPictureStyle()
+                .bigPicture(bannerBmp)
+                .setBigContentTitle(boldTitle)
+                .setSummaryText(compactLine)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                bigPicStyle.showBigPictureWhenCollapsed(false)
+            }
+
             val builder = Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_clock)
+                .setLargeIcon(logoIcon)
                 .setColor(Color.parseColor("#38BDF8"))
                 .setContentTitle(boldTitle)
                 .setContentText(compactLine)
-                .setSubText("EXAM COUNTDOWN")
-                .setStyle(Notification.BigTextStyle().bigText(expandedBody))
-                .setProgress(100, elapsedPct, false)
+                .setSubText("● EXAM COUNTDOWN")
+                .setStyle(bigPicStyle)
                 .setWhen(activeTargetMs)
                 .setShowWhen(true)
                 .setUsesChronometer(true)
@@ -219,10 +448,13 @@ class ExamAlertService : Service() {
     private fun postFinalExamTimeReachedNotification() {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val logoIcon = renderNeonLogoLargeIcon()
             val notif = Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_clock)
+                .setLargeIcon(logoIcon)
                 .setColor(Color.parseColor("#22C55E"))
-                .setContentTitle(toBoldUnicode("Exam Time: $activeSubject"))
+                .setSubText("● EXAM TIME")
+                .setContentTitle(toBoldUnicode("Exam Starting: $activeSubject"))
                 .setContentText("All the best! Stay calm and give your best.")
                 .setAutoCancel(true)
                 .build()
@@ -260,7 +492,7 @@ class ExamAlertService : Service() {
                 "Exam 24H Live Countdown Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Clean live countdown notifications 24 hours before exams"
+                description = "Branded live countdown cards 24 hours before exams"
                 enableLights(true)
                 lightColor = Color.parseColor("#38BDF8")
                 enableVibration(true)

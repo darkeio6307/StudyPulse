@@ -229,35 +229,64 @@ object NovaLiveHub {
         return sb.toString()
     }
 
+    private const val WEB_BRIDGE_BASE = "https://darkeio6307.github.io/NovaPulse/"
+
     fun buildInviteLink(room: MusicRoom): String {
         val code = room.roomCode.ifBlank { room.id }
-        return "https://novapulse.app/room/$code"
+        return "$WEB_BRIDGE_BASE?room=$code"
     }
 
     fun extractInviteToken(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
         val trimmed = raw.trim()
-        // Extract from https://novapulse.app/room/CODE or novapulse://room/CODE even inside a shared message
-        val urlRegex = Regex("""(?:https?://novapulse\.app/room/|novapulse://room/)([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+        // 1. Query param ?room=CODE or &room=CODE (Smart Web Bridge)
+        val queryRegex = Regex("""[?&](?:room|code)=([A-Za-z0-9_-]{4,24})""", RegexOption.IGNORE_CASE)
+        queryRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it.trim() }
+
+        // 2. Direct scheme novapulse://room/CODE or https://novapulse.app/room/CODE
+        val urlRegex = Regex("""(?:novapulse://room/|https?://novapulse\.app/room/)([A-Za-z0-9_-]{4,24})""", RegexOption.IGNORE_CASE)
         urlRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it.trim() }
 
-        // Extract from "Room Code: XXXXXX"
+        // 3. Shared message text "Room Code: XXXXXX"
         val codeRegex = Regex("""(?:code\s*[:#-]\s*)([A-Za-z0-9_-]{4,24})""", RegexOption.IGNORE_CASE)
         codeRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it.trim() }
 
-        return trimmed.substringAfterLast('/').substringBefore('?').trim()
+        // 4. Bare 6-char room code
+        val bare = trimmed.substringAfterLast('/').substringBefore('?').trim()
+        if (bare.matches(Regex("""[A-Za-z0-9_-]{5,24}"""))) return bare
+        return ""
+    }
+
+    fun detectClipboardRoomCode(context: Context): String? {
+        return try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+            val clip = cm.primaryClip ?: return null
+            if (clip.itemCount <= 0) return null
+            val txt = clip.getItemAt(0).coerceToText(context)?.toString() ?: return null
+            if (!txt.contains("novapulse", ignoreCase = true) &&
+                !txt.contains("Room Code", ignoreCase = true) &&
+                !txt.matches(Regex("""^[A-Z0-9]{6}$"""))
+            ) {
+                return null
+            }
+            val token = extractInviteToken(txt).uppercase(Locale.ENGLISH)
+            if (token.length in 5..24) token else null
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun shareRoomInvite(activity: Activity, room: MusicRoom) {
-        val link = buildInviteLink(room)
-        val deepLink = "novapulse://room/${room.roomCode.ifBlank { room.id }}"
+        val bridgeLink = buildInviteLink(room)
+        val code = room.roomCode.ifBlank { room.id }
+        val deepLink = "novapulse://room/$code"
         val lockText = if (room.locked) "Host Only" else "Open (Anyone can play songs)"
         val text = buildString {
             append("Join my NovaPulse Music Room: ").append(room.name).append("\n")
             append("Mode: ").append(lockText).append("\n\n")
-            append("Invite Link: ").append(link).append("\n")
-            append("App Link: ").append(deepLink).append("\n")
-            append("Room Code: ").append(room.roomCode.ifBlank { room.id })
+            append("Tap to Join: ").append(bridgeLink).append("\n")
+            append("Direct App Link: ").append(deepLink).append("\n")
+            append("Room Code: ").append(code)
         }
         try {
             val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1042,6 +1071,56 @@ object NovaLiveHub {
         }
         roomsPanel.addView(activeRoomCard)
 
+        // Auto-Clipboard Room Banner (detects copied room link/code automatically!)
+        val clipJoinBanner = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#DD143B2E"), Color.parseColor("#DD0A2540"))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor("#4ADE80"))
+            }
+            setPadding(dp(12), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        val clipCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        val tvClipTitle = TextView(activity).apply {
+            text = "Invite Link Detected in Clipboard!"
+            setTextColor(Color.parseColor("#4ADE80"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val tvClipSub = TextView(activity).apply {
+            text = "Room Code: ------"
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+        }
+        clipCol.addView(tvClipTitle)
+        clipCol.addView(tvClipSub)
+        val btnJoinClip = TextView(activity).apply {
+            text = "Join Now"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#4ADE80"))
+            }
+            setPadding(dp(13), dp(8), dp(13), dp(8))
+        }
+        clipJoinBanner.addView(clipCol)
+        clipJoinBanner.addView(btnJoinClip)
+        roomsPanel.addView(clipJoinBanner)
+
         // 2. JOIN BY INVITE LINK OR CODE BAR
         val joinLinkCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1448,6 +1527,24 @@ object NovaLiveHub {
         val renderAll: () -> Unit = {
             adminAddStationCard.visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
 
+            val detectedCode = detectClipboardRoomCode(activity)
+            val alreadyInDetected = detectedCode != null && (
+                activeRoomData?.roomCode.equals(detectedCode, ignoreCase = true) ||
+                activeRoomId == detectedCode
+            )
+            if (detectedCode != null && !alreadyInDetected) {
+                clipJoinBanner.visibility = View.VISIBLE
+                tvClipSub.text = "Copied Room Code: $detectedCode"
+                btnJoinClip.setOnClickListener {
+                    joinRoomByInviteInput(activity, detectedCode) { ok, msg ->
+                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        if (ok) clipJoinBanner.visibility = View.GONE
+                    }
+                }
+            } else {
+                clipJoinBanner.visibility = View.GONE
+            }
+
             // 1. RENDER CRYSTAL-CLEAR ACTIVE ROOM STAGE
             val joined = activeRoomData
             if (joined == null) {
@@ -1707,7 +1804,7 @@ object NovaLiveHub {
                     setTypeface(null, Typeface.BOLD)
                 })
                 invCol.addView(TextView(activity).apply {
-                    text = "novapulse.app/room/${joined.roomCode}"
+                    text = "darkeio6307.github.io/NovaPulse/?room=${joined.roomCode}"
                     setTextColor(Color.parseColor("#94A3B8"))
                     textSize = 10f
                     maxLines = 1

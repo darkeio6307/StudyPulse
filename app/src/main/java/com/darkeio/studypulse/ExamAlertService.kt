@@ -27,8 +27,7 @@ class ExamAlertReceiver : BroadcastReceiver() {
                 val id = intent.getIntExtra(ExamAlertService.EXTRA_EXAM_ID, 901)
                 val subject = intent.getStringExtra(ExamAlertService.EXTRA_EXAM_SUBJECT) ?: "Upcoming Exam"
                 val targetMs = intent.getLongExtra(ExamAlertService.EXTRA_EXAM_TARGET_MS, System.currentTimeMillis() + 3600_000L)
-                val note = intent.getStringExtra(ExamAlertService.EXTRA_EXAM_NOTE) ?: ""
-                ExamAlertService.startLiveAlert(context, id, subject, targetMs, note)
+                ExamAlertService.startLiveAlert(context, id, subject, targetMs, "")
             }
             ExamAlertService.ACTION_DISMISS_ALERT -> {
                 val id = intent.getIntExtra(ExamAlertService.EXTRA_EXAM_ID, 901)
@@ -38,9 +37,8 @@ class ExamAlertReceiver : BroadcastReceiver() {
                 val id = intent.getIntExtra(ExamAlertService.EXTRA_EXAM_ID, 901)
                 val subject = intent.getStringExtra(ExamAlertService.EXTRA_EXAM_SUBJECT) ?: "Upcoming Exam"
                 val targetMs = intent.getLongExtra(ExamAlertService.EXTRA_EXAM_TARGET_MS, 0L)
-                val note = intent.getStringExtra(ExamAlertService.EXTRA_EXAM_NOTE) ?: ""
                 if (targetMs > System.currentTimeMillis() && !ExamAlertService.isExplicitlyDismissed(context, id)) {
-                    ExamAlertService.startLiveAlert(context, id, subject, targetMs, note)
+                    ExamAlertService.startLiveAlert(context, id, subject, targetMs, "")
                 }
             }
         }
@@ -53,7 +51,6 @@ class ExamAlertService : Service() {
     private var activeId = 901
     private var activeSubject = "Upcoming Exam"
     private var activeTargetMs = 0L
-    private var activeNote = ""
 
     private val progressTicker = object : Runnable {
         override fun run() {
@@ -91,7 +88,6 @@ class ExamAlertService : Service() {
                     EXTRA_EXAM_TARGET_MS,
                     System.currentTimeMillis() + 24L * 60L * 60L * 1000L
                 ) ?: (System.currentTimeMillis() + 24L * 60L * 60L * 1000L)
-                activeNote = intent?.getStringExtra(EXTRA_EXAM_NOTE) ?: ""
 
                 markDismissed(this, activeId, false)
                 postStickyCountdownNotification()
@@ -100,6 +96,19 @@ class ExamAlertService : Service() {
             }
         }
         return START_REDELIVER_INTENT
+    }
+
+    private fun toBoldUnicode(input: String): String {
+        val sb = StringBuilder(input.length * 2)
+        for (ch in input) {
+            when (ch) {
+                in 'A'..'Z' -> sb.append(Character.toChars(0x1D5D4 + (ch - 'A')))
+                in 'a'..'z' -> sb.append(Character.toChars(0x1D5EE + (ch - 'a')))
+                in '0'..'9' -> sb.append(Character.toChars(0x1D7EC + (ch - '0')))
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
     }
 
     private fun postStickyCountdownNotification() {
@@ -111,7 +120,8 @@ class ExamAlertService : Service() {
 
             val hrs = remainingMs / 3_600_000L
             val mins = (remainingMs % 3_600_000L) / 60_000L
-            val timeStr = SimpleDateFormat("EEE, d MMM • h:mm a", Locale.ENGLISH).format(Date(activeTargetMs))
+            val dateStr = SimpleDateFormat("EEE, d MMM • h:mm a", Locale.ENGLISH).format(Date(activeTargetMs))
+            val timerStr = String.format(Locale.ENGLISH, "%02dh %02dm left", hrs, mins)
 
             val openIntent = Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -124,7 +134,6 @@ class ExamAlertService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            // Explicit X Dismiss Action Button
             val dismissIntent = Intent(this, ExamAlertService::class.java).apply {
                 action = ACTION_DISMISS_ALERT
                 putExtra(EXTRA_EXAM_ID, activeId)
@@ -136,13 +145,11 @@ class ExamAlertService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            // Re-post automatically if accidentally swiped on Android 14/15 without tapping X
             val swipeGuardIntent = Intent(this, ExamAlertReceiver::class.java).apply {
                 action = ACTION_RESYNC_SWIPED
                 putExtra(EXTRA_EXAM_ID, activeId)
                 putExtra(EXTRA_EXAM_SUBJECT, activeSubject)
                 putExtra(EXTRA_EXAM_TARGET_MS, activeTargetMs)
-                putExtra(EXTRA_EXAM_NOTE, activeNote)
             }
             val deletePi = PendingIntent.getBroadcast(
                 this,
@@ -151,14 +158,10 @@ class ExamAlertService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val bigText = buildString {
-                append("Exam Time: ").append(timeStr)
-                if (activeNote.isNotBlank()) {
-                    append("\nNote: ").append(activeNote)
-                }
-                append("\nRemaining: ").append(hrs).append("h ").append(mins).append("m")
-                append(" • Tap '✕ Dismiss' to close")
-            }
+            // Clean Date & Time | Live Timer layout — ZERO Room no. / Note clutter!
+            val boldTitle = toBoldUnicode(activeSubject)
+            val compactLine = "$dateStr   •   ⏱ $timerStr"
+            val expandedBody = "$dateStr\n⏱ ${toBoldUnicode(timerStr)}"
 
             val dismissAction = Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
@@ -168,17 +171,17 @@ class ExamAlertService : Service() {
 
             val openAction = Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_clock),
-                "Study Hub",
+                "Open NovaPulse",
                 openPi
             ).build()
 
             val builder = Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_clock)
                 .setColor(Color.parseColor("#38BDF8"))
-                .setContentTitle("EXAM ALERT: $activeSubject")
-                .setContentText("${hrs}h ${mins}m left • $timeStr")
-                .setSubText("LIVE 24H COUNTDOWN")
-                .setStyle(Notification.BigTextStyle().bigText(bigText))
+                .setContentTitle(boldTitle)
+                .setContentText(compactLine)
+                .setSubText("EXAM COUNTDOWN")
+                .setStyle(Notification.BigTextStyle().bigText(expandedBody))
                 .setProgress(100, elapsedPct, false)
                 .setWhen(activeTargetMs)
                 .setShowWhen(true)
@@ -219,8 +222,8 @@ class ExamAlertService : Service() {
             val notif = Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_clock)
                 .setColor(Color.parseColor("#22C55E"))
-                .setContentTitle("Exam Starting Now: $activeSubject")
-                .setContentText("All the best! Stay calm and crush your exam.")
+                .setContentTitle(toBoldUnicode("Exam Time: $activeSubject"))
+                .setContentText("All the best! Stay calm and give your best.")
                 .setAutoCancel(true)
                 .build()
             nm.notify(activeId + 500, notif)
@@ -257,7 +260,7 @@ class ExamAlertService : Service() {
                 "Exam 24H Live Countdown Alerts",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Persistent live countdown notifications 24 hours before exams"
+                description = "Clean live countdown notifications 24 hours before exams"
                 enableLights(true)
                 lightColor = Color.parseColor("#38BDF8")
                 enableVibration(true)
@@ -302,7 +305,7 @@ class ExamAlertService : Service() {
             examId: Int,
             subject: String,
             targetMillis: Long,
-            note: String
+            note: String = ""
         ) {
             val appCtx = context.applicationContext
             markDismissed(appCtx, examId, false)
@@ -311,7 +314,7 @@ class ExamAlertService : Service() {
                 putExtra(EXTRA_EXAM_ID, examId)
                 putExtra(EXTRA_EXAM_SUBJECT, subject)
                 putExtra(EXTRA_EXAM_TARGET_MS, targetMillis)
-                putExtra(EXTRA_EXAM_NOTE, note)
+                putExtra(EXTRA_EXAM_NOTE, "")
             }
             try {
                 ContextCompat.startForegroundService(appCtx, intent)

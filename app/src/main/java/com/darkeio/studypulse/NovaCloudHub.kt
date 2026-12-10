@@ -93,7 +93,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object NovaCloudHub {
 
     const val ONESIGNAL_APP_ID = "4f232aa6-5657-4840-8ca4-1f090e68a73d"
-    private const val PUSH_CHANNEL_ID = "novapulse_cloud_announcements"
+    private const val PUSH_CHANNEL_ID = "novapulse_announcements_v2"
 
     private val ADMIN_EMAILS = setOf(
         "moharshad687@gmail.com",
@@ -331,6 +331,10 @@ object NovaCloudHub {
             try {
                 OneSignal.Debug.logLevel = LogLevel.NONE
                 OneSignal.initWithContext(appCtx, ONESIGNAL_APP_ID)
+                try {
+                    OneSignal.User.pushSubscription.optIn()
+                } catch (_: Throwable) {
+                }
             } catch (_: Throwable) {
             }
             loadCachedNotifications(appCtx)
@@ -486,6 +490,16 @@ object NovaCloudHub {
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val list = mutableListOf<CloudNotification>()
+                        val prefs = cloudPrefs(appCtx)
+                        var lastPanelMs = prefs.getLong("last_panel_notified_ms", 0L)
+                        if (lastPanelMs == 0L) {
+                            // First launch after install: don't spam old history, start tracking from now
+                            lastPanelMs = System.currentTimeMillis() - 5000L
+                            prefs.edit().putLong("last_panel_notified_ms", lastPanelMs).apply()
+                        }
+                        var maxNewMs = lastPanelMs
+                        val freshToPost = mutableListOf<CloudNotification>()
+
                         for (child in snapshot.children) {
                             val id = child.key ?: continue
                             val heading = child.child("heading").getValue(String::class.java) ?: continue
@@ -497,9 +511,22 @@ object NovaCloudHub {
                             val item = CloudNotification(id, heading, body, createdAt, targetAt, sender, badge)
                             list.add(item)
 
-                            // Instant branded system notification if a brand-new announcement arrives live
-                            if (createdAt > appStartMs && alreadyNotifiedIds.add(id)) {
-                                postBrandedAnnouncementNotification(appCtx, item.heading, item.body, item.badge, notifId = (id.hashCode() and 0x7FFF) + 720)
+                            if (createdAt > lastPanelMs && alreadyNotifiedIds.add(id)) {
+                                freshToPost.add(item)
+                                if (createdAt > maxNewMs) maxNewMs = createdAt
+                            }
+                        }
+                        if (freshToPost.isNotEmpty()) {
+                            prefs.edit().putLong("last_panel_notified_ms", maxNewMs).apply()
+                            // Post up to 3 latest unseen announcements directly to Android Notification Panel
+                            for (item in freshToPost.sortedBy { it.createdAtMs }.takeLast(3)) {
+                                postBrandedAnnouncementNotification(
+                                    appCtx,
+                                    item.heading,
+                                    item.body,
+                                    item.badge,
+                                    notifId = (item.id.hashCode() and 0x7FFF) + 720
+                                )
                             }
                         }
                         val sorted = list.sortedByDescending { it.createdAtMs }
@@ -698,7 +725,7 @@ object NovaCloudHub {
                 val formattedBody = formatPushBodyWithBold(body).ifBlank { "Tap to open NovaPulse Bell Inbox" }
                 val json = JSONObject().apply {
                     put("app_id", ONESIGNAL_APP_ID)
-                    put("included_segments", JSONArray().put("All"))
+                    put("included_segments", JSONArray().put("Total Subscriptions"))
                     put("headings", JSONObject().put("en", boldHeading))
                     put("contents", JSONObject().put("en", formattedBody))
                     put("android_accent_color", style.oneSignalHex)
@@ -798,7 +825,7 @@ object NovaCloudHub {
     ): Bitmap {
         val w = 960
         val h = 320
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
         val c = Canvas(bmp)
         val accentColor = Color.parseColor(badgeStyle.primaryHex)
         val textTint = Color.parseColor(badgeStyle.textHex)
@@ -973,6 +1000,9 @@ object NovaCloudHub {
                 .setContentText(displayBody)
                 .setContentIntent(openPi)
                 .setAutoCancel(true)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
 
             // Short announcements get the ultra-crisp Branded Graphic Card; long announcements get readable BigTextStyle

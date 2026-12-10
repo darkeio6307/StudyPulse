@@ -1,0 +1,1829 @@
+package com.darkeio.studypulse
+
+import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.TimePickerDialog
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DecodeFormat
+import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
+import com.onesignal.OneSignal
+import com.onesignal.debug.LogLevel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+/**
+ * NovaCloudHub:
+ * - Google Login + Strict Admin Lock (moharshad687@gmail.com & mohammadarshad6307@gmail.com)
+ * - Firebase Realtime Database Live Sync (Users, Global Date-Sheet, Notifications, Music API Sync)
+ * - OneSignal Push Broadcasting + In-App Bell Notification Inbox (Date & Time | Timer)
+ * - Dedicated Interactive Help Section
+ */
+object NovaCloudHub {
+
+    const val ONESIGNAL_APP_ID = "4f232aa6-5657-4840-8ca4-1f090e68a73d"
+    private const val PUSH_CHANNEL_ID = "novapulse_cloud_announcements"
+
+    private val ADMIN_EMAILS = setOf(
+        "moharshad687@gmail.com",
+        "mohammadarshad6307@gmail.com"
+    )
+
+    data class CloudNotification(
+        val id: String,
+        val heading: String,
+        val body: String,
+        val createdAtMs: Long,
+        val targetAtMs: Long = 0L,
+        val senderEmail: String = ""
+    )
+
+    data class CloudUser(
+        val uid: String,
+        val name: String,
+        val email: String,
+        val photoUrl: String,
+        val lastSeenMs: Long,
+        val isAdmin: Boolean
+    )
+
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var initialized = false
+
+    @Volatile
+    private var listenersAttached = false
+
+    @Volatile
+    private var notificationsList: List<CloudNotification> = emptyList()
+
+    @Volatile
+    private var usersList: List<CloudUser> = emptyList()
+
+    @Volatile
+    private var globalExamList: List<ExamSheetItem> = emptyList()
+
+    @Volatile
+    private var syncedMusicApiUrl: String = ""
+
+    private var onStateChangedCallback: (() -> Unit)? = null
+
+    fun isAdminEmail(email: String?): Boolean {
+        if (email.isNullOrBlank()) return false
+        return ADMIN_EMAILS.contains(email.trim().lowercase(Locale.ENGLISH))
+    }
+
+    fun getCurrentUser(): FirebaseUser? {
+        return try {
+            FirebaseAuth.getInstance().currentUser
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun isSignedIn(): Boolean = getCurrentUser() != null
+
+    fun isCurrentUserAdmin(): Boolean = isAdminEmail(getCurrentUser()?.email)
+
+    fun getNotifications(): List<CloudNotification> = notificationsList
+
+    fun getRegisteredUsers(): List<CloudUser> = usersList
+
+    fun getGlobalDateSheet(): List<ExamSheetItem> = globalExamList
+
+    fun getSyncedApiUrl(): String = syncedMusicApiUrl
+
+    private fun cloudPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences("novapulse_cloud_v1", Context.MODE_PRIVATE)
+
+    fun getSavedOneSignalRestKey(context: Context): String =
+        cloudPrefs(context).getString("onesignal_rest_key", "") ?: ""
+
+    fun saveOneSignalRestKey(context: Context, key: String) {
+        cloudPrefs(context).edit().putString("onesignal_rest_key", key.trim()).apply()
+    }
+
+    fun getUnreadNotificationCount(context: Context): Int {
+        val lastRead = cloudPrefs(context).getLong("last_read_notif_ms", 0L)
+        return notificationsList.count { it.createdAtMs > lastRead }
+    }
+
+    fun markAllNotificationsRead(context: Context) {
+        val latest = notificationsList.maxOfOrNull { it.createdAtMs } ?: System.currentTimeMillis()
+        cloudPrefs(context).edit().putLong("last_read_notif_ms", latest).apply()
+        notifyUiChanged()
+    }
+
+    fun init(context: Context, onStateChanged: () -> Unit) {
+        val appCtx = context.applicationContext
+        onStateChangedCallback = onStateChanged
+
+        if (!initialized) {
+            initialized = true
+            try {
+                OneSignal.Debug.logLevel = LogLevel.NONE
+                OneSignal.initWithContext(appCtx, ONESIGNAL_APP_ID)
+            } catch (_: Throwable) {
+            }
+            loadCachedNotifications(appCtx)
+        }
+
+        val user = getCurrentUser()
+        if (user != null) {
+            syncUserProfileToFirebase(appCtx, user)
+            attachFirebaseListeners(appCtx)
+        }
+    }
+
+    private fun notifyUiChanged() {
+        mainHandler.post {
+            try {
+                onStateChangedCallback?.invoke()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    // ================= GOOGLE SIGN-IN + FIREBASE AUTH =================
+
+    fun buildGoogleSignInIntent(context: Context): Intent? {
+        return try {
+            val webClientIdRes = context.resources.getIdentifier(
+                "default_web_client_id",
+                "string",
+                context.packageName
+            )
+            val gsoBuilder = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestEmail()
+                .requestProfile()
+            if (webClientIdRes != 0) {
+                gsoBuilder.requestIdToken(context.getString(webClientIdRes))
+            }
+            val client = GoogleSignIn.getClient(context, gsoBuilder.build())
+            client.signInIntent
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun handleGoogleSignInResult(
+        activity: Activity,
+        data: Intent?,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        try {
+            val task = GoogleSignIn.getSignedInAccountFromIntent(data)
+            val account = task.getResult(ApiException::class.java)
+            val idToken = account?.idToken
+            if (idToken.isNullOrBlank()) {
+                onComplete(false, "Google ID token missing. Verify SHA-1 & google-services.json in Firebase.")
+                return
+            }
+
+            val credential = GoogleAuthProvider.getCredential(idToken, null)
+            FirebaseAuth.getInstance().signInWithCredential(credential)
+                .addOnCompleteListener(activity) { authTask ->
+                    if (authTask.isSuccessful) {
+                        val user = FirebaseAuth.getInstance().currentUser
+                        if (user != null) {
+                            syncUserProfileToFirebase(activity.applicationContext, user)
+                            attachFirebaseListeners(activity.applicationContext)
+                        }
+                        notifyUiChanged()
+                        val label = if (isAdminEmail(user?.email)) {
+                            "Welcome Admin (${user?.email})!"
+                        } else {
+                            "Signed in as ${user?.displayName ?: user?.email ?: "Student"}"
+                        }
+                        onComplete(true, label)
+                    } else {
+                        val err = authTask.exception?.localizedMessage ?: "Firebase Auth failed"
+                        onComplete(false, err)
+                    }
+                }
+        } catch (e: ApiException) {
+            onComplete(false, "Google Sign-In Error (${e.statusCode}): Check SHA-1 in Firebase Console")
+        } catch (t: Throwable) {
+            onComplete(false, "Sign-In failed: ${t.message}")
+        }
+    }
+
+    fun signOut(context: Context, onDone: () -> Unit) {
+        try {
+            FirebaseAuth.getInstance().signOut()
+        } catch (_: Throwable) {
+        }
+        try {
+            OneSignal.logout()
+        } catch (_: Throwable) {
+        }
+        try {
+            val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN).build()
+            GoogleSignIn.getClient(context, gso).signOut().addOnCompleteListener {
+                notifyUiChanged()
+                onDone()
+            }
+        } catch (_: Throwable) {
+            notifyUiChanged()
+            onDone()
+        }
+    }
+
+    private fun syncUserProfileToFirebase(appCtx: Context, user: FirebaseUser) {
+        val email = user.email ?: ""
+        val isAdmin = isAdminEmail(email)
+        try {
+            OneSignal.login(user.uid)
+            if (email.isNotBlank()) OneSignal.User.addEmail(email)
+            OneSignal.User.addTag("is_admin", if (isAdmin) "true" else "false")
+        } catch (_: Throwable) {
+        }
+
+        try {
+            val db = FirebaseDatabase.getInstance()
+            val userMap = hashMapOf<String, Any>(
+                "uid" to user.uid,
+                "name" to (user.displayName ?: email.substringBefore("@").ifBlank { "Student" }),
+                "email" to email,
+                "photoUrl" to (user.photoUrl?.toString() ?: ""),
+                "lastSeenMs" to System.currentTimeMillis(),
+                "isAdmin" to isAdmin
+            )
+            db.getReference("users").child(user.uid).updateChildren(userMap)
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ================= FIREBASE REALTIME LISTENERS =================
+
+    fun attachFirebaseListeners(appCtx: Context) {
+        if (listenersAttached) return
+        listenersAttached = true
+
+        try {
+            val db = FirebaseDatabase.getInstance()
+
+            // 1. Live Notifications Inbox Listener
+            db.getReference("notifications").limitToLast(50)
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val list = mutableListOf<CloudNotification>()
+                        for (child in snapshot.children) {
+                            val id = child.key ?: continue
+                            val heading = child.child("heading").getValue(String::class.java) ?: continue
+                            val body = child.child("body").getValue(String::class.java) ?: ""
+                            val createdAt = child.child("createdAtMs").getValue(Long::class.java) ?: 0L
+                            val targetAt = child.child("targetAtMs").getValue(Long::class.java) ?: 0L
+                            val sender = child.child("senderEmail").getValue(String::class.java) ?: ""
+                            list.add(CloudNotification(id, heading, body, createdAt, targetAt, sender))
+                        }
+                        val sorted = list.sortedByDescending { it.createdAtMs }
+                        notificationsList = sorted
+                        saveCachedNotifications(appCtx, sorted)
+                        notifyUiChanged()
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+
+            // 2. Global Date-Sheet Listener (syncs Admin's Date-Sheet to every phone + auto-schedules 24H alert!)
+            db.getReference("global_datesheet")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val exams = mutableListOf<ExamSheetItem>()
+                        val timeFmt = SimpleDateFormat("h:mm a", Locale.ENGLISH)
+                        for (child in snapshot.children) {
+                            val subject = child.child("subject").getValue(String::class.java) ?: continue
+                            val dateMillis = child.child("dateMillis").getValue(Long::class.java) ?: continue
+                            val idInt = child.child("id").getValue(Int::class.java)
+                                ?: ((child.key?.hashCode() ?: subject.hashCode()) and 0x7FFF) + 1200
+                            exams.add(
+                                ExamSheetItem(
+                                    id = idInt,
+                                    subject = subject,
+                                    dateMillis = dateMillis,
+                                    timeText = timeFmt.format(Date(dateMillis)),
+                                    note = "",
+                                    remindBeforeMinutes = 60
+                                )
+                            )
+                        }
+                        val sortedExams = exams.sortedBy { it.dateMillis }
+                        globalExamList = sortedExams
+                        if (snapshot.exists()) {
+                            val prefs = PrefsManager(appCtx)
+                            prefs.saveExamSheetList(sortedExams)
+                            try {
+                                ExamReminderManager.rescheduleAll(appCtx)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        notifyUiChanged()
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+
+            // 3. Remote Music API Sync Listener
+            db.getReference("app_config").child("music_api_url")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val url = snapshot.getValue(String::class.java)?.trim() ?: ""
+                        syncedMusicApiUrl = url
+                        PrefsManager(appCtx).customMusicApiUrl = url
+                        notifyUiChanged()
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+
+            // 4. Registered Users Listener (for Admin Panel)
+            db.getReference("users").limitToLast(200)
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val users = mutableListOf<CloudUser>()
+                        for (child in snapshot.children) {
+                            val uid = child.key ?: continue
+                            val name = child.child("name").getValue(String::class.java) ?: "Student"
+                            val email = child.child("email").getValue(String::class.java) ?: ""
+                            val photo = child.child("photoUrl").getValue(String::class.java) ?: ""
+                            val lastSeen = child.child("lastSeenMs").getValue(Long::class.java) ?: 0L
+                            val adminFlag = child.child("isAdmin").getValue(Boolean::class.java) ?: isAdminEmail(email)
+                            users.add(CloudUser(uid, name, email, photo, lastSeen, adminFlag))
+                        }
+                        usersList = users.sortedByDescending { it.lastSeenMs }
+                        notifyUiChanged()
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ================= ADMIN ACTIONS (STRICTLY LOCKED TO ADMIN EMAILS) =================
+
+    fun publishCustomNotification(
+        context: Context,
+        heading: String,
+        body: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (!isCurrentUserAdmin()) {
+            onResult(false, "Unauthorized: Admin access required")
+            return
+        }
+        val cleanHead = heading.trim()
+        val cleanBody = body.trim()
+        if (cleanHead.isEmpty()) {
+            onResult(false, "Enter a Bold Main Heading first")
+            return
+        }
+
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        val sender = getCurrentUser()?.email ?: "admin"
+
+        try {
+            val db = FirebaseDatabase.getInstance()
+            val ref = db.getReference("notifications").push()
+            val payload = hashMapOf<String, Any>(
+                "heading" to cleanHead,
+                "body" to cleanBody,
+                "createdAtMs" to now,
+                "targetAtMs" to 0L,
+                "senderEmail" to sender
+            )
+            ref.setValue(payload)
+                .addOnSuccessListener {
+                    val restKey = getSavedOneSignalRestKey(appCtx)
+                    if (restKey.isNotBlank()) {
+                        sendOneSignalPushAsync(restKey, cleanHead, cleanBody) { pushOk, pushMsg ->
+                            mainHandler.post {
+                                if (pushOk) {
+                                    onResult(true, "Sent to Bell Inbox + OneSignal Push to all users!")
+                                } else {
+                                    onResult(true, "Saved in Bell Inbox! (OneSignal Push note: $pushMsg)")
+                                }
+                            }
+                        }
+                    } else {
+                        onResult(true, "Sent to all users' Bell Inbox! (Add OneSignal REST Key above for background push)")
+                    }
+                }
+                .addOnFailureListener { e ->
+                    onResult(false, "Firebase error: ${e.message}")
+                }
+        } catch (t: Throwable) {
+            onResult(false, "Error: ${t.message}")
+        }
+    }
+
+    private fun sendOneSignalPushAsync(
+        restApiKey: String,
+        heading: String,
+        body: String,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        bgExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("https://api.onesignal.com/notifications")
+                val cleanKey = restApiKey.trim()
+                val authHeader = when {
+                    cleanKey.startsWith("Key ", ignoreCase = true) || cleanKey.startsWith("Basic ", ignoreCase = true) -> cleanKey
+                    cleanKey.startsWith("os_v2_", ignoreCase = true) -> "Key $cleanKey"
+                    else -> "Basic $cleanKey"
+                }
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 9000
+                    readTimeout = 12000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Authorization", authHeader)
+                }
+
+                val json = JSONObject().apply {
+                    put("app_id", ONESIGNAL_APP_ID)
+                    put("included_segments", JSONArray().put("All"))
+                    put("headings", JSONObject().put("en", heading))
+                    put("contents", JSONObject().put("en", body.ifBlank { heading }))
+                }
+
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(json.toString())
+                    writer.flush()
+                }
+
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    onDone(true, "Push delivered")
+                } else {
+                    val err = try {
+                        conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
+                    } catch (_: Exception) {
+                        "HTTP $code"
+                    }
+                    onDone(false, err.take(80))
+                }
+            } catch (e: Exception) {
+                onDone(false, e.message ?: "Network error")
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
+    fun triggerLocalAdminTestNotification(context: Context, heading: String, body: String) {
+        if (!isCurrentUserAdmin()) return
+        val appCtx = context.applicationContext
+        val title = heading.trim().ifEmpty { "NovaPulse Test Announcement" }
+        val text = body.trim().ifEmpty { "This is how your Bold Heading & Text alert appears to students." }
+
+        try {
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        PUSH_CHANNEL_ID,
+                        "NovaPulse Announcements",
+                        NotificationManager.IMPORTANCE_HIGH
+                    )
+                )
+            }
+            val openPi = PendingIntent.getActivity(
+                appCtx,
+                711,
+                Intent(appCtx, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_clock)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(openPi)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+            nm.notify(711, notif)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun addGlobalExamDate(
+        subject: String,
+        dateMillis: Long,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (!isCurrentUserAdmin()) {
+            onResult(false, "Unauthorized: Admin access required")
+            return
+        }
+        val cleanSub = subject.trim()
+        if (cleanSub.isEmpty()) {
+            onResult(false, "Enter subject name")
+            return
+        }
+        try {
+            val db = FirebaseDatabase.getInstance()
+            val ref = db.getReference("global_datesheet").push()
+            val idInt = ((System.currentTimeMillis() % 90000L).toInt()) + 1200
+            val map = hashMapOf<String, Any>(
+                "id" to idInt,
+                "subject" to cleanSub,
+                "dateMillis" to dateMillis
+            )
+            ref.setValue(map)
+                .addOnSuccessListener { onResult(true, "Date-Sheet synced to all users!") }
+                .addOnFailureListener { e -> onResult(false, "Failed: ${e.message}") }
+        } catch (t: Throwable) {
+            onResult(false, "Error: ${t.message}")
+        }
+    }
+
+    fun removeGlobalExamDate(item: ExamSheetItem, onResult: (Boolean, String) -> Unit) {
+        if (!isCurrentUserAdmin()) {
+            onResult(false, "Unauthorized")
+            return
+        }
+        try {
+            val db = FirebaseDatabase.getInstance()
+            db.getReference("global_datesheet").get().addOnSuccessListener { snap ->
+                for (child in snap.children) {
+                    val sub = child.child("subject").getValue(String::class.java)
+                    val dt = child.child("dateMillis").getValue(Long::class.java)
+                    if (sub == item.subject && dt == item.dateMillis) {
+                        child.ref.removeValue()
+                    }
+                }
+                onResult(true, "Removed from Global Date-Sheet")
+            }.addOnFailureListener { e ->
+                onResult(false, "Failed: ${e.message}")
+            }
+        } catch (t: Throwable) {
+            onResult(false, "Error: ${t.message}")
+        }
+    }
+
+    fun syncGlobalMusicApiUrl(url: String, onResult: (Boolean, String) -> Unit) {
+        if (!isCurrentUserAdmin()) {
+            onResult(false, "Unauthorized: Admin access required")
+            return
+        }
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("app_config")
+                .child("music_api_url")
+                .setValue(url.trim())
+                .addOnSuccessListener {
+                    onResult(true, if (url.isBlank()) "Reset to built-in mirrors for all users!" else "API synced to all users!")
+                }
+                .addOnFailureListener { e ->
+                    onResult(false, "Sync failed: ${e.message}")
+                }
+        } catch (t: Throwable) {
+            onResult(false, "Error: ${t.message}")
+        }
+    }
+
+    // ================= LOCAL OFFLINE INBOX CACHE =================
+
+    private fun saveCachedNotifications(appCtx: Context, list: List<CloudNotification>) {
+        try {
+            val arr = JSONArray()
+            for (n in list.take(50)) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", n.id)
+                        put("heading", n.heading)
+                        put("body", n.body)
+                        put("createdAtMs", n.createdAtMs)
+                        put("targetAtMs", n.targetAtMs)
+                        put("senderEmail", n.senderEmail)
+                    }
+                )
+            }
+            cloudPrefs(appCtx).edit().putString("cached_notifs", arr.toString()).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadCachedNotifications(appCtx: Context) {
+        try {
+            val raw = cloudPrefs(appCtx).getString("cached_notifs", "[]") ?: "[]"
+            val arr = JSONArray(raw)
+            val out = mutableListOf<CloudNotification>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                out.add(
+                    CloudNotification(
+                        id = o.optString("id"),
+                        heading = o.optString("heading"),
+                        body = o.optString("body"),
+                        createdAtMs = o.optLong("createdAtMs"),
+                        targetAtMs = o.optLong("targetAtMs"),
+                        senderEmail = o.optString("senderEmail")
+                    )
+                )
+            }
+            notificationsList = out.sortedByDescending { it.createdAtMs }
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ================= UI BUILDERS: LOGIN, BELL INBOX, ADMIN PANEL & HELP =================
+
+    fun buildGoogleLoginOverlay(
+        activity: Activity,
+        rootFrame: FrameLayout,
+        onLaunchGoogleSignIn: () -> Unit
+    ): FrameLayout {
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#FF030917"))
+            isClickable = true
+            isFocusable = true
+            visibility = if (isSignedIn()) View.GONE else View.VISIBLE
+        }
+
+        val bgImg = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        val loginRes = activity.resources.getIdentifier("img_login_bg", "drawable", activity.packageName)
+        val fallbackRes = if (loginRes != 0) loginRes else R.drawable.bg_app_cosmic
+        try {
+            Glide.with(activity)
+                .load(fallbackRes)
+                .override(540, 1080)
+                .format(DecodeFormat.PREFER_RGB_565)
+                .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+                .centerCrop()
+                .into(bgImg)
+        } catch (_: Throwable) {
+            bgImg.setImageResource(fallbackRes)
+        }
+
+        val scrim = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#55030917"), Color.parseColor("#E6030917"))
+            )
+        }
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(Color.parseColor("#E6071326"))
+                setStroke(dp(1), Color.parseColor("#8838BDF8"))
+            }
+            setPadding(dp(22), dp(26), dp(22), dp(24))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            ).apply {
+                marginStart = dp(18)
+                marginEnd = dp(18)
+                bottomMargin = dp(42)
+            }
+        }
+
+        val logo = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+            setImageResource(R.drawable.ic_app_logo)
+        }
+        val tvTitle = TextView(activity).apply {
+            text = "Welcome to NovaPulse"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        val tvSub = TextView(activity).apply {
+            text = "Sign in with Google to sync your Live Exam Date-Sheet, Bell Announcements, Music Rooms & Study Tools."
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(2).toFloat(), 1.05f)
+            setPadding(0, 0, 0, dp(20))
+        }
+
+        val btnGoogle = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#FDE047"))
+            }
+            setPadding(dp(18), dp(13), dp(18), dp(13))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener { onLaunchGoogleSignIn() }
+        }
+
+        val gBadge = TextView(activity).apply {
+            text = "G"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) }
+        }
+        val tvBtn = TextView(activity).apply {
+            text = "Continue with Google"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        }
+        btnGoogle.addView(gBadge)
+        btnGoogle.addView(tvBtn)
+
+        card.addView(logo)
+        card.addView(tvTitle)
+        card.addView(tvSub)
+        card.addView(btnGoogle)
+
+        overlay.addView(bgImg)
+        overlay.addView(scrim)
+        overlay.addView(card)
+        rootFrame.addView(overlay)
+        return overlay
+    }
+
+    /**
+     * Builds the sleek Notification Inbox Overlay:
+     * - Left side of each card: Date & Time
+     * - Right side of each card: Live Timer
+     * - Bold Main Heading + clean Body Text (NO Room no. / Note clutter)
+     */
+    fun buildNotificationInboxOverlay(
+        activity: Activity,
+        rootFrame: FrameLayout,
+        insertBefore: View,
+        makeBackBtn: (() -> Unit) -> View,
+        onClose: () -> Unit
+    ): Pair<FrameLayout, () -> Unit> {
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#FF030917"))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+
+        val scroll = ScrollView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+
+        val inner = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(14), dp(22), dp(14), dp(30))
+        }
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+        }
+        val btnBack = makeBackBtn { onClose() }
+        val tvTitle = TextView(activity).apply {
+            text = "NOTIFICATIONS & ALERTS"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.12f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(40)
+            }
+        }
+        topRow.addView(btnBack)
+        topRow.addView(tvTitle)
+        inner.addView(topRow)
+
+        val listContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        inner.addView(listContainer)
+        scroll.addView(inner)
+        overlay.addView(scroll)
+
+        val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
+        rootFrame.addView(overlay, idx)
+
+        val renderFn: () -> Unit = {
+            listContainer.removeAllViews()
+            val items = getNotifications()
+            if (items.isEmpty()) {
+                listContainer.addView(TextView(activity).apply {
+                    text = "No notifications yet. Important announcements and live countdown alerts from Admin will appear here."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 12.5f
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(Color.parseColor("#CC071326"))
+                        setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                    }
+                    setPadding(dp(18), dp(24), dp(18), dp(24))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(8) }
+                })
+            } else {
+                val dateTimeFmt = SimpleDateFormat("d MMM yyyy • h:mm a", Locale.ENGLISH)
+                val now = System.currentTimeMillis()
+
+                for (n in items) {
+                    val card = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(16).toFloat()
+                            setColor(Color.parseColor("#CC071429"))
+                            setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                        }
+                        setPadding(dp(14), dp(12), dp(14), dp(14))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(10) }
+                    }
+
+                    // Top Row: Left = Date & Time | Right = Timer
+                    val metaRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                    }
+
+                    val tvDateTime = TextView(activity).apply {
+                        text = if (n.createdAtMs > 0L) dateTimeFmt.format(Date(n.createdAtMs)) else "Just now"
+                        setTextColor(Color.parseColor("#7DD3FC"))
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+
+                    val timerText = formatRelativeOrTargetTimer(now, n.createdAtMs, n.targetAtMs)
+                    val tvTimer = TextView(activity).apply {
+                        text = "⏱ $timerText"
+                        setTextColor(Color.parseColor("#FDE047"))
+                        textSize = 10.5f
+                        setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(Color.parseColor("#33FBBF24"))
+                            setStroke(dp(1), Color.parseColor("#99FBBF24"))
+                        }
+                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                    }
+
+                    metaRow.addView(tvDateTime)
+                    metaRow.addView(tvTimer)
+                    card.addView(metaRow)
+
+                    // Bold Main Heading
+                    card.addView(TextView(activity).apply {
+                        text = n.heading
+                        setTextColor(Color.WHITE)
+                        textSize = 16f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(0, dp(8), 0, dp(4))
+                    })
+
+                    // Body Text
+                    if (n.body.isNotBlank()) {
+                        card.addView(TextView(activity).apply {
+                            text = n.body
+                            setTextColor(Color.parseColor("#CBD5E1"))
+                            textSize = 13f
+                            setLineSpacing(dp(2).toFloat(), 1.05f)
+                        })
+                    }
+
+                    listContainer.addView(card)
+                }
+            }
+        }
+
+        return Pair(overlay, renderFn)
+    }
+
+    private fun formatRelativeOrTargetTimer(nowMs: Long, createdAtMs: Long, targetAtMs: Long): String {
+        if (targetAtMs > nowMs) {
+            val rem = (targetAtMs - nowMs) / 1000L
+            val h = rem / 3600L
+            val m = (rem % 3600L) / 60L
+            val s = rem % 60L
+            return String.format(Locale.ENGLISH, "%02d:%02d:%02d", h, m, s)
+        }
+        if (createdAtMs <= 0L) return "LIVE"
+        val diffSec = ((nowMs - createdAtMs) / 1000L).coerceAtLeast(0L)
+        return when {
+            diffSec < 60L -> "${diffSec}s ago"
+            diffSec < 3600L -> "${diffSec / 60L}m ${diffSec % 60L}s ago"
+            diffSec < 86400L -> "${diffSec / 3600L}h ${(diffSec % 3600L) / 60L}m ago"
+            else -> "${diffSec / 86400L}d ago"
+        }
+    }
+
+    /**
+     * Builds the Full Admin Control Center (strictly accessible ONLY by moharshad687@gmail.com & mohammadarshad6307@gmail.com):
+     * 1. Send Custom Notification (Bold Heading + Body Text + OneSignal Push + Test Notification)
+     * 2. Global Date-Sheet Manager (Live synced to all users)
+     * 3. Music API Sync (Live synced to all users)
+     * 4. Registered Google Users Directory
+     */
+    fun buildAdminPanelOverlay(
+        activity: Activity,
+        rootFrame: FrameLayout,
+        insertBefore: View,
+        makeBackBtn: (() -> Unit) -> View,
+        onTestApiUrl: (String, (Boolean, String) -> Unit) -> Unit,
+        onClose: () -> Unit
+    ): Pair<FrameLayout, () -> Unit> {
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#FF030917"))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+
+        val scroll = ScrollView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+
+        val inner = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(14), dp(22), dp(14), dp(34))
+        }
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+        }
+        val btnBack = makeBackBtn { onClose() }
+        val tvTitle = TextView(activity).apply {
+            text = "ADMIN CONTROL CENTER"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.1f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(40)
+            }
+        }
+        topRow.addView(btnBack)
+        topRow.addView(tvTitle)
+        inner.addView(topRow)
+
+        // 4 Admin Tabs
+        var activeAdminTab = 0
+        val tabButtons = mutableListOf<TextView>()
+        val tabContainers = mutableListOf<LinearLayout>()
+
+        val tabRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val tabTitles = listOf("Notify", "Date-Sheet", "API Sync", "Users")
+
+        fun selectAdminTab(idx: Int) {
+            activeAdminTab = idx
+            for (i in tabButtons.indices) {
+                val sel = i == idx
+                tabButtons[i].background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    if (sel) {
+                        colors = intArrayOf(Color.parseColor("#FBBF24"), Color.parseColor("#D97706"))
+                        orientation = GradientDrawable.Orientation.LEFT_RIGHT
+                    } else {
+                        setColor(Color.parseColor("#CC08152C"))
+                        setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                    }
+                }
+                tabButtons[i].setTextColor(if (sel) Color.parseColor("#030917") else Color.WHITE)
+                tabContainers[i].visibility = if (sel) View.VISIBLE else View.GONE
+            }
+        }
+
+        for ((i, label) in tabTitles.withIndex()) {
+            val btn = TextView(activity).apply {
+                text = label
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(9), dp(6), dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (i < tabTitles.lastIndex) marginEnd = dp(6)
+                }
+                setOnClickListener { selectAdminTab(i) }
+            }
+            tabButtons.add(btn)
+            tabRow.addView(btn)
+        }
+        inner.addView(tabRow)
+
+        // --- TAB 0: SEND CUSTOM NOTIFICATION ---
+        val notifyBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#CC071326"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        notifyBox.addView(TextView(activity).apply {
+            text = "Broadcast Custom Notification"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        notifyBox.addView(TextView(activity).apply {
+            text = "Sends to every student's Bell Inbox + OneSignal Push notification."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        val etHeading = EditText(activity).apply {
+            hint = "Bold Main Heading (e.g. Tomorrow Physics Test!)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val etBody = EditText(activity).apply {
+            hint = "Write notification message text here..."
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val etRestKey = EditText(activity).apply {
+            hint = "OneSignal REST API Key (saved privately on your phone)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 12f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(getSavedOneSignalRestKey(activity))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#44FBBF24"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+
+        val btnRowNotify = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val btnTestNotif = TextView(activity).apply {
+            text = "Test (Only Me)"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#33FBBF24"))
+                setStroke(dp(1), Color.parseColor("#BBFBBF24"))
+            }
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener {
+                saveOneSignalRestKey(activity, etRestKey.text.toString())
+                triggerLocalAdminTestNotification(
+                    activity,
+                    etHeading.text.toString(),
+                    etBody.text.toString()
+                )
+                Toast.makeText(activity, "Test notification triggered on your device!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val btnSendAll = TextView(activity).apply {
+            text = "Send to All Users"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+            }
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener {
+                saveOneSignalRestKey(activity, etRestKey.text.toString())
+                publishCustomNotification(
+                    activity,
+                    etHeading.text.toString(),
+                    etBody.text.toString()
+                ) { ok, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        etHeading.setText("")
+                        etBody.setText("")
+                    }
+                }
+            }
+        }
+        btnRowNotify.addView(btnTestNotif)
+        btnRowNotify.addView(btnSendAll)
+
+        notifyBox.addView(etHeading)
+        notifyBox.addView(etBody)
+        notifyBox.addView(etRestKey)
+        notifyBox.addView(btnRowNotify)
+        tabContainers.add(notifyBox)
+        inner.addView(notifyBox)
+
+        // --- TAB 1: GLOBAL DATE-SHEET (SYNCED FOR ALL USERS) ---
+        val dateSheetBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#CC071326"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        dateSheetBox.addView(TextView(activity).apply {
+            text = "Global Exam Date-Sheet"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        dateSheetBox.addView(TextView(activity).apply {
+            text = "Add exam date & time here — it syncs live to every student's Home screen & schedules 24H countdown alerts."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        val etExamSub = EditText(activity).apply {
+            hint = "Subject / Paper Name (e.g. Mathematics Paper 1)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val cal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 8)
+            set(Calendar.MINUTE, 30)
+            set(Calendar.SECOND, 0)
+        }
+        val btnPickDt = TextView(activity).apply {
+            text = "Date & Time: ${SimpleDateFormat("d MMM yyyy, h:mm a", Locale.ENGLISH).format(cal.time)}"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#55FBBF24"))
+            }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            setOnClickListener {
+                DatePickerDialog(
+                    activity,
+                    { _, y, m, d ->
+                        cal.set(Calendar.YEAR, y)
+                        cal.set(Calendar.MONTH, m)
+                        cal.set(Calendar.DAY_OF_MONTH, d)
+                        TimePickerDialog(
+                            activity,
+                            { _, hr, min ->
+                                cal.set(Calendar.HOUR_OF_DAY, hr)
+                                cal.set(Calendar.MINUTE, min)
+                                text = "Date & Time: ${SimpleDateFormat("d MMM yyyy, h:mm a", Locale.ENGLISH).format(cal.time)}"
+                            },
+                            cal.get(Calendar.HOUR_OF_DAY),
+                            cal.get(Calendar.MINUTE),
+                            false
+                        ).show()
+                    },
+                    cal.get(Calendar.YEAR),
+                    cal.get(Calendar.MONTH),
+                    cal.get(Calendar.DAY_OF_MONTH)
+                ).show()
+            }
+        }
+
+        val adminExamListContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        val btnPublishExam = TextView(activity).apply {
+            text = "Publish Date-Sheet to All Users"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+            }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                addGlobalExamDate(etExamSub.text.toString(), cal.timeInMillis) { ok, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    if (ok) etExamSub.setText("")
+                }
+            }
+        }
+
+        dateSheetBox.addView(etExamSub)
+        dateSheetBox.addView(btnPickDt)
+        dateSheetBox.addView(btnPublishExam)
+        dateSheetBox.addView(adminExamListContainer)
+        tabContainers.add(dateSheetBox)
+        inner.addView(dateSheetBox)
+
+        // --- TAB 2: MUSIC API SYNC ---
+        val apiBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#CC071326"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        apiBox.addView(TextView(activity).apply {
+            text = "Global Music API Sync"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        val tvCurrentApi = TextView(activity).apply {
+            text = "Active Global API: Built-in Mirrors"
+            setTextColor(Color.parseColor("#4ADE80"))
+            textSize = 11.5f
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        val etApiUrl = EditText(activity).apply {
+            hint = "https://saavn.dev"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setSingleLine(true)
+            setText(getSyncedApiUrl())
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val btnSyncApi = TextView(activity).apply {
+            text = "Test & Sync API to All Users"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+            }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                val url = etApiUrl.text.toString().trim()
+                if (url.isEmpty()) {
+                    syncGlobalMusicApiUrl("") { _, msg ->
+                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                    return@setOnClickListener
+                }
+                tvCurrentApi.text = "Testing server..."
+                onTestApiUrl(url) { ok, testMsg ->
+                    if (ok) {
+                        syncGlobalMusicApiUrl(url) { _, syncMsg ->
+                            tvCurrentApi.text = "Active Global API: $url"
+                            Toast.makeText(activity, syncMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        tvCurrentApi.text = "Error: $testMsg"
+                        Toast.makeText(activity, testMsg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        val btnResetApi = TextView(activity).apply {
+            text = "Reset to Built-in Mirrors (All Users)"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#22FBBF24"))
+                setStroke(dp(1), Color.parseColor("#66FBBF24"))
+            }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            setOnClickListener {
+                etApiUrl.setText("")
+                syncGlobalMusicApiUrl("") { _, msg ->
+                    tvCurrentApi.text = "Active Global API: Built-in Mirrors"
+                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        apiBox.addView(tvCurrentApi)
+        apiBox.addView(etApiUrl)
+        apiBox.addView(btnSyncApi)
+        apiBox.addView(btnResetApi)
+        tabContainers.add(apiBox)
+        inner.addView(apiBox)
+
+        // --- TAB 3: REGISTERED USERS DIRECTORY ---
+        val usersBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#CC071326"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val tvUsersHeader = TextView(activity).apply {
+            text = "Registered Google Users (0)"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val usersListContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        usersBox.addView(tvUsersHeader)
+        usersBox.addView(usersListContainer)
+        tabContainers.add(usersBox)
+        inner.addView(usersBox)
+
+        scroll.addView(inner)
+        overlay.addView(scroll)
+
+        val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
+        rootFrame.addView(overlay, idx)
+        selectAdminTab(0)
+
+        val refreshAdminFn: () -> Unit = {
+            val apiNow = getSyncedApiUrl()
+            tvCurrentApi.text = if (apiNow.isBlank()) "Active Global API: Built-in Mirrors" else "Active Global API: $apiNow"
+
+            // Refresh Global Date-Sheet rows inside Admin Panel
+            adminExamListContainer.removeAllViews()
+            val exams = getGlobalDateSheet()
+            val dtFmt = SimpleDateFormat("d MMM • h:mm a", Locale.ENGLISH)
+            for (ex in exams) {
+                val r = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(Color.parseColor("#99040C1C"))
+                        setStroke(dp(1), Color.parseColor("#3838BDF8"))
+                    }
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                }
+                val col = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                col.addView(TextView(activity).apply {
+                    text = ex.subject
+                    setTextColor(Color.WHITE)
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                col.addView(TextView(activity).apply {
+                    text = dtFmt.format(Date(ex.dateMillis))
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 10.5f
+                })
+                val btnDel = TextView(activity).apply {
+                    text = "Delete"
+                    setTextColor(Color.parseColor("#F87171"))
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(8), dp(4), dp(4), dp(4))
+                    setOnClickListener {
+                        removeGlobalExamDate(ex) { _, m ->
+                            Toast.makeText(activity, m, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                r.addView(col)
+                r.addView(btnDel)
+                adminExamListContainer.addView(r)
+            }
+
+            // Refresh Registered Users list
+            val allUsers = getRegisteredUsers()
+            tvUsersHeader.text = "Registered Google Users (${allUsers.size})"
+            usersListContainer.removeAllViews()
+            if (allUsers.isEmpty()) {
+                usersListContainer.addView(TextView(activity).apply {
+                    text = "No users synced yet."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 12f
+                })
+            } else {
+                for (u in allUsers) {
+                    val uRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(12).toFloat()
+                            setColor(Color.parseColor("#99040C1C"))
+                            setStroke(dp(1), Color.parseColor(if (u.isAdmin) "#88FBBF24" else "#3838BDF8"))
+                        }
+                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(6) }
+                    }
+                    val avatar = ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+                        setImageResource(R.drawable.ic_app_logo)
+                    }
+                    if (u.photoUrl.isNotBlank()) {
+                        try {
+                            Glide.with(activity).load(Uri.parse(u.photoUrl)).circleCrop().error(R.drawable.ic_app_logo).into(avatar)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    val uCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            marginEnd = dp(6)
+                        }
+                    }
+                    uCol.addView(TextView(activity).apply {
+                        text = u.name
+                        setTextColor(Color.WHITE)
+                        textSize = 12.5f
+                        setTypeface(null, Typeface.BOLD)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    uCol.addView(TextView(activity).apply {
+                        text = u.email
+                        setTextColor(Color.parseColor("#94A3B8"))
+                        textSize = 10.5f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    val roleBadge = TextView(activity).apply {
+                        text = if (u.isAdmin) "ADMIN" else "USER"
+                        setTextColor(Color.parseColor(if (u.isAdmin) "#FDE047" else "#7DD3FC"))
+                        textSize = 9.5f
+                        setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(Color.parseColor(if (u.isAdmin) "#33FBBF24" else "#152B49"))
+                        }
+                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                    }
+                    uRow.addView(avatar)
+                    uRow.addView(uCol)
+                    uRow.addView(roleBadge)
+                    usersListContainer.addView(uRow)
+                }
+            }
+        }
+
+        return Pair(overlay, refreshAdminFn)
+    }
+
+    /**
+     * Builds the Dedicated Interactive Help Section Overlay
+     */
+    fun buildHelpOverlay(
+        activity: Activity,
+        rootFrame: FrameLayout,
+        insertBefore: View,
+        makeBackBtn: (() -> Unit) -> View,
+        onClose: () -> Unit
+    ): FrameLayout {
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#FF030917"))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+
+        val scroll = ScrollView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+
+        val inner = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(14), dp(22), dp(14), dp(32))
+        }
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+        }
+        val btnBack = makeBackBtn { onClose() }
+        val tvTitle = TextView(activity).apply {
+            text = "HELP & USER GUIDE"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.12f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(40)
+            }
+        }
+        topRow.addView(btnBack)
+        topRow.addView(tvTitle)
+        inner.addView(topRow)
+
+        val topics = listOf(
+            "1. Google Login & Live Cloud Sync" to
+                "Sign in once with your Google account. Your Exam Date-Sheet, Bell Announcements, and Music Server API stay synced automatically in real time.",
+            "2. Bell Icon & 24-Hour Pinned Exam Alerts" to
+                "Tap the Bell icon on the top bar anytime to read announcements with Date, Time, and Live Timers. Within 24 hours of any scheduled exam, a pinned live countdown notification activates automatically (close it anytime using '✕ Dismiss').",
+            "3. NovaMusic Background Playback & Save MP3" to
+                "Pausing a song from the notification bar or mini-player keeps your track ready without killing the player. Online songs stream directly without filling phone storage; tap 'Save MP3' whenever you want to keep a song permanently in Music/NovaPulse.",
+            "4. Auto Device PDF Library & Study Timer" to
+                "Open the Study tab and tap 'ALLOW' on All Files Access once — all NCERT and study PDFs on your phone load automatically with individual saved reading timers.",
+            "5. 3D Home Widgets & Anti-Kill Battery Setup" to
+                "Go to the Widgets tab and tap 'Add' on any of the 10 cyber-HUD widgets to pin it to your Home Screen. Enable 'Anti-Kill Battery Mode' in Settings so MIUI/HyperOS/HiOS never stops your floating pill or widgets."
+        )
+
+        for ((q, a) in topics) {
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#CC071326"))
+                    setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                }
+                setPadding(dp(14), dp(13), dp(14), dp(13))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            }
+            val tvA = TextView(activity).apply {
+                text = a
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 12.5f
+                setLineSpacing(dp(2).toFloat(), 1.05f)
+                setPadding(0, dp(6), 0, 0)
+            }
+            val tvQ = TextView(activity).apply {
+                text = q
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setOnClickListener {
+                    tvA.visibility = if (tvA.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+            }
+            card.addView(tvQ)
+            card.addView(tvA)
+            inner.addView(card)
+        }
+
+        scroll.addView(inner)
+        overlay.addView(scroll)
+
+        val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
+        rootFrame.addView(overlay, idx)
+        return overlay
+    }
+}

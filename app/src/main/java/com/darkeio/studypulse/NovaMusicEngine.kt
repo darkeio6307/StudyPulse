@@ -912,7 +912,10 @@ object NovaMusicEngine {
             if (track.isLocal) {
                 mp.setDataSource(appContext, Uri.parse(track.streamUrl))
             } else {
-                mp.setDataSource(track.streamUrl)
+                val headers = hashMapOf(
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                )
+                mp.setDataSource(appContext, Uri.parse(track.streamUrl), headers)
             }
 
             mp.setOnPreparedListener { readyPlayer ->
@@ -943,9 +946,9 @@ object NovaMusicEngine {
                 if (token != playbackToken.get()) return@setOnErrorListener true
                 isLoading = false
                 isPlaying = false
-                // Auto-skip to next track if an online stream URL expired (max 3 consecutive retries)
-                if (consecutiveErrorSkips.incrementAndGet() <= 3) {
-                    handleTrackFinished(appContext, track, forceAutoNext = true)
+                // NEVER jump 5 songs ahead! First try refreshing the EXACT tapped song's stream URL once.
+                if (!track.isLocal && consecutiveErrorSkips.incrementAndGet() == 1) {
+                    refreshAndReplaySameTrack(appContext, track, token)
                 } else {
                     notifyState(appContext)
                 }
@@ -957,6 +960,36 @@ object NovaMusicEngine {
             isLoading = false
             isPlaying = false
             notifyState(appContext)
+        }
+    }
+
+    private fun refreshAndReplaySameTrack(appContext: Context, brokenTrack: NovaTrack, token: Long) {
+        isLoading = true
+        loadingStartedAtMs = System.currentTimeMillis()
+        notifyState(appContext)
+        executor.execute {
+            if (token != playbackToken.get()) return@execute
+            val mirrors = getBaseApiMirrors(appContext)
+            val query = "${brokenTrack.title} ${extractPrimaryArtist(brokenTrack.artist)}".trim()
+            val results = searchOnlineSync(mirrors, query, 5)
+            val fresh = results.firstOrNull { it.id == brokenTrack.id }
+                ?: results.firstOrNull { normalizeTitleKey(it.title) == normalizeTitleKey(brokenTrack.title) }
+                ?: results.firstOrNull()
+            mainHandler.post {
+                if (token != playbackToken.get()) return@post
+                if (fresh != null && fresh.streamUrl != brokenTrack.streamUrl) {
+                    synchronized(queueLock) {
+                        if (currentIndex in queue.indices && queue[currentIndex].id == brokenTrack.id) {
+                            queue[currentIndex] = fresh
+                        }
+                    }
+                    playTrackInternal(appContext, fresh, token)
+                } else {
+                    isLoading = false
+                    isPlaying = false
+                    notifyState(appContext)
+                }
+            }
         }
     }
 

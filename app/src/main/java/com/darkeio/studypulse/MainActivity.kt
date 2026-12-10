@@ -24,6 +24,7 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -290,11 +291,16 @@ class MainActivity : AppCompatActivity() {
     private var userSeekingMusic = false
     private var activeMusicFilter = "ALL"
 
-    // Performance caches for 90Hz smooth scrolling
+    // Ultra-Smooth 90Hz/120Hz/144Hz scroll & background offload engine
+    private val bgUiExecutor = Executors.newSingleThreadExecutor()
     private var lastCountdownCacheKey = ""
     private var cachedCountdownRing: Bitmap? = null
     private var lastCarouselSignature = ""
     private var lastPlayingRowKey = ""
+    private var lastExamSheetSignature = ""
+    private var lastPdfListSignature = ""
+    @Volatile
+    private var lastUsageRefreshMs = 0L
 
     private val pdfLibraryPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null && uiInitialized) {
@@ -541,7 +547,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        safeRun("cacheCleanup") { NovaMusicEngine.cleanupExpiredCacheAsync(this) }
+        // 20-day auto-cache removed to protect phone storage (manual Save MP3 remains active)
+        safeRun("highRefresh") { unlockHighRefreshRate() }
         safeRun("seedPdfLib") { seedLastPdfIntoLibraryIfNeeded() }
 
         safeRun("smoothScroll") { optimizeScrollPerformance() }
@@ -628,6 +635,7 @@ class MainActivity : AppCompatActivity() {
         }
         try {
             pdfScanExecutor.shutdownNow()
+            bgUiExecutor.shutdownNow()
         } catch (_: Throwable) {
         }
         super.onDestroy()
@@ -1028,19 +1036,39 @@ class MainActivity : AppCompatActivity() {
             style = Paint.Style.STROKE
             strokeWidth = strokePx
         }
+        private val rectF = RectF()
+        private var cachedW = -1
+        private var cachedH = -1
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            val w = bounds.width()
+            val h = bounds.height()
+            if (w <= 0 || h <= 0) return
+            if (w != cachedW || h != cachedH) {
+                cachedW = w
+                cachedH = h
+                val half = strokePx / 2f
+                rectF.set(
+                    bounds.left + half,
+                    bounds.top + half,
+                    bounds.right - half,
+                    bounds.bottom - half
+                )
+                paint.shader = LinearGradient(
+                    bounds.left.toFloat(), bounds.top.toFloat(),
+                    bounds.right.toFloat(), bounds.bottom.toFloat(),
+                    startColor, endColor, Shader.TileMode.CLAMP
+                )
+            }
+        }
 
         override fun draw(canvas: Canvas) {
-            val b = bounds
-            if (b.width() <= 0 || b.height() <= 0) return
-            val half = strokePx / 2f
-            paint.shader = LinearGradient(
-                b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(),
-                startColor, endColor, Shader.TileMode.CLAMP
-            )
-            canvas.drawRoundRect(
-                RectF(b.left + half, b.top + half, b.right - half, b.bottom - half),
-                radiusPx, radiusPx, paint
-            )
+            if (cachedW <= 0 || cachedH <= 0) {
+                onBoundsChange(bounds)
+                if (cachedW <= 0 || cachedH <= 0) return
+            }
+            canvas.drawRoundRect(rectF, radiusPx, radiusPx, paint)
         }
 
         override fun setAlpha(alpha: Int) {
@@ -1095,6 +1123,24 @@ class MainActivity : AppCompatActivity() {
         view.clipToOutline = true
     }
 
+    private fun unlockHighRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val activeDisplay = display ?: return
+                val current = activeDisplay.mode
+                val bestMode = activeDisplay.supportedModes
+                    .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+                    .maxByOrNull { it.refreshRate }
+                if (bestMode != null && bestMode.refreshRate > current.refreshRate) {
+                    window.attributes = window.attributes.apply {
+                        preferredDisplayModeId = bestMode.modeId
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun optimizeScrollPerformance() {
         ivAppCosmicBg.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val scrolls = listOf(tabHome, tabWidgets, tabMusic, tabStudy, tabSettings)
@@ -1102,13 +1148,107 @@ class MainActivity : AppCompatActivity() {
             if (v is ScrollView) {
                 v.isSmoothScrollingEnabled = true
                 v.overScrollMode = View.OVER_SCROLL_NEVER
+                v.isVerticalFadingEdgeEnabled = false
+                v.isDrawingCacheEnabled = false
             }
+            optimizeHorizontalChildren(v)
+        }
+    }
+
+    private fun optimizeHorizontalChildren(root: View) {
+        if (root is HorizontalScrollView) {
+            root.overScrollMode = View.OVER_SCROLL_NEVER
+            root.isSmoothScrollingEnabled = true
+            root.isHorizontalFadingEdgeEnabled = false
+            root.isNestedScrollingEnabled = false
+        } else if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                optimizeHorizontalChildren(root.getChildAt(i))
+            }
+        }
+    }
+
+    /**
+     * Attaches a smooth dark-scrimmed photo backdrop to any Home card if its drawable PNG exists in drawable-nodpi
+     */
+    private fun attachPhotoBackdropToCard(cardView: View?, drawableName: String, cornerDp: Int = 18) {
+        val vg = cardView as? ViewGroup ?: return
+        val resId = resources.getIdentifier(drawableName, "drawable", packageName)
+        if (resId == 0) return
+        if (vg.findViewWithTag<View>("card_photo_bg_$drawableName") != null) return
+
+        applyFlushRoundedCard(vg, cornerDp = cornerDp, zeroPadding = false)
+        if (vg is FrameLayout) {
+            val bgImg = ImageView(this).apply {
+                tag = "card_photo_bg_$drawableName"
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            val scrim = View(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#99030A18"), Color.parseColor("#CC030A18"))
+                )
+            }
+            vg.addView(bgImg, 0)
+            vg.addView(scrim, 1)
+            loadArtSafe(bgImg, null, resId, 640, 360, rgb565 = true)
+        } else {
+            // Wrap LinearLayout card content inside a clean FrameLayout backdrop without changing parent order
+            val parent = vg.parent as? ViewGroup ?: return
+            val idx = parent.indexOfChild(vg)
+            val lp = vg.layoutParams
+            parent.removeViewAt(idx)
+
+            val frame = FrameLayout(this).apply {
+                layoutParams = lp
+                tag = "card_photo_bg_$drawableName"
+            }
+            applyFlushRoundedCard(frame, cornerDp = cornerDp, zeroPadding = true)
+
+            val bgImg = ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            val scrim = View(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#CC040B1B"), Color.parseColor("#88040B1B"))
+                )
+            }
+            vg.background = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) vg.foreground = null
+            vg.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+            frame.addView(bgImg)
+            frame.addView(scrim)
+            frame.addView(vg)
+            parent.addView(frame, idx)
+            loadArtSafe(bgImg, null, resId, 680, 340, rgb565 = true)
         }
     }
 
     private fun applyFlushHomeCards() {
         (ivHomeHeroBanner.parent as? View)?.let { applyFlushRoundedCard(it, cornerDp = 16) }
         (ivHomeWeatherBg.parent as? View)?.let { applyFlushRoundedCard(it, cornerDp = 16) }
+        attachPhotoBackdropToCard(findViewById(R.id.cardHomeCountdown), "img_countdown_card_bg", cornerDp = 16)
+        attachPhotoBackdropToCard(pbHomeStudy.parent as? View, "img_study_focus_bg", cornerDp = 16)
         findViewById<TextView>(R.id.btnHomeSeeAllMusic)?.text = "See All"
     }
     // ================= REDESIGNED STUDY TAB: SLEEK PDF READER LIBRARY =================
@@ -1717,11 +1857,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderPdfLibraryList() {
+    private fun renderPdfLibraryList(force: Boolean = true) {
         val container = pdfListContainer ?: return
-        container.removeAllViews()
 
         val savedItems = loadPdfLibraryList()
+        val queryCheck = etPdfSearch?.text?.toString()?.trim()?.lowercase(Locale.ENGLISH) ?: ""
+        val pdfSig = "$activePdfFilter|$queryCheck|${hasAllFilesPermission()}|$isScanningDevicePdfs|${savedItems.size}|${devicePdfsCache.size}|${savedItems.take(5).joinToString(",") { "${it.uri}:${it.isFavorite}" }}"
+        if (!force && pdfSig == lastPdfListSignature && container.childCount > 0) return
+        lastPdfListSignature = pdfSig
+        container.removeAllViews()
         val favUriSet = savedItems.filter { it.isFavorite }.map { it.uri }.toSet()
         val favNameSet = savedItems.filter { it.isFavorite }.map { it.title.lowercase(Locale.ENGLISH) }.toSet()
 
@@ -2563,7 +2707,7 @@ class MainActivity : AppCompatActivity() {
             "FAVOURITES" -> {
                 tracks = prefs.getRecentTracks()
                 title = "Favourites & Recent"
-                subSuffix = "Auto-cached up to 20 days"
+                subSuffix = "Recently played tracks"
                 fixedHeroRes = R.drawable.img_mix_card_bg
             }
             "OFFLINE" -> {
@@ -2572,7 +2716,7 @@ class MainActivity : AppCompatActivity() {
                 localSongsCache.forEach { map[it.id] = it }
                 tracks = map.values.toList()
                 title = "Offline Ready Songs"
-                subSuffix = "Plays with zero internet • 20d cache"
+                subSuffix = "Saved MP3 & Local Phone Library"
                 fixedHeroRes = R.drawable.img_weather_card_bg
             }
             "LOCAL" -> {
@@ -2900,14 +3044,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openAccessibilityPermission() {
-        Toast.makeText(this, "Enable 'NovaPulse Instant Circle Search' in Installed Apps", Toast.LENGTH_LONG).show()
-        try {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (_: Exception) {
-        }
-    }
-
     private fun requestLocationPermission() {
         locationLauncher.launch(
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -3060,14 +3196,19 @@ class MainActivity : AppCompatActivity() {
         homeExamSheetContainer = listBox
 
         homeInner.addView(card, insertIdx.coerceIn(0, homeInner.childCount))
-        renderHomeExamSheetList()
+        attachPhotoBackdropToCard(card, "img_datesheet_card_bg", cornerDp = 18)
+        renderHomeExamSheetList(force = true)
     }
 
-    private fun renderHomeExamSheetList() {
+    private fun renderHomeExamSheetList(force: Boolean = false) {
         val container = homeExamSheetContainer ?: return
-        container.removeAllViews()
 
         val items = prefs.getExamSheetList().sortedBy { it.dateMillis }
+        val minuteBucket = System.currentTimeMillis() / 60_000L
+        val sig = "$minuteBucket|" + items.joinToString(";") { "${it.id}:${it.subject}:${it.dateMillis}" }
+        if (!force && sig == lastExamSheetSignature && container.childCount > 0) return
+        lastExamSheetSignature = sig
+        container.removeAllViews()
         if (items.isEmpty()) {
             val emptyTv = TextView(this).apply {
                 text = "No exam dates added yet. Tap '+ Add' for automatic 24h sticky countdown alerts, or tap 'Test 24H' to preview now."
@@ -3132,7 +3273,7 @@ class MainActivity : AppCompatActivity() {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
-            val subText = dateFmt.format(Date(item.dateMillis)) + if (item.note.isNotBlank()) " • ${item.note}" else ""
+            val subText = dateFmt.format(Date(item.dateMillis))
             col.addView(TextView(this).apply {
                 text = subText
                 setTextColor(Color.parseColor("#94A3B8"))
@@ -3191,7 +3332,7 @@ class MainActivity : AppCompatActivity() {
                     ExamReminderManager.cancelExamReminder(this@MainActivity, item.id)
                     val updated = prefs.getExamSheetList().filterNot { it.id == item.id }
                     prefs.saveExamSheetList(updated)
-                    renderHomeExamSheetList()
+                    renderHomeExamSheetList(force = true)
                     Toast.makeText(this@MainActivity, "Removed ${item.subject}", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -3275,15 +3416,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 100% eliminates ALL empty/blank space above tvPermStatus in Settings and renders all 8 sleek permission rows
+     * 100% eliminates ALL duplicate XML permission rows & blank space in Settings,
+     * removes Instant Circle Search (Accessibility), and renders 7 crisp single-list rows
      */
     private fun setupModernPermissionRows() {
         val parent = tvPermStatus.parent as? LinearLayout ?: return
         if (parent.findViewWithTag<View>("modern_perm_rows") != null) return
 
-        val protectedViews = setOfNotNull<View>(
-            tvPermStatus,
-            switchAutoBoot,
+        // Detect whether 'parent' is exclusively the Permissions card (does not hold other Settings cards)
+        val otherSettingsViews = setOfNotNull<View>(
             etManualCity,
             ivSettingsDevPhoto,
             etDevName,
@@ -3293,16 +3434,33 @@ class MainActivity : AppCompatActivity() {
             findViewById(R.id.btnChangeAppBg),
             findViewById(R.id.btnResetAppPhotos)
         )
+        val isDedicatedPermCard = !viewContainsAny(parent, otherSettingsViews)
 
-        // Remove EVERY legacy empty wrapper / invisible button / spacer inside the permissions card
-        for (i in parent.childCount - 1 downTo 0) {
-            val child = parent.getChildAt(i)
-            if (!viewContainsAny(child, protectedViews)) {
-                parent.removeViewAt(i)
+        // Safely detach the Auto-Restart switch row (if inside this card) so we wipe 100% of old duplicate XML rows
+        var autoBootRow: View? = null
+        if (viewContainsAny(parent, setOf(switchAutoBoot))) {
+            val swParent = switchAutoBoot.parent as? ViewGroup
+            autoBootRow = if (swParent != null && swParent !== parent && swParent is LinearLayout && swParent.orientation == LinearLayout.HORIZONTAL) {
+                swParent
+            } else {
+                switchAutoBoot
             }
         }
 
-        // Force zero minimum height & strict WRAP_CONTENT up the container chain to kill any blank gap
+        if (isDedicatedPermCard) {
+            (tvPermStatus.parent as? ViewGroup)?.removeView(tvPermStatus)
+            (autoBootRow?.parent as? ViewGroup)?.removeView(autoBootRow)
+            parent.removeAllViews()
+        } else {
+            val protectedSet = otherSettingsViews + setOfNotNull(tvPermStatus, autoBootRow, switchAutoBoot)
+            for (i in parent.childCount - 1 downTo 0) {
+                val child = parent.getChildAt(i)
+                if (!viewContainsAny(child, protectedSet)) {
+                    parent.removeViewAt(i)
+                }
+            }
+        }
+
         parent.orientation = LinearLayout.VERTICAL
         parent.gravity = Gravity.START
         parent.minimumHeight = 0
@@ -3332,14 +3490,12 @@ class MainActivity : AppCompatActivity() {
         tvPermStatus.setPadding(0, 0, 0, 0)
         tvPermStatus.gravity = Gravity.START
 
-        val statusIdx = parent.indexOfChild(tvPermStatus).coerceAtLeast(0)
         val heading = TextView(this).apply {
             text = "Permissions & Anti-Kill Engine"
             setTextColor(Color.parseColor("#7DD3FC"))
             textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
         }
-        parent.addView(heading, statusIdx)
 
         val rowsContainer = LinearLayout(this).apply {
             tag = "modern_perm_rows"
@@ -3353,9 +3509,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Accessibility (Instant Circle Search) permanently removed — zero Restricted Settings hassle!
         val specs: List<Pair<Triple<String, String, String>, () -> Unit>> = listOf(
             Triple("overlay", "Display Over Apps", "Floating pill, night shield & control drawer") to { openOverlayPermission() },
-            Triple("circle", "Instant Circle Search", "Zero-popup scan outside PDF reader") to { openAccessibilityPermission() },
             Triple("usage", "Usage Access Tracker", "Auto-track study apps & Our Vibes widget") to { openUsageAccessSettings() },
             Triple("location", "GPS Weather Location", "Live local weather sync (Auto-IP fallback)") to { requestLocationPermission() },
             Triple("media", "Music Controls Sync", "Control external players from floating pill") to { openNotificationListenerPermission() },
@@ -3416,8 +3572,23 @@ class MainActivity : AppCompatActivity() {
             rowsContainer.addView(row)
         }
 
-        val finalIdx = (parent.indexOfChild(tvPermStatus) + 1).coerceIn(1, parent.childCount)
-        parent.addView(rowsContainer, finalIdx)
+        if (isDedicatedPermCard) {
+            parent.addView(heading)
+            parent.addView(tvPermStatus)
+            parent.addView(rowsContainer)
+            autoBootRow?.let { bootRow ->
+                bootRow.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+                parent.addView(bootRow)
+            }
+        } else {
+            val statusIdx = parent.indexOfChild(tvPermStatus).coerceAtLeast(0)
+            parent.addView(heading, statusIdx)
+            val finalIdx = (parent.indexOfChild(tvPermStatus) + 1).coerceIn(1, parent.childCount)
+            parent.addView(rowsContainer, finalIdx)
+        }
     }
 
     private fun injectStudyToolsIntoSettings() {
@@ -3765,7 +3936,7 @@ class MainActivity : AppCompatActivity() {
         fallbackDrawableRes: Int,
         reqW: Int,
         reqH: Int,
-        rgb565: Boolean = false
+        rgb565: Boolean = true
     ) {
         try {
             val actualSource: Any = when (sourceObj) {
@@ -3774,10 +3945,15 @@ class MainActivity : AppCompatActivity() {
                 is Uri -> sourceObj
                 else -> fallbackDrawableRes
             }
+            val artKey = "${actualSource}|$fallbackDrawableRes|${reqW}x$reqH"
+            if (target.getTag(R.id.ivAppCosmicBg) == artKey && target.drawable != null) return
+            target.setTag(R.id.ivAppCosmicBg, artKey)
+
             var req = Glide.with(this)
                 .load(actualSource)
                 .override(reqW, reqH)
-                .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
+                .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+                .dontAnimate()
                 .centerCrop()
                 .error(fallbackDrawableRes)
 
@@ -5150,9 +5326,6 @@ class MainActivity : AppCompatActivity() {
         val etSub = EditText(this).apply {
             hint = "Subject / Paper Name (e.g. Physics Paper 1)"
         }
-        val etNote = EditText(this).apply {
-            hint = "Optional Note (e.g. Room 12, Admit Card)"
-        }
         val cal = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, 1)
             set(Calendar.HOUR_OF_DAY, 8)
@@ -5188,7 +5361,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         layout.addView(etSub)
-        layout.addView(etNote)
         layout.addView(btnDateTime)
 
         AlertDialog.Builder(this)
@@ -5205,14 +5377,14 @@ class MainActivity : AppCompatActivity() {
                     subject = sub,
                     dateMillis = cal.timeInMillis,
                     timeText = SimpleDateFormat("h:mm a", Locale.ENGLISH).format(cal.time),
-                    note = etNote.text.toString().trim(),
+                    note = "",
                     remindBeforeMinutes = 60
                 )
                 val list = prefs.getExamSheetList().toMutableList()
                 list.add(newItem)
                 prefs.saveExamSheetList(list)
                 ExamReminderManager.scheduleExamReminder(this, newItem)
-                renderHomeExamSheetList()
+                renderHomeExamSheetList(force = true)
                 Toast.makeText(this, "24H Live Countdown alert scheduled for $sub", Toast.LENGTH_LONG).show()
             }
             .setNegativeButton("Cancel", null)
@@ -5501,12 +5673,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAboutDeveloperDialog() {
-        val msg = "App: NovaPulse v4.6 Mega Pro\n" +
+        val msg = "App: NovaPulse v5.0 Mega Pro\n" +
             "Created by: Mohammad Arshad (@Dark_eio)\n\n" +
             "Highlights:\n" +
             "• 10 3D Textured Cyber-HUD Home Widgets\n" +
             "• Redesigned PDF Reader Library + 5x HD Vector Zoom + Movable Clock\n" +
-            "• NovaMusic Pro (Collections, Save MP3, 20d Auto-Clean, 1-Click Skip)\n" +
+            "• NovaMusic Pro (Collections, Save MP3, 1-Click Skip)\n" +
             "• Dual Board & Medical / B.Sc. Modes + Exam Alerts\n" +
             "• Customizable High-Res App & Card Artwork"
 
@@ -5519,13 +5691,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTermsDialog(mandatory: Boolean) {
-        val message = "Welcome to NovaPulse v4.6!\n" +
+        val message = "Welcome to NovaPulse v5.0!\n" +
             "Crafted by Mohammad Arshad (@Dark_eio)\n\n" +
             "1. Purpose\n" +
             "Personal floating companion, HD vector-zoom PDF library & reader, 3D glass widgets, offline-capable music player, and study tracker.\n\n" +
             "2. Privacy & Permissions\n" +
             "• Overlay: Renders floating pill, night shield, and control center.\n" +
-            "• Accessibility: Used strictly on-demand to capture circled areas outside the app.\n" +
             "• Usage Access: Computes daily study & social time locally. Zero data is uploaded.\n" +
             "• Location & Audio: Used locally for weather and offline phone songs.\n\n" +
             "© 2026 @Dark_eio (Mohammad Arshad)."
@@ -5555,7 +5726,7 @@ class MainActivity : AppCompatActivity() {
         tvSideDevBio.text = prefs.devBio
         tvSideModeBadge.text = if (isMedicalMode()) "Medical / B.Sc. Mode" else "Board Mode (Class 12)"
         btnSideSwitchMode.text = if (isMedicalMode()) "Switch to Board (Class 12) Mode" else "Switch to Medical / B.Sc. Mode"
-        tvFooterWatermark.text = "NovaPulse v4.6 • Crafted by @Dark_eio (Mohammad Arshad)"
+        tvFooterWatermark.text = "NovaPulse v5.0 • Crafted by @Dark_eio (Mohammad Arshad)"
 
         val photoStr = prefs.devPhotoUri
         if (!photoStr.isNullOrBlank()) {
@@ -5575,22 +5746,14 @@ class MainActivity : AppCompatActivity() {
         val running = OverlayService.isRunning
         val med = isMedicalMode()
 
-        tvTopModeBadge.text = if (med) "Medical Mode • NovaPulse v4.6" else "Board Mode • NovaPulse v4.6"
+        tvTopModeBadge.text = if (med) "Medical Mode • NovaPulse v5.0" else "Board Mode • NovaPulse v5.0"
         tvTopStatusBadge.text = if (running) "● LIVE" else "● OFF"
         tvTopStatusBadge.setTextColor(Color.parseColor(if (running) "#22C55E" else "#FBBF24"))
         tvHomeStatus.text = if (running) "Floating Pill is LIVE over screen" else "Tap Start to launch floating overlay"
         btnStartStop.text = if (running) "Stop Overlay" else "Start Overlay"
         tvStudyLastPdfTitle.text = prefs.lastPdfTitle
 
-        val stats = UsageTrackerManager.getTodayStats(this)
-        val studiedMin = (stats.totalStudySeconds / 60L).toInt()
-        val hrs = studiedMin / 60
-        val mins = studiedMin % 60
         val goalMin = prefs.dailyGoalMinutes
-        val pct = ((studiedMin * 100f) / goalMin.coerceAtLeast(1)).toInt().coerceIn(0, 100)
-        tvHomeStudyTime.text = "${hrs}h ${String.format(Locale.ENGLISH, "%02d", mins)}m / ${goalMin / 60}h ($pct%)"
-        tvHomeStudyBreakdown.text = "Last PDF: ${prefs.lastPdfTitle}  •  Apps ${UsageTrackerManager.formatDurationShort(stats.appStudySeconds)}"
-        pbHomeStudy.progress = pct
         styleChip(btnGoal2h, goalMin == 120)
         styleChip(btnGoal4h, goalMin == 240)
         styleChip(btnGoal6h, goalMin == 360)
@@ -5600,15 +5763,53 @@ class MainActivity : AppCompatActivity() {
         tvHomeExamTitle.text = prefs.boardExamTitle
         tvHomeExamDate.text = "Target: ${prefs.getFormattedExamDate()}"
         tvHomeDaysLeft.text = "$daysLeft ${if (daysLeft == 1) "Day" else "Days"}"
+
         val ringKey = "${daysLeft}_${countdownPct}_${prefs.themeStyle}"
-        if (ringKey != lastCountdownCacheKey || cachedCountdownRing == null) {
-            try {
-                cachedCountdownRing = CyberWidgetRenderer.renderCountdownRingBadge(this, daysLeft, countdownPct, prefs.themeStyle)
-                lastCountdownCacheKey = ringKey
-            } catch (_: Throwable) {
+        val needRing = ringKey != lastCountdownCacheKey || cachedCountdownRing == null
+        cachedCountdownRing?.let { ivHomeCountdownRing.setImageBitmap(it) }
+
+        val nowMs = System.currentTimeMillis()
+        val needStats = (nowMs - lastUsageRefreshMs) > 4000L || tvHomeStudyTime.text.isNullOrBlank()
+        if (needStats || needRing) {
+            if (needStats) lastUsageRefreshMs = nowMs
+            val appCtx = applicationContext
+            val lastPdfSnap = prefs.lastPdfTitle
+            val themeSnap = prefs.themeStyle
+            bgUiExecutor.execute {
+                val stats = if (needStats) {
+                    try {
+                        UsageTrackerManager.getTodayStats(appCtx)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else null
+                val freshRing = if (needRing) {
+                    try {
+                        CyberWidgetRenderer.renderCountdownRingBadge(appCtx, daysLeft, countdownPct, themeSnap)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else null
+
+                runOnUiThread {
+                    if (!uiInitialized || isFinishing || isDestroyed) return@runOnUiThread
+                    if (stats != null) {
+                        val studiedMin = (stats.totalStudySeconds / 60L).toInt()
+                        val hrs = studiedMin / 60
+                        val mins = studiedMin % 60
+                        val pct = ((studiedMin * 100f) / goalMin.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                        tvHomeStudyTime.text = "${hrs}h ${String.format(Locale.ENGLISH, "%02d", mins)}m / ${goalMin / 60}h ($pct%)"
+                        tvHomeStudyBreakdown.text = "Last PDF: $lastPdfSnap  •  Apps ${UsageTrackerManager.formatDurationShort(stats.appStudySeconds)}"
+                        pbHomeStudy.progress = pct
+                    }
+                    if (freshRing != null) {
+                        cachedCountdownRing = freshRing
+                        lastCountdownCacheKey = ringKey
+                        ivHomeCountdownRing.setImageBitmap(freshRing)
+                    }
+                }
             }
         }
-        cachedCountdownRing?.let { ivHomeCountdownRing.setImageBitmap(it) }
 
         val modeLabel = if (med) "Medical / B.Sc." else "Board Class 12"
         tvSettingsStudySummary?.text = "$modeLabel • ${prefs.boardExamTitle} (${prefs.getFormattedExamDate()}) • Goal ${goalMin / 60}h"
@@ -5632,7 +5833,6 @@ class MainActivity : AppCompatActivity() {
         switchKeepAwake.isChecked = prefs.keepScreenAwake
 
         val hasOverlay = Settings.canDrawOverlays(this)
-        val hasAcc = isAccessibilityEnabled()
         val hasUsage = UsageTrackerManager.hasUsageAccessPermission(this)
         val hasLoc = hasLocationPermission()
         val hasMusic = isNotificationServiceEnabled()
@@ -5640,12 +5840,11 @@ class MainActivity : AppCompatActivity() {
         val hasAllFiles = hasAllFilesPermission()
         val hasBattery = isIgnoringBatteryOptimizations()
 
-        val activeCount = listOf(hasOverlay, hasAcc, hasUsage, hasLoc, hasMusic, hasAudio, hasAllFiles, hasBattery).count { it }
-        tvPermStatus.text = "$activeCount / 8 Permissions Active • Tap any row to configure"
-        tvPermStatus.setTextColor(Color.parseColor(if (activeCount >= 7) "#4ADE80" else "#FBBF24"))
+        val activeCount = listOf(hasOverlay, hasUsage, hasLoc, hasMusic, hasAudio, hasAllFiles, hasBattery).count { it }
+        tvPermStatus.text = "$activeCount / 7 Permissions Active • Tap any row to configure"
+        tvPermStatus.setTextColor(Color.parseColor(if (activeCount >= 6) "#4ADE80" else "#FBBF24"))
 
         updatePermissionBadge("overlay", hasOverlay)
-        updatePermissionBadge("circle", hasAcc)
         updatePermissionBadge("usage", hasUsage)
         updatePermissionBadge("location", hasLoc, softOptionalLabel = "AUTO-IP")
         updatePermissionBadge("media", hasMusic)
@@ -5660,10 +5859,10 @@ class MainActivity : AppCompatActivity() {
         if (etDevBio.text.isNullOrEmpty()) etDevBio.setText(prefs.devBio)
 
         renderDeveloperProfile()
-        renderHomeExamSheetList()
+        renderHomeExamSheetList(force = false)
         refreshMusicStatsAndCarousels(force = false)
         updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
-        if (currentTab == 3) renderPdfLibraryList()
+        if (currentTab == 3) renderPdfLibraryList(force = false)
     }
 
     private fun openUsageAccessSettings() {
@@ -5738,13 +5937,6 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
         return ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
-    }
-
-    private fun isAccessibilityEnabled(): Boolean {
-        if (StudyAccessibilityService.isReady()) return true
-        val cn = ComponentName(this, StudyAccessibilityService::class.java)
-        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
-        return enabled.contains(cn.flattenToString()) || enabled.contains(cn.flattenToShortString())
     }
 
     private fun isNotificationServiceEnabled(): Boolean {

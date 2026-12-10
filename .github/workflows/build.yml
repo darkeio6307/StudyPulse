@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout code
@@ -27,8 +29,16 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload APK
+      - name: Upload APK (No ZIP Compression)
         uses: actions/upload-artifact@v4
         with:
           name: StudyPulse-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          compression-level: 0
+
+      - name: Publish Direct APK Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: NovaPulse Build ${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk

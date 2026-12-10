@@ -23,6 +23,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 data class NovaTrack(
@@ -37,17 +38,16 @@ data class NovaTrack(
 
 object NovaMusicEngine {
 
-    private const val CACHE_EXPIRY_MS = 20L * 24L * 60L * 60L * 1000L // 20 days auto-delete
     private const val LOADING_LOCK_TIMEOUT_MS = 6500L
 
     private val executor = Executors.newSingleThreadExecutor()
-    private val cacheExecutor = Executors.newSingleThreadExecutor()
+    private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<(NovaTrack?, Boolean) -> Unit>()
     private val playedHistoryIds = LinkedHashSet<String>()
-    private val cachingInFlight = ConcurrentHashMap.newKeySet<String>()
     private val downloadingInFlight = ConcurrentHashMap.newKeySet<String>()
     private val playbackToken = AtomicLong(0L)
+    private val legacyCachePurged = AtomicBoolean(false)
 
     private var player: MediaPlayer? = null
     private var queue: List<NovaTrack> = emptyList()
@@ -102,55 +102,54 @@ object NovaMusicEngine {
         }
     }
 
-    // ================= AUTO-OFFLINE CACHE (20-DAY AUTO-EXPIRY) =================
+    // ================= ZERO AUTO-CACHE STORAGE GUARD + MANUAL MP3 DOWNLOAD =================
 
-    private fun getCacheDir(context: Context): File {
-        val dir = File(context.applicationContext.filesDir, "novamusic_cache")
-        if (!dir.exists()) dir.mkdirs()
-        return dir
-    }
+    private fun getLegacyCacheDir(context: Context): File =
+        File(context.applicationContext.filesDir, "novamusic_cache")
 
     private fun sanitizeId(id: String): String =
         id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(48)
 
     fun getCachedAudioFile(context: Context, trackId: String): File =
-        File(getCacheDir(context), "${sanitizeId(trackId)}.audio")
+        File(getLegacyCacheDir(context), "${sanitizeId(trackId)}.audio")
 
     fun getCachedArtFile(context: Context, trackId: String): File =
-        File(getCacheDir(context), "${sanitizeId(trackId)}.art")
+        File(getLegacyCacheDir(context), "${sanitizeId(trackId)}.art")
 
+    /**
+     * 20-day background auto-cache is permanently disabled to protect phone storage.
+     * Only songs explicitly saved/stored on the device count as offline.
+     */
     fun isTrackCachedOffline(context: Context, track: NovaTrack): Boolean {
-        if (track.isLocal) return true
-        val f = getCachedAudioFile(context, track.id)
-        return f.exists() && f.length() > 16_384L
+        return track.isLocal
     }
 
     fun getCachedArtPath(context: Context, track: NovaTrack): String? {
-        val f = getCachedArtFile(context, track.id)
-        return if (f.exists() && f.length() > 512L) f.absolutePath else null
+        return null
     }
 
+    /**
+     * Purges any leftover files from the old 20-day auto-cache folder once to reclaim phone storage.
+     */
     fun cleanupExpiredCacheAsync(context: Context) {
+        if (!legacyCachePurged.compareAndSet(false, true)) return
         val appCtx = context.applicationContext
-        cacheExecutor.execute {
-            cleanupExpiredCacheSync(appCtx)
+        downloadExecutor.execute {
+            purgeLegacyAutoCacheSync(appCtx)
         }
     }
 
-    private fun cleanupExpiredCacheSync(appContext: Context) {
+    private fun purgeLegacyAutoCacheSync(appContext: Context) {
         try {
-            val dir = getCacheDir(appContext)
-            val now = System.currentTimeMillis()
-            val audioFiles = dir.listFiles { f -> f.name.endsWith(".audio") } ?: return
-            for (audio in audioFiles) {
-                if (now - audio.lastModified() > CACHE_EXPIRY_MS) {
-                    val base = audio.name.removeSuffix(".audio")
-                    audio.delete()
-                    File(dir, "$base.art").delete()
+            val dir = getLegacyCacheDir(appContext)
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { f ->
+                    try {
+                        f.delete()
+                    } catch (_: Exception) {
+                    }
                 }
-            }
-            dir.listFiles { f -> f.name.endsWith(".tmp") || f.name.endsWith(".arttmp") }?.forEach {
-                if (now - it.lastModified() > 24L * 60L * 60L * 1000L) it.delete()
+                dir.delete()
             }
         } catch (_: Exception) {
         }
@@ -171,21 +170,15 @@ object NovaMusicEngine {
             return
         }
 
-        cacheExecutor.execute {
+        downloadExecutor.execute {
             var tempFile: File? = null
             try {
-                val cached = getCachedAudioFile(appCtx, track.id)
-                val sourceFile: File = if (cached.exists() && cached.length() > 16_384L) {
-                    cached
-                } else {
-                    val tmp = File(getCacheDir(appCtx), "dl_${sanitizeId(track.id)}.tmp")
-                    tempFile = tmp
-                    val ok = downloadFileSync(track.streamUrl, tmp, maxBytes = 35L * 1024 * 1024)
-                    if (!ok) {
-                        mainHandler.post { onComplete(false, "Download failed. Check internet.") }
-                        return@execute
-                    }
-                    tmp
+                val tmp = File(appCtx.cacheDir, "novapulse_dl_${sanitizeId(track.id)}_${System.currentTimeMillis()}.tmp")
+                tempFile = tmp
+                val ok = downloadFileSync(track.streamUrl, tmp, maxBytes = 35L * 1024 * 1024)
+                if (!ok) {
+                    mainHandler.post { onComplete(false, "Download failed. Check internet.") }
+                    return@execute
                 }
 
                 val safeTitle = track.title.replace(Regex("[^a-zA-Z0-9 ._-]"), "").trim().take(42).ifBlank { "NovaSong" }
@@ -210,7 +203,7 @@ object NovaMusicEngine {
                         return@execute
                     }
                     appCtx.contentResolver.openOutputStream(uri)?.use { out ->
-                        FileInputStream(sourceFile).use { inp -> inp.copyTo(out) }
+                        FileInputStream(tmp).use { inp -> inp.copyTo(out) }
                     }
                     val doneValues = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
                     appCtx.contentResolver.update(uri, doneValues, null, null)
@@ -219,7 +212,7 @@ object NovaMusicEngine {
                     val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "NovaPulse")
                     if (!musicDir.exists()) musicDir.mkdirs()
                     val dest = File(musicDir, displayName)
-                    FileInputStream(sourceFile).use { inp ->
+                    FileInputStream(tmp).use { inp ->
                         FileOutputStream(dest).use { out -> inp.copyTo(out) }
                     }
                 }
@@ -228,69 +221,12 @@ object NovaMusicEngine {
             } catch (_: Exception) {
                 mainHandler.post { onComplete(false, "Save failed. Check storage space.") }
             } finally {
-                tempFile?.delete()
+                try {
+                    tempFile?.delete()
+                } catch (_: Exception) {
+                }
                 downloadingInFlight.remove(track.id)
             }
-        }
-    }
-
-    private fun cacheTrackInBackground(appContext: Context, track: NovaTrack) {
-        if (track.isLocal || !track.streamUrl.startsWith("http")) return
-        val audioFile = getCachedAudioFile(appContext, track.id)
-        if (audioFile.exists() && audioFile.length() > 16_384L) {
-            audioFile.setLastModified(System.currentTimeMillis())
-            return
-        }
-        if (!cachingInFlight.add(track.id)) return
-
-        cacheExecutor.execute {
-            try {
-                cleanupExpiredCacheSync(appContext)
-
-                val tmpAudio = File(getCacheDir(appContext), "${sanitizeId(track.id)}.tmp")
-                if (downloadFileSync(track.streamUrl, tmpAudio, maxBytes = 25L * 1024 * 1024)) {
-                    if (audioFile.exists()) audioFile.delete()
-                    tmpAudio.renameTo(audioFile)
-                } else {
-                    tmpAudio.delete()
-                }
-
-                val artUrl = track.artworkUrl
-                if (!artUrl.isNullOrBlank() && artUrl.startsWith("http")) {
-                    val artFile = getCachedArtFile(appContext, track.id)
-                    if (!artFile.exists() || artFile.length() < 512L) {
-                        val tmpArt = File(getCacheDir(appContext), "${sanitizeId(track.id)}.arttmp")
-                        if (downloadFileSync(artUrl, tmpArt, maxBytes = 2L * 1024 * 1024)) {
-                            if (artFile.exists()) artFile.delete()
-                            tmpArt.renameTo(artFile)
-                        } else {
-                            tmpArt.delete()
-                        }
-                    }
-                }
-
-                trimOfflineCache(appContext, maxSongs = 50)
-                mainHandler.post { notifyState(appContext) }
-            } catch (_: Exception) {
-            } finally {
-                cachingInFlight.remove(track.id)
-            }
-        }
-    }
-
-    private fun trimOfflineCache(appContext: Context, maxSongs: Int) {
-        try {
-            val dir = getCacheDir(appContext)
-            val audioFiles = dir.listFiles { f -> f.name.endsWith(".audio") } ?: return
-            if (audioFiles.size <= maxSongs) return
-            val sorted = audioFiles.sortedBy { it.lastModified() }
-            val toDelete = sorted.take(audioFiles.size - maxSongs)
-            for (old in toDelete) {
-                val base = old.name.removeSuffix(".audio")
-                old.delete()
-                File(dir, "$base.art").delete()
-            }
-        } catch (_: Exception) {
         }
     }
 
@@ -302,7 +238,7 @@ object NovaMusicEngine {
                 connectTimeout = 9000
                 readTimeout = 15000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "NovaPulse/4.5 (Android)")
+                setRequestProperty("User-Agent", "NovaPulse/5.0 (Android)")
             }
             if (conn.responseCode !in 200..299) return false
             var total = 0L
@@ -578,7 +514,7 @@ object NovaMusicEngine {
                 requestMethod = "GET"
                 connectTimeout = 6500
                 readTimeout = 6500
-                setRequestProperty("User-Agent", "NovaPulse/4.5 (Android)")
+                setRequestProperty("User-Agent", "NovaPulse/5.0 (Android)")
             }
             if (conn.responseCode == 200) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -602,6 +538,7 @@ object NovaMusicEngine {
 
     private fun playTrackInternal(appContext: Context, track: NovaTrack, token: Long) {
         if (token != playbackToken.get()) return
+        cleanupExpiredCacheAsync(appContext)
         releasePlayerOnly()
         currentTrack = track
         isPlaying = false
@@ -633,17 +570,11 @@ object NovaMusicEngine {
                     .build()
             )
 
-            val cachedFile = getCachedAudioFile(appContext, track.id)
-            when {
-                track.isLocal -> mp.setDataSource(appContext, Uri.parse(track.streamUrl))
-                cachedFile.exists() && cachedFile.length() > 16_384L -> {
-                    cachedFile.setLastModified(System.currentTimeMillis())
-                    mp.setDataSource(cachedFile.absolutePath)
-                }
-                else -> {
-                    mp.setDataSource(track.streamUrl)
-                    cacheTrackInBackground(appContext, track)
-                }
+            // Direct streaming for online tracks — zero background disk caching
+            if (track.isLocal) {
+                mp.setDataSource(appContext, Uri.parse(track.streamUrl))
+            } else {
+                mp.setDataSource(track.streamUrl)
             }
 
             mp.setOnPreparedListener { readyPlayer ->
@@ -694,7 +625,14 @@ object NovaMusicEngine {
 
         val prefs = PrefsManager(appContext)
         if (!forceAutoNext && !prefs.musicAutoNextSimilar) {
-            stopAndRelease(appContext)
+            // Keep paused at end like real music apps instead of killing the player
+            isPlaying = false
+            isLoading = false
+            try {
+                player?.seekTo(0)
+            } catch (_: Exception) {
+            }
+            notifyState(appContext)
             return
         }
 
@@ -707,7 +645,9 @@ object NovaMusicEngine {
                 currentIndex = pool.indexOf(nextLocal).coerceAtLeast(0)
                 playTrackInternal(appContext, nextLocal, token)
             } else {
-                stopAndRelease(appContext)
+                isPlaying = false
+                isLoading = false
+                notifyState(appContext)
             }
             return
         }
@@ -734,19 +674,13 @@ object NovaMusicEngine {
                     queue = similar
                     currentIndex = similar.indexOf(nextPick).coerceAtLeast(0)
                     playTrackInternal(appContext, nextPick, token)
+                } else if (queue.size > 1 && currentIndex + 1 < queue.size) {
+                    currentIndex++
+                    playTrackInternal(appContext, queue[currentIndex], token)
                 } else {
-                    val cachedFallback = prefs.getRecentTracks().firstOrNull {
-                        it.id != finishedTrack.id && isTrackCachedOffline(appContext, it)
-                    }
-                    if (cachedFallback != null) {
-                        playTrackInternal(appContext, cachedFallback, token)
-                    } else if (queue.size > 1 && currentIndex + 1 < queue.size) {
-                        currentIndex++
-                        playTrackInternal(appContext, queue[currentIndex], token)
-                    } else {
-                        isLoading = false
-                        stopAndRelease(appContext)
-                    }
+                    isLoading = false
+                    isPlaying = false
+                    notifyState(appContext)
                 }
             }
         }
@@ -783,6 +717,13 @@ object NovaMusicEngine {
                 return
             } catch (_: Exception) {
             }
+        }
+        // If player was released while a track is still loaded, cleanly restart that track
+        val track = currentTrack
+        if (track != null) {
+            val token = playbackToken.incrementAndGet()
+            playTrackInternal(appCtx, track, token)
+            return
         }
         MediaListenerService.togglePlayPause(appCtx)
     }

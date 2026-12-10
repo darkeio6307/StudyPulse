@@ -267,6 +267,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnFullRepeat: TextView
     private lateinit var btnFullAutoNext: TextView
     private var btnFullDownloadDevice: LinearLayout? = null
+    private var btnFullUpNext: TextView? = null
+    private var btnFullSleepTimer: TextView? = null
     private var fullLoadingPill: LinearLayout? = null
 
     // Legacy Study Views (bound for XML compatibility + synced with Settings/Sidebar tools)
@@ -350,6 +352,7 @@ class MainActivity : AppCompatActivity() {
                 seekFullMusic.progress = pos.coerceIn(0, dur)
                 tvFullElapsed.text = formatMs(pos)
                 tvFullTotal.text = formatMs(dur)
+                updateSleepTimerPill()
             }
             if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
                 mainHandler.postDelayed(this, 750L)
@@ -3168,6 +3171,118 @@ class MainActivity : AppCompatActivity() {
             bottomRow.addView(dlBtn)
             btnFullDownloadDevice = dlBtn
         }
+
+        val playerParent = bottomRow.parent as? LinearLayout
+        if (playerParent != null && playerParent.findViewWithTag<View>("full_pro_tools_row") == null) {
+            val bottomIdx = playerParent.indexOfChild(bottomRow)
+            val proRow = LinearLayout(this).apply {
+                tag = "full_pro_tools_row"
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            }
+
+            val upNextBtn = TextView(this).apply {
+                text = "☰  Up Next (Smart Radio)"
+                setTextColor(Color.parseColor("#7DD3FC"))
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#CC0A1B36"))
+                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                }
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+                setOnClickListener { showUpNextQueueDialog() }
+            }
+            btnFullUpNext = upNextBtn
+
+            val sleepBtn = TextView(this).apply {
+                text = "⏱  Sleep: Off"
+                setTextColor(Color.parseColor("#FDE047"))
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#26FBBF24"))
+                    setStroke(dp(1), Color.parseColor("#66FBBF24"))
+                }
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setOnClickListener { cycleSleepTimer() }
+            }
+            btnFullSleepTimer = sleepBtn
+
+            proRow.addView(upNextBtn)
+            proRow.addView(sleepBtn)
+            playerParent.addView(proRow, bottomIdx + 1)
+        }
+    }
+
+    private fun cycleSleepTimer() {
+        val remMin = ((NovaMusicEngine.getSleepTimerRemainingMs() + 59_000L) / 60_000L).toInt()
+        val nextMin = when {
+            remMin <= 0 -> 15
+            remMin <= 15 -> 30
+            remMin <= 30 -> 45
+            remMin <= 45 -> 60
+            else -> 0
+        }
+        NovaMusicEngine.setSleepTimerMinutes(this, nextMin)
+        updateSleepTimerPill()
+        val msg = if (nextMin == 0) "Sleep Timer turned OFF" else "Sleep Timer set: Music pauses in $nextMin min"
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateSleepTimerPill() {
+        val btn = btnFullSleepTimer ?: return
+        val remMs = NovaMusicEngine.getSleepTimerRemainingMs()
+        if (remMs > 0L) {
+            val mins = ((remMs + 59_000L) / 60_000L).toInt()
+            btn.text = "⏱  Sleep: ${mins}m"
+            btn.setTextColor(Color.parseColor("#030917"))
+            btn.background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#FDE047"))
+            }
+        } else {
+            btn.text = "⏱  Sleep: Off"
+            btn.setTextColor(Color.parseColor("#FDE047"))
+            btn.background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#26FBBF24"))
+                setStroke(dp(1), Color.parseColor("#66FBBF24"))
+            }
+        }
+        val upCount = NovaMusicEngine.getUpNextTracks().size
+        btnFullUpNext?.text = if (upCount > 0) "☰  Up Next ($upCount)" else "☰  Up Next (Auto)"
+    }
+
+    private fun showUpNextQueueDialog() {
+        val upcoming = NovaMusicEngine.getUpNextTracks()
+        if (upcoming.isEmpty()) {
+            Toast.makeText(this, "Smart Radio is preparing fresh songs for you...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = upcoming.take(15).mapIndexed { idx, t ->
+            "${idx + 1}. ${t.title}\n    ${t.artist}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Up Next • Smart Radio Queue")
+            .setItems(labels) { _, which ->
+                NovaMusicEngine.jumpToUpNextOffset(this, which)
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun triggerDownloadToDevice(track: NovaTrack) {
@@ -5969,6 +6084,7 @@ class MainActivity : AppCompatActivity() {
         loadArtSafe(ivFullPlayerArt, artSource, R.drawable.img_music_cover_default, 600, 600)
 
         syncShuffleRepeatUi()
+        updateSleepTimerPill()
         updateMiniPlayerVisibility()
     }
 

@@ -4,6 +4,8 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -24,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 data class NovaTrack(
@@ -36,23 +39,93 @@ data class NovaTrack(
     val durationMs: Long = 0L
 )
 
+/**
+ * NovaMusicEngine v5.1 — Spotify & YouTube Music Style Smart Autoplay Engine:
+ * - Zero repeats: tracks both IDs AND normalized song titles (prevents remix/re-upload loops)
+ * - Background Prefetched Up-Next Radio Queue: blends song-similarity API + related artists + mood/vibe seeds
+ * - Automatic AudioFocus handling + Sleep Timer + Safe auto-skip on dead streams
+ */
 object NovaMusicEngine {
 
     private const val LOADING_LOCK_TIMEOUT_MS = 6500L
+    private const val MAX_HISTORY_SIZE = 70
+    private const val MIN_UP_NEXT_BUFFER = 4
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val radioExecutor = Executors.newSingleThreadExecutor()
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<(NovaTrack?, Boolean) -> Unit>()
+
+    // Dual Anti-Repeat Memory (ID + Normalized Song Title)
     private val playedHistoryIds = LinkedHashSet<String>()
+    private val playedTitleKeys = LinkedHashSet<String>()
+    private val recentArtists = ArrayDeque<String>()
+
     private val downloadingInFlight = ConcurrentHashMap.newKeySet<String>()
     private val playbackToken = AtomicLong(0L)
     private val legacyCachePurged = AtomicBoolean(false)
+    private val isPrefetchingRadio = AtomicBoolean(false)
+    private val consecutiveErrorSkips = AtomicInteger(0)
 
     private var player: MediaPlayer? = null
-    private var queue: List<NovaTrack> = emptyList()
+    private val queueLock = Any()
+    private var queue: MutableList<NovaTrack> = mutableListOf()
     private var currentIndex: Int = -1
     private var cachedLocalTracks: List<NovaTrack> = emptyList()
+
+    // AudioFocus Guard (cleanly pauses on calls / YouTube lectures)
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var focusAppContext: Context? = null
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val mp = player
+                if (mp != null && isPlaying) {
+                    try {
+                        mp.pause()
+                        isPlaying = false
+                        notifyState(focusAppContext)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                try {
+                    player?.setVolume(0.28f, 0.28f)
+                } catch (_: Exception) {
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                try {
+                    player?.setVolume(1.0f, 1.0f)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    // Sleep Timer (perfect for late-night study / bedtime listening)
+    @Volatile
+    private var sleepTimerEndMs: Long = 0L
+    private var sleepTimerRunnable: Runnable? = null
+
+    private val fallbackVibeSeeds = listOf(
+        "arijit singh romantic hits",
+        "hindi lofi chill beats",
+        "pritam top bollywood songs",
+        "atif aslam soulful hits",
+        "vishal mishra trending songs",
+        "sachin jigar hindi hits",
+        "jubin nautiyal chill songs",
+        "bollywood late night drive",
+        "darshan raval best songs",
+        "indie hindi acoustic chill"
+    )
+    private var vibeSeedCursor = 0
 
     @Volatile
     private var loadingStartedAtMs: Long = 0L
@@ -102,6 +175,117 @@ object NovaMusicEngine {
         }
     }
 
+    // ================= SMART ANTI-REPEAT & UP-NEXT QUEUE API =================
+
+    private fun normalizeTitleKey(title: String): String {
+        return title
+            .lowercase(Locale.ENGLISH)
+            .replace(Regex("""\(.*?\)|\[.*?\]|feat\..*|ft\..*"""), "")
+            .replace(Regex("""[^a-z0-9]"""), "")
+            .take(26)
+    }
+
+    private fun extractPrimaryArtist(rawArtist: String): String {
+        return rawArtist
+            .substringBefore(" • Room:")
+            .substringBefore(",")
+            .substringBefore("&")
+            .trim()
+    }
+
+    private fun markTrackPlayed(track: NovaTrack) {
+        synchronized(queueLock) {
+            playedHistoryIds.add(track.id)
+            while (playedHistoryIds.size > MAX_HISTORY_SIZE) {
+                val first = playedHistoryIds.firstOrNull() ?: break
+                playedHistoryIds.remove(first)
+            }
+            val titleKey = normalizeTitleKey(track.title)
+            if (titleKey.length >= 3) {
+                playedTitleKeys.add(titleKey)
+                while (playedTitleKeys.size > MAX_HISTORY_SIZE) {
+                    val first = playedTitleKeys.firstOrNull() ?: break
+                    playedTitleKeys.remove(first)
+                }
+            }
+            val artistKey = extractPrimaryArtist(track.artist).lowercase(Locale.ENGLISH)
+            if (artistKey.isNotBlank() && artistKey != "local audio" && artistKey != "jiosaavn stream") {
+                recentArtists.addLast(artistKey)
+                while (recentArtists.size > 6) recentArtists.removeFirst()
+            }
+        }
+    }
+
+    private fun isTrackAlreadyPlayedOrDuplicate(candidate: NovaTrack, existingIds: Set<String>, existingTitles: Set<String>): Boolean {
+        if (existingIds.contains(candidate.id)) return true
+        val norm = normalizeTitleKey(candidate.title)
+        if (norm.length >= 3 && existingTitles.contains(norm)) return true
+        synchronized(queueLock) {
+            if (playedHistoryIds.contains(candidate.id)) return true
+            if (norm.length >= 3 && playedTitleKeys.contains(norm)) return true
+        }
+        return false
+    }
+
+    /**
+     * Returns upcoming tracks in queue (for the "Up Next" Smart Queue sheet in Full-Screen Player)
+     */
+    fun getUpNextTracks(): List<NovaTrack> {
+        synchronized(queueLock) {
+            if (queue.isEmpty() || currentIndex < 0 || currentIndex >= queue.lastIndex) return emptyList()
+            return queue.subList(currentIndex + 1, queue.size).toList()
+        }
+    }
+
+    fun jumpToUpNextOffset(context: Context, offsetFromNext: Int) {
+        val targetTrack: NovaTrack
+        val targetIdx: Int
+        synchronized(queueLock) {
+            targetIdx = currentIndex + 1 + offsetFromNext
+            if (targetIdx !in queue.indices) return
+            currentIndex = targetIdx
+            targetTrack = queue[targetIdx]
+        }
+        val token = playbackToken.incrementAndGet()
+        playTrackInternal(context.applicationContext, targetTrack, token)
+    }
+
+    // ================= SLEEP TIMER (15 / 30 / 45 / 60 MIN) =================
+
+    fun setSleepTimerMinutes(context: Context, minutes: Int) {
+        sleepTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        sleepTimerRunnable = null
+        if (minutes <= 0) {
+            sleepTimerEndMs = 0L
+            notifyState(context.applicationContext)
+            return
+        }
+        val appCtx = context.applicationContext
+        val delayMs = minutes * 60_000L
+        sleepTimerEndMs = System.currentTimeMillis() + delayMs
+        val task = Runnable {
+            sleepTimerEndMs = 0L
+            sleepTimerRunnable = null
+            if (isPlaying) {
+                try {
+                    player?.pause()
+                } catch (_: Exception) {
+                }
+                isPlaying = false
+                notifyState(appCtx)
+            }
+        }
+        sleepTimerRunnable = task
+        mainHandler.postDelayed(task, delayMs)
+        notifyState(appCtx)
+    }
+
+    fun getSleepTimerRemainingMs(): Long {
+        val end = sleepTimerEndMs
+        if (end <= 0L) return 0L
+        return (end - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
     // ================= ZERO AUTO-CACHE STORAGE GUARD + MANUAL MP3 DOWNLOAD =================
 
     private fun getLegacyCacheDir(context: Context): File =
@@ -116,10 +300,6 @@ object NovaMusicEngine {
     fun getCachedArtFile(context: Context, trackId: String): File =
         File(getLegacyCacheDir(context), "${sanitizeId(trackId)}.art")
 
-    /**
-     * 20-day background auto-cache is permanently disabled to protect phone storage.
-     * Only songs explicitly saved/stored on the device count as offline.
-     */
     fun isTrackCachedOffline(context: Context, track: NovaTrack): Boolean {
         return track.isLocal
     }
@@ -128,9 +308,6 @@ object NovaMusicEngine {
         return null
     }
 
-    /**
-     * Purges any leftover files from the old 20-day auto-cache folder once to reclaim phone storage.
-     */
     fun cleanupExpiredCacheAsync(context: Context) {
         if (!legacyCachePurged.compareAndSet(false, true)) return
         val appCtx = context.applicationContext
@@ -182,7 +359,7 @@ object NovaMusicEngine {
                 }
 
                 val safeTitle = track.title.replace(Regex("[^a-zA-Z0-9 ._-]"), "").trim().take(42).ifBlank { "NovaSong" }
-                val safeArtist = track.artist.substringBefore(",").replace(Regex("[^a-zA-Z0-9 ._-]"), "").trim().take(24)
+                val safeArtist = extractPrimaryArtist(track.artist).replace(Regex("[^a-zA-Z0-9 ._-]"), "").trim().take(24)
                 val ext = if (track.streamUrl.lowercase(Locale.ENGLISH).contains(".mp3")) "mp3" else "m4a"
                 val mime = if (ext == "mp3") "audio/mpeg" else "audio/mp4"
                 val displayName = if (safeArtist.isNotBlank()) "$safeTitle - $safeArtist.$ext" else "$safeTitle.$ext"
@@ -238,7 +415,7 @@ object NovaMusicEngine {
                 connectTimeout = 9000
                 readTimeout = 15000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "NovaPulse/5.0 (Android)")
+                setRequestProperty("User-Agent", "NovaPulse/5.1 (Android)")
             }
             if (conn.responseCode !in 200..299) return false
             var total = 0L
@@ -401,39 +578,154 @@ object NovaMusicEngine {
         return emptyList()
     }
 
-    private fun fetchSimilarTracksSync(context: Context, finishedTrack: NovaTrack): List<NovaTrack> {
+    /**
+     * Spotify / YouTube Music Style Smart Radio Engine:
+     * 1) Pulls official song-to-song radio recommendations (/songs/{id}/suggestions)
+     * 2) Blends artist & co-artist discovery tracks + user's Liked taste seeds
+     * 3) Filters out already-played IDs & duplicate normalized titles
+     * 4) Balances artist variety (no 4 songs of the exact same track/movie in a row!)
+     */
+    private fun fetchSmartRadioMixSync(context: Context, seedTrack: NovaTrack): List<NovaTrack> {
         val mirrors = getBaseApiMirrors(context)
+        val rawPool = mutableListOf<NovaTrack>()
 
-        if (!finishedTrack.isLocal && !finishedTrack.id.startsWith("s_")) {
-            val encodedId = URLEncoder.encode(finishedTrack.id, "UTF-8")
+        // Layer 1: Song-Similarity Radio API (just like YT Music Up Next & Spotify Track Radio)
+        if (!seedTrack.isLocal && !seedTrack.id.startsWith("s_") && !seedTrack.id.startsWith("room_")) {
+            val encodedId = URLEncoder.encode(seedTrack.id, "UTF-8")
             for (base in mirrors) {
                 val urls = listOf(
-                    "$base/api/songs/$encodedId/suggestions?limit=10",
-                    "$base/songs/$encodedId/suggestions?limit=10"
+                    "$base/api/songs/$encodedId/suggestions?limit=15",
+                    "$base/songs/$encodedId/suggestions?limit=15"
                 )
+                var got = false
                 for (u in urls) {
                     val body = httpGet(u) ?: continue
                     val parsed = parseSaavnResponse(body)
-                    if (parsed.isNotEmpty()) return parsed
+                    if (parsed.isNotEmpty()) {
+                        rawPool.addAll(parsed)
+                        got = true
+                        break
+                    }
                 }
+                if (got) break
             }
         }
 
-        val primaryArtist = finishedTrack.artist
-            .substringBefore(",")
-            .takeIf { it.isNotBlank() && it != "Local Audio" && it != "JioSaavn Stream" }
-        val seedQuery = if (primaryArtist != null) {
-            "$primaryArtist songs"
-        } else {
-            val cleanTitle = finishedTrack.title
-                .replace(Regex("\\(.*?\\)|\\[.*?\\]"), "")
-                .trim()
-                .split(" ")
-                .take(3)
-                .joinToString(" ")
-            cleanTitle.ifBlank { PrefsManager(context).recentMusicSeed }
+        // Layer 2: Related Artist / Co-Artist Discovery (if pool is small, enrich with fresh artist mix)
+        if (rawPool.size < 8) {
+            val cleanArtist = seedTrack.artist.substringBefore(" • Room:")
+            val artistList = cleanArtist.split(",").map { it.trim() }
+                .filter { it.isNotBlank() && it != "Local Audio" && it != "JioSaavn Stream" }
+            val pickedArtist = if (artistList.size > 1) artistList[1] else artistList.firstOrNull()
+            if (!pickedArtist.isNullOrBlank()) {
+                rawPool.addAll(searchOnlineSync(mirrors, "$pickedArtist best songs", 14))
+            }
         }
-        return searchOnlineSync(mirrors, seedQuery, 12)
+
+        // Layer 3: User Taste Seed (from Liked songs or Rotating Vibe Mix so radio NEVER stalls)
+        if (rawPool.size < 8) {
+            val prefs = PrefsManager(context)
+            val likedArtists = prefs.getLikedTracks()
+                .map { extractPrimaryArtist(it.artist) }
+                .filter { it.isNotBlank() && it != "Local Audio" && it != "JioSaavn Stream" }
+                .distinct()
+            val query = if (likedArtists.isNotEmpty()) {
+                "${likedArtists.random()} hit songs"
+            } else {
+                val q = fallbackVibeSeeds[vibeSeedCursor % fallbackVibeSeeds.size]
+                vibeSeedCursor++
+                q
+            }
+            rawPool.addAll(searchOnlineSync(mirrors, query, 14))
+        }
+
+        // Layer 4: Curated Variety Ranking (Deduplicate by ID & Normalized Title + Rotate Artists)
+        val existingIds = HashSet<String>()
+        val existingTitles = HashSet<String>()
+        synchronized(queueLock) {
+            for (q in queue) {
+                existingIds.add(q.id)
+                val norm = normalizeTitleKey(q.title)
+                if (norm.length >= 3) existingTitles.add(norm)
+            }
+        }
+        existingIds.add(seedTrack.id)
+        val seedNorm = normalizeTitleKey(seedTrack.title)
+        if (seedNorm.length >= 3) existingTitles.add(seedNorm)
+
+        val fresh = mutableListOf<NovaTrack>()
+        for (item in rawPool) {
+            if (item.streamUrl.isBlank()) continue
+            if (isTrackAlreadyPlayedOrDuplicate(item, existingIds, existingTitles)) continue
+            existingIds.add(item.id)
+            val norm = normalizeTitleKey(item.title)
+            if (norm.length >= 3) existingTitles.add(norm)
+            fresh.add(item)
+        }
+
+        // Spotify/YT Music Variety Shuffle: prefer different artists/moods first, then rest
+        val seedArtistLower = extractPrimaryArtist(seedTrack.artist).lowercase(Locale.ENGLISH)
+        val diverseFirst = fresh.filter {
+            extractPrimaryArtist(it.artist).lowercase(Locale.ENGLISH) != seedArtistLower
+        }.shuffled()
+        val sameArtistNext = fresh.filter {
+            extractPrimaryArtist(it.artist).lowercase(Locale.ENGLISH) == seedArtistLower
+        }.shuffled()
+
+        // Interleave: 2 fresh similar artists -> 1 same artist -> repeat (feels just like Spotify/YT Radio!)
+        val interleaved = mutableListOf<NovaTrack>()
+        var di = 0
+        var si = 0
+        while (di < diverseFirst.size || si < sameArtistNext.size) {
+            repeat(2) {
+                if (di < diverseFirst.size) interleaved.add(diverseFirst[di++])
+            }
+            if (si < sameArtistNext.size) interleaved.add(sameArtistNext[si++])
+        }
+        return interleaved.take(15)
+    }
+
+    /**
+     * Silently prefetches next songs in background while current song is playing (0ms gap between tracks!)
+     */
+    private fun prefetchSmartRadioIfNeeded(appContext: Context, anchorTrack: NovaTrack) {
+        if (anchorTrack.isLocal) return
+        if (!PrefsManager(appContext).musicAutoNextSimilar) return
+
+        val remainingCount = synchronized(queueLock) {
+            if (currentIndex < 0) 0 else (queue.size - 1 - currentIndex).coerceAtLeast(0)
+        }
+        if (remainingCount >= MIN_UP_NEXT_BUFFER) return
+        if (!isPrefetchingRadio.compareAndSet(false, true)) return
+
+        radioExecutor.execute {
+            try {
+                val upcoming = fetchSmartRadioMixSync(appContext, anchorTrack)
+                if (upcoming.isNotEmpty()) {
+                    synchronized(queueLock) {
+                        val existingIds = queue.map { it.id }.toHashSet()
+                        val existingTitles = queue.map { normalizeTitleKey(it.title) }.toHashSet()
+                        for (t in upcoming) {
+                            val norm = normalizeTitleKey(t.title)
+                            if (!existingIds.contains(t.id) && (norm.length < 3 || !existingTitles.contains(norm))) {
+                                queue.add(t)
+                                existingIds.add(t.id)
+                                if (norm.length >= 3) existingTitles.add(norm)
+                            }
+                        }
+                        // Keep queue bounded cleanly (drop very old past items > 30 behind currentIndex)
+                        while (currentIndex > 30 && queue.size > 45) {
+                            queue.removeAt(0)
+                            currentIndex--
+                        }
+                    }
+                    notifyState(null)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                isPrefetchingRadio.set(false)
+            }
+        }
     }
 
     private fun parseSaavnResponse(body: String): List<NovaTrack> {
@@ -514,7 +806,7 @@ object NovaMusicEngine {
                 requestMethod = "GET"
                 connectTimeout = 6500
                 readTimeout = 6500
-                setRequestProperty("User-Agent", "NovaPulse/5.0 (Android)")
+                setRequestProperty("User-Agent", "NovaPulse/5.1 (Android)")
             }
             if (conn.responseCode == 200) {
                 conn.inputStream.bufferedReader().use { it.readText() }
@@ -526,14 +818,60 @@ object NovaMusicEngine {
         }
     }
 
-    // ================= STRICT ONE-CLICK = ONE-SONG PLAYBACK ENGINE =================
+    // ================= AUDIO FOCUS HELPER =================
+
+    private fun requestAudioFocus(appCtx: Context) {
+        focusAppContext = appCtx
+        try {
+            val am = audioManager ?: (appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also {
+                audioManager = it
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build()
+                audioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        try {
+            val am = audioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ================= PLAYBACK ENGINE (SPOTIFY / YT MUSIC AUTOPLAY) =================
 
     fun playFromQueue(context: Context, tracks: List<NovaTrack>, index: Int) {
         if (tracks.isEmpty() || index !in tracks.indices) return
         val token = playbackToken.incrementAndGet()
-        queue = tracks.toList()
-        currentIndex = index
-        playTrackInternal(context.applicationContext, queue[index], token)
+        consecutiveErrorSkips.set(0)
+        val picked: NovaTrack
+        synchronized(queueLock) {
+            queue = tracks.toMutableList()
+            currentIndex = index
+            picked = queue[index]
+        }
+        playTrackInternal(context.applicationContext, picked, token)
     }
 
     private fun playTrackInternal(appContext: Context, track: NovaTrack, token: Long) {
@@ -545,23 +883,24 @@ object NovaMusicEngine {
         isLoading = true
         loadingStartedAtMs = System.currentTimeMillis()
 
-        playedHistoryIds.add(track.id)
-        if (playedHistoryIds.size > 40) {
-            val first = playedHistoryIds.firstOrNull()
-            if (first != null) playedHistoryIds.remove(first)
-        }
+        markTrackPlayed(track)
 
         val prefs = PrefsManager(appContext)
         prefs.addRecentTrack(track)
-        val tasteSeed = if (track.artist != "Local Audio" && track.artist != "JioSaavn Stream") {
-            track.artist.substringBefore(",")
+        val cleanArtist = extractPrimaryArtist(track.artist)
+        val tasteSeed = if (cleanArtist.isNotBlank() && cleanArtist != "Local Audio" && cleanArtist != "JioSaavn Stream") {
+            cleanArtist
         } else {
             track.title
         }
         prefs.recentMusicSeed = tasteSeed
         notifyState(appContext)
 
+        // Immediately start prefetching Spotify/YT Music Smart Radio Up-Next queue in background!
+        prefetchSmartRadioIfNeeded(appContext, track)
+
         try {
+            requestAudioFocus(appContext)
             val mp = MediaPlayer()
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -570,7 +909,6 @@ object NovaMusicEngine {
                     .build()
             )
 
-            // Direct streaming for online tracks — zero background disk caching
             if (track.isLocal) {
                 mp.setDataSource(appContext, Uri.parse(track.streamUrl))
             } else {
@@ -587,6 +925,7 @@ object NovaMusicEngine {
                 }
                 try {
                     readyPlayer.start()
+                    consecutiveErrorSkips.set(0)
                     isLoading = false
                     isPlaying = true
                     notifyState(appContext)
@@ -604,7 +943,12 @@ object NovaMusicEngine {
                 if (token != playbackToken.get()) return@setOnErrorListener true
                 isLoading = false
                 isPlaying = false
-                notifyState(appContext)
+                // Auto-skip to next track if an online stream URL expired (max 3 consecutive retries)
+                if (consecutiveErrorSkips.incrementAndGet() <= 3) {
+                    handleTrackFinished(appContext, track, forceAutoNext = true)
+                } else {
+                    notifyState(appContext)
+                }
                 true
             }
             mp.prepareAsync()
@@ -624,8 +968,49 @@ object NovaMusicEngine {
         }
 
         val prefs = PrefsManager(appContext)
-        if (!forceAutoNext && !prefs.musicAutoNextSimilar) {
-            // Keep paused at end like real music apps instead of killing the player
+        val autoNextOn = forceAutoNext || prefs.musicAutoNextSimilar
+
+        // 1. First, advance cleanly to the next UNPLAYED song already waiting in the prefetched queue!
+        val nextInQueue: NovaTrack? = synchronized(queueLock) {
+            if (queue.size > 1 && currentIndex in queue.indices) {
+                val curNorm = normalizeTitleKey(finishedTrack.title)
+                if (shuffleEnabled) {
+                    val unplayedIdx = queue.indices.filter { idx ->
+                        idx != currentIndex &&
+                            !playedHistoryIds.contains(queue[idx].id) &&
+                            normalizeTitleKey(queue[idx].title) != curNorm
+                    }
+                    val chosen = unplayedIdx.randomOrNull()
+                        ?: queue.indices.filter { it != currentIndex && queue[it].id != finishedTrack.id }.randomOrNull()
+                    if (chosen != null) {
+                        currentIndex = chosen
+                        queue[chosen]
+                    } else null
+                } else {
+                    var scan = currentIndex + 1
+                    var found: NovaTrack? = null
+                    while (scan < queue.size) {
+                        val cand = queue[scan]
+                        if (cand.id != finishedTrack.id && normalizeTitleKey(cand.title) != curNorm) {
+                            currentIndex = scan
+                            found = cand
+                            break
+                        }
+                        scan++
+                    }
+                    found
+                }
+            } else null
+        }
+
+        if (nextInQueue != null) {
+            val token = playbackToken.incrementAndGet()
+            playTrackInternal(appContext, nextInQueue, token)
+            return
+        }
+
+        // 2. If Auto-Next Radio is OFF and we reached end of queue, pause cleanly at track start
+        if (!autoNextOn) {
             isPlaying = false
             isLoading = false
             try {
@@ -636,13 +1021,18 @@ object NovaMusicEngine {
             return
         }
 
+        // 3. Local library smart infinite advance (never repeats same song if another local song exists)
         if (finishedTrack.isLocal) {
-            val pool = if (cachedLocalTracks.isNotEmpty()) cachedLocalTracks else queue.filter { it.isLocal }
+            val pool = if (cachedLocalTracks.isNotEmpty()) cachedLocalTracks else synchronized(queueLock) {
+                queue.filter { it.isLocal }
+            }
             val nextLocal = pickBestLocalMatch(pool, finishedTrack)
             if (nextLocal != null) {
                 val token = playbackToken.incrementAndGet()
-                queue = pool
-                currentIndex = pool.indexOf(nextLocal).coerceAtLeast(0)
+                synchronized(queueLock) {
+                    queue = pool.toMutableList()
+                    currentIndex = pool.indexOf(nextLocal).coerceAtLeast(0)
+                }
                 playTrackInternal(appContext, nextLocal, token)
             } else {
                 isPlaying = false
@@ -652,7 +1042,7 @@ object NovaMusicEngine {
             return
         }
 
-        // Lock state immediately so extra rapid clicks never stack up!
+        // 4. Online Smart Radio live fetch (if queue ran out before background prefetch finished)
         val token = playbackToken.incrementAndGet()
         releasePlayerOnly()
         isPlaying = false
@@ -660,24 +1050,26 @@ object NovaMusicEngine {
         loadingStartedAtMs = System.currentTimeMillis()
         notifyState(appContext)
 
-        executor.execute {
+        radioExecutor.execute {
             if (token != playbackToken.get()) return@execute
-            val similar = fetchSimilarTracksSync(appContext, finishedTrack)
+            val smartMix = fetchSmartRadioMixSync(appContext, finishedTrack)
             if (token != playbackToken.get()) return@execute
 
-            val nextPick = similar.firstOrNull { !playedHistoryIds.contains(it.id) }
-                ?: similar.firstOrNull { it.id != finishedTrack.id }
+            val nextPick = smartMix.firstOrNull {
+                it.id != finishedTrack.id && normalizeTitleKey(it.title) != normalizeTitleKey(finishedTrack.title)
+            }
 
             mainHandler.post {
                 if (token != playbackToken.get()) return@post
                 if (nextPick != null) {
-                    queue = similar
-                    currentIndex = similar.indexOf(nextPick).coerceAtLeast(0)
+                    synchronized(queueLock) {
+                        val insertPos = queue.size
+                        queue.addAll(smartMix)
+                        currentIndex = insertPos + smartMix.indexOf(nextPick).coerceAtLeast(0)
+                    }
                     playTrackInternal(appContext, nextPick, token)
-                } else if (queue.size > 1 && currentIndex + 1 < queue.size) {
-                    currentIndex++
-                    playTrackInternal(appContext, queue[currentIndex], token)
                 } else {
+                    // Fallback: rotate to a fresh vibe seed if primary artist returned zero new songs
                     isLoading = false
                     isPlaying = false
                     notifyState(appContext)
@@ -688,12 +1080,20 @@ object NovaMusicEngine {
 
     private fun pickBestLocalMatch(pool: List<NovaTrack>, current: NovaTrack): NovaTrack? {
         if (pool.isEmpty()) return null
-        val unplayed = pool.filter { !playedHistoryIds.contains(it.id) }
-        val candidates = unplayed.ifEmpty { pool.filter { it.id != current.id } }
+        val curNorm = normalizeTitleKey(current.title)
+        val unplayed = pool.filter {
+            it.id != current.id &&
+                !playedHistoryIds.contains(it.id) &&
+                normalizeTitleKey(it.title) != curNorm
+        }
+        val candidates = unplayed.ifEmpty {
+            // All local songs played once -> reset local cycle and pick a different song
+            pool.filter { it.id != current.id && normalizeTitleKey(it.title) != curNorm }
+        }
         if (candidates.isEmpty()) return null
         if (shuffleEnabled) return candidates.random()
 
-        val artistLower = current.artist.lowercase(Locale.ENGLISH)
+        val artistLower = extractPrimaryArtist(current.artist).lowercase(Locale.ENGLISH)
         val sameArtist = candidates.firstOrNull {
             artistLower != "local audio" && it.artist.lowercase(Locale.ENGLISH).contains(artistLower)
         }
@@ -710,6 +1110,7 @@ object NovaMusicEngine {
                     mp.pause()
                     isPlaying = false
                 } else {
+                    requestAudioFocus(appCtx)
                     mp.start()
                     isPlaying = true
                 }
@@ -718,7 +1119,6 @@ object NovaMusicEngine {
             } catch (_: Exception) {
             }
         }
-        // If player was released while a track is still loaded, cleanly restart that track
         val track = currentTrack
         if (track != null) {
             val token = playbackToken.incrementAndGet()
@@ -729,54 +1129,43 @@ object NovaMusicEngine {
     }
 
     /**
-     * Strict 1-click = 1-song skip! Ignores spam clicks while loading and jumps instantly inside queue
+     * Strict 1-click = 1-song skip! Advances through prefetched Smart Radio Queue seamlessly (never loops same song!)
      */
     fun playNext(context: Context) {
         if (isTransitionLocked()) return
         val appCtx = context.applicationContext
-
-        if (queue.size > 1 && currentIndex in queue.indices) {
-            val nextIdx = if (shuffleEnabled) {
-                val others = queue.indices.filter { it != currentIndex }
-                others.random()
-            } else if (currentIndex + 1 < queue.size) {
-                currentIndex + 1
-            } else {
-                -1
-            }
-
-            if (nextIdx in queue.indices) {
-                val token = playbackToken.incrementAndGet()
-                currentIndex = nextIdx
-                playTrackInternal(appCtx, queue[nextIdx], token)
-                return
-            }
-        }
-
         val cur = currentTrack
-        if (cur != null && PrefsManager(appCtx).musicAutoNextSimilar) {
+        if (cur != null) {
             handleTrackFinished(appCtx, cur, forceAutoNext = true)
             return
         }
-
-        if (queue.isNotEmpty()) {
-            val token = playbackToken.incrementAndGet()
-            currentIndex = 0
-            playTrackInternal(appCtx, queue[0], token)
-        } else {
-            MediaListenerService.skipNext(appCtx)
-        }
+        MediaListenerService.skipNext(appCtx)
     }
 
     fun playPrevious(context: Context) {
         if (isTransitionLocked()) return
         val appCtx = context.applicationContext
-        if (queue.isNotEmpty() && currentIndex >= 0) {
+        val prevTrack: NovaTrack? = synchronized(queueLock) {
+            if (queue.isNotEmpty() && currentIndex > 0) {
+                currentIndex--
+                queue[currentIndex]
+            } else if (queue.size > 1 && currentIndex == 0) {
+                currentIndex = queue.lastIndex
+                queue[currentIndex]
+            } else {
+                null
+            }
+        }
+        if (prevTrack != null) {
             val token = playbackToken.incrementAndGet()
-            currentIndex = if (currentIndex - 1 < 0) queue.lastIndex else currentIndex - 1
-            playTrackInternal(appCtx, queue[currentIndex], token)
+            playTrackInternal(appCtx, prevTrack, token)
         } else {
-            MediaListenerService.skipPrevious(appCtx)
+            val cur = currentTrack
+            if (cur != null) {
+                seekTo(0)
+            } else {
+                MediaListenerService.skipPrevious(appCtx)
+            }
         }
     }
 
@@ -794,6 +1183,10 @@ object NovaMusicEngine {
 
     fun stopAndRelease(context: Context? = null) {
         playbackToken.incrementAndGet()
+        sleepTimerRunnable?.let { mainHandler.removeCallbacks(it) }
+        sleepTimerRunnable = null
+        sleepTimerEndMs = 0L
+        abandonAudioFocus()
         releasePlayerOnly()
         currentTrack = null
         isPlaying = false

@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,15 +75,20 @@ object NovaMusicEngine {
     private var currentIndex: Int = -1
     private var cachedLocalTracks: List<NovaTrack> = emptyList()
 
-    // AudioFocus Guard (cleanly pauses on calls / YouTube lectures)
+    // Bulletproof AudioFocus + WakeLock + Auto-Recovery Guard
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var focusAppContext: Context? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile
+    private var pausedByTransientFocus: Boolean = false
+    @Volatile
+    private var userExplicitlyPaused: Boolean = false
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientFocus = false
                 val mp = player
                 if (mp != null && isPlaying) {
                     try {
@@ -93,9 +99,21 @@ object NovaMusicEngine {
                     }
                 }
             }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                val mp = player
+                if (mp != null && isPlaying) {
+                    try {
+                        pausedByTransientFocus = true
+                        mp.pause()
+                        isPlaying = false
+                        notifyState(focusAppContext)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 try {
-                    player?.setVolume(0.28f, 0.28f)
+                    player?.setVolume(0.35f, 0.35f)
                 } catch (_: Exception) {
                 }
             }
@@ -104,7 +122,43 @@ object NovaMusicEngine {
                     player?.setVolume(1.0f, 1.0f)
                 } catch (_: Exception) {
                 }
+                if (pausedByTransientFocus && !userExplicitlyPaused) {
+                    pausedByTransientFocus = false
+                    val mp = player
+                    if (mp != null) {
+                        try {
+                            mp.start()
+                            isPlaying = true
+                            notifyState(focusAppContext)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    private fun acquirePlaybackWakeLock(appCtx: Context) {
+        try {
+            if (wakeLock == null) {
+                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NovaPulse:MusicWakeLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(4L * 60L * 60L * 1000L)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun releasePlaybackWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Throwable) {
         }
     }
 
@@ -899,7 +953,10 @@ object NovaMusicEngine {
         // Immediately start prefetching Spotify/YT Music Smart Radio Up-Next queue in background!
         prefetchSmartRadioIfNeeded(appContext, track)
 
+        pausedByTransientFocus = false
+        userExplicitlyPaused = false
         try {
+            acquirePlaybackWakeLock(appContext)
             requestAudioFocus(appContext)
             val mp = MediaPlayer()
             mp.setAudioAttributes(
@@ -908,6 +965,28 @@ object NovaMusicEngine {
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .build()
             )
+            try {
+                mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
+            } catch (_: Throwable) {
+            }
+            mp.setOnInfoListener { _, what, _ ->
+                if (token != playbackToken.get()) return@setOnInfoListener false
+                when (what) {
+                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                        if (!isLoading) {
+                            isLoading = true
+                            notifyState(appContext)
+                        }
+                    }
+                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                        if (isLoading) {
+                            isLoading = false
+                            notifyState(appContext)
+                        }
+                    }
+                }
+                false
+            }
 
             if (track.isLocal) {
                 mp.setDataSource(appContext, Uri.parse(track.streamUrl))
@@ -942,13 +1021,22 @@ object NovaMusicEngine {
                 if (token != playbackToken.get()) return@setOnCompletionListener
                 handleTrackFinished(appContext, track, forceAutoNext = false)
             }
-            mp.setOnErrorListener { _, _, _ ->
+            mp.setOnErrorListener { failedMp, _, _ ->
                 if (token != playbackToken.get()) return@setOnErrorListener true
+                val resumePosMs = try {
+                    if (failedMp.currentPosition > 3500) failedMp.currentPosition else 0
+                } catch (_: Exception) {
+                    0
+                }
                 isLoading = false
                 isPlaying = false
-                // NEVER jump 5 songs ahead! First try refreshing the EXACT tapped song's stream URL once.
-                if (!track.isLocal && consecutiveErrorSkips.incrementAndGet() == 1) {
-                    refreshAndReplaySameTrack(appContext, track, token)
+                // First retry the EXACT same track (and resume from where it stopped if mid-song)
+                if (!track.isLocal && consecutiveErrorSkips.incrementAndGet() <= 2) {
+                    if (resumePosMs > 0) {
+                        retrySameTrackAtPosition(appContext, track, token, resumePosMs)
+                    } else {
+                        refreshAndReplaySameTrack(appContext, track, token)
+                    }
                 } else {
                     notifyState(appContext)
                 }
@@ -960,6 +1048,64 @@ object NovaMusicEngine {
             isLoading = false
             isPlaying = false
             notifyState(appContext)
+        }
+    }
+
+    private fun retrySameTrackAtPosition(appContext: Context, track: NovaTrack, token: Long, posMs: Int) {
+        if (token != playbackToken.get()) return
+        releasePlayerOnly()
+        isLoading = true
+        loadingStartedAtMs = System.currentTimeMillis()
+        notifyState(appContext)
+        try {
+            val mp = MediaPlayer()
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+            try {
+                mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
+            } catch (_: Throwable) {
+            }
+            val headers = hashMapOf(
+                "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+            )
+            mp.setDataSource(appContext, Uri.parse(track.streamUrl), headers)
+            mp.setOnPreparedListener { ready ->
+                if (token != playbackToken.get()) {
+                    try { ready.release() } catch (_: Exception) {}
+                    return@setOnPreparedListener
+                }
+                try {
+                    if (posMs > 0 && posMs < ready.duration) ready.seekTo(posMs)
+                    ready.start()
+                    consecutiveErrorSkips.set(0)
+                    isLoading = false
+                    isPlaying = true
+                    notifyState(appContext)
+                } catch (_: Exception) {
+                    isLoading = false
+                    isPlaying = false
+                    notifyState(appContext)
+                }
+            }
+            mp.setOnCompletionListener {
+                if (token != playbackToken.get()) return@setOnCompletionListener
+                handleTrackFinished(appContext, track, forceAutoNext = false)
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                if (token != playbackToken.get()) return@setOnErrorListener true
+                isLoading = false
+                isPlaying = false
+                refreshAndReplaySameTrack(appContext, track, token)
+                true
+            }
+            mp.prepareAsync()
+            player = mp
+        } catch (_: Exception) {
+            refreshAndReplaySameTrack(appContext, track, token)
         }
     }
 
@@ -1140,9 +1286,13 @@ object NovaMusicEngine {
         if (mp != null) {
             try {
                 if (mp.isPlaying) {
+                    userExplicitlyPaused = true
+                    pausedByTransientFocus = false
                     mp.pause()
                     isPlaying = false
                 } else {
+                    userExplicitlyPaused = false
+                    pausedByTransientFocus = false
                     requestAudioFocus(appCtx)
                     mp.start()
                     isPlaying = true
@@ -1219,7 +1369,10 @@ object NovaMusicEngine {
         sleepTimerRunnable?.let { mainHandler.removeCallbacks(it) }
         sleepTimerRunnable = null
         sleepTimerEndMs = 0L
+        userExplicitlyPaused = true
+        pausedByTransientFocus = false
         abandonAudioFocus()
+        releasePlaybackWakeLock()
         releasePlayerOnly()
         currentTrack = null
         isPlaying = false

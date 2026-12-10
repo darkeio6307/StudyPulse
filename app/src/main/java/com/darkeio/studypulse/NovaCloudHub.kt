@@ -748,17 +748,17 @@ object NovaCloudHub {
         }
     }
 
-    private fun renderBrandedNotificationLogo(context: Context, style: BadgeStyle): Bitmap {
+    private fun renderBrandedNotificationLogo(context: Context, badgeStyle: BadgeStyle): Bitmap {
         val size = 192
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val cx = size / 2f
         val cy = size / 2f
         val r = 84f
-        val accentColor = Color.parseColor(style.primaryHex)
+        val accentColor = Color.parseColor(badgeStyle.primaryHex)
 
         c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
+            this.shader = RadialGradient(
                 cx, cy - 18f, r * 1.2f,
                 intArrayOf(Color.parseColor("#0D2345"), Color.parseColor("#030917")),
                 floatArrayOf(0f, 1f),
@@ -778,9 +778,9 @@ object NovaCloudHub {
         }
 
         c.drawCircle(cx, cy, r - 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 9f
-            shader = LinearGradient(
+            this.style = Paint.Style.STROKE
+            this.strokeWidth = 9f
+            this.shader = LinearGradient(
                 0f, 0f, size.toFloat(), size.toFloat(),
                 intArrayOf(accentColor, Color.WHITE, accentColor),
                 floatArrayOf(0f, 0.5f, 1f),
@@ -792,7 +792,7 @@ object NovaCloudHub {
 
     private fun renderAnnouncementBanner(
         context: Context,
-        style: BadgeStyle,
+        badgeStyle: BadgeStyle,
         heading: String,
         body: String
     ): Bitmap {
@@ -800,15 +800,15 @@ object NovaCloudHub {
         val h = 320
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val accentColor = Color.parseColor(style.primaryHex)
-        val textTint = Color.parseColor(style.textHex)
+        val accentColor = Color.parseColor(badgeStyle.primaryHex)
+        val textTint = Color.parseColor(badgeStyle.textHex)
 
         val rect = RectF(10f, 10f, w - 10f, h - 10f)
         val radius = 32f
         val cardPath = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
 
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
+            this.shader = LinearGradient(
                 0f, 0f, w.toFloat(), h.toFloat(),
                 intArrayOf(Color.parseColor("#0A1D3D"), Color.parseColor("#040B1B"), Color.parseColor("#0E1428")),
                 floatArrayOf(0f, 0.55f, 1f),
@@ -821,12 +821,12 @@ object NovaCloudHub {
 
         // Ambient glow matching badge category color
         c.drawCircle(w - 100f, 60f, 250f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(w - 100f, 60f, 250f, Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            this.shader = RadialGradient(w - 100f, 60f, 250f, Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         })
 
         // Left vertical accent stripe
         c.drawRoundRect(RectF(28f, 34f, 38f, h - 34f), 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
+            this.color = accentColor
         })
 
         // Top-left NovaPulse Logo + Brand
@@ -840,50 +840,50 @@ object NovaCloudHub {
             logo.recycle()
         }
         c.drawCircle(logoRect.centerX(), logoRect.centerY(), 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3f
-            color = accentColor
+            this.style = Paint.Style.STROKE
+            this.strokeWidth = 3f
+            this.color = accentColor
         })
         c.drawText("NOVAPULSE ANNOUNCEMENT", 130f, 70f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#94A3B8")
-            textSize = 20f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            letterSpacing = 0.1f
+            this.color = Color.parseColor("#94A3B8")
+            this.textSize = 20f
+            this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            this.letterSpacing = 0.1f
         })
 
         // Top-right Glowing Category Badge Pill (IMPORTANT / UPDATE / NOTICE / EXAM)
-        val pillLabel = "● ${style.tag}"
+        val pillLabel = "● ${badgeStyle.tag}"
         val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = textTint
-            textSize = 22f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
+            this.color = textTint
+            this.textSize = 22f
+            this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            this.textAlign = Paint.Align.CENTER
         }
         val pillW = (pillTextPaint.measureText(pillLabel) + 52f).coerceAtLeast(168f)
         val pillRect = RectF(w - 38f - pillW, 38f, w - 38f, 86f)
         c.drawRoundRect(pillRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(style.pillBgHex)
+            this.color = Color.parseColor(badgeStyle.pillBgHex)
         })
         c.drawRoundRect(pillRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-            color = accentColor
+            this.style = Paint.Style.STROKE
+            this.strokeWidth = 2.5f
+            this.color = accentColor
         })
         c.drawText(pillLabel, pillRect.centerX(), pillRect.centerY() + 8f, pillTextPaint)
 
         // Main Bold Heading
         val headPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 40f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            this.color = Color.WHITE
+            this.textSize = 40f
+            this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val cleanHead = TextUtils.ellipsize(heading.replace("**", ""), headPaint, w - 110f, TextUtils.TruncateAt.END).toString()
         c.drawText(cleanHead, 58f, 166f, headPaint)
 
         // Clean Body Lines (up to 2 lines cleanly wrapped)
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
-            textSize = 25f
+            this.color = Color.parseColor("#CBD5E1")
+            this.textSize = 25f
         }
         val cleanBody = body.replace("**", "").trim()
         if (cleanBody.isNotEmpty()) {
@@ -917,9 +917,9 @@ object NovaCloudHub {
         c.restore()
 
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 4f
-            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), accentColor, Color.parseColor("#38BDF8"), Shader.TileMode.CLAMP)
+            this.style = Paint.Style.STROKE
+            this.strokeWidth = 4f
+            this.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), accentColor, Color.parseColor("#38BDF8"), Shader.TileMode.CLAMP)
         })
         return bmp
     }

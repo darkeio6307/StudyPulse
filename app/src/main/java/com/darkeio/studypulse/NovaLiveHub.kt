@@ -229,7 +229,7 @@ object NovaLiveHub {
         return sb.toString()
     }
 
-    private const val WEB_BRIDGE_BASE = "https://darkeio6307.github.io/NovaPulse/"
+    private const val WEB_BRIDGE_BASE = "https://darkeio6307.github.io/StudyPulse/"
 
     fun buildInviteLink(room: MusicRoom): String {
         val code = room.roomCode.ifBlank { room.id }
@@ -264,6 +264,7 @@ object NovaLiveHub {
             if (clip.itemCount <= 0) return null
             val txt = clip.getItemAt(0).coerceToText(context)?.toString() ?: return null
             if (!txt.contains("novapulse", ignoreCase = true) &&
+                !txt.contains("studypulse", ignoreCase = true) &&
                 !txt.contains("Room Code", ignoreCase = true) &&
                 !txt.matches(Regex("""^[A-Z0-9]{6}$"""))
             ) {
@@ -1804,7 +1805,7 @@ object NovaLiveHub {
                     setTypeface(null, Typeface.BOLD)
                 })
                 invCol.addView(TextView(activity).apply {
-                    text = "darkeio6307.github.io/NovaPulse/?room=${joined.roomCode}"
+                    text = "darkeio6307.github.io/StudyPulse/?room=${joined.roomCode}"
                     setTextColor(Color.parseColor("#94A3B8"))
                     textSize = 10f
                     maxLines = 1

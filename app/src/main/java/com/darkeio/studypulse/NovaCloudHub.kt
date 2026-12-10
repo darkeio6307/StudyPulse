@@ -16,7 +16,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.StyleSpan
+import androidx.appcompat.app.AlertDialog
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -150,15 +154,105 @@ object NovaCloudHub {
         cloudPrefs(context).edit().putString("onesignal_rest_key", key.trim()).apply()
     }
 
+    private fun getDismissedNotifIds(context: Context): MutableSet<String> {
+        val raw = cloudPrefs(context).getStringSet("dismissed_notif_ids", emptySet()) ?: emptySet()
+        return raw.toMutableSet()
+    }
+
+    fun getVisibleNotifications(context: Context): List<CloudNotification> {
+        val dismissed = getDismissedNotifIds(context)
+        return notificationsList.filterNot { dismissed.contains(it.id) }
+    }
+
+    fun dismissNotificationLocally(context: Context, notifId: String) {
+        val set = getDismissedNotifIds(context)
+        set.add(notifId)
+        cloudPrefs(context).edit().putStringSet("dismissed_notif_ids", set).apply()
+        notifyUiChanged()
+    }
+
+    fun clearAllNotificationsLocally(context: Context) {
+        val set = getDismissedNotifIds(context)
+        for (n in notificationsList) {
+            set.add(n.id)
+        }
+        cloudPrefs(context).edit().putStringSet("dismissed_notif_ids", set).apply()
+        markAllNotificationsRead(context)
+    }
+
+    fun deleteNotificationGlobally(notifId: String, onDone: (Boolean, String) -> Unit) {
+        if (!isCurrentUserAdmin()) {
+            onDone(false, "Admin access required")
+            return
+        }
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("notifications")
+                .child(notifId)
+                .removeValue()
+                .addOnSuccessListener { onDone(true, "Deleted for all users") }
+                .addOnFailureListener { e -> onDone(false, "Failed: ${e.message}") }
+        } catch (t: Throwable) {
+            onDone(false, "Error: ${t.message}")
+        }
+    }
+
     fun getUnreadNotificationCount(context: Context): Int {
         val lastRead = cloudPrefs(context).getLong("last_read_notif_ms", 0L)
-        return notificationsList.count { it.createdAtMs > lastRead }
+        return getVisibleNotifications(context).count { it.createdAtMs > lastRead }
     }
 
     fun markAllNotificationsRead(context: Context) {
         val latest = notificationsList.maxOfOrNull { it.createdAtMs } ?: System.currentTimeMillis()
         cloudPrefs(context).edit().putLong("last_read_notif_ms", latest).apply()
         notifyUiChanged()
+    }
+
+    /**
+     * Converts Latin letters & digits to true Unicode Mathematical Sans-Serif Bold so Android/OEM
+     * notification shades ALWAYS display headings & **bold** phrases visibly bold.
+     */
+    fun toUnicodeBold(input: String): String {
+        val sb = StringBuilder(input.length * 2)
+        for (ch in input) {
+            when (ch) {
+                in 'A'..'Z' -> sb.append(Character.toChars(0x1D5D4 + (ch - 'A')))
+                in 'a'..'z' -> sb.append(Character.toChars(0x1D5EE + (ch - 'a')))
+                in '0'..'9' -> sb.append(Character.toChars(0x1D7EC + (ch - '0')))
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun formatPushBodyWithBold(input: String): String {
+        val clean = input.trim()
+        if (clean.isEmpty()) return ""
+        val boldRegex = Regex("""\*\*(.+?)\*\*|\*(.+?)\*""")
+        return boldRegex.replace(clean) { m ->
+            val inner = m.groupValues[1].ifEmpty { m.groupValues[2] }
+            toUnicodeBold(inner)
+        }
+    }
+
+    private fun formatRichInboxBody(input: String): CharSequence {
+        val ssb = SpannableStringBuilder()
+        val boldRegex = Regex("""\*\*(.+?)\*\*|\*(.+?)\*""")
+        var cursor = 0
+        for (m in boldRegex.findAll(input)) {
+            if (m.range.first > cursor) {
+                ssb.append(input.substring(cursor, m.range.first))
+            }
+            val inner = m.groupValues[1].ifEmpty { m.groupValues[2] }
+            val start = ssb.length
+            ssb.append(inner)
+            ssb.setSpan(StyleSpan(Typeface.BOLD), start, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            cursor = m.range.last + 1
+        }
+        if (cursor < input.length) {
+            ssb.append(input.substring(cursor))
+        }
+        return ssb
     }
 
     fun init(context: Context, onStateChanged: () -> Unit) {
@@ -491,11 +585,13 @@ object NovaCloudHub {
                     setRequestProperty("Authorization", authHeader)
                 }
 
+                val boldHeading = toUnicodeBold(heading.replace("**", "").trim())
+                val formattedBody = formatPushBodyWithBold(body).ifBlank { "Tap to open NovaPulse Bell Inbox" }
                 val json = JSONObject().apply {
                     put("app_id", ONESIGNAL_APP_ID)
                     put("included_segments", JSONArray().put("All"))
-                    put("headings", JSONObject().put("en", heading))
-                    put("contents", JSONObject().put("en", body.ifBlank { heading }))
+                    put("headings", JSONObject().put("en", boldHeading))
+                    put("contents", JSONObject().put("en", formattedBody))
                 }
 
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
@@ -525,8 +621,10 @@ object NovaCloudHub {
     fun triggerLocalAdminTestNotification(context: Context, heading: String, body: String) {
         if (!isCurrentUserAdmin()) return
         val appCtx = context.applicationContext
-        val title = heading.trim().ifEmpty { "NovaPulse Test Announcement" }
-        val text = body.trim().ifEmpty { "This is how your Bold Heading & Text alert appears to students." }
+        val rawTitle = heading.trim().ifEmpty { "NovaPulse Test Announcement" }
+        val title = toUnicodeBold(rawTitle.replace("**", ""))
+        val rawBody = body.trim().ifEmpty { "This is how your **Bold Heading** & message text appears to students." }
+        val text = formatPushBodyWithBold(rawBody)
 
         try {
             val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -879,18 +977,30 @@ object NovaCloudHub {
         }
         val btnBack = makeBackBtn { onClose() }
         val tvTitle = TextView(activity).apply {
-            text = "NOTIFICATIONS & ALERTS"
+            text = "NOTIFICATIONS"
             setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 13f
+            textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.12f
+            letterSpacing = 0.14f
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(40)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnClearAll = TextView(activity).apply {
+            text = "Clear All"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#33EF4444"))
+                setStroke(dp(1), Color.parseColor("#77F87171"))
             }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
         }
         topRow.addView(btnBack)
         topRow.addView(tvTitle)
+        topRow.addView(btnClearAll)
         inner.addView(topRow)
 
         val listContainer = LinearLayout(activity).apply {
@@ -907,46 +1017,98 @@ object NovaCloudHub {
         val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
         rootFrame.addView(overlay, idx)
 
-        val renderFn: () -> Unit = {
+        lateinit var renderFn: () -> Unit
+        btnClearAll.setOnClickListener {
+            if (getVisibleNotifications(activity).isEmpty()) return@setOnClickListener
+            AlertDialog.Builder(activity)
+                .setTitle("Clear All Notifications?")
+                .setMessage("All notifications will be removed from your inbox.")
+                .setPositiveButton("Clear All") { _, _ ->
+                    clearAllNotificationsLocally(activity)
+                    renderFn()
+                    Toast.makeText(activity, "Inbox cleared", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        renderFn = {
             listContainer.removeAllViews()
-            val items = getNotifications()
+            val items = getVisibleNotifications(activity)
+            btnClearAll.visibility = if (items.isNotEmpty()) View.VISIBLE else View.INVISIBLE
+
             if (items.isEmpty()) {
-                listContainer.addView(TextView(activity).apply {
-                    text = "No notifications yet. Important announcements and live countdown alerts from Admin will appear here."
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    textSize = 12.5f
+                val emptyBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(16).toFloat()
-                        setColor(Color.parseColor("#CC071326"))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.parseColor("#CC081832"), Color.parseColor("#CC040D1E"))
+                    ).apply {
+                        cornerRadius = dp(20).toFloat()
                         setStroke(dp(1), Color.parseColor("#4438BDF8"))
                     }
-                    setPadding(dp(18), dp(24), dp(18), dp(24))
+                    setPadding(dp(20), dp(28), dp(20), dp(28))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(8) }
+                    ).apply { topMargin = dp(14) }
+                }
+                emptyBox.addView(TextView(activity).apply {
+                    text = "All Caught Up"
+                    setTextColor(Color.WHITE)
+                    textSize = 15.5f
+                    setTypeface(null, Typeface.BOLD)
                 })
+                emptyBox.addView(TextView(activity).apply {
+                    text = "New announcements and live alerts from Admin will appear here."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(5), 0, 0)
+                })
+                listContainer.addView(emptyBox)
             } else {
-                val dateTimeFmt = SimpleDateFormat("d MMM yyyy • h:mm a", Locale.ENGLISH)
+                val dateTimeFmt = SimpleDateFormat("d MMM • h:mm a", Locale.ENGLISH)
                 val now = System.currentTimeMillis()
+                val isAdminNow = isCurrentUserAdmin()
 
                 for (n in items) {
-                    val card = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(16).toFloat()
-                            setColor(Color.parseColor("#CC071429"))
+                    val outerCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(Color.parseColor("#E00A1B36"), Color.parseColor("#E0050E20"))
+                        ).apply {
+                            cornerRadius = dp(18).toFloat()
                             setStroke(dp(1), Color.parseColor("#6638BDF8"))
                         }
-                        setPadding(dp(14), dp(12), dp(14), dp(14))
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT
                         ).apply { topMargin = dp(10) }
                     }
 
-                    // Top Row: Left = Date & Time | Right = Timer
+                    // Glowing Cyan-to-Gold Left Accent Bar
+                    val accentBar = View(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                            setMargins(dp(8), dp(12), dp(10), dp(12))
+                        }
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TOP_BOTTOM,
+                            intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FBBF24"))
+                        ).apply {
+                            cornerRadius = dp(4).toFloat()
+                        }
+                    }
+
+                    val contentCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        setPadding(0, dp(12), dp(12), dp(13))
+                    }
+
+                    // Top Row: Left = Date & Time | Right = Live Timer + Delete Button
                     val metaRow = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
@@ -961,47 +1123,107 @@ object NovaCloudHub {
                         setTextColor(Color.parseColor("#7DD3FC"))
                         textSize = 11f
                         setTypeface(null, Typeface.BOLD)
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            marginEnd = dp(6)
+                        }
                     }
 
                     val timerText = formatRelativeOrTargetTimer(now, n.createdAtMs, n.targetAtMs)
                     val tvTimer = TextView(activity).apply {
                         text = "⏱ $timerText"
                         setTextColor(Color.parseColor("#FDE047"))
-                        textSize = 10.5f
+                        textSize = 10f
                         setTypeface(null, Typeface.BOLD)
                         background = GradientDrawable().apply {
                             cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor("#33FBBF24"))
-                            setStroke(dp(1), Color.parseColor("#99FBBF24"))
+                            setColor(Color.parseColor("#30FBBF24"))
+                            setStroke(dp(1), Color.parseColor("#88FBBF24"))
                         }
                         setPadding(dp(8), dp(3), dp(8), dp(3))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = dp(6) }
+                    }
+
+                    val btnDelete = TextView(activity).apply {
+                        text = "✕"
+                        setTextColor(Color.parseColor("#FCA5A5"))
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(Color.parseColor("#33EF4444"))
+                            setStroke(dp(1), Color.parseColor("#77F87171"))
+                        }
+                        layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                        setOnClickListener {
+                            if (isAdminNow) {
+                                AlertDialog.Builder(activity)
+                                    .setTitle("Delete Notification")
+                                    .setMessage("Choose whether to remove this from your phone only or delete it for all users.")
+                                    .setPositiveButton("Delete for All") { _, _ ->
+                                        dismissNotificationLocally(activity, n.id)
+                                        deleteNotificationGlobally(n.id) { _, msg ->
+                                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                        renderFn()
+                                    }
+                                    .setNeutralButton("Delete for Me") { _, _ ->
+                                        dismissNotificationLocally(activity, n.id)
+                                        renderFn()
+                                        Toast.makeText(activity, "Removed from your inbox", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            } else {
+                                dismissNotificationLocally(activity, n.id)
+                                renderFn()
+                                Toast.makeText(activity, "Notification deleted", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
 
                     metaRow.addView(tvDateTime)
                     metaRow.addView(tvTimer)
-                    card.addView(metaRow)
+                    metaRow.addView(btnDelete)
+                    contentCol.addView(metaRow)
 
-                    // Bold Main Heading
-                    card.addView(TextView(activity).apply {
-                        text = n.heading
-                        setTextColor(Color.WHITE)
-                        textSize = 16f
-                        setTypeface(null, Typeface.BOLD)
-                        setPadding(0, dp(8), 0, dp(4))
+                    // Subtle glowing divider
+                    contentCol.addView(View(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(1)
+                        ).apply { topMargin = dp(8); bottomMargin = dp(7) }
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(Color.parseColor("#5538BDF8"), Color.parseColor("#22FBBF24"), Color.TRANSPARENT)
+                        )
                     })
 
-                    // Body Text
+                    // Bold Main Heading
+                    contentCol.addView(TextView(activity).apply {
+                        text = n.heading.replace("**", "")
+                        setTextColor(Color.WHITE)
+                        textSize = 16.5f
+                        setTypeface(null, Typeface.BOLD)
+                    })
+
+                    // Rich Body Text (supports **bold** words)
                     if (n.body.isNotBlank()) {
-                        card.addView(TextView(activity).apply {
-                            text = n.body
+                        contentCol.addView(TextView(activity).apply {
+                            text = formatRichInboxBody(n.body)
                             setTextColor(Color.parseColor("#CBD5E1"))
                             textSize = 13f
-                            setLineSpacing(dp(2).toFloat(), 1.05f)
+                            setLineSpacing(dp(2).toFloat(), 1.08f)
+                            setPadding(0, dp(4), 0, 0)
                         })
                     }
 
-                    listContainer.addView(card)
+                    outerCard.addView(accentBar)
+                    outerCard.addView(contentCol)
+                    listContainer.addView(outerCard)
                 }
             }
         }
@@ -1186,7 +1408,7 @@ object NovaCloudHub {
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         val etBody = EditText(activity).apply {
-            hint = "Write notification message text here..."
+            hint = "Write message text... (use **word** for bold)"
             setHintTextColor(Color.parseColor("#94A3B8"))
             setTextColor(Color.WHITE)
             textSize = 13f

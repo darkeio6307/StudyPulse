@@ -1,5 +1,6 @@
 package com.darkeio.studypulse
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.NotificationChannel
@@ -8,9 +9,11 @@ import android.app.PendingIntent
 import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -22,9 +25,12 @@ import android.text.TextUtils
 import android.text.style.StyleSpan
 import androidx.appcompat.app.AlertDialog
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -118,6 +124,16 @@ object NovaCloudHub {
     private var syncedMusicApiUrl: String = ""
 
     private var onStateChangedCallback: (() -> Unit)? = null
+    private var resetLoginButtonCallback: (() -> Unit)? = null
+
+    fun resetLoginButtonState() {
+        mainHandler.post {
+            try {
+                resetLoginButtonCallback?.invoke()
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     fun isAdminEmail(email: String?): Boolean {
         if (email.isNullOrBlank()) return false
@@ -317,6 +333,7 @@ object NovaCloudHub {
             val account = task.getResult(ApiException::class.java)
             val idToken = account?.idToken
             if (idToken.isNullOrBlank()) {
+                resetLoginButtonState()
                 onComplete(false, "Google ID token missing. Verify SHA-1 & google-services.json in Firebase.")
                 return
             }
@@ -324,6 +341,7 @@ object NovaCloudHub {
             val credential = GoogleAuthProvider.getCredential(idToken, null)
             FirebaseAuth.getInstance().signInWithCredential(credential)
                 .addOnCompleteListener(activity) { authTask ->
+                    resetLoginButtonState()
                     if (authTask.isSuccessful) {
                         val user = FirebaseAuth.getInstance().currentUser
                         if (user != null) {
@@ -343,13 +361,21 @@ object NovaCloudHub {
                     }
                 }
         } catch (e: ApiException) {
-            onComplete(false, "Google Sign-In Error (${e.statusCode}): Check SHA-1 in Firebase Console")
+            resetLoginButtonState()
+            val msg = if (e.statusCode == 12501) {
+                "Google Sign-In cancelled"
+            } else {
+                "Google Sign-In Error (${e.statusCode}): Check SHA-1 in Firebase Console"
+            }
+            onComplete(false, msg)
         } catch (t: Throwable) {
+            resetLoginButtonState()
             onComplete(false, "Sign-In failed: ${t.message}")
         }
     }
 
     fun signOut(context: Context, onDone: () -> Unit) {
+        resetLoginButtonState()
         try {
             FirebaseAuth.getInstance().signOut()
         } catch (_: Throwable) {
@@ -782,6 +808,7 @@ object NovaCloudHub {
 
     // ================= UI BUILDERS: LOGIN, BELL INBOX, ADMIN PANEL & HELP =================
 
+    @SuppressLint("ClickableViewAccessibility")
     fun buildGoogleLoginOverlay(
         activity: Activity,
         rootFrame: FrameLayout,
@@ -874,22 +901,30 @@ object NovaCloudHub {
             setPadding(0, 0, 0, dp(20))
         }
 
+        val baseGoogleBg = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+        ).apply {
+            cornerRadius = dp(24).toFloat()
+            setStroke(dp(1), Color.parseColor("#FDE047"))
+        }
+
         val btnGoogle = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
-            ).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), Color.parseColor("#FDE047"))
-            }
-            setPadding(dp(18), dp(13), dp(18), dp(13))
+            isClickable = true
+            isFocusable = true
+            elevation = dp(6).toFloat()
+            background = RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#77FFFFFF")),
+                baseGoogleBg,
+                null
+            )
+            setPadding(dp(18), dp(14), dp(18), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            setOnClickListener { onLaunchGoogleSignIn() }
         }
 
         val gBadge = TextView(activity).apply {
@@ -904,19 +939,120 @@ object NovaCloudHub {
             }
             layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) }
         }
+        val loginSpinner = ProgressBar(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) }
+            indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+            visibility = View.GONE
+        }
         val tvBtn = TextView(activity).apply {
             text = "Continue with Google"
             setTextColor(Color.WHITE)
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
         }
+        val tvLoginStatus = TextView(activity).apply {
+            text = "Opening Google account picker..."
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            alpha = 0f
+            visibility = View.GONE
+            setPadding(0, dp(10), 0, 0)
+        }
+
         btnGoogle.addView(gBadge)
+        btnGoogle.addView(loginSpinner)
         btnGoogle.addView(tvBtn)
+
+        var isSigningIn = false
+        var timeoutRunnable: Runnable? = null
+
+        val resetBtnUi: () -> Unit = {
+            timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+            timeoutRunnable = null
+            isSigningIn = false
+            btnGoogle.isEnabled = true
+            gBadge.visibility = View.VISIBLE
+            loginSpinner.visibility = View.GONE
+            tvBtn.text = "Continue with Google"
+            btnGoogle.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160L).start()
+            tvLoginStatus.animate().alpha(0f).setDuration(140L).withEndAction {
+                tvLoginStatus.visibility = View.GONE
+            }.start()
+        }
+        resetLoginButtonCallback = resetBtnUi
+
+        // Tactile Spring Press + Haptic Feedback so every tap feels alive immediately
+        btnGoogle.setOnTouchListener { v, event ->
+            if (!isSigningIn) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        v.animate()
+                            .scaleX(0.95f)
+                            .scaleY(0.95f)
+                            .alpha(0.88f)
+                            .setDuration(90L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .alpha(1f)
+                            .setDuration(170L)
+                            .setInterpolator(OvershootInterpolator(2.2f))
+                            .start()
+                    }
+                }
+            }
+            false
+        }
+
+        btnGoogle.setOnClickListener {
+            if (isSigningIn) return@setOnClickListener
+            isSigningIn = true
+            btnGoogle.isEnabled = false
+            btnGoogle.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+
+            // Instant visual loading feedback: swap 'G' -> spinning loader + pulse status text
+            gBadge.visibility = View.GONE
+            loginSpinner.visibility = View.VISIBLE
+            tvBtn.text = "Connecting to Google..."
+            btnGoogle.animate()
+                .scaleX(0.97f)
+                .scaleY(0.97f)
+                .alpha(0.92f)
+                .setDuration(110L)
+                .start()
+
+            tvLoginStatus.visibility = View.VISIBLE
+            tvLoginStatus.alpha = 0f
+            tvLoginStatus.animate().alpha(1f).setDuration(200L).start()
+
+            // Safety auto-reset if user dismisses picker or Play Services fails silently
+            val watchdog = Runnable {
+                if (isSigningIn) resetBtnUi()
+            }
+            timeoutRunnable = watchdog
+            mainHandler.postDelayed(watchdog, 12_000L)
+
+            // Tiny 110ms beat so the user clearly sees the click bounce & spinner before picker pops up
+            mainHandler.postDelayed({
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    onLaunchGoogleSignIn()
+                } else {
+                    resetBtnUi()
+                }
+            }, 110L)
+        }
 
         card.addView(logo)
         card.addView(tvTitle)
         card.addView(tvSub)
         card.addView(btnGoogle)
+        card.addView(tvLoginStatus)
 
         overlay.addView(bgImg)
         overlay.addView(scrim)

@@ -6337,7 +6337,7 @@ class MainActivity : AppCompatActivity() {
             val path = incomingData.path ?: ""
             val isRoomLink = (scheme == "novapulse" && host == "room") ||
                 (host == "novapulse.app" && path.startsWith("/room/")) ||
-                (host == "darkeio6307.github.io" && (path.contains("/NovaPulse", ignoreCase = true) || incomingData.getQueryParameter("room") != null))
+                (host == "darkeio6307.github.io" && (path.contains("/StudyPulse", ignoreCase = true) || incomingData.getQueryParameter("room") != null))
             if (isRoomLink) {
                 intent.data = null
                 val rawLink = incomingData.toString()

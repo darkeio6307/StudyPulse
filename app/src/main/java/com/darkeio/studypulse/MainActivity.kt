@@ -269,6 +269,7 @@ class MainActivity : AppCompatActivity() {
     private var btnFullDownloadDevice: LinearLayout? = null
     private var btnFullUpNext: TextView? = null
     private var btnFullSleepTimer: TextView? = null
+    private var btnFullSoundFx: TextView? = null
     private var fullLoadingPill: LinearLayout? = null
 
     // Legacy Study Views (bound for XML compatibility + synced with Settings/Sidebar tools)
@@ -1235,7 +1236,9 @@ class MainActivity : AppCompatActivity() {
                     inner.clipToPadding = false
                     for (i in 0 until inner.childCount) {
                         val child = inner.getChildAt(i)
-                        if (child.background != null) {
+                        // Only GPU-cache fixed compact cards; skip giant dynamic list containers to prevent low-end GPU texture stalls
+                        val isDynamicList = (child is LinearLayout && child.childCount > 8)
+                        if (child.background != null && !isDynamicList) {
                             child.setLayerType(View.LAYER_TYPE_HARDWARE, null)
                         }
                     }
@@ -3206,9 +3209,9 @@ class MainActivity : AppCompatActivity() {
             btnFullUpNext = upNextBtn
 
             val sleepBtn = TextView(this).apply {
-                text = "⏱  Sleep: Off"
+                text = "Sleep: Off"
                 setTextColor(Color.parseColor("#FDE047"))
-                textSize = 11.5f
+                textSize = 11f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
@@ -3216,13 +3219,38 @@ class MainActivity : AppCompatActivity() {
                     setColor(Color.parseColor("#26FBBF24"))
                     setStroke(dp(1), Color.parseColor("#66FBBF24"))
                 }
-                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
                 setOnClickListener { cycleSleepTimer() }
             }
             btnFullSleepTimer = sleepBtn
 
+            val fxBtn = TextView(this).apply {
+                text = "FX: Normal"
+                setTextColor(Color.parseColor("#C084FC"))
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#29A855F7"))
+                    setStroke(dp(1), Color.parseColor("#77C084FC"))
+                }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener {
+                    val msg = NovaMusicEngine.cycleSoundPreset(this@MainActivity)
+                    updateSleepTimerPill()
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+            btnFullSoundFx = fxBtn
+
             proRow.addView(upNextBtn)
             proRow.addView(sleepBtn)
+            proRow.addView(fxBtn)
             playerParent.addView(proRow, bottomIdx + 1)
         }
     }
@@ -3263,7 +3291,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val upCount = NovaMusicEngine.getUpNextTracks().size
-        btnFullUpNext?.text = if (upCount > 0) "☰  Up Next ($upCount)" else "☰  Up Next (Auto)"
+        btnFullUpNext?.text = if (upCount > 0) "Up Next ($upCount)" else "Up Next"
+        btnFullSoundFx?.let { fx ->
+            val fxLbl = NovaMusicEngine.getSoundPresetLabel()
+            val fxActive = NovaMusicEngine.activeSoundPreset != NovaMusicEngine.FX_NORMAL
+            fx.text = "FX: $fxLbl"
+            fx.setTextColor(Color.parseColor(if (fxActive) "#030917" else "#C084FC"))
+            fx.background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                if (fxActive) {
+                    setColor(Color.parseColor("#C084FC"))
+                } else {
+                    setColor(Color.parseColor("#29A855F7"))
+                    setStroke(dp(1), Color.parseColor("#77C084FC"))
+                }
+            }
+        }
     }
 
     private fun showUpNextQueueDialog() {
@@ -4695,13 +4738,27 @@ class MainActivity : AppCompatActivity() {
         refreshLiveHubFn?.invoke()
         ov.visibility = View.VISIBLE
         ov.alpha = 0f
-        ov.animate().alpha(1f).setDuration(180L).start()
+        ov.translationY = dp(24).toFloat()
+        ov.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(210L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     private fun closeLiveRoomsAndRadio() {
         val ov = liveRoomsOverlay ?: return
         if (ov.visibility != View.VISIBLE) return
-        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+        ov.animate()
+            .alpha(0f)
+            .translationY(dp(20).toFloat())
+            .setDuration(160L)
+            .withEndAction {
+                ov.visibility = View.GONE
+                ov.translationY = 0f
+            }
+            .start()
     }
 
     private fun syncCloudAuthUiState() {

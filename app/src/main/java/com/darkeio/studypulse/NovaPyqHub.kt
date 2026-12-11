@@ -3,6 +3,8 @@ package com.darkeio.studypulse
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -45,13 +47,13 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * NovaPyqHub v7.0 — Book-Page PYQ & Important Studio:
- * - Real LaTeX (KaTeX + mhchem) for Maths, Physics & Chemistry (compound names neatly below formulas via \underset & \ce)
- * - Clean continuous Book-Page reader (NO heavy boxes around every question, NO clunky "Show Solution" buttons!)
- * - Tap directly on any question to reveal/hide its solution; interactive option-tap checking for MCQs
- * - Distinct clean UI for MCQs vs Written/Derivation answers + Warm Ivory Book / Calm Night Ink toggle
- * - Auto-dimming ghost floating study timer + 1-tap Full Solution toggle + real LaTeX PDF export via PrintManager
- * - Clean editorial PYQ paper list with crisp subject icons (zero cramped corner code boxes)
+ * NovaPyqHub v7.2 — Book-Page PYQ & Important Studio:
+ * - Bulletproof KaTeX + mhchem LaTeX (Dual-CDN fallback + Bare-LaTeX Auto-Wrapper for raw \frac/\hat/\int/\underset!)
+ * - Canonical Hindi/English Subject & Category matching (गणित->Maths, हिन्दी->Hindi, भौतिक->Physics, रसायन->Chemistry)
+ * - Year -> PYQ clean drill-down inside PYQ tab
+ * - Calm Editorial Book-Page UI (Warm Ivory / Midnight Ink, ZERO ugly yellow boxes!)
+ * - Full Landscape Mode + 1-Tap Rotate Toggle + Responsive wide reading sheet
+ * - Complete Multi-Format Parser (questions, sections, parts, subquestions) + Auto-Dim Ghost Timer
  */
 object NovaPyqHub {
 
@@ -63,7 +65,7 @@ object NovaPyqHub {
         val marks: String = "",
         val repeated: String = "",
         val formula: String = "",
-        val type: String = "written", // "mcq" or "written"
+        val type: String = "written",
         val options: List<String> = emptyList(),
         val correctIndex: Int = -1
     )
@@ -90,45 +92,46 @@ object NovaPyqHub {
     val PYQ_SUBJECTS = listOf("All", "Physics", "Chemistry", "Maths", "Hindi", "English")
     val IMPORTANT_CATEGORIES = listOf("All", "Hindi Vidhayein", "English Rules", "Physics", "Chemistry", "Maths", "General")
 
-    val AI_PROMPT_PYQ_PAPER = """Convert the attached exam paper PDF/photos into STRICT valid JSON for the NovaPulse Book-Page PYQ Reader (KaTeX + mhchem LaTeX supported).
-RULES:
+    val AI_PROMPT_PYQ_PAPER = """Convert the ENTIRE attached exam paper PDF/photos into STRICT valid JSON for the NovaPulse Book-Page PYQ Reader (KaTeX + mhchem LaTeX).
+CRITICAL RULES:
 1. Output ONLY raw valid JSON (no extra intro/outro text).
-2. Keep the exact exam language (Hindi Devanagari or English).
-3. Use real LaTeX for ALL Maths, Physics & Chemistry expressions:
-   - Inline math: ${'$'}E = mc^2$, $\frac{1}{f} = \frac{1}{v} - \frac{1}{u}$, $\int_0^{\pi/2} \sin x\,dx$
-   - Display equations/derivations: $$...$$
-   - Chemistry reactions with compound names BELOW formulas using \underset + \xrightarrow:
-     $$\underset{\text{एथेनॉल}}{\text{C}_2\text{H}_5\text{OH}} \xrightarrow[\text{443 K}]{\text{Conc. H}_2\text{SO}_4} \underset{\text{एथीन}}{\text{CH}_2=\text{CH}_2} + \text{H}_2\text{O}$$
-   - Remember to double-escape backslashes in JSON strings (\\frac, \\text, \\underset, \\xrightarrow, \\ce).
-4. For MCQs, set "type": "mcq", put the 4 choices inside "options": [...], and set "correct" to the 0-based index (0, 1, 2, or 3). Keep MCQ "sol" short and crisp (1-2 lines).
-5. For subjective/numerical/derivation questions, set "type": "written", put the main formula/reaction in "formula" (optional), step-by-step board solution in "sol" (use \n for new steps and **bold** for step labels), and crisp final answer in "ans".
+2. INCLUDE 100% OF ALL QUESTIONS AND EVERY SUB-PART (Q1 to the last question, every क/ख/ग/घ or a/b/c/d) — DO NOT skip, summarize, or omit ANY question!
+3. Set "subject" strictly to one of: "Physics", "Chemistry", "Maths", "Hindi", or "English".
+4. Wrap EVERY Maths, Physics & Chemistry expression in LaTeX delimiters:
+   - Inline math: ${'$'}E = mc^2$, $\frac{x-1}{-3} = \frac{y-2}{2k}$, $3\hat{i} + 2\hat{j} - 8\hat{k}$, $\int \sqrt{\tan x}\,dx$
+   - Display equations/chemistry reactions: $$...$$
+   - Chemistry reactions with compound names BELOW formulas:
+     $$\underset{\text{एथेनॉल}}{\text{C}_2\text{H}_5\text{OH}} \xrightarrow[443\text{ K}]{\text{Conc. H}_2\text{SO}_4} \underset{\text{एथीन}}{\text{CH}_2=\text{CH}_2} + \text{H}_2\text{O}$$
+   - Always double-escape backslashes in JSON strings (\\frac, \\hat, \\int, \\sqrt, \\text, \\underset, \\xrightarrow).
+5. For MCQs: set "type": "mcq", put choices in "options": [...], and "correct" as 0-based index (0, 1, 2, or 3).
+6. For written/numerical/derivation questions: set "type": "written", optional main formula in "formula", crisp step-by-step solution in "sol" (use \n for new lines and **bold** for step headings), and final answer in "ans".
 
 EXACT JSON FORMAT:
 {
-  "subject": "Chemistry",
+  "subject": "Maths",
   "year": "2026",
-  "set": "347(GA)",
-  "title": "UP Board Class 12 Chemistry Paper 2026",
+  "set": "324(CX)",
+  "title": "यूपी बोर्ड कक्षा 12 गणित पेपर 2026",
   "questions": [
     {
       "num": "1(क)",
       "type": "mcq",
       "marks": "1 अंक",
-      "q": "शुद्ध जल की मोलरता होती है:",
-      "options": ["$55.56\\text{ M}$", "$18\\text{ M}$", "$100\\text{ M}$", "$1\\text{ M}$"],
-      "correct": 0,
-      "sol": "$1000\\text{ g}$ जल में मोल $= \\frac{1000}{18} = 55.56\\text{ mol/L}$।",
-      "ans": "$55.56\\text{ M}$"
+      "q": "$\\int_0^{\\pi/2} \\sin x\\,dx$ का मान है:",
+      "options": ["$0$", "$1$", "$-1$", "$\\frac{1}{2}$"],
+      "correct": 1,
+      "sol": "$[-\\cos x]_0^{\\pi/2} = 0 - (-1) = 1$",
+      "ans": "$1$"
     },
     {
-      "num": "2(क)",
+      "num": "3(घ)",
       "type": "written",
       "marks": "2 अंक",
-      "repeated": "3x Imp",
-      "q": "एथेनॉल से एथीन कैसे प्राप्त करेंगे? रासायनिक समीकरण लिखिए।",
-      "formula": "$$\\underset{\\text{एथेनॉल}}{\\text{C}_2\\text{H}_5\\text{OH}} \\xrightarrow[443\\text{ K}]{\\text{Conc. H}_2\\text{SO}_4} \\underset{\\text{एथीन}}{\\text{CH}_2=\\text{CH}_2} + \\text{H}_2\\text{O}$$",
-      "sol": "**विधि:** एथेनॉल को सांद्र $\\text{H}_2\\text{SO}_4$ की अधिकता के साथ $443\\text{ K}$ ($170^\\circ\\text{C}$) पर गर्म करने पर निर्जलीकरण होता है और एथीन गैस बनती है।",
-      "ans": "एथीन ($\\text{CH}_2=\\text{CH}_2$)"
+      "repeated": "4x Imp",
+      "q": "यदि रेखाएँ $\\frac{x-1}{-3} = \\frac{y-2}{2k} = \\frac{z-3}{2}$ एवं $\\frac{x-1}{3k} = \\frac{y-1}{1} = \\frac{z-6}{-5}$ परस्पर लम्बवत् हैं, तो ${'$'}k$ का मान ज्ञात कीजिए।",
+      "formula": "$${'$'}a_1 a_2 + b_1 b_2 + c_1 c_2 = 0$$",
+      "sol": "**दिया है:** ${'$'}a_1=-3, b_1=2k, c_1=2$ तथा ${'$'}a_2=3k, b_2=1, c_2=-5$\n**हल:** $(-3)(3k) + (2k)(1) + (2)(-5) = 0$\n$-9k + 2k - 10 = 0 \\Rightarrow -7k = 10$",
+      "ans": "${'$'}k = -\\frac{10}{7}$"
     }
   ]
 }"""
@@ -136,8 +139,8 @@ EXACT JSON FORMAT:
     val AI_PROMPT_IMPORTANT_NOTES = """Convert the attached notes, grammar rules, formulas, or Hindi Vidhayein PDF/photo into STRICT valid JSON for the NovaPulse Important tab (supports **bold** and KaTeX LaTeX $...$ / $$...$$).
 RULES:
 1. Output ONLY raw valid JSON (no extra intro/outro text).
-2. Choose "category" from: "Hindi Vidhayein", "English Rules", "Physics", "Chemistry", "Maths", or "General".
-3. Use **word** to bold key terms, author names, or rule names, and real LaTeX ($...$ / $$...$$ with double-escaped backslashes) for Science/Maths formulas and Chemistry reactions with compound names below via \\underset.
+2. Choose "category" strictly from: "Hindi Vidhayein", "English Rules", "Physics", "Chemistry", "Maths", or "General".
+3. Use **word** to bold key terms, author names, or rule names, and wrap Science/Maths formulas in $...$ or $$...$$ (double-escape backslashes: \\frac, \\text, \\underset).
 
 EXACT JSON FORMAT:
 {
@@ -188,9 +191,33 @@ EXACT JSON FORMAT:
     }
 
     /**
-     * Strips Markdown code fences and automatically repairs single-backslash LaTeX commands
-     * (like \frac, \text, \underset, \xrightarrow, \ce, \beta, \int) inside JSON strings so AI output NEVER fails!
+     * Maps both Hindi Devanagari & English subject names to canonical filter tabs
+     * so Maths/गणित, Hindi/हिन्दी, Physics/भौतिक विज्ञान, Chemistry/रसायन विज्ञान NEVER show empty tabs!
      */
+    fun normalizeSubjectKey(rawSubject: String, titleFallback: String = ""): String {
+        val combined = "$rawSubject $titleFallback".lowercase(Locale.ENGLISH)
+        return when {
+            combined.contains("phys") || combined.contains("भौतिक") -> "Physics"
+            combined.contains("chem") || combined.contains("रसायन") -> "Chemistry"
+            combined.contains("math") || combined.contains("गणित") -> "Maths"
+            combined.contains("hindi") || combined.contains("हिन्द") || combined.contains("हिंद") -> "Hindi"
+            combined.contains("eng") || combined.contains("अंग्रे") || combined.contains("अँग्रे") -> "English"
+            else -> rawSubject.trim().ifBlank { "General" }
+        }
+    }
+
+    fun normalizeCategoryKey(rawCategory: String, titleFallback: String = ""): String {
+        val combined = "$rawCategory $titleFallback".lowercase(Locale.ENGLISH)
+        return when {
+            combined.contains("vidha") || combined.contains("विधा") || combined.contains("हिन्द") || combined.contains("हिंद") || combined.contains("hindi") -> "Hindi Vidhayein"
+            combined.contains("eng") || combined.contains("grammar") || combined.contains("अंग्रे") -> "English Rules"
+            combined.contains("phys") || combined.contains("भौतिक") -> "Physics"
+            combined.contains("chem") || combined.contains("रसायन") -> "Chemistry"
+            combined.contains("math") || combined.contains("गणित") -> "Maths"
+            else -> "General"
+        }
+    }
+
     private fun extractCleanJsonObject(raw: String): String {
         val trimmed = raw.trim()
         val fenced = Regex("""```(?:json|JSON)?\s*([\s\S]*?)\s*```""").find(trimmed)
@@ -283,7 +310,7 @@ EXACT JSON FORMAT:
         try {
             val db = FirebaseDatabase.getInstance()
 
-            db.getReference("pyq_papers").limitToLast(100)
+            db.getReference("pyq_papers").limitToLast(120)
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val out = mutableListOf<PyqPaper>()
@@ -306,7 +333,7 @@ EXACT JSON FORMAT:
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
-            db.getReference("pyq_important").limitToLast(100)
+            db.getReference("pyq_important").limitToLast(120)
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val out = mutableListOf<ImportantNote>()
@@ -332,10 +359,6 @@ EXACT JSON FORMAT:
         }
     }
 
-    /**
-     * Auto-detects MCQs even in older uploaded papers where (i)/(ii)/(iii)/(iv) or (a)/(b)/(c)/(d)
-     * were written inside `q` instead of a separate `options` array!
-     */
     private fun extractInlineMcqOptions(rawQuestion: String): Pair<String, List<String>> {
         val lines = rawQuestion.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.size < 3) return rawQuestion to emptyList()
@@ -351,7 +374,6 @@ EXACT JSON FORMAT:
             } else if (!hitOpt) {
                 stemLines.add(ln)
             } else {
-                // Non-option trailing line -> treat as written question to be safe
                 return rawQuestion to emptyList()
             }
         }
@@ -371,7 +393,6 @@ EXACT JSON FORMAT:
         val corrStr = rawCorrect?.toString()?.trim()?.lowercase(Locale.ENGLISH) ?: ""
         val combined = listOf(corrStr, ans.trim(), sol.trim()).filter { it.isNotBlank() }
 
-        // 1. Direct marker match: (i)/(ii)/(iii)/(iv) or (a)/(b)/(c)/(d) or (क)/(ख)/(ग)/(घ)
         val markers = listOf(
             listOf("(i)", "(a)", "(क)", "a)", "1)"),
             listOf("(ii)", "(b)", "(ख)", "b)", "2)"),
@@ -386,7 +407,6 @@ EXACT JSON FORMAT:
                 }
             }
         }
-        // 2. Match exact option text inside ans or first line of sol
         for (src in combined) {
             val cleanSrc = src.replace("**", "").lowercase(Locale.ENGLISH)
             for ((idx, opt) in options.withIndex()) {
@@ -399,6 +419,41 @@ EXACT JSON FORMAT:
         return -1
     }
 
+    /**
+     * Extracts questions cleanly from flat `questions`, nested `sections[].questions`,
+     * or parent items with `parts` / `subquestions` so ZERO questions are ever dropped!
+     */
+    private fun collectQuestionObjectsFromJson(root: JSONObject): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        fun addArray(arr: JSONArray?, parentNum: String = "") {
+            if (arr == null) return
+            for (i in 0 until arr.length()) {
+                val qObj = arr.optJSONObject(i) ?: continue
+                val subArr = qObj.optJSONArray("parts")
+                    ?: qObj.optJSONArray("subquestions")
+                    ?: qObj.optJSONArray("sub_questions")
+                    ?: qObj.optJSONArray("items")
+                val ownText = qObj.optString("q", qObj.optString("question", qObj.optString("text", qObj.optString("statement", "")))).trim()
+                val ownNum = qObj.optString("num", qObj.optString("no", if (parentNum.isEmpty()) "${i + 1}" else "$parentNum(${i + 1})")).trim()
+                if (subArr != null && subArr.length() > 0 && ownText.isEmpty()) {
+                    addArray(subArr, ownNum)
+                } else {
+                    if (ownText.isNotEmpty()) out.add(qObj)
+                    if (subArr != null && subArr.length() > 0) addArray(subArr, ownNum)
+                }
+            }
+        }
+        addArray(root.optJSONArray("questions"))
+        val secArr = root.optJSONArray("sections")
+        if (secArr != null) {
+            for (s in 0 until secArr.length()) {
+                val sec = secArr.optJSONObject(s) ?: continue
+                addArray(sec.optJSONArray("questions") ?: sec.optJSONArray("items"))
+            }
+        }
+        return out
+    }
+
     fun parsePaperJson(
         id: String,
         rawJson: String,
@@ -409,25 +464,29 @@ EXACT JSON FORMAT:
         return try {
             val cleaned = extractCleanJsonObject(rawJson)
             val obj = JSONObject(cleaned)
-            val subject = obj.optString("subject", fallbackSubject).ifBlank { fallbackSubject }
+            val rawSub = obj.optString("subject", fallbackSubject).ifBlank { fallbackSubject }
             val title = obj.optString("title", fallbackTitle).ifBlank { fallbackTitle }
-            val year = obj.optString("year", "2026").ifBlank { "2026" }
+            val subject = rawSub.trim()
+            val year = obj.optString("year", "2026").ifBlank { "2026" }.trim()
             val setCode = obj.optString("set", obj.optString("setCode", "")).trim()
-            val qArr = obj.optJSONArray("questions") ?: return null
+            val qObjects = collectQuestionObjectsFromJson(obj)
+            if (qObjects.isEmpty()) return null
             val questions = mutableListOf<PyqQuestion>()
-            for (i in 0 until qArr.length()) {
-                val qObj = qArr.optJSONObject(i) ?: continue
-                val rawQ = qObj.optString("q", qObj.optString("question", "")).trim()
+            for ((i, qObj) in qObjects.withIndex()) {
+                val rawQ = qObj.optString(
+                    "q",
+                    qObj.optString("question", qObj.optString("text", qObj.optString("statement", "")))
+                ).trim()
                 if (rawQ.isEmpty()) continue
                 val num = qObj.optString("num", qObj.optString("no", "${i + 1}")).trim()
-                val sol = qObj.optString("sol", qObj.optString("solution", "")).trim()
+                val sol = qObj.optString("sol", qObj.optString("solution", qObj.optString("explanation", ""))).trim()
                 val ans = qObj.optString("ans", qObj.optString("answer", "")).trim()
                 val marks = qObj.optString("marks", "").trim()
                 val rep = qObj.optString("repeated", qObj.optString("rep", "")).trim()
                 val formula = qObj.optString("formula", qObj.optString("tip", "")).trim()
 
                 val explicitOpts = mutableListOf<String>()
-                val optArr = qObj.optJSONArray("options")
+                val optArr = qObj.optJSONArray("options") ?: qObj.optJSONArray("choices")
                 if (optArr != null) {
                     for (j in 0 until optArr.length()) {
                         val o = optArr.optString(j, "").trim()
@@ -501,7 +560,7 @@ EXACT JSON FORMAT:
     private fun savePapersCache(appCtx: Context, list: List<PyqPaper>) {
         try {
             val arr = JSONArray()
-            for (p in list.take(80)) {
+            for (p in list.take(100)) {
                 val qArr = JSONArray()
                 for (q in p.questions) {
                     val oArr = JSONArray()
@@ -537,7 +596,7 @@ EXACT JSON FORMAT:
     private fun saveImportantCache(appCtx: Context, list: List<ImportantNote>) {
         try {
             val arr = JSONArray()
-            for (n in list.take(80)) {
+            for (n in list.take(100)) {
                 val pArr = JSONArray()
                 n.points.forEach { pArr.put(it) }
                 arr.put(JSONObject().apply {
@@ -607,9 +666,10 @@ EXACT JSON FORMAT:
             return
         }
         try {
+            val canonicalSub = normalizeSubjectKey(parsed.subject, parsed.title)
             val ref = FirebaseDatabase.getInstance().getReference("pyq_papers").push()
             val payload = hashMapOf<String, Any>(
-                "subject" to parsed.subject,
+                "subject" to canonicalSub,
                 "title" to parsed.title,
                 "year" to parsed.year,
                 "setCode" to parsed.setCode,
@@ -617,7 +677,7 @@ EXACT JSON FORMAT:
                 "payloadJson" to cleanJson
             )
             ref.setValue(payload)
-                .addOnSuccessListener { onResult(true, "Published '${parsed.title}' (${parsed.questions.size} Qs) live!") }
+                .addOnSuccessListener { onResult(true, "Published '${parsed.title}' (${parsed.questions.size} Qs) under $canonicalSub • ${parsed.year}!") }
                 .addOnFailureListener { e -> onResult(false, "Upload failed: ${e.message}") }
         } catch (t: Throwable) {
             onResult(false, "Error: ${t.message}")
@@ -640,15 +700,16 @@ EXACT JSON FORMAT:
             return
         }
         try {
+            val canonicalCat = normalizeCategoryKey(parsed.category, parsed.title)
             val ref = FirebaseDatabase.getInstance().getReference("pyq_important").push()
             val payload = hashMapOf<String, Any>(
-                "category" to parsed.category,
+                "category" to canonicalCat,
                 "title" to parsed.title,
                 "createdAtMs" to System.currentTimeMillis(),
                 "payloadJson" to cleanJson
             )
             ref.setValue(payload)
-                .addOnSuccessListener { onResult(true, "Published '${parsed.title}' to Important tab!") }
+                .addOnSuccessListener { onResult(true, "Published '${parsed.title}' under $canonicalCat!") }
                 .addOnFailureListener { e -> onResult(false, "Upload failed: ${e.message}") }
         } catch (t: Throwable) {
             onResult(false, "Error: ${t.message}")
@@ -729,6 +790,22 @@ EXACT JSON FORMAT:
                     canvas.drawPath(doc, sp)
                     canvas.drawLine(9f, 11.2f, 15.6f, 11.2f, sp)
                     canvas.drawLine(9f, 15.2f, 14f, 15.2f, sp)
+                }
+                "calendar" -> {
+                    canvas.drawRoundRect(RectF(4f, 5.5f, 20f, 19.5f), 2.5f, 2.5f, sp)
+                    canvas.drawLine(4f, 10f, 20f, 10f, sp)
+                    canvas.drawLine(8.5f, 3.5f, 8.5f, 7f, sp)
+                    canvas.drawLine(15.5f, 3.5f, 15.5f, 7f, sp)
+                }
+                "rotate" -> {
+                    val arc = RectF(4.8f, 4.8f, 19.2f, 19.2f)
+                    canvas.drawArc(arc, -45f, 265f, false, sp)
+                    val arrow = Path().apply {
+                        moveTo(15.2f, 4.2f)
+                        lineTo(19.2f, 5.2f)
+                        lineTo(18.2f, 9.2f)
+                    }
+                    canvas.drawPath(arrow, sp)
                 }
                 "spark" -> {
                     val p = Path().apply {
@@ -821,6 +898,14 @@ EXACT JSON FORMAT:
                     }
                     canvas.drawPath(t, sp)
                 }
+                "back" -> {
+                    val p = Path().apply {
+                        moveTo(14.8f, 6.5f)
+                        lineTo(8.8f, 12f)
+                        lineTo(14.8f, 17.5f)
+                    }
+                    canvas.drawPath(p, sp)
+                }
                 "chevron_right" -> {
                     val p = Path().apply {
                         moveTo(9.2f, 6.5f)
@@ -849,26 +934,24 @@ EXACT JSON FORMAT:
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    private fun subjectIconKind(subject: String): String {
-        val low = subject.lowercase(Locale.ENGLISH)
-        return when {
-            low.contains("phys") -> "atom"
-            low.contains("chem") -> "flask"
-            low.contains("math") -> "pi"
-            low.contains("hindi") || low.contains("हिन्द") || low.contains("हिंद") -> "hindi"
-            low.contains("eng") -> "english"
+    private fun subjectIconKind(subject: String, titleFallback: String = ""): String {
+        return when (normalizeSubjectKey(subject, titleFallback)) {
+            "Physics" -> "atom"
+            "Chemistry" -> "flask"
+            "Maths" -> "pi"
+            "Hindi" -> "hindi"
+            "English" -> "english"
             else -> "paper"
         }
     }
 
-    private fun subjectAccentHex(subject: String): String {
-        val low = subject.lowercase(Locale.ENGLISH)
-        return when {
-            low.contains("phys") -> "#38BDF8"
-            low.contains("chem") -> "#34D399"
-            low.contains("math") -> "#FBBF24"
-            low.contains("hindi") || low.contains("हिन्द") || low.contains("हिंद") -> "#FB923C"
-            low.contains("eng") -> "#C084FC"
+    private fun subjectAccentHex(subject: String, titleFallback: String = ""): String {
+        return when (normalizeSubjectKey(subject, titleFallback)) {
+            "Physics" -> "#38BDF8"
+            "Chemistry" -> "#34D399"
+            "Maths" -> "#60A5FA"
+            "Hindi" -> "#FB923C"
+            "English" -> "#C084FC"
             else -> "#7DD3FC"
         }
     }
@@ -882,7 +965,7 @@ EXACT JSON FORMAT:
         else String.format(Locale.ENGLISH, "%02d:%02d", m, sec)
     }
 
-    // ================= BOOK-PAGE HTML + KATEX + MHCHEM RENDERER =================
+    // ================= BOOK-PAGE HTML + BULLETPROOF DUAL-CDN KATEX + BARE-LATEX AUTO-WRAPPER =================
 
     private fun buildPaperBookHtml(paper: PyqPaper, doneSet: Set<String>, warmBookMode: Boolean): String {
         val payloadObj = JSONObject().apply {
@@ -932,49 +1015,47 @@ EXACT JSON FORMAT:
     }
 
     private fun wrapInBookPageTemplate(safeJsonData: String): String {
-        // Safely escape </script> if it ever appeared in user content
         val escapedJson = safeJsonData.replace("</", "<\\/")
         return """<!DOCTYPE html>
 <html lang="hi">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/mhchem.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" onload="window.__katexReady && window.__katexReady()"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0" />
+<link id="katexCss" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
 <style>
   :root {
-    --bg: #0B1220;
-    --ink: #E6EDF7;
-    --muted: #8FA3BF;
+    --bg: #0D1320;
+    --ink: #E8EEF7;
+    --muted: #8B9BB4;
     --rule: rgba(148, 163, 184, 0.16);
     --accent: #38BDF8;
     --accent-soft: rgba(56, 189, 248, 0.09);
     --sol-bg: rgba(148, 163, 184, 0.055);
-    --formula-bg: rgba(168, 85, 247, 0.11);
-    --formula-ink: #DDD6FE;
+    --formula-bg: rgba(56, 189, 248, 0.075);
+    --formula-ink: #E0F2FE;
     --ok: #34D399;
-    --ok-bg: rgba(52, 211, 153, 0.13);
+    --ok-bg: rgba(52, 211, 153, 0.12);
     --bad: #FB7185;
-    --bad-bg: rgba(251, 113, 133, 0.13);
-    --imp: #FBBF24;
+    --bad-bg: rgba(251, 113, 133, 0.12);
+    --tag-bg: rgba(148, 163, 184, 0.12);
+    --tag-ink: #CBD5E1;
   }
   body.warm {
-    --bg: #FAF6EE;
-    --ink: #1C1F26;
-    --muted: #5F6878;
-    --rule: rgba(28, 31, 38, 0.12);
-    --accent: #0284C7;
-    --accent-soft: rgba(2, 132, 199, 0.08);
-    --sol-bg: rgba(2, 132, 199, 0.045);
-    --formula-bg: rgba(124, 58, 237, 0.07);
-    --formula-ink: #5B21B6;
-    --ok: #059669;
-    --ok-bg: rgba(5, 150, 105, 0.11);
-    --bad: #E11D48;
-    --bad-bg: rgba(225, 29, 72, 0.10);
-    --imp: #B45309;
+    --bg: #FAF7F0;
+    --ink: #1C2026;
+    --muted: #646E7D;
+    --rule: rgba(28, 32, 38, 0.11);
+    --accent: #0369A1;
+    --accent-soft: rgba(3, 105, 161, 0.07);
+    --sol-bg: rgba(15, 23, 42, 0.035);
+    --formula-bg: rgba(3, 105, 161, 0.055);
+    --formula-ink: #0C4A6E;
+    --ok: #047857;
+    --ok-bg: rgba(4, 120, 87, 0.09);
+    --bad: #BE123C;
+    --bad-bg: rgba(190, 18, 60, 0.09);
+    --tag-bg: rgba(15, 23, 42, 0.06);
+    --tag-ink: #475569;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -983,36 +1064,44 @@ EXACT JSON FORMAT:
     color: var(--ink);
     font-family: 'Noto Sans Devanagari', 'Noto Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     font-size: 15.5px;
-    line-height: 1.68;
-    transition: background-color 180ms ease, color 180ms ease;
+    line-height: 1.72;
+    transition: background-color 160ms ease, color 160ms ease;
   }
   .page {
     max-width: 720px;
     margin: 0 auto;
     padding: 14px 18px 96px 18px;
   }
+  @media (orientation: landscape) {
+    .page {
+      max-width: 980px;
+      padding: 12px 32px 76px 32px;
+    }
+    html, body { font-size: 16px; line-height: 1.76; }
+    .mcq-opts { grid-template-columns: 1fr 1fr !important; gap: 6px 16px !important; }
+  }
   .masthead {
     text-align: center;
-    padding: 6px 4px 14px 4px;
-    border-bottom: 1.5px solid var(--rule);
-    margin-bottom: 10px;
+    padding: 4px 4px 13px 4px;
+    border-bottom: 1.2px solid var(--rule);
+    margin-bottom: 8px;
   }
   .masthead-kicker {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.13em;
     text-transform: uppercase;
     color: var(--accent);
     margin-bottom: 4px;
   }
   .masthead-title {
-    font-size: 19px;
+    font-size: 18.5px;
     font-weight: 700;
     line-height: 1.35;
     margin: 0;
   }
   .masthead-meta {
-    margin-top: 5px;
+    margin-top: 4px;
     font-size: 12px;
     color: var(--muted);
   }
@@ -1020,10 +1109,10 @@ EXACT JSON FORMAT:
     font-size: 11.5px;
     color: var(--muted);
     text-align: center;
-    margin: 8px 0 10px 0;
+    margin: 7px 0 8px 0;
   }
 
-  /* Continuous book-page question items — ZERO heavy boxes! */
+  /* Continuous clean textbook question items — ZERO heavy boxes! */
   .q-item {
     padding: 15px 0 14px 0;
     border-bottom: 1px solid var(--rule);
@@ -1051,6 +1140,7 @@ EXACT JSON FORMAT:
     font-size: 15.5px;
     font-weight: 500;
     word-wrap: break-word;
+    overflow-x: auto;
   }
   .q-right {
     display: flex;
@@ -1066,20 +1156,24 @@ EXACT JSON FORMAT:
     white-space: nowrap;
   }
   .q-imp {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
-    color: var(--imp);
-    letter-spacing: 0.03em;
+    color: var(--tag-ink);
+    background: var(--tag-bg);
+    padding: 2px 6px;
+    border-radius: 6px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
   }
   .q-done {
-    width: 22px;
-    height: 22px;
+    width: 21px;
+    height: 21px;
     border-radius: 50%;
-    border: 1.4px solid var(--rule);
+    border: 1.3px solid var(--rule);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 12px;
+    font-size: 11.5px;
     color: transparent;
     transition: all 140ms ease;
     cursor: pointer;
@@ -1090,28 +1184,27 @@ EXACT JSON FORMAT:
     color: var(--ok);
   }
 
-  /* Distinct MCQ UI: Clean Interactive Options List (NOT clunky boxes) */
+  /* Distinct MCQ UI: Clean Interactive Options List */
   .mcq-opts {
     margin: 9px 0 2px 26px;
     display: grid;
     grid-template-columns: 1fr;
-    gap: 5px;
+    gap: 4px;
   }
   .mcq-opts.compact-grid {
     grid-template-columns: 1fr 1fr;
-    gap: 6px 10px;
+    gap: 6px 12px;
   }
   .mcq-opt {
     display: flex;
     align-items: baseline;
     gap: 8px;
     padding: 7px 10px;
-    border-radius: 9px;
+    border-radius: 8px;
     border: 1px solid transparent;
-    background: transparent;
     cursor: pointer;
     transition: background-color 140ms ease, border-color 140ms ease;
-    font-size: 14.5px;
+    font-size: 14.8px;
   }
   .mcq-opt:active { background: var(--accent-soft); }
   .mcq-opt-key {
@@ -1121,69 +1214,71 @@ EXACT JSON FORMAT:
     min-width: 22px;
     flex-shrink: 0;
   }
-  .mcq-opt-text { flex: 1; min-width: 0; }
+  .mcq-opt-text { flex: 1; min-width: 0; overflow-x: auto; }
   .mcq-opt-mark { font-weight: 700; font-size: 13px; margin-left: 4px; }
   .mcq-opt.is-correct {
     background: var(--ok-bg);
-    border-color: rgba(52, 211, 153, 0.45);
+    border-color: rgba(52, 211, 153, 0.35);
   }
   .mcq-opt.is-correct .mcq-opt-key,
   .mcq-opt.is-correct .mcq-opt-mark { color: var(--ok); }
   .mcq-opt.is-wrong {
     background: var(--bad-bg);
-    border-color: rgba(251, 113, 133, 0.45);
+    border-color: rgba(251, 113, 133, 0.35);
   }
   .mcq-opt.is-wrong .mcq-opt-key,
   .mcq-opt.is-wrong .mcq-opt-mark { color: var(--bad); }
 
-  /* MCQ Concise Answer Strip (Distinct from long Written Solution) */
+  /* MCQ Concise Answer Strip */
   .mcq-explain {
     display: none;
     margin: 8px 0 2px 26px;
-    padding: 7px 11px;
+    padding: 7px 12px;
     border-left: 2.5px solid var(--ok);
     background: var(--ok-bg);
     border-radius: 0 8px 8px 0;
-    font-size: 13.5px;
+    font-size: 13.8px;
   }
   .mcq-explain.open { display: block; animation: fadeSoft 160ms ease; }
   .mcq-explain-ans { font-weight: 700; color: var(--ok); }
 
-  /* Written / Derivation Solution (Clean Textbook Margin Note — No Box!) */
+  /* Written / Derivation Solution — Clean Textbook Margin Style (Zero Yellow/Neon Clutter!) */
   .written-sol {
     display: none;
-    margin: 10px 0 2px 20px;
-    padding: 9px 12px 10px 13px;
+    margin: 10px 0 2px 18px;
+    padding: 10px 13px 11px 14px;
     border-left: 2.5px solid var(--accent);
     background: var(--sol-bg);
-    border-radius: 0 10px 10px 0;
-    font-size: 14.5px;
+    border-radius: 0 9px 9px 0;
+    font-size: 14.8px;
   }
   .written-sol.open { display: block; animation: fadeSoft 160ms ease; }
   .sol-kicker {
-    font-size: 10.5px;
+    font-size: 10px;
     font-weight: 700;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.12em;
     color: var(--accent);
     margin-bottom: 5px;
   }
   .sol-formula {
-    margin: 6px 0 8px 0;
-    padding: 8px 10px;
+    margin: 6px 0 9px 0;
+    padding: 9px 11px;
     border-radius: 8px;
     background: var(--formula-bg);
     color: var(--formula-ink);
     overflow-x: auto;
-    font-size: 14.5px;
+    font-size: 14.8px;
+    text-align: center;
   }
-  .sol-steps { white-space: pre-wrap; }
+  .sol-steps { overflow-x: auto; }
   .sol-ans {
-    margin-top: 8px;
+    margin-top: 9px;
     padding-top: 7px;
     border-top: 1px dashed var(--rule);
     font-weight: 700;
     color: var(--ok);
-    font-size: 14.2px;
+    font-size: 14.5px;
+    overflow-x: auto;
   }
 
   /* Important Reference Sheet Points */
@@ -1193,14 +1288,15 @@ EXACT JSON FORMAT:
     list-style: none;
   }
   .imp-point {
-    padding: 11px 2px;
+    padding: 12px 2px;
     border-bottom: 1px solid var(--rule);
     font-size: 15px;
+    overflow-x: auto;
   }
   .imp-point:last-child { border-bottom: none; }
 
-  /* Crisp KaTeX + Devanagari Typography */
-  .katex { font-size: 1.04em; }
+  /* KaTeX + Devanagari Crisp Typography */
+  .katex { font-size: 1.06em; }
   .katex-display {
     margin: 8px 0;
     overflow-x: auto;
@@ -1234,22 +1330,184 @@ function escHtml(s) {
     .replace(/>/g, '&gt;');
 }
 
+function isDeva(ch) {
+  const code = ch.charCodeAt(0);
+  return code >= 0x0900 && code <= 0x097F;
+}
+
+function isAlpha(ch) {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+function isDigit(ch) {
+  return ch >= '0' && ch <= '9';
+}
+
+function isMathOp(ch) {
+  return '+-=*/^_<>()[]|!\'°'.indexOf(ch) >= 0;
+}
+
+function consumeBalanced(s, i, openC, closeC) {
+  let depth = 0, j = i, n = s.length;
+  while (j < n) {
+    if (s[j] === '\\' && j + 1 < n) { j += 2; continue; }
+    if (s[j] === openC) depth++;
+    else if (s[j] === closeC) {
+      depth--;
+      if (depth === 0) return j + 1;
+    }
+    j++;
+  }
+  return j;
+}
+
+const SHORT_PROSE_WORDS = new Set(['is','to','of','in','or','on','at','by','as','if','be','do','so','no','an','we','he','it']);
+const MATH_WORDS = new Set(['sin','cos','tan','cot','sec','csc','log','lim','det','mod','exp','max','min']);
+
+function peekMathToken(s, j) {
+  const n = s.length;
+  if (j >= n) return -1;
+  const c = s[j];
+  if (isDeva(c) || ',;।:?\n'.indexOf(c) >= 0) return -1;
+  if (c === '\\' && j + 1 < n && (isAlpha(s[j + 1]) || '{}[]|,;:! '.indexOf(s[j + 1]) >= 0)) {
+    let k = j + 1;
+    if (isAlpha(s[k])) {
+      while (k < n && isAlpha(s[k])) k++;
+    } else {
+      k++;
+    }
+    while (k < n) {
+      if (s[k] === '{') k = consumeBalanced(s, k, '{', '}');
+      else if (s[k] === '[') k = consumeBalanced(s, k, '[', ']');
+      else break;
+    }
+    return k;
+  }
+  if (c === '{') return consumeBalanced(s, j, '{', '}');
+  if (isDigit(c)) {
+    let k = j + 1;
+    while (k < n && (isDigit(s[k]) || (s[k] === '.' && k + 1 < n && isDigit(s[k + 1])))) k++;
+    return k;
+  }
+  if (isMathOp(c)) return j + 1;
+  if (isAlpha(c)) {
+    let k = j + 1;
+    while (k < n && isAlpha(s[k])) k++;
+    const word = s.slice(j, k);
+    const low = word.toLowerCase();
+    if ((word.length <= 2 && !SHORT_PROSE_WORDS.has(low)) || MATH_WORDS.has(low)) {
+      return k;
+    }
+    return -1;
+  }
+  return -1;
+}
+
+function wrapPlainBareLatex(s) {
+  if (s.indexOf('\\') < 0) return s;
+  const n = s.length;
+  const cmdRe = /\\[a-zA-Z]{2,}/g;
+  const spans = [];
+  let pos = 0;
+  while (pos < n) {
+    cmdRe.lastIndex = pos;
+    const m = cmdRe.exec(s);
+    if (!m) break;
+    const start = m.index;
+    let b = start;
+    while (b > 0) {
+      let t = b - 1;
+      while (t >= 0 && s[t] === ' ') t--;
+      if (t < 0) break;
+      const ch = s[t];
+      if (isDeva(ch) || ',;।:?\n'.indexOf(ch) >= 0) break;
+      if (isDigit(ch) || '+-=([|'.indexOf(ch) >= 0) {
+        b = t;
+        continue;
+      }
+      if (isAlpha(ch)) {
+        let ws = t;
+        while (ws > 0 && isAlpha(s[ws - 1])) ws--;
+        const word = s.slice(ws, t + 1);
+        if (word.length === 1 && (ws === 0 || ' +-=([,'.indexOf(s[ws - 1]) >= 0)) {
+          b = ws;
+          continue;
+        }
+      }
+      break;
+    }
+    while (b < start && s[b] === ' ') b++;
+
+    let e = peekMathToken(s, start);
+    if (e <= start) { pos = cmdRe.lastIndex; continue; }
+    while (e < n) {
+      let sp = e;
+      while (sp < n && s[sp] === ' ') sp++;
+      const nxtEnd = peekMathToken(s, sp);
+      if (nxtEnd > sp) e = nxtEnd;
+      else break;
+    }
+    while (e > b && s[e - 1] === ' ') e--;
+    if (spans.length > 0 && b <= spans[spans.length - 1][1]) {
+      spans[spans.length - 1][1] = Math.max(spans[spans.length - 1][1], e);
+    } else {
+      spans.push([b, e]);
+    }
+    pos = e;
+  }
+  if (spans.length === 0) return s;
+  let out = '', cur = 0;
+  for (let i = 0; i < spans.length; i++) {
+    const b = spans[i][0], e = spans[i][1];
+    out += s.slice(cur, b) + '$' + s.slice(b, e) + '$';
+    cur = e;
+  }
+  out += s.slice(cur);
+  return out;
+}
+
+const MATH_SPLIT_RE = /(\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\\])+\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\))/g;
+
 function formatRichText(raw) {
-  let s = escHtml(raw);
-  // Bold **word** safely without breaking LaTeX
-  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/\n/g, '<br/>');
-  return s;
+  const str = String(raw || '');
+  const parts = str.split(MATH_SPLIT_RE);
+  let html = '';
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (!seg) continue;
+    if (i % 2 === 1) {
+      // Existing math block: NEVER turn \n into <br/> or touch ** inside LaTeX!
+      html += escHtml(seg);
+    } else {
+      // Auto-wrap bare LaTeX (\frac, \hat, \int, \underset, etc.) before escaping!
+      const wrapped = wrapPlainBareLatex(seg);
+      const subParts = wrapped.split(MATH_SPLIT_RE);
+      for (let j = 0; j < subParts.length; j++) {
+        const sp = subParts[j];
+        if (!sp) continue;
+        if (j % 2 === 1) {
+          html += escHtml(sp);
+        } else {
+          let plain = escHtml(sp);
+          plain = plain.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          plain = plain.replace(/\n/g, '<br/>');
+          html += plain;
+        }
+      }
+    }
+  }
+  return html;
 }
 
 function romanOptLabel(i) {
   return ['(i)', '(ii)', '(iii)', '(iv)', '(v)', '(vi)'][i] || '(' + (i + 1) + ')';
 }
 
-function renderLatex(container) {
-  if (typeof renderMathInElement === 'function') {
+let katexRenderedDone = false;
+function renderLatexNow() {
+  if (typeof renderMathInElement === 'function' && typeof katex !== 'undefined') {
     try {
-      renderMathInElement(container, {
+      renderMathInElement(document.getElementById('app'), {
         delimiters: [
           { left: '$$', right: '$$', display: true },
           { left: '$', right: '$', display: false },
@@ -1259,13 +1517,46 @@ function renderLatex(container) {
         throwOnError: false,
         strict: false
       });
+      katexRenderedDone = true;
     } catch (e) {}
   }
 }
 
-window.__katexReady = function() {
-  renderLatex(document.getElementById('app'));
-};
+// Resilient Dual-CDN Loader: jsDelivr -> automatic fallback to Cloudflare cdnjs!
+function loadScriptSeq(urls, onDone, onFail) {
+  let idx = 0;
+  function next() {
+    if (idx >= urls.length) { onDone(); return; }
+    const sc = document.createElement('script');
+    sc.src = urls[idx++];
+    sc.onload = next;
+    sc.onerror = function() { if (onFail) onFail(); };
+    document.head.appendChild(sc);
+  }
+  next();
+}
+
+function bootKatexCdn() {
+  const primary = [
+    'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js',
+    'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/mhchem.min.js',
+    'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js'
+  ];
+  const backup = [
+    'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/mhchem.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js'
+  ];
+  loadScriptSeq(primary, function() {
+    renderLatexNow();
+  }, function() {
+    const css = document.getElementById('katexCss');
+    if (css) css.href = 'https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css';
+    loadScriptSeq(backup, function() {
+      renderLatexNow();
+    }, function() {});
+  });
+}
 
 window.setWarmTheme = function(isWarm) {
   if (isWarm) document.body.classList.add('warm');
@@ -1300,7 +1591,7 @@ window.setFullSolution = function(enabled) {
   const hint = document.getElementById('pageHint');
   if (hint) {
     hint.textContent = enabled
-      ? 'Full Solution Mode • सभी प्रश्नों के उत्तर खुले हैं'
+      ? 'सभी प्रश्नों के हल खुले हैं'
       : 'किसी भी प्रश्न पर टैप करें — हल वहीं खुल जाएगा';
   }
 };
@@ -1320,7 +1611,7 @@ function renderPage() {
     });
     html += '</ul>';
     root.innerHTML = html;
-    renderLatex(root);
+    renderLatexNow();
     return;
   }
 
@@ -1375,7 +1666,7 @@ function renderPage() {
   });
 
   root.innerHTML = html;
-  renderLatex(root);
+  renderLatexNow();
 }
 
 window.toggleQuestion = function(qIdx) {
@@ -1443,6 +1734,7 @@ window.toggleDone = function(el, qKey) {
 };
 
 renderPage();
+bootKatexCdn();
 </script>
 </body>
 </html>"""
@@ -1477,7 +1769,7 @@ renderPage();
             }
         }
 
-        // ---- 1. CLEAN PYQ & IMPORTANT LIST TAB ----
+        // ---- 1. PYQ TAB (Subject Chips -> Year Folders -> PYQ Papers!) ----
         val scroll = ScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -1501,6 +1793,7 @@ renderPage();
         var activeSubTab = 0 // 0 = PYQ, 1 = Important
         var selectedSubject = "All"
         var selectedCategory = "All"
+        var selectedYearFolder: String? = null // null = show Years list; non-null = inside that Year's PYQs!
 
         val switcherRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1579,13 +1872,13 @@ renderPage();
         inner.addView(contentList)
         scroll.addView(inner)
 
-        // ---- 2. CLEAN BOOK-PAGE WEBVIEW READER (KATEX + MHCHEM + AUTO-DIM TIMER) ----
+        // ---- 2. CLEAN BOOK-PAGE WEBVIEW READER (CALM INK CHROME + LANDSCAPE MODE + AUTO-DIM TIMER) ----
         val readerOverlay = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#FF0B1220"))
+            setBackgroundColor(Color.parseColor("#FF0D1320"))
             visibility = View.GONE
             isClickable = true
             isFocusable = true
@@ -1599,11 +1892,10 @@ renderPage();
             )
         }
 
-        // Minimal Calm Top Bar inside Reader
         val topBar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(28), dp(12), dp(10))
+            setPadding(dp(12), dp(26), dp(12), dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1613,8 +1905,8 @@ renderPage();
         var warmBookMode = pyqPrefs(activity).getBoolean("pyq_warm_book_mode", false)
         var currentReaderPaper: PyqPaper? = null
         var isFullSolutionMode = false
+        var isLandscapeForced = false
 
-        // Auto-Dimming Ghost Timer state
         var timerRunning = false
         var timerSeconds = 0L
         var activeTimerPaperId = ""
@@ -1623,7 +1915,14 @@ renderPage();
 
         lateinit var closeReaderFn: () -> Unit
 
-        val btnBack = makeBackBtn { closeReaderFn() }
+        val btnBack = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            setOnClickListener { closeReaderFn() }
+        }
+        val ivBackIcon = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        }
+        btnBack.addView(ivBackIcon)
 
         val readerTitleCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1641,7 +1940,7 @@ renderPage();
         }
         val tvReaderSub = TextView(activity).apply {
             text = ""
-            setTextColor(Color.parseColor("#8FA3BF"))
+            setTextColor(Color.parseColor("#8B9BB4"))
             textSize = 10.5f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1649,62 +1948,57 @@ renderPage();
         readerTitleCol.addView(tvReaderTitle)
         readerTitleCol.addView(tvReaderSub)
 
-        // Subtle Paper Theme Toggle (Book Ivory vs Calm Night Ink)
+        // 1-Tap Landscape / Portrait Rotate Button
+        val btnRotate = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(33), dp(33)).apply { marginEnd = dp(6) }
+        }
+        val ivRotateIcon = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+        }
+        btnRotate.addView(ivRotateIcon)
+
+        // Subtle Paper Theme Toggle (Warm Book vs Calm Night Ink)
         val btnThemeToggle = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(6) }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#2238BDF8"))
-                setStroke(dp(1), Color.parseColor("#4438BDF8"))
-            }
+            layoutParams = LinearLayout.LayoutParams(dp(33), dp(33)).apply { marginEnd = dp(6) }
         }
         val ivThemeIcon = ImageView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
         }
         btnThemeToggle.addView(ivThemeIcon)
 
-        // Minimal 1-Tap Full Solution Toggle Pill
+        // Calm Editorial Solutions Toggle Pill (ZERO tacky yellow box!)
         val btnSolMode = TextView(activity).apply {
             text = "Solutions"
-            setTextColor(Color.parseColor("#FDE047"))
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#24FBBF24"))
-                setStroke(dp(1), Color.parseColor("#66FBBF24"))
-            }
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            includeFontPadding = false
+            setPadding(dp(11), dp(7), dp(11), dp(7))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(6) }
         }
 
-        // Crisp Save PDF Icon Button (exports real LaTeX PDF via Android PrintManager!)
+        // Crisp Save PDF Icon Button
         val btnPrintPdf = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#2238BDF8"))
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
-            }
-            addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
-                setImageDrawable(PyqGlyphDrawable("download", Color.parseColor("#7DD3FC")))
-            })
+            layoutParams = LinearLayout.LayoutParams(dp(33), dp(33))
         }
+        val ivPdfIcon = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+        }
+        btnPrintPdf.addView(ivPdfIcon)
 
         topBar.addView(btnBack)
         topBar.addView(readerTitleCol)
+        topBar.addView(btnRotate)
         topBar.addView(btnThemeToggle)
         topBar.addView(btnSolMode)
         topBar.addView(btnPrintPdf)
 
         val topDivider = View(activity).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-            setBackgroundColor(Color.parseColor("#2294A3B8"))
+            setBackgroundColor(Color.parseColor("#1E94A3B8"))
         }
 
         val readerWebView = WebView(activity).apply {
@@ -1713,11 +2007,11 @@ renderPage();
                 0,
                 1f
             )
-            setBackgroundColor(Color.parseColor("#FF0B1220"))
+            setBackgroundColor(Color.parseColor("#FF0D1320"))
             overScrollMode = View.OVER_SCROLL_NEVER
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.builtInZoomControls = false
             settings.displayZoomControls = false
             settings.textZoom = 100
@@ -1727,7 +2021,6 @@ renderPage();
             webViewClient = WebViewClient()
         }
 
-        // Bridge for saving Done ticks cleanly from Book Page JS into SharedPreferences
         readerWebView.addJavascriptInterface(object {
             @JavascriptInterface
             fun onToggleDone(qKey: String, isDone: Boolean) {
@@ -1744,24 +2037,24 @@ renderPage();
         readerColumn.addView(readerWebView)
         readerOverlay.addView(readerColumn)
 
-        // ---- FLOATING AUTO-DIMMING GHOST TIMER PILL ----
+        // ---- FLOATING AUTO-DIMMING GHOST TIMER PILL (BOTTOM-LEFT SO IT NEVER OVERLAPS MARKS!) ----
         val timerPill = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#E60F1C33"))
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#E0111A2C"))
+                setStroke(dp(1), Color.parseColor("#4494A3B8"))
             }
             setPadding(dp(10), dp(6), dp(10), dp(6))
-            elevation = dp(6).toFloat()
+            elevation = dp(4).toFloat()
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.END
+                Gravity.BOTTOM or Gravity.START
             ).apply {
-                marginEnd = dp(14)
-                bottomMargin = dp(20)
+                marginStart = dp(14)
+                bottomMargin = dp(18)
             }
         }
         val timerLiveDot = View(activity).apply {
@@ -1774,7 +2067,7 @@ renderPage();
         val tvTimerDigits = TextView(activity).apply {
             text = "00:00"
             setTextColor(Color.WHITE)
-            textSize = 12f
+            textSize = 11.5f
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
         }
         val timerControlsRow = LinearLayout(activity).apply {
@@ -1787,7 +2080,7 @@ renderPage();
         }
         val btnTimerToggle = TextView(activity).apply {
             text = "Pause"
-            setTextColor(Color.parseColor("#FDE047"))
+            setTextColor(Color.parseColor("#7DD3FC"))
             textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(7), dp(3), dp(7), dp(3))
@@ -1819,10 +2112,10 @@ renderPage();
         fun updateTimerDotAndLabel() {
             tvTimerDigits.text = formatTimerHms(timerSeconds)
             btnTimerToggle.text = if (timerRunning) "Pause" else "Start"
-            btnTimerToggle.setTextColor(Color.parseColor(if (timerRunning) "#FDE047" else "#34D399"))
+            btnTimerToggle.setTextColor(Color.parseColor(if (timerRunning) "#7DD3FC" else "#34D399"))
             timerLiveDot.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor(if (timerRunning) "#34D399" else "#FBBF24"))
+                setColor(Color.parseColor(if (timerRunning) "#34D399" else "#94A3B8"))
             }
         }
 
@@ -1841,7 +2134,7 @@ renderPage();
             timerAutoDimRunnable?.let { mainHandler.removeCallbacks(it) }
             timerControlsRow.visibility = View.VISIBLE
             timerPill.animate()
-                .alpha(0.95f)
+                .alpha(0.94f)
                 .scaleX(1.0f)
                 .scaleY(1.0f)
                 .setDuration(150L)
@@ -1851,7 +2144,7 @@ renderPage();
                 if (readerOverlay.visibility == View.VISIBLE) dimTimerToGhostMode()
             }
             timerAutoDimRunnable = dimTask
-            mainHandler.postDelayed(dimTask, 3500L)
+            mainHandler.postDelayed(dimTask, 3400L)
         }
 
         fun stopTimerTicker() {
@@ -1916,40 +2209,88 @@ renderPage();
             }
         }
 
-        fun applyReaderChromeTheme() {
-            val bgCol = Color.parseColor(if (warmBookMode) "#FFFAF6EE" else "#FF0B1220")
-            val inkCol = Color.parseColor(if (warmBookMode) "#1C1F26" else "#FFFFFF")
-            val subCol = Color.parseColor(if (warmBookMode) "#5F6878" else "#8FA3BF")
-            readerOverlay.setBackgroundColor(bgCol)
-            topBar.setBackgroundColor(bgCol)
-            readerWebView.setBackgroundColor(bgCol)
-            tvReaderTitle.setTextColor(inkCol)
-            tvReaderSub.setTextColor(subCol)
-            ivThemeIcon.setImageDrawable(
-                PyqGlyphDrawable(
-                    if (warmBookMode) "moon" else "sun",
-                    Color.parseColor(if (warmBookMode) "#0284C7" else "#FDE047")
-                )
+        fun adjustTopBarForOrientation() {
+            val isLand = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            topBar.setPadding(
+                dp(if (isLand) 18 else 12),
+                dp(if (isLand) 10 else 28),
+                dp(if (isLand) 18 else 12),
+                dp(if (isLand) 8 else 10)
             )
         }
 
-        fun updateSolModePillUi() {
-            if (isFullSolutionMode) {
-                btnSolMode.text = "Questions"
-                btnSolMode.setTextColor(Color.parseColor("#030917"))
-                btnSolMode.background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#FDE047"))
-                }
-            } else {
-                btnSolMode.text = "Full Solution"
-                btnSolMode.setTextColor(Color.parseColor(if (warmBookMode) "#B45309" else "#FDE047"))
-                btnSolMode.background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#24FBBF24"))
-                    setStroke(dp(1), Color.parseColor("#66FBBF24"))
+        fun applyReaderChromeTheme() {
+            val bgCol = Color.parseColor(if (warmBookMode) "#FFFAF7F0" else "#FF0D1320")
+            val inkCol = Color.parseColor(if (warmBookMode) "#1C2026" else "#E8EEF7")
+            val subCol = Color.parseColor(if (warmBookMode) "#646E7D" else "#8B9BB4")
+            val iconCircleBg = Color.parseColor(if (warmBookMode) "#121C2026" else "#16E8EEF7")
+            val iconCircleStroke = Color.parseColor(if (warmBookMode) "#221C2026" else "#2894A3B8")
+            val iconTint = Color.parseColor(if (warmBookMode) "#334155" else "#CBD5E1")
+            val divCol = Color.parseColor(if (warmBookMode) "#1C1C2026" else "#2494A3B8")
+
+            readerOverlay.setBackgroundColor(bgCol)
+            topBar.setBackgroundColor(bgCol)
+            topDivider.setBackgroundColor(divCol)
+            readerWebView.setBackgroundColor(bgCol)
+            tvReaderTitle.setTextColor(inkCol)
+            tvReaderSub.setTextColor(subCol)
+
+            fun styleCircleBtn(box: FrameLayout) {
+                box.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(iconCircleBg)
+                    setStroke(dp(1), iconCircleStroke)
                 }
             }
+            styleCircleBtn(btnBack)
+            styleCircleBtn(btnRotate)
+            styleCircleBtn(btnThemeToggle)
+            styleCircleBtn(btnPrintPdf)
+
+            ivBackIcon.setImageDrawable(PyqGlyphDrawable("back", inkCol, 2.1f))
+            ivRotateIcon.setImageDrawable(PyqGlyphDrawable("rotate", iconTint, 1.9f))
+            ivThemeIcon.setImageDrawable(PyqGlyphDrawable(if (warmBookMode) "moon" else "sun", iconTint, 1.9f))
+            ivPdfIcon.setImageDrawable(PyqGlyphDrawable("download", iconTint, 1.9f))
+
+            // Update ghost timer styling to harmonize gently with Warm Book / Night Ink
+            timerPill.background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor(if (warmBookMode) "#E61E293B" else "#E6111A2C"))
+                setStroke(dp(1), Color.parseColor("#4494A3B8"))
+            }
+            adjustTopBarForOrientation()
+        }
+
+        fun updateSolModePillUi() {
+            // Calm monochrome / ink pill — ZERO ugly yellow box!
+            if (isFullSolutionMode) {
+                btnSolMode.text = "Hide All"
+                btnSolMode.setTextColor(Color.parseColor(if (warmBookMode) "#FFFFFF" else "#0D1320"))
+                btnSolMode.background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor(if (warmBookMode) "#1E293B" else "#38BDF8"))
+                }
+            } else {
+                btnSolMode.text = "Solutions"
+                btnSolMode.setTextColor(Color.parseColor(if (warmBookMode) "#1E293B" else "#E2E8F0"))
+                btnSolMode.background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor(if (warmBookMode) "#101E293B" else "#1A94A3B8"))
+                    setStroke(dp(1), Color.parseColor(if (warmBookMode) "#331E293B" else "#4094A3B8"))
+                }
+            }
+        }
+
+        btnRotate.setOnClickListener {
+            val currentlyLand = activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            if (currentlyLand) {
+                isLandscapeForced = false
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                isLandscapeForced = true
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            mainHandler.postDelayed({ adjustTopBarForOrientation() }, 180L)
         }
 
         btnThemeToggle.setOnClickListener {
@@ -1979,6 +2320,9 @@ renderPage();
 
         closeReaderFn = {
             stopTimerTicker()
+            // Restore portrait cleanly when leaving PYQ Book-Page Reader
+            isLandscapeForced = false
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             if (readerOverlay.visibility == View.VISIBLE) {
                 readerOverlay.animate().alpha(0f).setDuration(140L)
                     .withEndAction {
@@ -1987,7 +2331,6 @@ renderPage();
                     }.start()
             }
         }
-        // Tag close callback on overlay so hardware back press can invoke it cleanly!
         readerOverlay.tag = closeReaderFn
 
         val insertIdx = rootFrame.indexOfChild(insertReaderBefore).coerceAtLeast(0)
@@ -1999,6 +2342,9 @@ renderPage();
             activeTimerPaperId = paper.id
             timerSeconds = pyqPrefs(activity).getLong("pyq_timer_${paper.id}", 0L)
             updateTimerDotAndLabel()
+
+            // Unlock full auto-rotation + manual landscape inside PYQ Book-Page Reader!
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
             tvReaderTitle.text = paper.title
             tvReaderSub.text = "${paper.subject} • ${paper.year}" +
@@ -2023,6 +2369,8 @@ renderPage();
         fun openImportantInBookReader(note: ImportantNote) {
             currentReaderPaper = null
             stopTimerTicker()
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
             tvReaderTitle.text = note.title
             tvReaderSub.text = note.category
             btnSolMode.visibility = View.GONE
@@ -2037,8 +2385,20 @@ renderPage();
             readerOverlay.animate().alpha(1f).setDuration(165L).start()
         }
 
-        // ---- 3. CLEAN EDITORIAL PAPER & IMPORTANT LIST ----
+        // ---- 3. YEAR -> PYQ FOLDER LIST & IMPORTANT NOTES LIST ----
         lateinit var renderContent: () -> Unit
+
+        // Expose folder back handler on scroll.tag so MainActivity hardware Back exits Year folder cleanly!
+        val handleYearFolderBack: () -> Boolean = {
+            if (activeSubTab == 0 && selectedYearFolder != null) {
+                selectedYearFolder = null
+                renderContent()
+                true
+            } else {
+                false
+            }
+        }
+        scroll.tag = handleYearFolderBack
 
         fun renderChips() {
             chipRow.removeAllViews()
@@ -2067,7 +2427,12 @@ renderPage();
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { marginEnd = dp(7) }
                     setOnClickListener {
-                        if (activeSubTab == 0) selectedSubject = item else selectedCategory = item
+                        if (activeSubTab == 0) {
+                            selectedSubject = item
+                            selectedYearFolder = null
+                        } else {
+                            selectedCategory = item
+                        }
                         renderChips()
                         renderContent()
                     }
@@ -2090,11 +2455,11 @@ renderPage();
             btnSubImp.background = if (!isPyq) {
                 GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+                    intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#6366F1"))
                 ).apply { cornerRadius = dp(13).toFloat() }
             } else null
-            tvSubImp.setTextColor(if (!isPyq) Color.parseColor("#030917") else Color.parseColor("#FDE047"))
-            ivSubImp.setImageDrawable(PyqGlyphDrawable("spark", if (!isPyq) Color.parseColor("#030917") else Color.parseColor("#FDE047")))
+            tvSubImp.setTextColor(if (!isPyq) Color.WHITE else Color.parseColor("#94A3B8"))
+            ivSubImp.setImageDrawable(PyqGlyphDrawable("spark", if (!isPyq) Color.WHITE else Color.parseColor("#94A3B8")))
         }
 
         fun buildComingSoonCard(title: String, subtitle: String, accentHex: String): LinearLayout {
@@ -2148,13 +2513,124 @@ renderPage();
             }
         }
 
+        fun addPaperRow(paper: PyqPaper) {
+            val canonicalSub = normalizeSubjectKey(paper.subject, paper.title)
+            val accentHex = subjectAccentHex(canonicalSub)
+            val accentInt = Color.parseColor(accentHex)
+            val iconKind = subjectIconKind(canonicalSub)
+            val isNew = (System.currentTimeMillis() - paper.createdAtMs) < (72L * 3600_000L)
+            val savedSec = pyqPrefs(activity).getLong("pyq_timer_${paper.id}", 0L)
+
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#CC0A182E"))
+                    setStroke(dp(1), Color.argb(62, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
+                }
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+                setOnClickListener { openPaperInBookReader(paper) }
+            }
+            applySpring(row)
+
+            val iconDisc = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(12) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(Color.argb(34, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
+                    setStroke(dp(1), Color.argb(110, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+                    setImageDrawable(PyqGlyphDrawable(iconKind, accentInt, 2.0f))
+                })
+            }
+
+            val col = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+
+            val kickerRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val kickerText = buildString {
+                append(canonicalSub.uppercase(Locale.ENGLISH))
+                if (paper.setCode.isNotBlank()) append(" • Set ").append(paper.setCode)
+            }
+            kickerRow.addView(TextView(activity).apply {
+                text = kickerText
+                setTextColor(accentInt)
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.05f
+            })
+            if (isNew) {
+                kickerRow.addView(TextView(activity).apply {
+                    text = "NEW"
+                    setTextColor(Color.parseColor("#34D399"))
+                    textSize = 9f
+                    setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(5).toFloat()
+                        setColor(Color.parseColor("#2234D399"))
+                    }
+                    setPadding(dp(5), dp(1), dp(5), dp(1))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(6) }
+                })
+            }
+            col.addView(kickerRow)
+
+            col.addView(TextView(activity).apply {
+                text = paper.title
+                setTextColor(Color.WHITE)
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, dp(3))
+            })
+
+            val footStr = buildString {
+                append("${paper.questions.size} Questions")
+                if (savedSec > 0L) append("  •  ${formatTimerHms(savedSec)}")
+            }
+            col.addView(TextView(activity).apply {
+                text = footStr
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 11f
+            })
+
+            val arrow = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+                setImageDrawable(PyqGlyphDrawable("chevron_right", Color.parseColor("#64748B"), 2.1f))
+            }
+
+            row.addView(iconDisc)
+            row.addView(col)
+            row.addView(arrow)
+            contentList.addView(row)
+        }
+
         renderContent = {
             contentList.removeAllViews()
             if (activeSubTab == 0) {
-                val filtered = papersList.filter {
-                    selectedSubject == "All" || it.subject.equals(selectedSubject, ignoreCase = true)
+                // Canonical Hindi+English subject matching (Fixes empty Physics/Maths/Hindi tabs!)
+                val filteredBySub = papersList.filter { p ->
+                    selectedSubject == "All" || normalizeSubjectKey(p.subject, p.title).equals(selectedSubject, ignoreCase = true)
                 }
-                if (filtered.isEmpty()) {
+
+                if (filteredBySub.isEmpty()) {
+                    selectedYearFolder = null
                     val label = if (selectedSubject == "All") "PYQ Papers Coming Soon" else "$selectedSubject PYQs Coming Soon"
                     contentList.addView(
                         buildComingSoonCard(
@@ -2164,122 +2640,136 @@ renderPage();
                         )
                     )
                 } else {
-                    for (paper in filtered) {
-                        val accentHex = subjectAccentHex(paper.subject)
-                        val accentInt = Color.parseColor(accentHex)
-                        val iconKind = subjectIconKind(paper.subject)
-                        val isNew = (System.currentTimeMillis() - paper.createdAtMs) < (72L * 3600_000L)
-                        val savedSec = pyqPrefs(activity).getLong("pyq_timer_${paper.id}", 0L)
+                    val groupedByYear = filteredBySub.groupBy { it.year.ifBlank { "2026" } }
+                        .toSortedMap(compareByDescending { it.toIntOrNull() ?: 0 })
 
-                        // Sleek Editorial Row (NO awkward cramped corner year box!)
-                        val row = LinearLayout(activity).apply {
+                    val activeYear = selectedYearFolder
+                    if (activeYear == null || !groupedByYear.containsKey(activeYear)) {
+                        selectedYearFolder = null
+                        // STEP 1: YEAR CARDS (Year -> tap to view PYQs inside!)
+                        for ((yr, yrPapers) in groupedByYear) {
+                            val subSummary = yrPapers.map { normalizeSubjectKey(it.subject, it.title) }.distinct().joinToString(" • ")
+                            val totalQs = yrPapers.sumOf { it.questions.size }
+
+                            val yearCard = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                background = GradientDrawable(
+                                    GradientDrawable.Orientation.TL_BR,
+                                    intArrayOf(Color.parseColor("#DD0C1F3E"), Color.parseColor("#DD071225"))
+                                ).apply {
+                                    cornerRadius = dp(18).toFloat()
+                                    setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                                }
+                                setPadding(dp(14), dp(14), dp(14), dp(14))
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT
+                                ).apply { topMargin = dp(9) }
+                                setOnClickListener {
+                                    selectedYearFolder = yr
+                                    renderContent()
+                                }
+                            }
+                            applySpring(yearCard)
+
+                            val calDisc = FrameLayout(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(13) }
+                                background = GradientDrawable().apply {
+                                    cornerRadius = dp(14).toFloat()
+                                    setColor(Color.parseColor("#2438BDF8"))
+                                    setStroke(dp(1), Color.parseColor("#7738BDF8"))
+                                }
+                                addView(ImageView(activity).apply {
+                                    layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+                                    setImageDrawable(PyqGlyphDrawable("calendar", Color.parseColor("#7DD3FC"), 2.0f))
+                                })
+                            }
+
+                            val col = LinearLayout(activity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                            }
+                            col.addView(TextView(activity).apply {
+                                text = "Board Exam $yr"
+                                setTextColor(Color.WHITE)
+                                textSize = 15.5f
+                                setTypeface(null, Typeface.BOLD)
+                            })
+                            col.addView(TextView(activity).apply {
+                                text = subSummary
+                                setTextColor(Color.parseColor("#7DD3FC"))
+                                textSize = 11.5f
+                                setTypeface(null, Typeface.BOLD)
+                                maxLines = 1
+                                ellipsize = TextUtils.TruncateAt.END
+                                setPadding(0, dp(2), 0, dp(2))
+                            })
+                            col.addView(TextView(activity).apply {
+                                text = "${yrPapers.size} ${if (yrPapers.size == 1) "Paper" else "Papers"}  •  $totalQs Questions"
+                                setTextColor(Color.parseColor("#94A3B8"))
+                                textSize = 11f
+                            })
+
+                            val arrow = ImageView(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+                                setImageDrawable(PyqGlyphDrawable("chevron_right", Color.parseColor("#7DD3FC"), 2.2f))
+                            }
+
+                            yearCard.addView(calDisc)
+                            yearCard.addView(col)
+                            yearCard.addView(arrow)
+                            contentList.addView(yearCard)
+                        }
+                    } else {
+                        // STEP 2: INSIDE SELECTED YEAR -> Clean Breadcrumb Bar + PYQ Papers!
+                        val yrPapers = groupedByYear[activeYear] ?: emptyList()
+
+                        val crumbBar = LinearLayout(activity).apply {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
                             background = GradientDrawable().apply {
-                                cornerRadius = dp(16).toFloat()
-                                setColor(Color.parseColor("#CC0A182E"))
-                                setStroke(dp(1), Color.argb(62, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
+                                cornerRadius = dp(14).toFloat()
+                                setColor(Color.parseColor("#B8091A34"))
+                                setStroke(dp(1), Color.parseColor("#4438BDF8"))
                             }
-                            setPadding(dp(12), dp(12), dp(12), dp(12))
+                            setPadding(dp(10), dp(9), dp(12), dp(9))
                             layoutParams = LinearLayout.LayoutParams(
                                 LinearLayout.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { topMargin = dp(8) }
-                            setOnClickListener { openPaperInBookReader(paper) }
-                        }
-                        applySpring(row)
-
-                        // Clean Subject Icon Disc (Atom / Flask / Pi / अ / Aa)
-                        val iconDisc = FrameLayout(activity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(12) }
-                            background = GradientDrawable().apply {
-                                cornerRadius = dp(13).toFloat()
-                                setColor(Color.argb(34, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
-                                setStroke(dp(1), Color.argb(110, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
+                            ).apply { topMargin = dp(4); bottomMargin = dp(4) }
+                            setOnClickListener {
+                                selectedYearFolder = null
+                                renderContent()
                             }
-                            addView(ImageView(activity).apply {
-                                layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
-                                setImageDrawable(PyqGlyphDrawable(iconKind, accentInt, 2.0f))
-                            })
                         }
-
-                        val col = LinearLayout(activity).apply {
-                            orientation = LinearLayout.VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                        }
-
-                        // Subtle Top Tag Line: SUBJECT • YEAR [• SET] [• NEW]
-                        val kickerRow = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                        }
-                        val kickerText = buildString {
-                            append(paper.subject.uppercase(Locale.ENGLISH))
-                            append(" • ").append(paper.year)
-                            if (paper.setCode.isNotBlank()) append(" • ").append(paper.setCode)
-                        }
-                        kickerRow.addView(TextView(activity).apply {
-                            text = kickerText
-                            setTextColor(accentInt)
-                            textSize = 10f
-                            setTypeface(null, Typeface.BOLD)
-                            letterSpacing = 0.05f
+                        crumbBar.addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(8) }
+                            setImageDrawable(PyqGlyphDrawable("back", Color.parseColor("#7DD3FC"), 2.2f))
                         })
-                        if (isNew) {
-                            kickerRow.addView(TextView(activity).apply {
-                                text = "NEW"
-                                setTextColor(Color.parseColor("#34D399"))
-                                textSize = 9f
-                                setTypeface(null, Typeface.BOLD)
-                                background = GradientDrawable().apply {
-                                    cornerRadius = dp(5).toFloat()
-                                    setColor(Color.parseColor("#2234D399"))
-                                }
-                                setPadding(dp(5), dp(1), dp(5), dp(1))
-                                layoutParams = LinearLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                                    ViewGroup.LayoutParams.WRAP_CONTENT
-                                ).apply { marginStart = dp(6) }
-                            })
-                        }
-                        col.addView(kickerRow)
-
-                        // Main Paper Title
-                        col.addView(TextView(activity).apply {
-                            text = paper.title
+                        crumbBar.addView(TextView(activity).apply {
+                            text = "All Years  /  $activeYear PYQs"
                             setTextColor(Color.WHITE)
-                            textSize = 14.5f
+                            textSize = 13f
                             setTypeface(null, Typeface.BOLD)
-                            maxLines = 2
-                            ellipsize = TextUtils.TruncateAt.END
-                            setPadding(0, dp(2), 0, dp(3))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         })
-
-                        // Clean Footer Meta: Questions count + Timer (if practiced)
-                        val footStr = buildString {
-                            append("${paper.questions.size} Questions")
-                            if (savedSec > 0L) append("  •  ${formatTimerHms(savedSec)}")
-                        }
-                        col.addView(TextView(activity).apply {
-                            text = footStr
-                            setTextColor(Color.parseColor("#94A3B8"))
+                        crumbBar.addView(TextView(activity).apply {
+                            text = "${yrPapers.size} Papers"
+                            setTextColor(Color.parseColor("#7DD3FC"))
                             textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
                         })
+                        contentList.addView(crumbBar)
 
-                        val arrow = ImageView(activity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
-                            setImageDrawable(PyqGlyphDrawable("chevron_right", Color.parseColor("#64748B"), 2.1f))
+                        for (paper in yrPapers) {
+                            addPaperRow(paper)
                         }
-
-                        row.addView(iconDisc)
-                        row.addView(col)
-                        row.addView(arrow)
-                        contentList.addView(row)
                     }
                 }
             } else {
-                val filtered = importantList.filter {
-                    selectedCategory == "All" || it.category.equals(selectedCategory, ignoreCase = true)
+                val filtered = importantList.filter { n ->
+                    selectedCategory == "All" || normalizeCategoryKey(n.category, n.title).equals(selectedCategory, ignoreCase = true)
                 }
                 if (filtered.isEmpty()) {
                     val label = if (selectedCategory == "All") "Important Rules & Vidhayein Coming Soon" else "$selectedCategory Coming Soon"
@@ -2287,14 +2777,15 @@ renderPage();
                         buildComingSoonCard(
                             label,
                             "Hindi Vidhayein, English Grammar Rules, Physics/Chem Formulas & Revision Sheets will appear here.",
-                            "#FBBF24"
+                            "#38BDF8"
                         )
                     )
                 } else {
                     for (note in filtered) {
-                        val accentHex = subjectAccentHex(note.category)
+                        val canonicalCat = normalizeCategoryKey(note.category, note.title)
+                        val accentHex = subjectAccentHex(canonicalCat)
                         val accentInt = Color.parseColor(accentHex)
-                        val iconKind = subjectIconKind(note.category)
+                        val iconKind = subjectIconKind(canonicalCat)
 
                         val row = LinearLayout(activity).apply {
                             orientation = LinearLayout.HORIZONTAL
@@ -2331,7 +2822,7 @@ renderPage();
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
                         }
                         col.addView(TextView(activity).apply {
-                            text = note.category.uppercase(Locale.ENGLISH)
+                            text = canonicalCat.uppercase(Locale.ENGLISH)
                             setTextColor(accentInt)
                             textSize = 10f
                             setTypeface(null, Typeface.BOLD)
@@ -2372,6 +2863,7 @@ renderPage();
         btnSubPyq.setOnClickListener {
             if (activeSubTab != 0) {
                 activeSubTab = 0
+                selectedYearFolder = null
                 updateSwitcherStyles()
                 renderChips()
                 renderContent()
@@ -2391,6 +2883,7 @@ renderPage();
         renderContent()
 
         val refreshAll: () -> Unit = {
+            adjustTopBarForOrientation()
             renderChips()
             renderContent()
         }

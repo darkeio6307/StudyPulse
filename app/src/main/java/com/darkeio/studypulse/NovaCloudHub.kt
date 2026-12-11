@@ -2,6 +2,7 @@ package com.darkeio.studypulse
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.Application
 import android.app.DatePickerDialog
@@ -35,6 +36,8 @@ import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import androidx.appcompat.app.AlertDialog
 import android.view.Gravity
@@ -147,6 +150,7 @@ object NovaCloudHub {
     data class BadgeStyle(
         val tag: String,
         val primaryHex: String,
+        val secondaryHex: String,
         val textHex: String,
         val pillBgHex: String,
         val oneSignalHex: String
@@ -156,12 +160,12 @@ object NovaCloudHub {
 
     private fun resolveBadgeStyle(rawBadge: String?): BadgeStyle {
         return when (rawBadge?.trim()?.uppercase(Locale.ENGLISH)) {
-            "IMPORTANT" -> BadgeStyle("IMPORTANT", "#EF4444", "#FCA5A5", "#3B1219", "FFEF4444")
-            "UPDATE" -> BadgeStyle("UPDATE", "#38BDF8", "#7DD3FC", "#0E2A47", "FF38BDF8")
-            "EXAM" -> BadgeStyle("EXAM", "#F97316", "#FDBA74", "#3B1F0B", "FFF97316")
-            "EVENT" -> BadgeStyle("EVENT", "#A855F7", "#D8B4FE", "#2A1340", "FFA855F7")
-            "GENERAL" -> BadgeStyle("GENERAL", "#22C55E", "#4ADE80", "#143B2E", "FF22C55E")
-            else -> BadgeStyle("NOTICE", "#FBBF24", "#FDE047", "#3B2809", "FFFBBF24")
+            "IMPORTANT" -> BadgeStyle("IMPORTANT", "#EF4444", "#EC4899", "#FCA5A5", "#3B1219", "FFEF4444")
+            "UPDATE" -> BadgeStyle("UPDATE", "#38BDF8", "#6366F1", "#7DD3FC", "#0E2A47", "FF38BDF8")
+            "EXAM" -> BadgeStyle("EXAM", "#F97316", "#EF4444", "#FDBA74", "#3B1F0B", "FFF97316")
+            "EVENT" -> BadgeStyle("EVENT", "#A855F7", "#EC4899", "#D8B4FE", "#2A1340", "FFA855F7")
+            "GENERAL" -> BadgeStyle("GENERAL", "#22C55E", "#14B8A6", "#4ADE80", "#143B2E", "FF22C55E")
+            else -> BadgeStyle("NOTICE", "#FBBF24", "#F97316", "#FDE047", "#3B2809", "FFFBBF24")
         }
     }
 
@@ -955,6 +959,41 @@ object NovaCloudHub {
         return bmp
     }
 
+    /**
+     * Auto-detects whether the user's phone cleanly supports High-UI Rich Notifications.
+     * Older Android versions or Low-RAM devices gracefully receive a crisp Normal Native Notification.
+     */
+    private fun supportsHighUiNotifications(appCtx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return try {
+            val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            !(am?.isLowRamDevice ?: false)
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
+    /**
+     * Builds a colorful Tag Box right inside the collapsed notification title!
+     * On supported devices, renders a bright colored badge box before the bold heading;
+     * OEMs that strip background spans still show a clean colored/bold tag gracefully.
+     */
+    private fun buildColorfulNotificationTitle(badgeStyle: BadgeStyle, cleanTitle: String): CharSequence {
+        val ssb = SpannableStringBuilder()
+        val tagToken = " ${badgeStyle.tag} "
+        ssb.append(tagToken)
+        val bgColor = Color.parseColor(badgeStyle.primaryHex)
+        val fgColor = if (badgeStyle.tag == "NOTICE") Color.parseColor("#030917") else Color.WHITE
+        ssb.setSpan(BackgroundColorSpan(bgColor), 0, tagToken.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        ssb.setSpan(ForegroundColorSpan(fgColor), 0, tagToken.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        ssb.setSpan(StyleSpan(Typeface.BOLD), 0, tagToken.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        ssb.append("  ")
+        val titleStart = ssb.length
+        ssb.append(toUnicodeBold(cleanTitle))
+        ssb.setSpan(StyleSpan(Typeface.BOLD), titleStart, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return ssb
+    }
+
     private fun renderAnnouncementBanner(
         context: Context,
         badgeStyle: BadgeStyle,
@@ -962,21 +1001,22 @@ object NovaCloudHub {
         body: String
     ): Bitmap {
         val w = 960
-        val h = 320
+        val h = 360
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
         val c = Canvas(bmp)
-        val accentColor = Color.parseColor(badgeStyle.primaryHex)
-        val textTint = Color.parseColor(badgeStyle.textHex)
+        val primaryCol = Color.parseColor(badgeStyle.primaryHex)
+        val secondaryCol = Color.parseColor(badgeStyle.secondaryHex)
 
         val rect = RectF(10f, 10f, w - 10f, h - 10f)
-        val radius = 32f
+        val radius = 34f
         val cardPath = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
 
+        // Deep Glassmorphism Canvas
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.shader = LinearGradient(
                 0f, 0f, w.toFloat(), h.toFloat(),
-                intArrayOf(Color.parseColor("#0A1D3D"), Color.parseColor("#040B1B"), Color.parseColor("#0E1428")),
-                floatArrayOf(0f, 0.55f, 1f),
+                intArrayOf(Color.parseColor("#0B1F42"), Color.parseColor("#050D1F"), Color.parseColor("#11132A")),
+                floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
         })
@@ -984,107 +1024,128 @@ object NovaCloudHub {
         c.save()
         c.clipPath(cardPath)
 
-        // Ambient glow matching badge category color
-        c.drawCircle(w - 100f, 60f, 250f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.shader = RadialGradient(w - 100f, 60f, 250f, Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        // Dual Vibrant Ambient Neon Orbs (matches tag gradient!)
+        c.drawCircle(w - 110f, 55f, 270f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = RadialGradient(
+                w - 110f, 55f, 270f,
+                Color.argb(95, Color.red(primaryCol), Color.green(primaryCol), Color.blue(primaryCol)),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+        c.drawCircle(110f, h - 20f, 220f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = RadialGradient(
+                110f, h - 20f, 220f,
+                Color.argb(65, Color.red(secondaryCol), Color.green(secondaryCol), Color.blue(secondaryCol)),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
         })
 
-        // Left vertical accent stripe
-        c.drawRoundRect(RectF(28f, 34f, 38f, h - 34f), 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = accentColor
+        // Frosted Top Glass Bar
+        c.drawRect(RectF(10f, 10f, w - 10f, 108f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = Color.argb(46, 255, 255, 255)
+        })
+        c.drawLine(10f, 108f, w - 10f, 108f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.strokeWidth = 2f
+            this.color = Color.argb(70, Color.red(primaryCol), Color.green(primaryCol), Color.blue(primaryCol))
         })
 
-        // Top-left NovaPulse Logo + Brand
+        // Left Gradient Neon Accent Bar
+        c.drawRoundRect(RectF(26f, 126f, 36f, h - 34f), 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = LinearGradient(26f, 126f, 36f, h - 34f, primaryCol, secondaryCol, Shader.TileMode.CLAMP)
+        })
+
+        // Top-Left NovaPulse Logo + Brand
         val logo = loadAppLogoBitmap(context)
-        val logoRect = RectF(58f, 34f, 114f, 90f)
+        val logoRect = RectF(42f, 32f, 96f, 86f)
         if (logo != null) {
             c.save()
-            c.clipPath(Path().apply { addCircle(logoRect.centerX(), logoRect.centerY(), 28f, Path.Direction.CW) })
+            c.clipPath(Path().apply { addCircle(logoRect.centerX(), logoRect.centerY(), 27f, Path.Direction.CW) })
             c.drawBitmap(logo, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
             c.restore()
             logo.recycle()
         }
-        c.drawCircle(logoRect.centerX(), logoRect.centerY(), 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawCircle(logoRect.centerX(), logoRect.centerY(), 27f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.style = Paint.Style.STROKE
             this.strokeWidth = 3f
-            this.color = accentColor
+            this.shader = LinearGradient(logoRect.left, logoRect.top, logoRect.right, logoRect.bottom, primaryCol, secondaryCol, Shader.TileMode.CLAMP)
         })
-        c.drawText("NOVAPULSE ANNOUNCEMENT", 130f, 70f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor("#94A3B8")
-            this.textSize = 20f
+        c.drawText("NOVAPULSE LIVE", 112f, 67f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = Color.parseColor("#E2E8F0")
+            this.textSize = 21f
             this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            this.letterSpacing = 0.1f
+            this.letterSpacing = 0.12f
         })
 
-        // Top-right Glowing Category Badge Pill (IMPORTANT / UPDATE / NOTICE / EXAM)
+        // Top-Right VIBRANT COLORFUL GRADIENT TAG BOX (Rang-Birangi Pill Box!)
         val pillLabel = "● ${badgeStyle.tag}"
+        val pillFg = if (badgeStyle.tag == "NOTICE") Color.parseColor("#030917") else Color.WHITE
         val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = textTint
-            this.textSize = 22f
+            this.color = pillFg
+            this.textSize = 23f
             this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             this.textAlign = Paint.Align.CENTER
+            this.letterSpacing = 0.06f
         }
-        val pillW = (pillTextPaint.measureText(pillLabel) + 52f).coerceAtLeast(168f)
-        val pillRect = RectF(w - 38f - pillW, 38f, w - 38f, 86f)
-        c.drawRoundRect(pillRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor(badgeStyle.pillBgHex)
+        val pillW = (pillTextPaint.measureText(pillLabel) + 60f).coerceAtLeast(188f)
+        val pillRect = RectF(w - 34f - pillW, 33f, w - 34f, 85f)
+        c.drawRoundRect(pillRect, 26f, 26f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = LinearGradient(pillRect.left, pillRect.top, pillRect.right, pillRect.bottom, primaryCol, secondaryCol, Shader.TileMode.CLAMP)
         })
-        c.drawRoundRect(pillRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawRoundRect(pillRect, 26f, 26f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.style = Paint.Style.STROKE
             this.strokeWidth = 2.5f
-            this.color = accentColor
+            this.color = Color.argb(175, 255, 255, 255)
         })
         c.drawText(pillLabel, pillRect.centerX(), pillRect.centerY() + 8f, pillTextPaint)
 
         // Main Bold Heading
         val headPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = Color.WHITE
-            this.textSize = 40f
+            this.textSize = 42f
             this.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        val cleanHead = TextUtils.ellipsize(heading.replace("**", ""), headPaint, w - 110f, TextUtils.TruncateAt.END).toString()
-        c.drawText(cleanHead, 58f, 166f, headPaint)
+        val cleanHead = TextUtils.ellipsize(heading.replace("**", ""), headPaint, w - 108f, TextUtils.TruncateAt.END).toString()
+        c.drawText(cleanHead, 56f, 174f, headPaint)
 
-        // Clean Body Lines (up to 2 lines cleanly wrapped)
+        // Clean Body Lines (up to 3 wrapped lines so full message reads smoothly)
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = Color.parseColor("#CBD5E1")
             this.textSize = 25f
         }
         val cleanBody = body.replace("**", "").trim()
         if (cleanBody.isNotEmpty()) {
-            val maxW = w - 112f
+            val maxW = w - 108f
             val words = cleanBody.split(Regex("\\s+"))
-            val line1 = StringBuilder()
-            val line2 = StringBuilder()
-            var onSecond = false
+            val wrapped = mutableListOf(StringBuilder())
             for (word in words) {
-                if (!onSecond) {
-                    val trial = if (line1.isEmpty()) word else "$line1 $word"
-                    if (bodyPaint.measureText(trial) <= maxW) {
-                        if (line1.isNotEmpty()) line1.append(" ")
-                        line1.append(word)
-                    } else {
-                        onSecond = true
-                        line2.append(word)
-                    }
+                val cur = wrapped.last()
+                val trial = if (cur.isEmpty()) word else "$cur $word"
+                if (bodyPaint.measureText(trial) <= maxW || wrapped.size >= 3) {
+                    if (cur.isNotEmpty()) cur.append(" ")
+                    cur.append(word)
                 } else {
-                    if (line2.isNotEmpty()) line2.append(" ")
-                    line2.append(word)
+                    wrapped.add(StringBuilder(word))
                 }
             }
-            c.drawText(line1.toString(), 58f, 218f, bodyPaint)
-            if (line2.isNotEmpty()) {
-                val ell2 = TextUtils.ellipsize(line2.toString(), bodyPaint, maxW, TextUtils.TruncateAt.END).toString()
-                c.drawText(ell2, 58f, 256f, bodyPaint)
+            val startY = 224f
+            for (i in 0 until minOf(wrapped.size, 3)) {
+                val rawLine = wrapped[i].toString()
+                val lineOut = if (i == 2) {
+                    TextUtils.ellipsize(rawLine, bodyPaint, maxW, TextUtils.TruncateAt.END).toString()
+                } else rawLine
+                c.drawText(lineOut, 56f, startY + (i * 36f), bodyPaint)
             }
         }
 
         c.restore()
 
+        // Outer Luminous Gradient Border
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.style = Paint.Style.STROKE
-            this.strokeWidth = 4f
-            this.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), accentColor, Color.parseColor("#38BDF8"), Shader.TileMode.CLAMP)
+            this.strokeWidth = 4.5f
+            this.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), primaryCol, secondaryCol, Shader.TileMode.CLAMP)
         })
         return bmp
     }
@@ -1100,7 +1161,7 @@ object NovaCloudHub {
         val style = resolveBadgeStyle(badge)
         val rawTitle = heading.trim().ifEmpty { "NovaPulse Announcement" }
         val cleanTitle = rawTitle.replace("**", "")
-        val displayTitle = toUnicodeBold("[${style.tag}] $cleanTitle")
+        val plainTitle = toUnicodeBold("[${style.tag}] $cleanTitle")
         val rawBody = body.trim().ifEmpty { "Tap to read full details in NovaPulse Bell Inbox." }
         val displayBody = formatPushBodyWithBold(rawBody)
 
@@ -1128,57 +1189,62 @@ object NovaCloudHub {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val logoBmp = renderBrandedNotificationLogo(appCtx, style)
-            val builder = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
+            val highUiSupported = supportsHighUiNotifications(appCtx)
+
+            // Path A: High-UI Mode (Colorful Tag Box in title + Vibrant Glassmorphic Card with Gradient Tag Box!)
+            if (highUiSupported) {
+                try {
+                    val logoBmp = renderBrandedNotificationLogo(appCtx, style)
+                    val richTitle = buildColorfulNotificationTitle(style, cleanTitle)
+                    val bannerBmp = renderAnnouncementBanner(appCtx, style, cleanTitle, rawBody)
+
+                    val richBuilder = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_clock)
+                        .setLargeIcon(logoBmp)
+                        .setColor(Color.parseColor(style.primaryHex))
+                        .setSubText("● ${style.tag}")
+                        .setContentTitle(richTitle)
+                        .setContentText(displayBody)
+                        .setContentIntent(openPi)
+                        .setAutoCancel(true)
+                        .setDefaults(NotificationCompat.DEFAULT_ALL)
+                        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setStyle(
+                            NotificationCompat.BigPictureStyle()
+                                .bigPicture(bannerBmp)
+                                .bigLargeIcon(null as Bitmap?)
+                                .setBigContentTitle(richTitle)
+                                .setSummaryText(displayBody)
+                        )
+
+                    nm.notify(notifId, richBuilder.build())
+                    return
+                } catch (_: Throwable) {
+                    // Gracefully fall through to Path B (Normal Notification) on restrictive OEMs!
+                }
+            }
+
+            // Path B: Universal Normal Notification Fallback (100% compatible with EVERY Android phone!)
+            val normalBuilder = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_clock)
-                .setLargeIcon(logoBmp)
                 .setColor(Color.parseColor(style.primaryHex))
-                .setSubText("● ${style.tag}")
-                .setContentTitle(displayTitle)
+                .setSubText(style.tag)
+                .setContentTitle(plainTitle)
                 .setContentText(displayBody)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(plainTitle)
+                        .bigText(displayBody)
+                )
                 .setContentIntent(openPi)
                 .setAutoCancel(true)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-
-            // Short announcements get the ultra-crisp Branded Graphic Card; long announcements get readable BigTextStyle
-            if (rawBody.length <= 125) {
-                val bannerBmp = renderAnnouncementBanner(appCtx, style, cleanTitle, rawBody)
-                builder.setStyle(
-                    NotificationCompat.BigPictureStyle()
-                        .bigPicture(bannerBmp)
-                        .bigLargeIcon(null as Bitmap?)
-                        .setBigContentTitle(displayTitle)
-                        .setSummaryText(displayBody)
-                )
-            } else {
-                builder.setStyle(
-                    NotificationCompat.BigTextStyle()
-                        .setBigContentTitle(displayTitle)
-                        .bigText(displayBody)
-                )
-            }
-
-            try {
-                nm.notify(notifId, builder.build())
-            } catch (_: Throwable) {
-                // Bulletproof OEM fallback: clean text+logo notification if large bitmap exceeds OEM limit
-                val safeBuilder = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_clock)
-                    .setLargeIcon(logoBmp)
-                    .setColor(Color.parseColor(style.primaryHex))
-                    .setSubText("● ${style.tag}")
-                    .setContentTitle(displayTitle)
-                    .setContentText(displayBody)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
-                    .setContentIntent(openPi)
-                    .setAutoCancel(true)
-                    .setDefaults(NotificationCompat.DEFAULT_ALL)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                nm.notify(notifId, safeBuilder.build())
-            }
+            nm.notify(notifId, normalBuilder.build())
         } catch (_: Throwable) {
         }
     }
@@ -2107,14 +2173,16 @@ object NovaCloudHub {
 
                     val tvBadgePill = TextView(activity).apply {
                         text = "● ${bStyle.tag}"
-                        setTextColor(Color.parseColor(bStyle.textHex))
+                        setTextColor(if (bStyle.tag == "NOTICE") Color.parseColor("#030917") else Color.WHITE)
                         textSize = 9.5f
                         setTypeface(null, Typeface.BOLD)
-                        letterSpacing = 0.06f
-                        background = GradientDrawable().apply {
+                        letterSpacing = 0.07f
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(accentInt, Color.parseColor(bStyle.secondaryHex))
+                        ).apply {
                             cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor(bStyle.pillBgHex))
-                            setStroke(dp(1), accentInt)
+                            setStroke(dp(1), Color.argb(140, 255, 255, 255))
                         }
                         setPadding(dp(8), dp(3), dp(8), dp(3))
                         layoutParams = LinearLayout.LayoutParams(

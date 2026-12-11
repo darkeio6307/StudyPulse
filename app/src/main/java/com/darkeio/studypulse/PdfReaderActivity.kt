@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -13,10 +12,11 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
-import android.graphics.Matrix
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -31,10 +31,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
-import android.text.TextWatcher
 import android.util.LruCache
 import android.view.GestureDetector
 import android.view.Gravity
@@ -43,6 +41,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
@@ -53,7 +52,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
+import android.widget.OverScroller
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -62,23 +61,23 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /**
- * PdfReaderActivity v8.5 — Flagship NovaPulse HD PDF Studio:
- * - Crisp Native PdfRenderer with Smooth 1x-5x Pinch-Zoom, Double-Tap Zoom, Night Mode & Landscape Support
- * - Floating Rounded Smart Glass Panel (NOT old full-height edge-to-edge drawer) with real GPU Blur on Android 12+
- * - Built-in Music Studio: Floating Mini-Player + Song Controls + Instant Online Search + Liked/Recent/Vibe/Local Song List
- * - 1-Tap "Ask Gemini" Button (shares current PDF directly to Gemini app via FileProvider so you can ask doubts immediately)
- * - Tap-to-Active Auto-Dimming Per-PDF Study Timer + Clean PYQ Title Resolution
+ * PdfReaderActivity v8.6 — Pure Distraction-Free Google-Drive-Style Continuous PDF Reader:
+ * - ZERO buttons, ZERO top bar, ZERO borders on the PDF canvas — ONLY the transparent auto-dimming Study Timer Pill!
+ * - Continuous upwards vertical scrolling like Google Drive + smooth 1x-5x pinch-zoom + double-tap zoom + 90Hz/120Hz OverScroller fling!
+ * - Tap ANYWHERE on the PDF screen to pop open the Floating Rounded Frosted Glass Smart Panel (real GPU blur on Android 12+):
+ *     • Tab 1 (PDF Tools): Ask Gemini (1-tap sends PDF to Gemini app), Study Timer, Night Mode, Landscape Rotate, Jump Page, Share PDF, Page Scrubber, Keep Awake + Quick Song Control Strip!
+ *     • Tab 2 (Music Studio): Full Mini-Player controls, Sound FX, Sleep Timer, Online Song Search & Recent/Liked/Vibe/Local Song List!
  */
 class PdfReaderActivity : AppCompatActivity() {
 
@@ -99,51 +98,39 @@ class PdfReaderActivity : AppCompatActivity() {
     private var pdfRenderer: PdfRenderer? = null
     private var totalPages: Int = 0
     private var currentPageIndex: Int = 0
+    private var pageAspects: FloatArray = FloatArray(0)
 
     private var nightInvertMode: Boolean = false
     private var keepAwakeMode: Boolean = true
-    private var chromeVisible: Boolean = true
-    private var miniMusicCollapsed: Boolean = false
 
-    // Per-PDF Reading Timer (synced with novapulse_pdf_v44 so Study & PYQ cards show exact time!)
+    // Per-PDF Reading Timer (synced with novapulse_pdf_v44)
     private var timerSeconds: Long = 0L
     private var timerRunning: Boolean = false
     private var timerTickRunnable: Runnable? = null
     private var timerDimRunnable: Runnable? = null
 
-    // Smart Floating Panel state
+    // Floating Smart Panel state
     private var smartPanelOpen: Boolean = false
-    private var activePanelTab: Int = 0 // 0 = Tools, 1 = Music
+    private var activePanelTab: Int = 0 // 0 = PDF Tools, 1 = Music Studio
     private var activePanelMusicFilter: String = "RECENT"
     private var panelTracksList: List<NovaTrack> = emptyList()
 
-    // Core UI Views
+    // Core Canvas & Only Overlay (Transparent Timer Pill)
     private lateinit var rootFrame: FrameLayout
     private lateinit var pdfViewportBlurContainer: FrameLayout
-    private lateinit var zoomPdfView: ZoomablePdfPageView
-    private lateinit var topBar: LinearLayout
-    private lateinit var tvTopTitle: TextView
-    private lateinit var tvTopPageChip: TextView
-    private lateinit var edgeHandleTab: FrameLayout
+    private lateinit var drivePdfView: ContinuousDrivePdfView
 
-    // Bottom-Left Ghost Study Timer Pill
     private lateinit var timerPill: LinearLayout
     private lateinit var timerDot: View
     private lateinit var tvTimerText: TextView
     private lateinit var timerActionsRow: LinearLayout
     private lateinit var btnTimerToggle: TextView
 
-    // Bottom-Right Floating Mini-Player Pill
-    private lateinit var miniMusicPill: LinearLayout
-    private lateinit var ivMiniArt: ImageView
-    private lateinit var tvMiniTitle: TextView
-    private lateinit var tvMiniSub: TextView
-    private lateinit var btnMiniPlayPause: ImageView
-    private lateinit var miniMusicDetailsRow: LinearLayout
-
-    // Floating Smart Glass Panel (HiOS-Inspired Floating Rounded Glass Card + Real Blur Backdrop!)
+    // Floating Rounded Glass Smart Panel (NOT full-height drawer!)
     private lateinit var panelScrim: FrameLayout
     private lateinit var floatingPanelCard: LinearLayout
+    private lateinit var tvPanelDocTitle: TextView
+    private lateinit var tvPanelDocPageBadge: TextView
     private lateinit var btnPanelTabTools: TextView
     private lateinit var btnPanelTabMusic: TextView
     private lateinit var panelToolsContainer: LinearLayout
@@ -154,7 +141,13 @@ class PdfReaderActivity : AppCompatActivity() {
     private lateinit var tvTileTimerSub: TextView
     private lateinit var tvTileAwakeBadge: TextView
 
-    // Music Studio Views inside Floating Panel
+    // Quick Mini-Player Strip inside PDF Tools tab
+    private lateinit var ivToolsMiniArt: ImageView
+    private lateinit var tvToolsMiniTitle: TextView
+    private lateinit var tvToolsMiniArtist: TextView
+    private lateinit var btnToolsMiniPlay: ImageView
+
+    // Music Studio Views inside Smart Panel Tab 2
     private lateinit var ivPanelNowArt: ImageView
     private lateinit var tvPanelNowTitle: TextView
     private lateinit var tvPanelNowArtist: TextView
@@ -166,10 +159,11 @@ class PdfReaderActivity : AppCompatActivity() {
     private lateinit var tvPanelSongsStatus: TextView
     private val panelMusicChips = mutableMapOf<String, TextView>()
 
-    // Page Bitmap LRU Cache (24 MB cap for silky-smooth multi-page flipping & zero OOM)
-    private val pageCache = object : LruCache<String, Bitmap>(24 * 1024) {
+    // 32 MB Page Bitmap LRU Cache + in-flight render deduplication
+    private val pageCache = object : LruCache<String, Bitmap>(32 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
+    private val renderingKeys = ConcurrentHashMap.newKeySet<String>()
 
     private val musicListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
         runOnUiThread {
@@ -186,7 +180,7 @@ class PdfReaderActivity : AppCompatActivity() {
         nightInvertMode = pdfReaderPrefs().getBoolean("pdf_night_mode", false)
         applyKeepAwakeFlag()
 
-        buildPremiumReaderUi()
+        buildPurePdfReaderUi()
         setupBackNavigation()
 
         NovaMusicEngine.addListener(musicListener)
@@ -210,10 +204,8 @@ class PdfReaderActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        adjustLayoutForOrientation()
-        if (totalPages > 0) {
-            renderPageAt(currentPageIndex, resetZoom = false)
-        }
+        adjustPanelSizeForOrientation()
+        drivePdfView.recomputeLayoutPreservingPage(currentPageIndex)
     }
 
     override fun onPause() {
@@ -282,10 +274,6 @@ class PdfReaderActivity : AppCompatActivity() {
                     val p = Path().apply { moveTo(14.8f, 6.2f); lineTo(8.8f, 12f); lineTo(14.8f, 17.8f) }
                     canvas.drawPath(p, sp)
                 }
-                "chevron_right" -> {
-                    val p = Path().apply { moveTo(9.2f, 6.2f); lineTo(15.2f, 12f); lineTo(9.2f, 17.8f) }
-                    canvas.drawPath(p, sp)
-                }
                 "gemini" -> {
                     val p = Path().apply {
                         moveTo(12f, 2.2f)
@@ -302,10 +290,6 @@ class PdfReaderActivity : AppCompatActivity() {
                     canvas.drawPath(stem, sp)
                     canvas.drawCircle(6.8f, 17.4f, 2.4f, fp)
                     canvas.drawCircle(16.8f, 15.4f, 2.4f, fp)
-                }
-                "panel" -> {
-                    canvas.drawRoundRect(RectF(3.5f, 4.5f, 20.5f, 19.5f), 3f, 3f, sp)
-                    canvas.drawLine(14f, 4.5f, 14f, 19.5f, sp)
                 }
                 "timer" -> {
                     canvas.drawCircle(12f, 13f, 7.5f, sp)
@@ -381,20 +365,18 @@ class PdfReaderActivity : AppCompatActivity() {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    // ================= ZOOMABLE + SWIPEABLE HD PDF PAGE VIEW =================
+    // ================= GOOGLE-DRIVE STYLE CONTINUOUS VERTICAL SCROLL + PINCH ZOOM PDF VIEW =================
 
-    private inner class ZoomablePdfPageView(context: Context) : View(context) {
-        private var pageBitmap: Bitmap? = null
-        private val drawMatrix = Matrix()
-        private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private inner class ContinuousDrivePdfView(context: Context) : View(context) {
+        private val scroller = OverScroller(context)
         private val bgPaint = Paint().apply { color = Color.parseColor("#FF0B111E") }
-
-        private var scaleFactor = 1f
-        private var transX = 0f
-        private var transY = 0f
-        private var lastTouchX = 0f
-        private var lastTouchY = 0f
-        private var isDragging = false
+        private val pagePlaceholderPaint = Paint().apply { color = Color.parseColor("#FF182235") }
+        private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val pageNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            textSize = 13f * resources.displayMetrics.density
+            textAlign = Paint.Align.CENTER
+        }
 
         private val invertFilter = ColorMatrixColorFilter(
             ColorMatrix(
@@ -407,142 +389,301 @@ class PdfReaderActivity : AppCompatActivity() {
             )
         )
 
+        private var scale = 1f
+        private var scrollXPos = 0f
+        private var scrollYPos = 0f
+
+        private var pageTops = FloatArray(0)
+        private var pageHeights = FloatArray(0)
+        private var totalContentHeightUnscaled = 0f
+        private val pageGapPx = dp(8).toFloat()
+        private var pendingJumpPage = -1
+
+        private val dstRect = RectF()
+        private val srcRect = Rect()
+
         private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val prev = scaleFactor
-                scaleFactor = (scaleFactor * detector.scaleFactor).coerceIn(1f, 5f)
-                val factor = scaleFactor / prev
-                val fx = detector.focusX - width / 2f
-                val fy = detector.focusY - height / 2f
-                transX = fx - (fx - transX) * factor
-                transY = fy - (fy - transY) * factor
-                clampTranslation()
+                val prev = scale
+                val next = (scale * detector.scaleFactor).coerceIn(1f, 5f)
+                if (next == prev) return true
+                val ratio = next / prev
+                scrollXPos = (scrollXPos + detector.focusX) * ratio - detector.focusX
+                scrollYPos = (scrollYPos + detector.focusY) * ratio - detector.focusY
+                scale = next
+                clampScroll()
                 invalidate()
                 return true
             }
         })
 
         private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean {
+                if (!scroller.isFinished) scroller.forceFinished(true)
+                return true
+            }
+
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                toggleChromeVisibility()
+                // Tap ANYWHERE on the PDF screen -> opens the Floating Glass Smart Panel (same as old!)
+                if (smartPanelOpen) closeSmartFloatingPanel()
+                else openSmartFloatingPanel(tabIndex = activePanelTab)
                 return true
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (scaleFactor > 1.35f) {
-                    scaleFactor = 1f
-                    transX = 0f
-                    transY = 0f
+                if (scale > 1.35f) {
+                    val ratio = 1f / scale
+                    scrollXPos = 0f
+                    scrollYPos = ((scrollYPos + e.y) * ratio - e.y)
+                    scale = 1f
                 } else {
-                    scaleFactor = 2.4f
-                    transX = (width / 2f - e.x) * (scaleFactor - 1f)
-                    transY = (height / 2f - e.y) * (scaleFactor - 1f)
+                    val target = 2.4f
+                    val ratio = target / scale
+                    scrollXPos = (scrollXPos + e.x) * ratio - e.x
+                    scrollYPos = (scrollYPos + e.y) * ratio - e.y
+                    scale = target
                 }
-                clampTranslation()
+                clampScroll()
+                invalidate()
+                return true
+            }
+
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                if (scaleDetector.isInProgress) return false
+                scrollXPos += distanceX
+                scrollYPos += distanceY
+                clampScroll()
+                updateCurrentVisiblePageIndex()
                 invalidate()
                 return true
             }
 
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                if (scaleFactor <= 1.08f && e1 != null) {
-                    val dx = e2.x - e1.x
-                    val dy = e2.y - e1.y
-                    if (kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f && kotlin.math.abs(dy) > dp(42)) {
-                        if (dy < 0) goToPage(currentPageIndex + 1) else goToPage(currentPageIndex - 1)
-                        return true
-                    } else if (kotlin.math.abs(dx) > dp(65) && kotlin.math.abs(velocityX) > 450f) {
-                        if (dx < 0) goToPage(currentPageIndex + 1) else goToPage(currentPageIndex - 1)
-                        return true
-                    }
-                }
-                return false
+                if (scaleDetector.isInProgress) return false
+                val maxX = maxScrollX().roundToInt()
+                val maxY = maxScrollY().roundToInt()
+                scroller.fling(
+                    scrollXPos.roundToInt(),
+                    scrollYPos.roundToInt(),
+                    (-velocityX).roundToInt(),
+                    (-velocityY).roundToInt(),
+                    0, maxX,
+                    0, maxY
+                )
+                postInvalidateOnAnimation()
+                return true
             }
         })
 
-        fun setPageBitmap(bmp: Bitmap?, resetZoom: Boolean) {
-            pageBitmap = bmp
-            if (resetZoom) {
-                scaleFactor = 1f
-                transX = 0f
-                transY = 0f
-            }
-            clampTranslation()
-            invalidate()
-        }
-
         fun setNightInvert(enabled: Boolean) {
             bmpPaint.colorFilter = if (enabled) invertFilter else null
-            bgPaint.color = Color.parseColor(if (enabled) "#FF060A12" else "#FF0E1525")
+            bgPaint.color = Color.parseColor(if (enabled) "#FF05080F" else "#FF0E1422")
+            pagePlaceholderPaint.color = Color.parseColor(if (enabled) "#FF0F1624" else "#FF1C263B")
             invalidate()
         }
 
-        private fun getFitScale(): Float {
-            val bmp = pageBitmap ?: return 1f
-            if (width <= 0 || height <= 0 || bmp.width <= 0 || bmp.height <= 0) return 1f
-            val padW = (width - dp(12)).coerceAtLeast(100).toFloat()
-            val padH = (height - dp(12)).coerceAtLeast(100).toFloat()
-            return minOf(padW / bmp.width.toFloat(), padH / bmp.height.toFloat())
+        fun onDocumentLoaded(startPage: Int) {
+            scale = 1f
+            scrollXPos = 0f
+            scrollYPos = 0f
+            pendingJumpPage = startPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+            rebuildPageGeometry()
+            if (width > 0 && pendingJumpPage >= 0) {
+                jumpToPageImmediate(pendingJumpPage)
+                pendingJumpPage = -1
+            }
+            invalidate()
         }
 
-        private fun clampTranslation() {
-            val bmp = pageBitmap ?: return
-            val totalScale = getFitScale() * scaleFactor
-            val contentW = bmp.width * totalScale
-            val contentH = bmp.height * totalScale
-            val maxDx = ((contentW - width) / 2f).coerceAtLeast(0f)
-            val maxDy = ((contentH - height) / 2f).coerceAtLeast(0f)
-            transX = transX.coerceIn(-maxDx, maxDx)
-            transY = transY.coerceIn(-maxDy, maxDy)
+        fun recomputeLayoutPreservingPage(targetPage: Int) {
+            scale = 1f
+            scrollXPos = 0f
+            pendingJumpPage = targetPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+            rebuildPageGeometry()
+            if (width > 0 && pendingJumpPage >= 0) {
+                jumpToPageImmediate(pendingJumpPage)
+                pendingJumpPage = -1
+            }
+            invalidate()
+        }
+
+        fun jumpToPageImmediate(pageIndex: Int) {
+            if (totalPages <= 0 || pageIndex !in pageTops.indices) return
+            if (!scroller.isFinished) scroller.forceFinished(true)
+            currentPageIndex = pageIndex
+            scrollYPos = pageTops[pageIndex] * scale
+            clampScroll()
+            syncPageIndicators()
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w > 0 && totalPages > 0) {
+                rebuildPageGeometry()
+                if (pendingJumpPage >= 0) {
+                    jumpToPageImmediate(pendingJumpPage)
+                    pendingJumpPage = -1
+                } else {
+                    clampScroll()
+                }
+            }
+        }
+
+        private fun rebuildPageGeometry() {
+            if (totalPages <= 0 || width <= 0) return
+            val w = width.toFloat()
+            pageTops = FloatArray(totalPages)
+            pageHeights = FloatArray(totalPages)
+            var y = 0f
+            for (i in 0 until totalPages) {
+                val aspect = if (i < pageAspects.size && pageAspects[i] > 0.2f) pageAspects[i] else 1.414f
+                val h = w * aspect
+                pageTops[i] = y
+                pageHeights[i] = h
+                y += h + pageGapPx
+            }
+            totalContentHeightUnscaled = (y - pageGapPx).coerceAtLeast(0f)
+        }
+
+        fun updatePageAspectIfChanged(pageIndex: Int, newAspect: Float) {
+            if (pageIndex !in pageAspects.indices || width <= 0) return
+            if (kotlin.math.abs(pageAspects[pageIndex] - newAspect) < 0.015f) return
+            val oldTop = if (pageIndex < pageTops.size) pageTops[pageIndex] else 0f
+            val oldH = if (pageIndex < pageHeights.size) pageHeights[pageIndex] else 0f
+            pageAspects[pageIndex] = newAspect
+            rebuildPageGeometry()
+            val newH = if (pageIndex < pageHeights.size) pageHeights[pageIndex] else oldH
+            val delta = (newH - oldH) * scale
+            if (oldTop * scale < scrollYPos) {
+                scrollYPos = (scrollYPos + delta).coerceAtLeast(0f)
+            }
+            clampScroll()
+            invalidate()
+        }
+
+        private fun maxScrollX(): Float = (width * scale - width).coerceAtLeast(0f)
+
+        private fun maxScrollY(): Float = (totalContentHeightUnscaled * scale - height).coerceAtLeast(0f)
+
+        private fun clampScroll() {
+            scrollXPos = scrollXPos.coerceIn(0f, maxScrollX())
+            scrollYPos = scrollYPos.coerceIn(0f, maxScrollY())
+        }
+
+        private fun updateCurrentVisiblePageIndex() {
+            if (totalPages <= 0 || pageTops.isEmpty()) return
+            val centerDocY = (scrollYPos + height * 0.45f) / scale
+            var lo = 0
+            var hi = totalPages - 1
+            var found = 0
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val top = pageTops[mid]
+                val bot = top + pageHeights[mid] + pageGapPx
+                if (centerDocY < top) {
+                    hi = mid - 1
+                } else if (centerDocY > bot) {
+                    lo = mid + 1
+                    found = mid
+                } else {
+                    found = mid
+                    break
+                }
+            }
+            val clamped = found.coerceIn(0, totalPages - 1)
+            if (clamped != currentPageIndex) {
+                currentPageIndex = clamped
+                syncPageIndicators()
+            }
+        }
+
+        override fun computeScroll() {
+            if (scroller.computeScrollOffset()) {
+                scrollXPos = scroller.currX.toFloat()
+                scrollYPos = scroller.currY.toFloat()
+                clampScroll()
+                updateCurrentVisiblePageIndex()
+                postInvalidateOnAnimation()
+            }
         }
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
             scaleDetector.onTouchEvent(event)
             gestureDetector.onTouchEvent(event)
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    lastTouchX = event.x
-                    lastTouchY = event.y
-                    isDragging = true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (isDragging && !scaleDetector.isInProgress && scaleFactor > 1.02f) {
-                        val dx = event.x - lastTouchX
-                        val dy = event.y - lastTouchY
-                        transX += dx
-                        transY += dy
-                        clampTranslation()
-                        lastTouchX = event.x
-                        lastTouchY = event.y
-                        invalidate()
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    isDragging = false
-                }
-            }
             return true
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-            val bmp = pageBitmap ?: return
-            if (bmp.isRecycled) return
-            val totalScale = getFitScale() * scaleFactor
-            val left = (width - bmp.width * totalScale) / 2f + transX
-            val top = (height - bmp.height * totalScale) / 2f + transY
-            drawMatrix.reset()
-            drawMatrix.postScale(totalScale, totalScale)
-            drawMatrix.postTranslate(left, top)
-            canvas.drawBitmap(bmp, drawMatrix, bmpPaint)
+            if (totalPages <= 0 || pageTops.isEmpty() || width <= 0) return
+
+            val viewTopDoc = scrollYPos / scale
+            val viewBotDoc = (scrollYPos + height) / scale
+
+            // Binary-search first visible page for O(log N) instant rendering even on 300-page PDFs!
+            var firstVis = 0
+            var lo = 0
+            var hi = totalPages - 1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                if (pageTops[mid] + pageHeights[mid] < viewTopDoc) {
+                    lo = mid + 1
+                } else {
+                    firstVis = mid
+                    hi = mid - 1
+                }
+            }
+
+            // Pick HD render width cleanly (crisp 1.35x at normal view, up to 2150px when zoomed!)
+            val renderTierW = if (scale > 1.75f) {
+                (width * 2.0f).toInt().coerceIn(1440, 2150)
+            } else {
+                (width * 1.35f).toInt().coerceIn(980, 1520)
+            }
+            val fallbackTierW = (width * 1.35f).toInt().coerceIn(980, 1520)
+
+            val pageW = width * scale
+            val leftScreen = -scrollXPos
+            var lastVis = firstVis
+
+            for (i in firstVis until totalPages) {
+                val topDoc = pageTops[i]
+                if (topDoc > viewBotDoc + 40f) break
+                lastVis = i
+                val topScreen = topDoc * scale - scrollYPos
+                val hScreen = pageHeights[i] * scale
+                dstRect.set(leftScreen, topScreen, leftScreen + pageW, topScreen + hScreen)
+
+                val key = "${pdfUriStr}_${i}_$renderTierW"
+                val bmp = pageCache.get(key)
+                    ?: pageCache.get("${pdfUriStr}_${i}_$fallbackTierW")
+
+                if (bmp != null && !bmp.isRecycled) {
+                    srcRect.set(0, 0, bmp.width, bmp.height)
+                    canvas.drawBitmap(bmp, srcRect, dstRect, bmpPaint)
+                    if (pageCache.get(key) == null) {
+                        requestRenderPageAsync(i, renderTierW)
+                    }
+                } else {
+                    canvas.drawRect(dstRect, pagePlaceholderPaint)
+                    canvas.drawText("Page ${i + 1}", dstRect.centerX(), dstRect.centerY(), pageNumPaint)
+                    requestRenderPageAsync(i, renderTierW)
+                }
+            }
+
+            // Silently pre-render 1 page above & 1 page below for 0-blank-frame Google Drive scrolling!
+            if (firstVis > 0) requestRenderPageAsync(firstVis - 1, fallbackTierW)
+            if (lastVis + 1 < totalPages) requestRenderPageAsync(lastVis + 1, fallbackTierW)
         }
     }
 
-    // ================= BUILD PREMIUM PDF READER + FLOATING SMART GLASS PANEL UI =================
+    // ================= BUILD PURE FULL-SCREEN PDF CANVAS + FLOATING SMART GLASS PANEL =================
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun buildPremiumReaderUi() {
+    private fun buildPurePdfReaderUi() {
         rootFrame = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -551,164 +692,39 @@ class PdfReaderActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#FF0B111E"))
         }
 
-        // 1. Blur-capable Viewport Layer (GPU blurs cleanly behind Floating Smart Panel on Android 12+!)
+        // 1. Clean Edge-to-Edge PDF Viewport (ZERO buttons, ZERO top bar, ZERO borders!)
         pdfViewportBlurContainer = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
-        zoomPdfView = ZoomablePdfPageView(this).apply {
+        drivePdfView = ContinuousDrivePdfView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             setNightInvert(nightInvertMode)
         }
-        pdfViewportBlurContainer.addView(zoomPdfView)
+        pdfViewportBlurContainer.addView(drivePdfView)
 
-        // Sleek Prev / Next Subtle Edge Page Tap Buttons (Bottom Center)
-        val pageNavPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#B80A1222"))
-                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
-            }
-            setPadding(dp(4), dp(3), dp(4), dp(3))
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            ).apply { bottomMargin = dp(74) }
-        }
-        val btnPrevPage = makeIconCircle("back", 30, 15, Color.parseColor("#CBD5E1")) { goToPage(currentPageIndex - 1) }
-        tvTopPageChip = TextView(this).apply {
-            text = "1 / 1"
-            setTextColor(Color.WHITE)
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(11), dp(4), dp(11), dp(4))
-            setOnClickListener { showJumpToPageDialog() }
-        }
-        val btnNextPage = makeIconCircle("chevron_right", 30, 15, Color.parseColor("#CBD5E1")) { goToPage(currentPageIndex + 1) }
-        pageNavPill.addView(btnPrevPage)
-        pageNavPill.addView(tvTopPageChip)
-        pageNavPill.addView(btnNextPage)
-        pdfViewportBlurContainer.addView(pageNavPill)
-
-        // 2. Clean Translucent Top Bar (Back • Clean PYQ Title • Ask Gemini • Music • Smart Panel)
-        topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#EE070E1C"), Color.parseColor("#C2070E1C"), Color.TRANSPARENT)
-            )
-            setPadding(dp(12), dp(34), dp(12), dp(14))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP
-            )
-        }
-        val btnBack = makeIconCircle("back", 36, 18, Color.WHITE) { finish() }
-        tvTopTitle = TextView(this).apply {
-            text = "Document.pdf"
-            setTextColor(Color.WHITE)
-            textSize = 14.5f
-            setTypeface(null, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(10); marginEnd = dp(8)
-            }
-        }
-
-        // 1-Tap Ask Gemini Pill in Top Bar
-        val btnTopGemini = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#CC3B82F6"), Color.parseColor("#CC8B5CF6"))
-            ).apply {
-                cornerRadius = dp(17).toFloat()
-                setStroke(dp(1), Color.parseColor("#88E9D5FF"))
-            }
-            setPadding(dp(10), dp(7), dp(11), dp(7))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(7) }
-            addView(ImageView(this@PdfReaderActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(5) }
-                setImageDrawable(ReaderGlyph("gemini", Color.WHITE))
-            })
-            addView(TextView(this@PdfReaderActivity).apply {
-                text = "Gemini"
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-            })
-            setOnClickListener { shareCurrentPdfToGemini() }
-        }
-        applySpring(btnTopGemini)
-
-        val btnTopMusic = makeIconCircle("music", 36, 17, Color.parseColor("#7DD3FC")) {
-            openSmartFloatingPanel(tabIndex = 1)
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7)
-        }
-
-        val btnTopPanel = makeIconCircle("panel", 36, 17, Color.WHITE) {
-            openSmartFloatingPanel(tabIndex = 0)
-        }
-
-        topBar.addView(btnBack)
-        topBar.addView(tvTopTitle)
-        topBar.addView(btnTopGemini)
-        topBar.addView(btnTopMusic)
-        topBar.addView(btnTopPanel)
-        pdfViewportBlurContainer.addView(topBar)
-
-        // 3. Sleek Translucent Smart Panel Edge Handle (Right Side — just like HiOS Smart Panel!)
-        edgeHandleTab = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(16), dp(68), Gravity.END or Gravity.CENTER_VERTICAL)
-            background = GradientDrawable().apply {
-                cornerRadii = floatArrayOf(dp(10).toFloat(), dp(10).toFloat(), 0f, 0f, 0f, 0f, dp(10).toFloat(), dp(10).toFloat())
-                setColor(Color.parseColor("#660E1B33"))
-                setStroke(dp(1), Color.parseColor("#667DD3FC"))
-            }
-            addView(View(this@PdfReaderActivity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(3), dp(30), Gravity.CENTER)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(2).toFloat()
-                    setColor(Color.parseColor("#B8E2E8F0"))
-                }
-            })
-            setOnClickListener { openSmartFloatingPanel(tabIndex = activePanelTab) }
-        }
-        pdfViewportBlurContainer.addView(edgeHandleTab)
-
-        // 4. Bottom-Left Tap-to-Active Ghost Study Timer Pill
+        // 2. ONLY overlay on the PDF page: Transparent Auto-Dimming Study Timer Pill (Bottom-Left)
         timerPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#DC0C1629"))
-                setStroke(dp(1), Color.parseColor("#4494A3B8"))
+                setColor(Color.parseColor("#990A1324"))
+                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
             }
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.START
             ).apply {
                 marginStart = dp(14)
-                bottomMargin = dp(20)
+                bottomMargin = dp(18)
             }
         }
         timerDot = View(this).apply {
@@ -763,133 +779,14 @@ class PdfReaderActivity : AppCompatActivity() {
         }
         pdfViewportBlurContainer.addView(timerPill)
 
-        // 5. Bottom-Right Floating Compact Mini-Player Pill (Song Controls + 1-Tap Search/List!)
-        miniMusicPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#EB0D1A33"), Color.parseColor("#EB091224"))
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
-            }
-            setPadding(dp(6), dp(5), dp(8), dp(5))
-            elevation = dp(6).toFloat()
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.END
-            ).apply {
-                marginEnd = dp(14)
-                bottomMargin = dp(18)
-            }
-        }
-
-        ivMiniArt = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setImageResource(R.drawable.img_music_cover_default)
-            setOnClickListener {
-                miniMusicCollapsed = !miniMusicCollapsed
-                miniMusicDetailsRow.visibility = if (miniMusicCollapsed) View.GONE else View.VISIBLE
-            }
-        }
-        clipRounded(ivMiniArt, 16)
-
-        miniMusicDetailsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(8)
-            }
-        }
-
-        val miniTextCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
-            setOnClickListener { openSmartFloatingPanel(tabIndex = 1) }
-        }
-        tvMiniTitle = TextView(this).apply {
-            text = "Play Music"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvMiniSub = TextView(this).apply {
-            text = "Tap to browse"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 9.5f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        miniTextCol.addView(tvMiniTitle)
-        miniTextCol.addView(tvMiniSub)
-
-        val btnMiniPrev = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            setImageDrawable(ReaderGlyph("prev", Color.parseColor("#CBD5E1")))
-            setOnClickListener { NovaMusicEngine.playPrevious(this@PdfReaderActivity) }
-        }
-        btnMiniPlayPause = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(2); marginEnd = dp(2) }
-            setPadding(dp(7), dp(7), dp(7), dp(7))
-            setImageResource(R.drawable.ic_play)
-            setColorFilter(Color.WHITE)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#38BDF8"))
-            }
-            setOnClickListener {
-                if (NovaMusicEngine.currentTrack == null) {
-                    openSmartFloatingPanel(tabIndex = 1)
-                } else {
-                    NovaMusicEngine.togglePlayPause(this@PdfReaderActivity)
-                }
-            }
-        }
-        val btnMiniNext = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            setImageDrawable(ReaderGlyph("next", Color.parseColor("#CBD5E1")))
-            setOnClickListener { NovaMusicEngine.playNext(this@PdfReaderActivity) }
-        }
-        val btnMiniSearch = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(2) }
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            setImageDrawable(ReaderGlyph("search", Color.parseColor("#7DD3FC")))
-            setOnClickListener { openSmartFloatingPanel(tabIndex = 1, focusSearch = true) }
-        }
-
-        miniMusicDetailsRow.addView(miniTextCol)
-        miniMusicDetailsRow.addView(btnMiniPrev)
-        miniMusicDetailsRow.addView(btnMiniPlayPause)
-        miniMusicDetailsRow.addView(btnMiniNext)
-        miniMusicDetailsRow.addView(btnMiniSearch)
-
-        miniMusicPill.addView(ivMiniArt)
-        miniMusicPill.addView(miniMusicDetailsRow)
-        pdfViewportBlurContainer.addView(miniMusicPill)
-
         rootFrame.addView(pdfViewportBlurContainer)
 
-        // 6. BRAND-NEW FLOATING ROUNDED SMART GLASS PANEL (HiOS Smart Panel Style + Real Blur!)
+        // 3. FLOATING ROUNDED SMART GLASS PANEL (Opens on Tapping ANYWHERE on the PDF Screen!)
         buildFloatingSmartGlassPanel()
         rootFrame.addView(panelScrim)
 
-        ViewCompat.setOnApplyWindowInsetsListener(topBar) { _, insets ->
-            val st = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
-            if (st > 0) {
-                topBar.setPadding(dp(12), dp(8) + st, dp(12), dp(14))
-            }
-            insets
-        }
-
         setContentView(rootFrame)
-        adjustLayoutForOrientation()
+        adjustPanelSizeForOrientation()
     }
 
     private fun buildFloatingSmartGlassPanel() {
@@ -905,41 +802,71 @@ class PdfReaderActivity : AppCompatActivity() {
             setOnClickListener { closeSmartFloatingPanel() }
         }
 
-        // Floating Centered Rounded Frosted Glass Card (NOT full-screen / NOT old edge-to-edge drawer!)
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
-        val cardW = (screenW * 0.86f).toInt().coerceIn(dp(290), dp(370))
-        val cardH = (screenH * 0.74f).toInt().coerceIn(dp(420), dp(620))
+        val cardW = (screenW * 0.88f).toInt().coerceIn(dp(295), dp(376))
+        val cardH = (screenH * 0.76f).toInt().coerceIn(dp(430), dp(640))
 
         floatingPanelCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(
-                    Color.parseColor("#DE121A2B"),
-                    Color.parseColor("#E30B101D"),
-                    Color.parseColor("#E60D1526")
+                    Color.parseColor("#DF121A2B"),
+                    Color.parseColor("#E40B101D"),
+                    Color.parseColor("#E80D1526")
                 )
             ).apply {
                 cornerRadius = dp(26).toFloat()
                 setStroke(dp(1), Color.parseColor("#4DFFFFFF"))
             }
             elevation = dp(18).toFloat()
-            setPadding(dp(15), dp(15), dp(15), dp(15))
+            setPadding(dp(15), dp(14), dp(15), dp(14))
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(cardW, cardH, Gravity.CENTER)
         }
 
-        // Top Row inside Floating Panel: Segmented [ Tools | Music ] + Close Pill
-        val headerRow = LinearLayout(this).apply {
+        // Row 1 inside Panel: [Back/Exit PDF] • Clean Title + Page Badge • [Close Panel]
+        val docHeadRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(11)
+            }
         }
+        val btnExitPdf = makeIconCircle("back", 34, 17, Color.WHITE) { finish() }
+        val docMetaCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10); marginEnd = dp(8)
+            }
+        }
+        tvPanelDocTitle = TextView(this).apply {
+            text = "Document.pdf"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tvPanelDocPageBadge = TextView(this).apply {
+            text = "Page 1 of 1"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+        }
+        docMetaCol.addView(tvPanelDocTitle)
+        docMetaCol.addView(tvPanelDocPageBadge)
 
+        val btnClosePanel = makeIconCircle("close", 34, 15, Color.parseColor("#CBD5E1")) {
+            closeSmartFloatingPanel()
+        }
+        docHeadRow.addView(btnExitPdf)
+        docHeadRow.addView(docMetaCol)
+        docHeadRow.addView(btnClosePanel)
+        floatingPanelCard.addView(docHeadRow)
+
+        // Row 2 inside Panel: Segmented [ PDF Tools | Music Studio ]
         val segWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = GradientDrawable().apply {
@@ -948,8 +875,8 @@ class PdfReaderActivity : AppCompatActivity() {
                 setStroke(dp(1), Color.parseColor("#33FFFFFF"))
             }
             setPadding(dp(3), dp(3), dp(3), dp(3))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(10)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
             }
         }
         btnPanelTabTools = TextView(this).apply {
@@ -972,13 +899,7 @@ class PdfReaderActivity : AppCompatActivity() {
         }
         segWrap.addView(btnPanelTabTools)
         segWrap.addView(btnPanelTabMusic)
-
-        val btnClosePanel = makeIconCircle("close", 34, 15, Color.parseColor("#CBD5E1")) {
-            closeSmartFloatingPanel()
-        }
-        headerRow.addView(segWrap)
-        headerRow.addView(btnClosePanel)
-        floatingPanelCard.addView(headerRow)
+        floatingPanelCard.addView(segWrap)
 
         val bodyScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -990,21 +911,13 @@ class PdfReaderActivity : AppCompatActivity() {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // -------- PANEL TAB 0: TOOLS (Squircle Icon Grid modeled on Smart Panel Screenshot!) --------
+        // -------- TAB 0: PDF TOOLS (Squircle Tool Grid + Page Scrubber + Quick Song Bar) --------
         panelToolsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        panelToolsContainer.addView(TextView(this).apply {
-            text = "Tools"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(4), dp(2), 0, dp(10))
-        })
-
-        // Row 1 of Squircle Tool Tiles: Ask Gemini • Study Timer • Night Mode
+        // Row 1: Ask Gemini • Study Timer • Night Mode
         val toolsRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -1021,17 +934,16 @@ class PdfReaderActivity : AppCompatActivity() {
         val (tileNight, tvNightSub) = makeSquircleToolTile("Night Mode", if (nightInvertMode) "ON" else "OFF", "moon", "#3B82F6", "#1D4ED8") {
             nightInvertMode = !nightInvertMode
             pdfReaderPrefs().edit().putBoolean("pdf_night_mode", nightInvertMode).apply()
-            zoomPdfView.setNightInvert(nightInvertMode)
+            drivePdfView.setNightInvert(nightInvertMode)
             tvTileNightSub.text = if (nightInvertMode) "ON" else "OFF"
         }
         tvTileNightSub = tvNightSub
-
         toolsRow1.addView(tileGemini)
         toolsRow1.addView(tileTimer)
         toolsRow1.addView(tileNight)
         panelToolsContainer.addView(toolsRow1)
 
-        // Row 2 of Squircle Tool Tiles: Landscape Rotate • Go to Page • Share PDF
+        // Row 2: Landscape Rotate • Jump Page • Share PDF
         val toolsRow2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1056,7 +968,82 @@ class PdfReaderActivity : AppCompatActivity() {
         toolsRow2.addView(tileShare)
         panelToolsContainer.addView(toolsRow2)
 
-        // Page Scrubber Glass Card
+        // Quick Mini-Player Bar inside Tools Tab (1-tap song control without even switching tab!)
+        val quickMusicCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#88142748"), Color.parseColor("#88071122"))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(13)
+            }
+            setOnClickListener { switchSmartPanelTab(1) }
+        }
+        ivToolsMiniArt = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(9) }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageResource(R.drawable.img_music_cover_default)
+        }
+        clipRounded(ivToolsMiniArt, 9)
+        val qmCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+        tvToolsMiniTitle = TextView(this).apply {
+            text = "Play Music"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tvToolsMiniArtist = TextView(this).apply {
+            text = "Tap to open Music Studio"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        qmCol.addView(tvToolsMiniTitle)
+        qmCol.addView(tvToolsMiniArtist)
+
+        val btnQmPrev = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            setImageDrawable(ReaderGlyph("prev", Color.parseColor("#CBD5E1")))
+            setOnClickListener { NovaMusicEngine.playPrevious(this@PdfReaderActivity) }
+        }
+        btnToolsMiniPlay = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(4); marginEnd = dp(4) }
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setImageResource(R.drawable.ic_play)
+            setColorFilter(Color.WHITE)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#38BDF8")) }
+            setOnClickListener {
+                if (NovaMusicEngine.currentTrack == null) switchSmartPanelTab(1)
+                else NovaMusicEngine.togglePlayPause(this@PdfReaderActivity)
+            }
+        }
+        val btnQmNext = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            setImageDrawable(ReaderGlyph("next", Color.parseColor("#CBD5E1")))
+            setOnClickListener { NovaMusicEngine.playNext(this@PdfReaderActivity) }
+        }
+        quickMusicCard.addView(ivToolsMiniArt)
+        quickMusicCard.addView(qmCol)
+        quickMusicCard.addView(btnQmPrev)
+        quickMusicCard.addView(btnToolsMiniPlay)
+        quickMusicCard.addView(btnQmNext)
+        panelToolsContainer.addView(quickMusicCard)
+
+        // Page Scrubber Card
         val pageCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -1066,7 +1053,7 @@ class PdfReaderActivity : AppCompatActivity() {
             }
             setPadding(dp(12), dp(11), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(14)
+                topMargin = dp(11)
             }
         }
         tvPanelPageInfo = TextView(this).apply {
@@ -1089,7 +1076,7 @@ class PdfReaderActivity : AppCompatActivity() {
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {
-                    sb?.let { goToPage(it.progress) }
+                    sb?.let { drivePdfView.jumpToPageImmediate(it.progress) }
                 }
             })
         }
@@ -1133,14 +1120,13 @@ class PdfReaderActivity : AppCompatActivity() {
         awakeRow.addView(tvTileAwakeBadge)
         panelToolsContainer.addView(awakeRow)
 
-        // -------- PANEL TAB 1: IN-PDF MUSIC STUDIO (Controls + Search + Song List!) --------
+        // -------- TAB 1: MUSIC STUDIO (Full Controls + Online Song Search + Song List) --------
         panelMusicContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // Now Playing Glass Card
         val nowCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
@@ -1188,7 +1174,6 @@ class PdfReaderActivity : AppCompatActivity() {
         nowTop.addView(nowMeta)
         nowCard.addView(nowTop)
 
-        // Controls Row: [FX]  [Prev] [Play/Pause] [Next]  [Sleep]
         val ctrlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1280,7 +1265,7 @@ class PdfReaderActivity : AppCompatActivity() {
         nowCard.addView(ctrlRow)
         panelMusicContainer.addView(nowCard)
 
-        // Search Songs Bar right inside PDF Floating Panel (HiOS Pill Search Look!)
+        // Pill Search Bar inside Floating Panel
         val searchPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1331,7 +1316,7 @@ class PdfReaderActivity : AppCompatActivity() {
         searchPill.addView(btnGoSearch)
         panelMusicContainer.addView(searchPill)
 
-        // Quick Filter Chips: Recent • Liked • Vibe Mix • Local
+        // Filter Chips: Recent • Liked • Vibe Mix • Local
         val chipScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -1468,8 +1453,8 @@ class PdfReaderActivity : AppCompatActivity() {
 
     private fun clipRounded(v: View, cornerDp: Int) {
         val r = dp(cornerDp).toFloat()
-        v.outlineProvider = object : android.view.ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: android.graphics.Outline) {
+        v.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, r)
             }
         }
@@ -1478,14 +1463,11 @@ class PdfReaderActivity : AppCompatActivity() {
 
     // ================= FLOATING SMART GLASS PANEL OPEN / CLOSE + REAL GPU BLUR =================
 
-    private fun openSmartFloatingPanel(tabIndex: Int, focusSearch: Boolean = false) {
+    private fun openSmartFloatingPanel(tabIndex: Int) {
         smartPanelOpen = true
+        syncPageIndicators()
         switchSmartPanelTab(tabIndex)
-        if (tabIndex == 1 && panelTracksList.isEmpty()) {
-            loadPanelSongsFilter(activePanelMusicFilter)
-        }
 
-        // REAL GPU Blur behind the floating glass card on Android 12+ (API 31+)!
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
                 pdfViewportBlurContainer.setRenderEffect(
@@ -1497,27 +1479,16 @@ class PdfReaderActivity : AppCompatActivity() {
 
         panelScrim.visibility = View.VISIBLE
         panelScrim.alpha = 0f
-        panelScrim.animate().alpha(1f).setDuration(175L).start()
+        panelScrim.animate().alpha(1f).setDuration(170L).start()
 
         floatingPanelCard.scaleX = 0.92f
         floatingPanelCard.scaleY = 0.92f
-        floatingPanelCard.translationX = dp(24).toFloat()
         floatingPanelCard.animate()
             .scaleX(1f)
             .scaleY(1f)
-            .translationX(0f)
-            .setDuration(210L)
+            .setDuration(200L)
             .setInterpolator(DecelerateInterpolator())
             .start()
-
-        if (focusSearch && tabIndex == 1) {
-            etPanelSongSearch.requestFocus()
-            try {
-                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                imm.showSoftInput(etPanelSongSearch, InputMethodManager.SHOW_IMPLICIT)
-            } catch (_: Throwable) {
-            }
-        }
     }
 
     private fun closeSmartFloatingPanel() {
@@ -1530,15 +1501,10 @@ class PdfReaderActivity : AppCompatActivity() {
             } catch (_: Throwable) {
             }
         }
-        floatingPanelCard.animate()
-            .scaleX(0.94f)
-            .scaleY(0.94f)
-            .translationX(dp(18).toFloat())
-            .setDuration(140L)
-            .start()
+        floatingPanelCard.animate().scaleX(0.94f).scaleY(0.94f).setDuration(135L).start()
         panelScrim.animate()
             .alpha(0f)
-            .setDuration(150L)
+            .setDuration(145L)
             .withEndAction {
                 panelScrim.visibility = View.GONE
                 panelScrim.alpha = 1f
@@ -1567,25 +1533,26 @@ class PdfReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun adjustLayoutForOrientation() {
+    private fun adjustPanelSizeForOrientation() {
         val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
-        val cardW = if (isLand) dp(360).coerceAtMost((screenW * 0.62f).toInt()) else (screenW * 0.86f).toInt().coerceIn(dp(290), dp(370))
-        val cardH = if (isLand) (screenH * 0.86f).toInt().coerceAtLeast(dp(280)) else (screenH * 0.74f).toInt().coerceIn(dp(420), dp(620))
+        val cardW = if (isLand) dp(370).coerceAtMost((screenW * 0.62f).toInt()) else (screenW * 0.88f).toInt().coerceIn(dp(295), dp(376))
+        val cardH = if (isLand) (screenH * 0.88f).toInt().coerceAtLeast(dp(280)) else (screenH * 0.76f).toInt().coerceIn(dp(430), dp(640))
         floatingPanelCard.layoutParams = FrameLayout.LayoutParams(cardW, cardH, Gravity.CENTER)
     }
 
-    private fun toggleChromeVisibility() {
-        chromeVisible = !chromeVisible
-        val targetAlpha = if (chromeVisible) 1f else 0f
-        topBar.animate().alpha(targetAlpha).setDuration(150L).withEndAction {
-            topBar.visibility = if (chromeVisible) View.VISIBLE else View.GONE
-        }.start()
-        if (chromeVisible) topBar.visibility = View.VISIBLE
+    private fun syncPageIndicators() {
+        val cur = (currentPageIndex + 1).coerceAtLeast(1)
+        val tot = totalPages.coerceAtLeast(1)
+        val label = "Page $cur of $tot"
+        tvPanelDocPageBadge.text = label
+        tvPanelPageInfo.text = label
+        seekPanelPage.max = (tot - 1).coerceAtLeast(0)
+        seekPanelPage.progress = currentPageIndex.coerceIn(0, (tot - 1).coerceAtLeast(0))
     }
 
-    // ================= IN-PDF MUSIC STUDIO (SEARCH + SONG LIST + LIVE SYNC) =================
+    // ================= IN-PDF MUSIC STUDIO =================
 
     private fun updatePanelMusicChipStyles() {
         for ((k, tv) in panelMusicChips) {
@@ -1752,11 +1719,11 @@ class PdfReaderActivity : AppCompatActivity() {
     private fun syncMusicUi(track: NovaTrack?, playing: Boolean) {
         val playIcon = if (playing) R.drawable.ic_pause else R.drawable.ic_play
         val title = track?.title ?: "Play Music"
-        val artist = if (NovaMusicEngine.isLoading) "Buffering..." else (track?.artist ?: "Tap to browse songs")
+        val artist = if (NovaMusicEngine.isLoading) "Loading..." else (track?.artist ?: "Tap to open Music Studio")
 
-        tvMiniTitle.text = title
-        tvMiniSub.text = artist
-        btnMiniPlayPause.setImageResource(playIcon)
+        tvToolsMiniTitle.text = title
+        tvToolsMiniArtist.text = artist
+        btnToolsMiniPlay.setImageResource(playIcon)
 
         tvPanelNowTitle.text = track?.title ?: "Nothing Playing"
         tvPanelNowArtist.text = artist
@@ -1766,7 +1733,7 @@ class PdfReaderActivity : AppCompatActivity() {
         val remMs = NovaMusicEngine.getSleepTimerRemainingMs()
         btnPanelSleep.text = if (remMs > 0L) "Sleep ${((remMs + 59_000L) / 60_000L)}m" else "Sleep"
 
-        loadTrackArt(ivMiniArt, track, 100)
+        loadTrackArt(ivToolsMiniArt, track, 100)
         loadTrackArt(ivPanelNowArt, track, 140)
 
         if (smartPanelOpen && activePanelTab == 1 && panelTracksList.isNotEmpty()) {
@@ -1844,16 +1811,12 @@ class PdfReaderActivity : AppCompatActivity() {
                         clipData = ClipData.newRawUri(pdfDisplayTitle, contentUri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-
-                    // Try official Gemini app directly first
                     val geminiDirect = Intent(baseIntent).apply { setPackage("com.google.android.apps.bard") }
                     if (geminiDirect.resolveActivity(packageManager) != null) {
                         grantUriPermission("com.google.android.apps.bard", contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         startActivity(geminiDirect)
                         return@post
                     }
-
-                    // Graceful chooser fallback (lets user tap Gemini / Google / ChatGPT cleanly)
                     startActivity(Intent.createChooser(baseIntent, "Ask Gemini / AI with this PDF"))
                 } catch (t: Throwable) {
                     Toast.makeText(this, "Share failed: ${t.message}", Toast.LENGTH_LONG).show()
@@ -1883,7 +1846,7 @@ class PdfReaderActivity : AppCompatActivity() {
         }
     }
 
-    // ================= PDF OPENING, RENDERING & PER-PDF TIMER =================
+    // ================= PDF OPENING, ASYNC PAGE RENDERING & PER-PDF TIMER =================
 
     private fun openPdfDocument(uri: Uri, explicitTitle: String?) {
         persistTimerAndPage()
@@ -1906,7 +1869,7 @@ class PdfReaderActivity : AppCompatActivity() {
             }
         }
         pdfDisplayTitle = NovaPyqHub.resolveDisplayTitleForUri(this, pdfUriStr, rawName.ifBlank { "Document.pdf" })
-        tvTopTitle.text = pdfDisplayTitle
+        tvPanelDocTitle.text = pdfDisplayTitle
 
         prefs.lastPdfUri = pdfUriStr
         prefs.lastPdfTitle = pdfDisplayTitle
@@ -1927,16 +1890,29 @@ class PdfReaderActivity : AppCompatActivity() {
                     contentResolver.openFileDescriptor(uri, "r") ?: throw IllegalStateException("Cannot open PDF")
                 }
                 val renderer = PdfRenderer(desc)
+                val count = renderer.pageCount
+                val aspects = FloatArray(count) { 1.414f }
+                // Measure first page aspect quickly so initial scroll geometry is spot-on
+                if (count > 0) {
+                    try {
+                        renderer.openPage(0).use { p0 ->
+                            val a = p0.height.toFloat() / p0.width.coerceAtLeast(1).toFloat()
+                            for (i in 0 until count) aspects[i] = a
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
                 synchronized(renderLock) {
                     pfd = desc
                     pdfRenderer = renderer
-                    totalPages = renderer.pageCount
+                    totalPages = count
+                    pageAspects = aspects
                     if (currentPageIndex >= totalPages) currentPageIndex = 0
                 }
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
-                    seekPanelPage.max = (totalPages - 1).coerceAtLeast(0)
-                    renderPageAt(currentPageIndex, resetZoom = true)
+                    syncPageIndicators()
+                    drivePdfView.onDocumentLoaded(currentPageIndex)
                 }
             } catch (t: Throwable) {
                 mainHandler.post {
@@ -1947,55 +1923,41 @@ class PdfReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun goToPage(targetIdx: Int) {
-        if (totalPages <= 0) return
-        val clamped = targetIdx.coerceIn(0, totalPages - 1)
-        if (clamped == currentPageIndex && zoomPdfView.tag == "rendered_$clamped") return
-        currentPageIndex = clamped
-        renderPageAt(clamped, resetZoom = true)
-    }
-
-    private fun renderPageAt(pageIdx: Int, resetZoom: Boolean) {
-        if (totalPages <= 0) return
-        val clamped = pageIdx.coerceIn(0, totalPages - 1)
-        tvTopPageChip.text = "${clamped + 1} / $totalPages"
-        tvPanelPageInfo.text = "Page ${clamped + 1} of $totalPages"
-        seekPanelPage.progress = clamped
-
-        val dm = resources.displayMetrics
-        val targetW = (maxOf(dm.widthPixels, 1080) * 1.45f).toInt().coerceIn(1080, 2100)
-        val cacheKey = "${pdfUriStr}_${clamped}_$targetW"
-        val cached = pageCache.get(cacheKey)
-        if (cached != null && !cached.isRecycled) {
-            zoomPdfView.tag = "rendered_$clamped"
-            zoomPdfView.setPageBitmap(cached, resetZoom)
-            return
-        }
+    private fun requestRenderPageAsync(pageIdx: Int, targetW: Int) {
+        if (pageIdx < 0 || pageIdx >= totalPages) return
+        val key = "${pdfUriStr}_${pageIdx}_$targetW"
+        if (pageCache.get(key) != null) return
+        if (!renderingKeys.add(key)) return
 
         renderExecutor.execute {
-            val bmp = synchronized(renderLock) {
-                val r = pdfRenderer ?: return@synchronized null
-                if (clamped < 0 || clamped >= r.pageCount) return@synchronized null
-                try {
-                    r.openPage(clamped).use { page ->
-                        val aspect = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                        val w = targetW
-                        val h = (w * aspect).toInt().coerceIn(400, 3200)
+            var aspectOut = 1.414f
+            val bmp = try {
+                synchronized(renderLock) {
+                    val r = pdfRenderer ?: return@synchronized null
+                    if (pageIdx < 0 || pageIdx >= r.pageCount) return@synchronized null
+                    r.openPage(pageIdx).use { page ->
+                        aspectOut = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                        val w = targetW.coerceIn(720, 2200)
+                        val h = (w * aspectOut).toInt().coerceIn(360, 3400)
                         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         out.eraseColor(Color.WHITE)
                         page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         out
                     }
-                } catch (_: Throwable) {
-                    null
                 }
+            } catch (_: Throwable) {
+                null
+            } finally {
+                renderingKeys.remove(key)
             }
+
             if (bmp != null) {
-                pageCache.put(cacheKey, bmp)
+                pageCache.put(key, bmp)
+                val finalAspect = aspectOut
                 mainHandler.post {
-                    if (!isFinishing && !isDestroyed && currentPageIndex == clamped) {
-                        zoomPdfView.tag = "rendered_$clamped"
-                        zoomPdfView.setPageBitmap(bmp, resetZoom)
+                    if (!isFinishing && !isDestroyed) {
+                        drivePdfView.updatePageAspectIfChanged(pageIdx, finalAspect)
+                        drivePdfView.invalidate()
                     }
                 }
             }
@@ -2015,7 +1977,7 @@ class PdfReaderActivity : AppCompatActivity() {
             .setView(et)
             .setPositiveButton("Go") { _, _ ->
                 val p = et.text.toString().toIntOrNull()
-                if (p != null && p in 1..totalPages) goToPage(p - 1)
+                if (p != null && p in 1..totalPages) drivePdfView.jumpToPageImmediate(p - 1)
                 else Toast.makeText(this, "Enter a page between 1 and $totalPages", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
@@ -2030,6 +1992,7 @@ class PdfReaderActivity : AppCompatActivity() {
             pfd = null
             totalPages = 0
         }
+        renderingKeys.clear()
         pageCache.evictAll()
     }
 
@@ -2088,16 +2051,16 @@ class PdfReaderActivity : AppCompatActivity() {
 
     private fun dimTimerGhost() {
         timerActionsRow.visibility = View.GONE
-        timerPill.animate().alpha(0.28f).scaleX(0.92f).scaleY(0.92f).setDuration(220L).start()
+        timerPill.animate().alpha(0.26f).scaleX(0.92f).scaleY(0.92f).setDuration(220L).start()
     }
 
     private fun wakeTimerAndAutoDim() {
         timerDimRunnable?.let { mainHandler.removeCallbacks(it) }
         timerActionsRow.visibility = View.VISIBLE
-        timerPill.animate().alpha(0.95f).scaleX(1f).scaleY(1f).setDuration(150L).start()
+        timerPill.animate().alpha(0.94f).scaleX(1f).scaleY(1f).setDuration(150L).start()
         val dimTask = Runnable { if (!isFinishing && !isDestroyed) dimTimerGhost() }
         timerDimRunnable = dimTask
-        mainHandler.postDelayed(dimTask, 3200L)
+        mainHandler.postDelayed(dimTask, 3000L)
     }
 
     private fun persistTimerAndPage() {

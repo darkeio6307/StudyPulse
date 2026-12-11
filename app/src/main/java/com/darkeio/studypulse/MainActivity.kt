@@ -231,7 +231,15 @@ class MainActivity : AppCompatActivity() {
     private var adminOverlay: FrameLayout? = null
     private var refreshAdminFn: (() -> Unit)? = null
     private var helpOverlay: FrameLayout? = null
+    private var termsOverlay: FrameLayout? = null
+    private var setTermsMandatoryFn: ((Boolean) -> Unit)? = null
+    private var aboutOverlay: FrameLayout? = null
     private var liveRoomsOverlay: FrameLayout? = null
+    private var tabPyq: ScrollView? = null
+    private var pyqReaderOverlay: FrameLayout? = null
+    private var refreshPyqFn: (() -> Unit)? = null
+    private var prismTransitionView: NovaPulsePrismOverlay? = null
+    private var vinylPulseAnimator: ObjectAnimator? = null
     private var selectLiveHubSectionFn: ((Int) -> Unit)? = null
     private var refreshLiveHubFn: (() -> Unit)? = null
     private var tvMusicLiveRoomBadge: TextView? = null
@@ -663,6 +671,7 @@ class MainActivity : AppCompatActivity() {
             }
             setupCloudHubUi()
         }
+        safeRun("pyqAndMastFooter") { setupPyqAndMastFooterUi() }
         safeRun("topSpacing") { applyTopSafeSpacing() }
         safeRun("switchTints") { fixNeonSwitchTints() }
         safeRun("fonts") { applyStylishFonts() }
@@ -1088,6 +1097,19 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawCircle(7.5f, 7.8f, 1.1f, fillPaint)
                     canvas.drawCircle(7.5f, 16.3f, 1.1f, fillPaint)
                 }
+                "pyq_book" -> {
+                    val p = Path().apply {
+                        moveTo(4f, 5.5f)
+                        cubicTo(7f, 4f, 10f, 4.5f, 12f, 6.2f)
+                        cubicTo(14f, 4.5f, 17f, 4f, 20f, 5.5f)
+                        lineTo(20f, 18.5f)
+                        cubicTo(17f, 17f, 14f, 17.5f, 12f, 19.2f)
+                        cubicTo(10f, 17.5f, 7f, 17f, 4f, 18.5f)
+                        close()
+                    }
+                    canvas.drawPath(p, strokePaint)
+                    canvas.drawLine(12f, 6.2f, 12f, 19.2f, strokePaint)
+                }
                 "bell" -> {
                     val bellPath = Path().apply {
                         moveTo(18f, 8f)
@@ -1199,6 +1221,122 @@ class MainActivity : AppCompatActivity() {
 
         @Suppress("OVERRIDE_DEPRECATION")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /**
+     * Never-Seen-Before "NovaPulse Prism Wave Reveal" Tab Transition + Live Heartbeat Pulse Loader:
+     * - Diagonal luminous cyan-gold glass prism light-sweep across the viewport on every tab change
+     * - Top-edge live ECG/NovaPulse heartbeat light wave while switching tabs or fetching data
+     * - 100% pure Canvas GPU drawing, non-touch-blocking, 0% lag
+     */
+    private class NovaPulsePrismOverlay(context: Context) : View(context) {
+        private var sweepFraction = 0f
+        private var sweepActive = false
+        private var pulsePhase = 0f
+        private var pulseActive = false
+        private var sweepAnim: ValueAnimator? = null
+        private var pulseAnim: ValueAnimator? = null
+
+        private val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ecgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            this.strokeWidth = 3.2f * context.resources.displayMetrics.density
+            this.strokeCap = Paint.Cap.ROUND
+            this.strokeJoin = Paint.Join.ROUND
+        }
+        private val ecgPath = Path()
+
+        init {
+            isClickable = false
+            isFocusable = false
+            setLayerType(LAYER_TYPE_HARDWARE, null)
+        }
+
+        fun fireTabPrismSweep(accentColor: Int) {
+            sweepAnim?.cancel()
+            sweepActive = true
+            sweepFraction = 0f
+            sweepAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 320L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    sweepFraction = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+            ecgPaint.color = accentColor
+            firePulseWave(durationMs = 520L)
+        }
+
+        fun firePulseWave(durationMs: Long = 650L) {
+            pulseAnim?.cancel()
+            pulseActive = true
+            pulseAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = durationMs
+                interpolator = DecelerateInterpolator()
+                addUpdateListener {
+                    pulsePhase = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+            postDelayed({
+                if (pulsePhase >= 0.98f) {
+                    pulseActive = false
+                    sweepActive = false
+                    invalidate()
+                }
+            }, durationMs + 40L)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            if (sweepActive && sweepFraction < 0.99f) {
+                val alphaFade = (kotlin.math.sin(sweepFraction * Math.PI).toFloat() * 64f).toInt().coerceIn(0, 72)
+                val bandW = w * 0.42f
+                val cx = (-bandW) + (w + bandW * 2.2f) * sweepFraction
+                sweepPaint.shader = LinearGradient(
+                    cx - bandW, 0f,
+                    cx + bandW, h * 0.35f,
+                    intArrayOf(
+                        Color.TRANSPARENT,
+                        Color.argb(alphaFade, 56, 189, 248),
+                        Color.argb((alphaFade * 0.9f).toInt(), 253, 224, 71),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.42f, 0.62f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, sweepPaint)
+            }
+
+            if (pulseActive && pulsePhase < 0.99f) {
+                val barY = 4f * resources.displayMetrics.density
+                val pAlpha = ((1f - pulsePhase) * 230f).toInt().coerceIn(0, 230)
+                val headX = w * pulsePhase
+                val tailX = (headX - w * 0.45f).coerceAtLeast(0f)
+                ecgPaint.shader = LinearGradient(
+                    tailX, barY, headX.coerceAtLeast(tailX + 10f), barY,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(pAlpha, 56, 189, 248), Color.argb(pAlpha, 253, 224, 71)),
+                    floatArrayOf(0f, 0.65f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                ecgPath.reset()
+                ecgPath.moveTo(tailX, barY)
+                val spikeX = (headX - 28f * resources.displayMetrics.density).coerceIn(tailX, headX)
+                ecgPath.lineTo((spikeX - 14f).coerceAtLeast(tailX), barY)
+                ecgPath.lineTo((spikeX - 6f).coerceAtLeast(tailX), barY - 4f * resources.displayMetrics.density)
+                ecgPath.lineTo(spikeX, barY + 7f * resources.displayMetrics.density)
+                ecgPath.lineTo((spikeX + 7f).coerceAtMost(headX), barY - 3f * resources.displayMetrics.density)
+                ecgPath.lineTo(headX, barY)
+                canvas.drawPath(ecgPath, ecgPaint)
+            }
+        }
     }
 
     private fun applyFlushRoundedCard(
@@ -1601,6 +1739,143 @@ class MainActivity : AppCompatActivity() {
         btnStartStop.elevation = dp(4).toFloat()
         btnStartStop.setPadding(dp(22), dp(10), dp(22), dp(10))
         btnStartStop.text = if (running) "Stop Overlay" else "Start Overlay"
+    }
+
+    /**
+     * Sets up:
+     * 1) Dedicated PYQ + Important Tab (replacing Widgets in Footer Slot #1)
+     * 2) Brand-New Floating Glass Footer Dock + Elevated Glowing Neon Vinyl Center Music Button
+     * 3) NovaPulse Prism Wave Reveal Overlay for unique tab transitions & live pulse loading
+     */
+    private fun setupPyqAndMastFooterUi() {
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
+        val tabContainer = tabWidgets.parent as? ViewGroup
+
+        // 1. Build PYQ + Important Tab & Full-Screen Paper Reader
+        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+        val (pyqScroll, readerOv, refreshFn) = NovaPyqHub.buildPyqTabAndReader(
+            activity = this,
+            rootFrame = rootFrame,
+            insertReaderBefore = fullPlayerOverlay,
+            makeBackBtn = makeBack
+        )
+        tabPyq = pyqScroll
+        pyqReaderOverlay = readerOv
+        refreshPyqFn = refreshFn
+
+        if (tabContainer != null && pyqScroll.parent == null) {
+            tabContainer.addView(
+                pyqScroll,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        }
+
+        NovaPyqHub.initAndSync(this) {
+            if (uiInitialized && !isFinishing && !isDestroyed) {
+                refreshPyqFn?.invoke()
+                if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
+            }
+        }
+
+        // 2. Attach Prism Wave Transition Overlay cleanly above tabs (non-blocking)
+        if (prismTransitionView == null) {
+            val prism = NovaPulsePrismOverlay(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            }
+            val insertBeforeIdx = rootFrame.indexOfChild(sidebarBackdrop).coerceAtLeast(0)
+            rootFrame.addView(prism, insertBeforeIdx)
+            prismTransitionView = prism
+        }
+
+        // 3. Brand-New Mast Floating Glass Footer + Elevated Neon Vinyl Music Button
+        val navHome = findViewById<View>(R.id.navHome)
+        val navPyqSlot = findViewById<View>(R.id.navWidgets)
+        val navMusic = findViewById<View>(R.id.navMusic)
+        val navStudy = findViewById<View>(R.id.navStudy)
+        val navSettings = findViewById<View>(R.id.navSettings)
+
+        // Repurpose slot #1 cleanly from "Widgets" -> "PYQ"
+        tvNavWidgets.text = "PYQ"
+        ivNavWidgets.setImageDrawable(VectorGlyphDrawable("pyq_book", Color.parseColor("#94A3B8"), 2.1f))
+
+        // Style the outer footer dock as a sleek floating luminous glass capsule
+        val dockRow = navHome?.parent as? ViewGroup
+        dockRow?.let { bar ->
+            bar.background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(
+                    Color.parseColor("#F007152D"),
+                    Color.parseColor("#F40B2145"),
+                    Color.parseColor("#F007152D")
+                )
+            ).apply {
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), Color.parseColor("#AA38BDF8"))
+            }
+            bar.elevation = dp(10).toFloat()
+        }
+
+        // Upgrade Center Music Icon into an Elevated Neon Vinyl Ring Disc!
+        navMusic?.let { centerBtn ->
+            val outerRing = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#6366F1"),
+                    Color.parseColor("#FDE047")
+                )
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), Color.parseColor("#CCFFFFFF"))
+            }
+            val innerDisc = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FF0B2447"), Color.parseColor("#FF040B1B"))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(2), Color.parseColor("#FDE047"))
+            }
+            val vinylLayers = LayerDrawable(arrayOf(outerRing, innerDisc)).apply {
+                setLayerInset(1, dp(3), dp(3), dp(3), dp(3))
+            }
+            centerBtn.background = RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#66FDE047")),
+                vinylLayers,
+                null
+            )
+            centerBtn.elevation = dp(12).toFloat()
+            ivNavMusic.setImageDrawable(VectorGlyphDrawable("music", Color.parseColor("#FDE047"), 2.3f))
+            applyTactileSpring(centerBtn, 0.91f)
+        }
+
+        listOfNotNull(navHome, navPyqSlot, navStudy, navSettings).forEach { tabBtn ->
+            applyTactileSpring(tabBtn, 0.93f)
+        }
+    }
+
+    private fun updateCenterVinylAnimation(playing: Boolean) {
+        val navMusic = findViewById<View>(R.id.navMusic) ?: return
+        if (playing) {
+            if (vinylPulseAnimator == null) {
+                vinylPulseAnimator = ObjectAnimator.ofFloat(navMusic, "scaleX", 1.0f, 1.07f).apply {
+                    duration = 880L
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.REVERSE
+                    addUpdateListener {
+                        navMusic.scaleY = it.animatedValue as Float
+                    }
+                    start()
+                }
+            }
+        } else {
+            vinylPulseAnimator?.cancel()
+            vinylPulseAnimator = null
+            navMusic.scaleX = 1.0f
+            navMusic.scaleY = 1.0f
+        }
     }
 
     /**
@@ -4762,6 +5037,9 @@ class MainActivity : AppCompatActivity() {
         applyTactileSpring(btnSideSwitchMode, 0.96f)
         content.addView(btnSideSwitchMode)
 
+        content.addView(makeSideRow("Widgets & Style Studio", "10 Cyber-HUD widgets, themes & pill", "grid", "#FDE047") {
+            switchTab(5)
+        })
         content.addView(makeSideRow("Live Music Rooms & Radio", "Listen together in real-time sync", "music", "#38BDF8") {
             openLiveRoomsAndRadio(0)
         })
@@ -5641,38 +5919,85 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun switchTab(index: Int) {
+        val changed = (currentTab != index)
         currentTab = index
         topBarNormal.visibility = if (index == 2 || index == 3) View.GONE else View.VISIBLE
 
         tabHome.visibility = if (index == 0) View.VISIBLE else View.GONE
-        tabWidgets.visibility = if (index == 1) View.VISIBLE else View.GONE
+        tabPyq?.visibility = if (index == 1) View.VISIBLE else View.GONE
         tabMusic.visibility = if (index == 2) View.VISIBLE else View.GONE
         tabStudy.visibility = if (index == 3) View.VISIBLE else View.GONE
         tabSettings.visibility = if (index == 4) View.VISIBLE else View.GONE
+        tabWidgets.visibility = if (index == 5) View.VISIBLE else View.GONE
 
         val activeColor = Color.parseColor("#38BDF8")
         val goldColor = Color.parseColor("#FDE047")
         val idleColor = Color.parseColor("#94A3B8")
 
-        ivNavHome.setColorFilter(if (index == 0) activeColor else idleColor)
-        tvNavHome.setTextColor(if (index == 0) activeColor else idleColor)
-        ivNavWidgets.setColorFilter(if (index == 1) activeColor else idleColor)
-        tvNavWidgets.setTextColor(if (index == 1) activeColor else idleColor)
-        ivNavMusic.setColorFilter(if (index == 2) goldColor else activeColor)
-        ivNavStudy.setColorFilter(if (index == 3) activeColor else idleColor)
-        tvNavStudy.setTextColor(if (index == 3) activeColor else idleColor)
-        ivNavSettings.setColorFilter(if (index == 4) activeColor else idleColor)
-        tvNavSettings.setTextColor(if (index == 4) activeColor else idleColor)
+        fun styleFooterSlot(viewId: Int, iv: ImageView, tv: TextView, selected: Boolean, isPyqBook: Boolean = false) {
+            val slot = findViewById<View>(viewId)
+            slot?.background = if (selected) {
+                GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#2A38BDF8"))
+                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                }
+            } else null
+            if (isPyqBook) {
+                iv.setImageDrawable(VectorGlyphDrawable("pyq_book", if (selected) goldColor else idleColor, 2.2f))
+                tv.setTextColor(if (selected) goldColor else idleColor)
+            } else {
+                iv.setColorFilter(if (selected) activeColor else idleColor)
+                tv.setTextColor(if (selected) activeColor else idleColor)
+            }
+            iv.animate().translationY(if (selected) -dp(2).toFloat() else 0f).setDuration(170L).start()
+        }
+
+        styleFooterSlot(R.id.navHome, ivNavHome, tvNavHome, index == 0)
+        styleFooterSlot(R.id.navWidgets, ivNavWidgets, tvNavWidgets, index == 1, isPyqBook = true)
+        ivNavMusic.setImageDrawable(VectorGlyphDrawable("music", if (index == 2) goldColor else activeColor, 2.3f))
+        styleFooterSlot(R.id.navStudy, ivNavStudy, tvNavStudy, index == 3)
+        styleFooterSlot(R.id.navSettings, ivNavSettings, tvNavSettings, index == 4)
 
         tvTopTitle.text = when (index) {
             0 -> "NovaPulse"
-            1 -> "Widgets & Style"
+            1 -> "PYQ & Important"
             3 -> "PDF Reader"
             4 -> "Settings"
+            5 -> "Widgets & Style"
             else -> "NovaMusic"
         }
 
-        if (index == 2) {
+        // Unique NovaPulse Prism Wave Reveal + Depth Zoom-In Animation on tab change!
+        if (changed) {
+            val activeView: View? = when (index) {
+                0 -> tabHome
+                1 -> tabPyq
+                2 -> tabMusic
+                3 -> tabStudy
+                4 -> tabSettings
+                5 -> tabWidgets
+                else -> null
+            }
+            activeView?.let { v ->
+                v.alpha = 0f
+                v.scaleX = 0.972f
+                v.scaleY = 0.972f
+                v.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(220L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+            val sweepColor = if (index == 1 || index == 2) goldColor else activeColor
+            prismTransitionView?.fireTabPrismSweep(sweepColor)
+        }
+
+        if (index == 1) {
+            refreshPyqFn?.invoke()
+        } else if (index == 2) {
             if (localSongsCache.isEmpty() && hasAudioPermission()) {
                 loadLocalSongsIntoUnifiedList(forceShow = false)
             }
@@ -5718,6 +6043,15 @@ class MainActivity : AppCompatActivity() {
                     adminOverlay?.visibility == View.VISIBLE -> closeAdminPanel()
                     inboxOverlay?.visibility == View.VISIBLE -> closeNotificationInbox()
                     liveRoomsOverlay?.visibility == View.VISIBLE -> closeLiveRoomsAndRadio()
+                    pyqReaderOverlay?.visibility == View.VISIBLE -> {
+                        pyqReaderOverlay?.animate()?.alpha(0f)?.setDuration(150L)?.withEndAction {
+                            pyqReaderOverlay?.visibility = View.GONE
+                        }?.start()
+                    }
+                    termsOverlay?.visibility == View.VISIBLE -> {
+                        if (prefs.termsAccepted) closeTermsOverlay()
+                    }
+                    aboutOverlay?.visibility == View.VISIBLE -> closeAboutOverlay()
                     helpOverlay?.visibility == View.VISIBLE -> closeHelpSection()
                     collectionOverlay?.visibility == View.VISIBLE -> closeCollectionPage()
                     sidebarBackdrop.visibility == View.VISIBLE -> closeSidebar()
@@ -5731,7 +6065,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupHomeAndWidgetsListeners() {
         findViewById<View>(R.id.tileQuickNotes)?.setOnClickListener {
-            switchTab(1)
+            switchTab(5)
             etQuickNote.requestFocus()
         }
         findViewById<View>(R.id.tileQuickPdf)?.setOnClickListener { launchPdfReader(resumeLast = true) }
@@ -6020,9 +6354,26 @@ class MainActivity : AppCompatActivity() {
                 loadLocalSongsIntoUnifiedList(forceShow = true)
             }
             "VIBE" -> {
-                val seed = prefs.recentMusicSeed.ifBlank { "lofi chill hindi" }
-                etMusicSearch.setText(seed)
-                executeOnlineMusicSearch(seed)
+                // Never auto-type artist into search bar! Load a fresh personalized multi-artist Vibe Mix!
+                if (!etMusicSearch.text.isNullOrBlank()) {
+                    etMusicSearch.setText("")
+                }
+                activeSearchQuery = ""
+                tvMusicListHeading.text = "Your Vibe Mix"
+                tvMusicStatus.text = "Mixing..."
+                endlessFooterPill?.visibility = View.GONE
+                prismTransitionView?.firePulseWave(650L)
+                showShimmerCardsInto(musicListContainer, count = 5, clearFirst = true)
+                musicRowHolders.clear()
+                val excludeNow = currentTrackList.take(12).map { it.id }.toSet()
+                NovaMusicEngine.fetchPersonalizedVibeMix(this, excludeNow) { tracks, mixTitle ->
+                    if (isFinishing || isDestroyed || activeMusicFilter != "VIBE") return@fetchPersonalizedVibeMix
+                    currentTrackList = tracks.toMutableList()
+                    tvMusicListHeading.text = mixTitle
+                    tvMusicStatus.text = "${tracks.size} Fresh"
+                    renderTrackRowsInto(musicListContainer, currentTrackList, limit = tracks.size, holderMap = musicRowHolders)
+                    updateEndlessFooterUi(false, "Scroll for more fresh songs...")
+                }
             }
         }
     }
@@ -6145,7 +6496,8 @@ class MainActivity : AppCompatActivity() {
         tvMusicListHeading.text = "Results: \"$q\""
         tvMusicStatus.text = "Loading..."
         endlessFooterPill?.visibility = View.GONE
-        // Instant Shimmer Loading Effect while fetching search results!
+        // Instant Shimmer + NovaPulse Wave Loading Effect while fetching search results!
+        prismTransitionView?.firePulseWave(620L)
         showShimmerCardsInto(musicListContainer, count = 5, clearFirst = true)
         musicRowHolders.clear()
 
@@ -6909,6 +7261,7 @@ class MainActivity : AppCompatActivity() {
 
         syncShuffleRepeatUi()
         updateSleepTimerPill()
+        updateCenterVinylAnimation(playing)
         updateMiniPlayerVisibility()
     }
 
@@ -7303,15 +7656,15 @@ class MainActivity : AppCompatActivity() {
             WidgetRefreshHelper.ACTION_OPEN_HOME -> switchTab(0)
             WidgetRefreshHelper.ACTION_OPEN_MUSIC -> switchTab(2)
             WidgetRefreshHelper.ACTION_OPEN_NOTES -> {
-                switchTab(1)
+                switchTab(5)
                 etQuickNote.requestFocus()
             }
             WidgetRefreshHelper.ACTION_OPEN_SIGNATURE -> {
-                switchTab(1)
+                switchTab(5)
                 etSigName.requestFocus()
             }
             WidgetRefreshHelper.ACTION_OPEN_PHOTO -> {
-                switchTab(1)
+                switchTab(5)
                 pickingMode = "widget_photo"
                 mediaPicker.launch(arrayOf("image/*"))
             }
@@ -7319,7 +7672,7 @@ class MainActivity : AppCompatActivity() {
                 if (!UsageTrackerManager.hasUsageAccessPermission(this)) {
                     openUsageAccessSettings()
                 } else {
-                    switchTab(1)
+                    switchTab(5)
                     etSocialChatLabel.requestFocus()
                 }
             }
@@ -7501,50 +7854,66 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showAboutDeveloperDialog() {
-        val msg = "App: NovaPulse v5.0 Mega Pro\n" +
-            "Created by: Mohammad Arshad (@Dark_eio)\n\n" +
-            "Highlights:\n" +
-            "• 10 3D Textured Cyber-HUD Home Widgets\n" +
-            "• Redesigned PDF Reader Library + 5x HD Vector Zoom + Movable Clock\n" +
-            "• NovaMusic Pro (Collections, Save MP3, 1-Click Skip)\n" +
-            "• Dual Board & Medical / B.Sc. Modes + Exam Alerts\n" +
-            "• Customizable High-Res App & Card Artwork"
+    private fun closeTermsOverlay() {
+        val ov = termsOverlay ?: return
+        if (ov.visibility != View.VISIBLE) return
+        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+    }
 
-        AlertDialog.Builder(this)
-            .setTitle("About NovaPulse")
-            .setMessage(msg)
-            .setPositiveButton("Edit Profile") { _, _ -> switchTab(4) }
-            .setNegativeButton("Close", null)
-            .show()
+    private fun closeAboutOverlay() {
+        val ov = aboutOverlay ?: return
+        if (ov.visibility != View.VISIBLE) return
+        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+    }
+
+    private fun showAboutDeveloperDialog() {
+        hideSoftKeyboard()
+        if (aboutOverlay == null) {
+            val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
+            val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+            aboutOverlay = NovaCloudHub.buildAboutOverlay(
+                activity = this,
+                rootFrame = rootFrame,
+                insertBefore = fullPlayerOverlay,
+                makeBackBtn = makeBack,
+                onEditProfile = { switchTab(4) },
+                onCheckUpdate = { NovaCloudHub.checkForAppUpdate(this, silentOnLatest = false) },
+                onClose = { closeAboutOverlay() }
+            )
+        }
+        aboutOverlay?.let { ov ->
+            ov.visibility = View.VISIBLE
+            ov.alpha = 0f
+            ov.animate().alpha(1f).setDuration(190L).start()
+        }
     }
 
     private fun showTermsDialog(mandatory: Boolean) {
-        val message = "Welcome to NovaPulse v5.0!\n" +
-            "Crafted by Mohammad Arshad (@Dark_eio)\n\n" +
-            "1. Purpose\n" +
-            "Personal floating companion, HD vector-zoom PDF library & reader, 3D glass widgets, offline-capable music player, and study tracker.\n\n" +
-            "2. Privacy & Permissions\n" +
-            "• Overlay: Renders floating pill, night shield, and control center.\n" +
-            "• Usage Access: Computes daily study & social time locally. Zero data is uploaded.\n" +
-            "• Location & Audio: Used locally for weather and offline phone songs.\n\n" +
-            "© 2026 @Dark_eio (Mohammad Arshad)."
-
-        val builder = AlertDialog.Builder(this)
-            .setTitle("Terms & Privacy • NovaPulse")
-            .setMessage(message)
-            .setCancelable(!mandatory)
-
-        if (mandatory) {
-            builder.setPositiveButton("Accept & Continue") { dialog, _ ->
-                prefs.termsAccepted = true
-                dialog.dismiss()
-            }
-            builder.setNegativeButton("Exit") { _, _ -> finishAffinity() }
-        } else {
-            builder.setPositiveButton("Close", null)
+        hideSoftKeyboard()
+        if (termsOverlay == null) {
+            val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
+            val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+            val (ov, cfgFn) = NovaCloudHub.buildTermsOverlay(
+                activity = this,
+                rootFrame = rootFrame,
+                insertBefore = fullPlayerOverlay,
+                makeBackBtn = makeBack,
+                onAcceptMandatory = {
+                    prefs.termsAccepted = true
+                    closeTermsOverlay()
+                },
+                onExitMandatory = { finishAffinity() },
+                onClose = { closeTermsOverlay() }
+            )
+            termsOverlay = ov
+            setTermsMandatoryFn = cfgFn
         }
-        builder.show()
+        setTermsMandatoryFn?.invoke(mandatory)
+        termsOverlay?.let { ov ->
+            ov.visibility = View.VISIBLE
+            ov.alpha = 0f
+            ov.animate().alpha(1f).setDuration(190L).start()
+        }
     }
 
     private fun renderDeveloperProfile() {
@@ -7555,7 +7924,7 @@ class MainActivity : AppCompatActivity() {
         tvSideDevBio.text = prefs.devBio
         tvSideModeBadge.text = if (isMedicalMode()) "Medical / B.Sc. Mode" else "Board Mode (Class 12)"
         btnSideSwitchMode.text = if (isMedicalMode()) "Switch to Board (Class 12) Mode" else "Switch to Medical / B.Sc. Mode"
-        tvFooterWatermark.text = "NovaPulse v5.0 • Crafted by @Dark_eio (Mohammad Arshad)"
+        tvFooterWatermark.text = "NovaPulse v${NovaCloudHub.getInstalledVersionName(this)} • Crafted by @Dark_eio (Mohammad Arshad)"
 
         val photoStr = prefs.devPhotoUri
         if (!photoStr.isNullOrBlank()) {

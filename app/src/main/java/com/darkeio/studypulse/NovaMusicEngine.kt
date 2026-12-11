@@ -69,9 +69,12 @@ object NovaMusicEngine {
 
     private val downloadingInFlight = ConcurrentHashMap.newKeySet<String>()
     private val playbackToken = AtomicLong(0L)
+    private val completionHandledToken = AtomicLong(-1L)
     private val legacyCachePurged = AtomicBoolean(false)
     private val isPrefetchingRadio = AtomicBoolean(false)
     private val consecutiveErrorSkips = AtomicInteger(0)
+    private val consecutiveAutoSkips = AtomicInteger(0)
+    private var prepareTimeoutRunnable: Runnable? = null
 
     // Fast-Sticky API Mirror + 5-min In-Memory Search Cache (instant search & zero dead-mirror delay)
     @Volatile
@@ -99,6 +102,7 @@ object NovaMusicEngine {
     @Volatile
     private var pendingSeekOnPreparedMs: Int = 0
 
+    @Volatile
     private var player: MediaPlayer? = null
     private val queueLock = Any()
     private var queue: MutableList<NovaTrack> = mutableListOf()
@@ -295,14 +299,73 @@ object NovaMusicEngine {
      * Self-healing UI & Notification State Watchdog:
      * Prevents UI or MediaSession notification from EVER showing Paused (▶) while MediaPlayer is actually playing!
      */
+    private fun schedulePrepareTimeout(appCtx: Context, track: NovaTrack, token: Long) {
+        cancelPrepareTimeout()
+        val timeoutTask = Runnable {
+            if (token != playbackToken.get()) return@Runnable
+            if (isLoading && !isMediaPlayerActuallyPlaying()) {
+                isLoading = false
+                isPlaying = false
+                recoverOrSkipFailedTrack(appCtx, track, token, resumePosMs = 0)
+            }
+        }
+        prepareTimeoutRunnable = timeoutTask
+        mainHandler.postDelayed(timeoutTask, 14_000L)
+    }
+
+    private fun cancelPrepareTimeout() {
+        prepareTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        prepareTimeoutRunnable = null
+    }
+
+    /**
+     * Guarantees completion triggers EXACTLY ONCE per playback token (prevents double-skip when both
+     * MediaPlayer.OnCompletionListener and the silent-EOF watchdog detect track end together).
+     */
+    private fun triggerTrackFinishedOnce(appCtx: Context, track: NovaTrack, token: Long, forceAutoNext: Boolean) {
+        if (token != playbackToken.get()) return
+        if (completionHandledToken.getAndSet(token) == token) return
+        cancelPrepareTimeout()
+        stopStateSyncWatchdog()
+        handleTrackFinished(appCtx, track, forceAutoNext = forceAutoNext)
+    }
+
+    /**
+     * Self-healing UI, Notification & Silent-EOF Auto-Next Watchdog:
+     * 1) Keeps Play/Pause icon in sync with hardware MediaPlayer.
+     * 2) Detects silent EOF / missed OnCompletionListener (common on Jio 5G / MediaTek HiOS) and auto-advances cleanly!
+     */
     private fun startStateSyncWatchdog(appCtx: Context) {
         stopStateSyncWatchdog()
+        val watchedToken = playbackToken.get()
         val task = object : Runnable {
+            private var lastObservedPos = -1
+            private var nearEndStallTicks = 0
+
             override fun run() {
+                if (watchedToken != playbackToken.get()) return
                 val mp = player
-                if (mp == null || currentTrack == null) return
+                val cur = currentTrack
+                if (mp == null || cur == null) return
                 val actualPlaying = isMediaPlayerActuallyPlaying()
+                val pos = try { mp.currentPosition } catch (_: Exception) { -1 }
+                val dur = try { mp.duration } catch (_: Exception) { -1 }
+
+                // Catch silent EOF / missed OnCompletionListener when user did NOT pause
+                if (!actualPlaying && !isLoading && !userExplicitlyPaused && !pausedByTransientFocus) {
+                    val reachedEnd = (dur > 5000 && pos >= dur - 2800)
+                    val stuckNearEnd = (dur > 5000 && pos > 3000 && pos >= dur - 6500 && pos == lastObservedPos)
+                    if (reachedEnd || (stuckNearEnd && ++nearEndStallTicks >= 2)) {
+                        triggerTrackFinishedOnce(appCtx, cur, watchedToken, forceAutoNext = false)
+                        return
+                    }
+                } else {
+                    nearEndStallTicks = 0
+                }
+                lastObservedPos = pos
+
                 if (actualPlaying && (!isPlaying || isLoading)) {
+                    cancelPrepareTimeout()
                     isPlaying = true
                     isLoading = false
                     notifyState(appCtx)
@@ -310,8 +373,8 @@ object NovaMusicEngine {
                     isPlaying = false
                     notifyState(appCtx)
                 }
-                if (player != null && currentTrack != null) {
-                    mainHandler.postDelayed(this, 1200L)
+                if (player != null && currentTrack != null && watchedToken == playbackToken.get()) {
+                    mainHandler.postDelayed(this, 1000L)
                 }
             }
         }
@@ -1404,6 +1467,7 @@ object NovaMusicEngine {
         pendingSeekOnPreparedMs = 0
         val token = playbackToken.incrementAndGet()
         consecutiveErrorSkips.set(0)
+        consecutiveAutoSkips.set(0)
         val picked: NovaTrack
         synchronized(queueLock) {
             queue = tracks.toMutableList()
@@ -1417,6 +1481,7 @@ object NovaMusicEngine {
         pendingSeekOnPreparedMs = positionMs.coerceAtLeast(0)
         val token = playbackToken.incrementAndGet()
         consecutiveErrorSkips.set(0)
+        consecutiveAutoSkips.set(0)
         synchronized(queueLock) {
             queue = mutableListOf(track)
             currentIndex = 0
@@ -1515,6 +1580,7 @@ object NovaMusicEngine {
                     return@setOnPreparedListener
                 }
                 try {
+                    cancelPrepareTimeout()
                     val seekTarget = pendingSeekOnPreparedMs
                     pendingSeekOnPreparedMs = 0
                     if (seekTarget > 1500 && readyPlayer.duration > seekTarget + 2000) {
@@ -1527,6 +1593,7 @@ object NovaMusicEngine {
                     readyPlayer.start()
                     startSmoothVolumeFadeIn(readyPlayer, token)
                     consecutiveErrorSkips.set(0)
+                    consecutiveAutoSkips.set(0)
                     isLoading = false
                     isPlaying = true
                     notifyState(appContext)
@@ -1540,14 +1607,15 @@ object NovaMusicEngine {
                         }
                     }, 650L)
                 } catch (_: Exception) {
+                    cancelPrepareTimeout()
                     isLoading = false
                     isPlaying = false
-                    notifyState(appContext)
+                    recoverOrSkipFailedTrack(appContext, track, token, resumePosMs = 0)
                 }
             }
-            mp.setOnCompletionListener {
-                if (token != playbackToken.get()) return@setOnCompletionListener
-                handleTrackFinished(appContext, track, forceAutoNext = false)
+            mp.setOnCompletionListener { completedMp ->
+                if (token != playbackToken.get() || (player != null && completedMp !== player)) return@setOnCompletionListener
+                triggerTrackFinishedOnce(appContext, track, token, forceAutoNext = false)
             }
             mp.setOnErrorListener { failedMp, _, _ ->
                 if (token != playbackToken.get() || failedMp !== player) return@setOnErrorListener true
@@ -1558,28 +1626,57 @@ object NovaMusicEngine {
                     notifyState(appContext)
                     return@setOnErrorListener true
                 }
-                val resumePosMs = try {
-                    if (failedMp.currentPosition > 3500) failedMp.currentPosition else 0
-                } catch (_: Exception) {
-                    0
+                cancelPrepareTimeout()
+                val curPos = try { failedMp.currentPosition } catch (_: Exception) { 0 }
+                val curDur = try { failedMp.duration } catch (_: Exception) { 0 }
+
+                // If stream dropped right at the end of the song (EOF truncation), advance smoothly to the NEXT song!
+                if (curDur > 10_000 && curPos >= curDur - 4500) {
+                    triggerTrackFinishedOnce(appContext, track, token, forceAutoNext = false)
+                    return@setOnErrorListener true
                 }
+
+                val resumePosMs = if (curPos > 3500) curPos else 0
                 isLoading = false
                 isPlaying = false
-                // First retry the EXACT same track (and resume from where it stopped if mid-song)
-                if (!track.isLocal && consecutiveErrorSkips.incrementAndGet() <= 2) {
-                    if (resumePosMs > 0) {
-                        retrySameTrackAtPosition(appContext, track, token, resumePosMs)
-                    } else {
-                        refreshAndReplaySameTrack(appContext, track, token)
-                    }
-                } else {
-                    notifyState(appContext)
-                }
+                recoverOrSkipFailedTrack(appContext, track, token, resumePosMs)
                 true
             }
             player = mp
+            mainHandler.post { schedulePrepareTimeout(appContext, track, token) }
             mp.prepareAsync()
         } catch (_: Exception) {
+            cancelPrepareTimeout()
+            isLoading = false
+            isPlaying = false
+            mainHandler.post {
+                recoverOrSkipFailedTrack(appContext, track, token, resumePosMs = 0)
+            }
+        }
+    }
+
+    private fun recoverOrSkipFailedTrack(appContext: Context, track: NovaTrack, token: Long, resumePosMs: Int) {
+        if (token != playbackToken.get()) return
+        val attempt = consecutiveErrorSkips.incrementAndGet()
+        if (!track.isLocal && attempt == 1) {
+            if (resumePosMs > 0) {
+                retrySameTrackAtPosition(appContext, track, token, resumePosMs)
+            } else {
+                refreshAndReplaySameTrack(appContext, track, token)
+            }
+            return
+        }
+        if (!track.isLocal && attempt == 2) {
+            refreshAndReplaySameTrack(appContext, track, token)
+            return
+        }
+
+        // Same track failed after retry/refresh -> Auto-skip to NEXT song (up to 4 consecutive bad streams!)
+        consecutiveErrorSkips.set(0)
+        if (consecutiveAutoSkips.incrementAndGet() <= 4) {
+            triggerTrackFinishedOnce(appContext, track, token, forceAutoNext = true)
+        } else {
+            consecutiveAutoSkips.set(0)
             isLoading = false
             isPlaying = false
             notifyState(appContext)
@@ -1588,66 +1685,80 @@ object NovaMusicEngine {
 
     private fun retrySameTrackAtPosition(appContext: Context, track: NovaTrack, token: Long, posMs: Int) {
         if (token != playbackToken.get()) return
-        releasePlayerOnly()
         isLoading = true
         loadingStartedAtMs = System.currentTimeMillis()
         notifyState(appContext)
-        try {
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build()
-            )
+        playbackExecutor.execute {
+            if (token != playbackToken.get()) return@execute
+            releasePlayerOnly()
             try {
-                mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
-            } catch (_: Throwable) {
-            }
-            val headers = hashMapOf(
-                "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-            )
-            mp.setDataSource(appContext, Uri.parse(track.streamUrl), headers)
-            mp.setOnPreparedListener { ready ->
-                if (token != playbackToken.get() || ready !== player) {
-                    try { ready.release() } catch (_: Exception) {}
-                    return@setOnPreparedListener
-                }
+                acquirePlaybackWakeLock(appContext)
+                requestAudioFocus(appContext)
+                val mp = MediaPlayer()
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
                 try {
-                    if (posMs > 0 && posMs < ready.duration) ready.seekTo(posMs)
-                    ready.start()
-                    consecutiveErrorSkips.set(0)
-                    isLoading = false
-                    isPlaying = true
-                    notifyState(appContext)
-                    startStateSyncWatchdog(appContext)
-                } catch (_: Exception) {
+                    mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
+                } catch (_: Throwable) {
+                }
+                val headers = hashMapOf(
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                )
+                mp.setDataSource(appContext, Uri.parse(track.streamUrl), headers)
+                mp.setOnPreparedListener { ready ->
+                    if (token != playbackToken.get() || ready !== player) {
+                        try { ready.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    try {
+                        cancelPrepareTimeout()
+                        if (posMs > 0 && posMs < ready.duration - 2500) ready.seekTo(posMs)
+                        applyAudioFxToPlayer(ready)
+                        ready.start()
+                        consecutiveErrorSkips.set(0)
+                        consecutiveAutoSkips.set(0)
+                        isLoading = false
+                        isPlaying = true
+                        notifyState(appContext)
+                        startStateSyncWatchdog(appContext)
+                    } catch (_: Exception) {
+                        cancelPrepareTimeout()
+                        isLoading = false
+                        isPlaying = false
+                        recoverOrSkipFailedTrack(appContext, track, token, resumePosMs = 0)
+                    }
+                }
+                mp.setOnCompletionListener { completedMp ->
+                    if (token != playbackToken.get() || (player != null && completedMp !== player)) return@setOnCompletionListener
+                    triggerTrackFinishedOnce(appContext, track, token, forceAutoNext = false)
+                }
+                mp.setOnErrorListener { failedMp, _, _ ->
+                    if (token != playbackToken.get() || failedMp !== player) return@setOnErrorListener true
+                    if (try { failedMp.isPlaying } catch (_: Exception) { false }) {
+                        isLoading = false
+                        isPlaying = true
+                        notifyState(appContext)
+                        return@setOnErrorListener true
+                    }
+                    cancelPrepareTimeout()
                     isLoading = false
                     isPlaying = false
-                    notifyState(appContext)
+                    recoverOrSkipFailedTrack(appContext, track, token, resumePosMs = 0)
+                    true
+                }
+                player = mp
+                mainHandler.post { schedulePrepareTimeout(appContext, track, token) }
+                mp.prepareAsync()
+            } catch (_: Exception) {
+                cancelPrepareTimeout()
+                mainHandler.post {
+                    recoverOrSkipFailedTrack(appContext, track, token, resumePosMs = 0)
                 }
             }
-            mp.setOnCompletionListener {
-                if (token != playbackToken.get()) return@setOnCompletionListener
-                handleTrackFinished(appContext, track, forceAutoNext = false)
-            }
-            mp.setOnErrorListener { failedMp, _, _ ->
-                if (token != playbackToken.get() || failedMp !== player) return@setOnErrorListener true
-                if (try { failedMp.isPlaying } catch (_: Exception) { false }) {
-                    isLoading = false
-                    isPlaying = true
-                    notifyState(appContext)
-                    return@setOnErrorListener true
-                }
-                isLoading = false
-                isPlaying = false
-                refreshAndReplaySameTrack(appContext, track, token)
-                true
-            }
-            player = mp
-            mp.prepareAsync()
-        } catch (_: Exception) {
-            refreshAndReplaySameTrack(appContext, track, token)
         }
     }
 
@@ -1658,7 +1769,6 @@ object NovaMusicEngine {
             notifyState(appContext)
             return
         }
-        releasePlayerOnly()
         isLoading = true
         loadingStartedAtMs = System.currentTimeMillis()
         notifyState(appContext)
@@ -1686,9 +1796,16 @@ object NovaMusicEngine {
                     }
                     playTrackInternal(appContext, fresh, token)
                 } else {
-                    isLoading = false
-                    isPlaying = false
-                    notifyState(appContext)
+                    // Could not refresh dead stream URL -> Auto-skip to NEXT song instead of stopping!
+                    consecutiveErrorSkips.set(0)
+                    if (consecutiveAutoSkips.incrementAndGet() <= 4) {
+                        triggerTrackFinishedOnce(appContext, brokenTrack, token, forceAutoNext = true)
+                    } else {
+                        consecutiveAutoSkips.set(0)
+                        isLoading = false
+                        isPlaying = false
+                        notifyState(appContext)
+                    }
                 }
             }
         }
@@ -1786,24 +1903,50 @@ object NovaMusicEngine {
 
         radioExecutor.execute {
             if (token != playbackToken.get()) return@execute
-            val smartMix = fetchSmartRadioMixSync(appContext, finishedTrack)
-            if (token != playbackToken.get()) return@execute
-
-            val nextPick = smartMix.firstOrNull {
-                it.id != finishedTrack.id && normalizeTitleKey(it.title) != normalizeTitleKey(finishedTrack.title)
+            val finNorm = normalizeTitleKey(finishedTrack.title)
+            var smartMix = fetchSmartRadioMixSync(appContext, finishedTrack)
+            var nextPick = smartMix.firstOrNull {
+                it.id != finishedTrack.id && normalizeTitleKey(it.title) != finNorm
             }
+
+            // Second-chance fallback: try a fresh guaranteed Bollywood/Lo-Fi seed if primary artist returned empty
+            if (nextPick == null && token == playbackToken.get()) {
+                val mirrors = getBaseApiMirrors(appContext)
+                val backupSeed = fallbackVibeSeeds[(vibeSeedCursor++) % fallbackVibeSeeds.size]
+                val backup = searchOnlineSync(mirrors, backupSeed, 14)
+                if (backup.isNotEmpty()) {
+                    smartMix = backup
+                    nextPick = backup.firstOrNull {
+                        it.id != finishedTrack.id && normalizeTitleKey(it.title) != finNorm
+                    } ?: backup.first()
+                }
+            }
+
+            // Third-chance offline/cycle fallback: pick another song from queue, Liked, or Local so playback never dies!
+            if (nextPick == null && token == playbackToken.get()) {
+                val localOrSaved = (synchronized(queueLock) { queue.toList() } +
+                    PrefsManager(appContext).getLikedTracks() +
+                    cachedLocalTracks)
+                    .filter { it.id != finishedTrack.id && normalizeTitleKey(it.title) != finNorm }
+                nextPick = localOrSaved.randomOrNull()
+                if (nextPick != null) smartMix = listOf(nextPick)
+            }
+
+            if (token != playbackToken.get()) return@execute
+            val finalMix = smartMix
+            val finalPick = nextPick
 
             mainHandler.post {
                 if (token != playbackToken.get()) return@post
-                if (nextPick != null) {
+                if (finalPick != null) {
                     synchronized(queueLock) {
                         val insertPos = queue.size
-                        queue.addAll(smartMix)
-                        currentIndex = insertPos + smartMix.indexOf(nextPick).coerceAtLeast(0)
+                        queue.addAll(finalMix)
+                        val relIdx = finalMix.indexOfFirst { it.id == finalPick.id }.coerceAtLeast(0)
+                        currentIndex = insertPos + relIdx
                     }
-                    playTrackInternal(appContext, nextPick, token)
+                    playTrackInternal(appContext, finalPick, token)
                 } else {
-                    // Fallback: rotate to a fresh vibe seed if primary artist returned zero new songs
                     isLoading = false
                     isPlaying = false
                     notifyState(appContext)
@@ -1873,8 +2016,12 @@ object NovaMusicEngine {
     fun playNext(context: Context) {
         if (isTransitionLocked()) return
         val appCtx = context.applicationContext
+        consecutiveErrorSkips.set(0)
+        consecutiveAutoSkips.set(0)
         val cur = currentTrack
         if (cur != null) {
+            cancelPrepareTimeout()
+            stopStateSyncWatchdog()
             handleTrackFinished(appCtx, cur, forceAutoNext = true)
             return
         }
@@ -1927,6 +2074,7 @@ object NovaMusicEngine {
         sleepTimerEndMs = 0L
         userExplicitlyPaused = true
         pausedByTransientFocus = false
+        cancelPrepareTimeout()
         stopStateSyncWatchdog()
         currentTrack = null
         isPlaying = false

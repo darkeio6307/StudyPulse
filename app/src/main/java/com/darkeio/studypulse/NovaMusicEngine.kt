@@ -215,16 +215,75 @@ object NovaMusicEngine {
         return isLoading && (System.currentTimeMillis() - loadingStartedAtMs) < LOADING_LOCK_TIMEOUT_MS
     }
 
-    private fun notifyState(context: Context? = null) {
-        val track = currentTrack
-        val playing = isPlaying
-        if (context != null) {
-            MusicPlaybackService.syncService(context)
-            WidgetRefreshHelper.refreshAllWidgets(context.applicationContext)
+    private var stateSyncRunnable: Runnable? = null
+
+    private fun isMediaPlayerActuallyPlaying(): Boolean {
+        val mp = player ?: return false
+        return try {
+            mp.isPlaying
+        } catch (_: Exception) {
+            false
         }
+    }
+
+    /**
+     * Self-healing UI & Notification State Watchdog:
+     * Prevents UI or MediaSession notification from EVER showing Paused (▶) while MediaPlayer is actually playing!
+     */
+    private fun startStateSyncWatchdog(appCtx: Context) {
+        stopStateSyncWatchdog()
+        val task = object : Runnable {
+            override fun run() {
+                val mp = player
+                if (mp == null || currentTrack == null) return
+                val actualPlaying = isMediaPlayerActuallyPlaying()
+                if (actualPlaying && (!isPlaying || isLoading)) {
+                    isPlaying = true
+                    isLoading = false
+                    notifyState(appCtx)
+                } else if (!actualPlaying && isPlaying && !isLoading) {
+                    isPlaying = false
+                    notifyState(appCtx)
+                }
+                if (player != null && currentTrack != null) {
+                    mainHandler.postDelayed(this, 1200L)
+                }
+            }
+        }
+        stateSyncRunnable = task
+        mainHandler.postDelayed(task, 900L)
+    }
+
+    private fun stopStateSyncWatchdog() {
+        stateSyncRunnable?.let { mainHandler.removeCallbacks(it) }
+        stateSyncRunnable = null
+    }
+
+    private fun notifyState(context: Context? = null) {
+        // Always reconcile boolean flag with the real hardware MediaPlayer state first!
+        val mpPlaying = isMediaPlayerActuallyPlaying()
+        if (mpPlaying && !isPlaying) {
+            isPlaying = true
+            isLoading = false
+        }
+        val appCtx = context?.applicationContext ?: focusAppContext
         mainHandler.post {
+            val latestTrack = currentTrack
+            val latestPlaying = if (isMediaPlayerActuallyPlaying()) {
+                isPlaying = true
+                true
+            } else {
+                isPlaying
+            }
+            if (context != null && appCtx != null) {
+                try {
+                    MusicPlaybackService.syncService(appCtx)
+                    WidgetRefreshHelper.refreshAllWidgets(appCtx)
+                } catch (_: Throwable) {
+                }
+            }
             for (l in listeners) {
-                l(track, playing)
+                l(latestTrack, latestPlaying)
             }
         }
     }
@@ -881,7 +940,8 @@ object NovaMusicEngine {
                 audioManager = it
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                // Reuse the exact same AudioFocusRequest so requesting focus never self-triggers AUDIOFOCUS_LOSS!
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -890,7 +950,7 @@ object NovaMusicEngine {
                     )
                     .setOnAudioFocusChangeListener(focusChangeListener)
                     .build()
-                audioFocusRequest = req
+                    .also { audioFocusRequest = it }
                 am.requestAudioFocus(req)
             } else {
                 @Suppress("DEPRECATION")
@@ -998,7 +1058,7 @@ object NovaMusicEngine {
             }
 
             mp.setOnPreparedListener { readyPlayer ->
-                if (token != playbackToken.get()) {
+                if (token != playbackToken.get() || readyPlayer !== player) {
                     try {
                         readyPlayer.release()
                     } catch (_: Exception) {
@@ -1011,6 +1071,15 @@ object NovaMusicEngine {
                     isLoading = false
                     isPlaying = true
                     notifyState(appContext)
+                    startStateSyncWatchdog(appContext)
+                    // Second safety sync after 650ms so Android MediaSession notification locks into STATE_PLAYING
+                    mainHandler.postDelayed({
+                        if (token == playbackToken.get() && isMediaPlayerActuallyPlaying()) {
+                            isLoading = false
+                            isPlaying = true
+                            notifyState(appContext)
+                        }
+                    }, 650L)
                 } catch (_: Exception) {
                     isLoading = false
                     isPlaying = false
@@ -1022,7 +1091,14 @@ object NovaMusicEngine {
                 handleTrackFinished(appContext, track, forceAutoNext = false)
             }
             mp.setOnErrorListener { failedMp, _, _ ->
-                if (token != playbackToken.get()) return@setOnErrorListener true
+                if (token != playbackToken.get() || failedMp !== player) return@setOnErrorListener true
+                // If MediaPlayer is still actively playing audio despite a non-fatal info/error, do NOT desync UI!
+                if (try { failedMp.isPlaying } catch (_: Exception) { false }) {
+                    isLoading = false
+                    isPlaying = true
+                    notifyState(appContext)
+                    return@setOnErrorListener true
+                }
                 val resumePosMs = try {
                     if (failedMp.currentPosition > 3500) failedMp.currentPosition else 0
                 } catch (_: Exception) {
@@ -1042,8 +1118,8 @@ object NovaMusicEngine {
                 }
                 true
             }
-            mp.prepareAsync()
             player = mp
+            mp.prepareAsync()
         } catch (_: Exception) {
             isLoading = false
             isPlaying = false
@@ -1074,7 +1150,7 @@ object NovaMusicEngine {
             )
             mp.setDataSource(appContext, Uri.parse(track.streamUrl), headers)
             mp.setOnPreparedListener { ready ->
-                if (token != playbackToken.get()) {
+                if (token != playbackToken.get() || ready !== player) {
                     try { ready.release() } catch (_: Exception) {}
                     return@setOnPreparedListener
                 }
@@ -1085,6 +1161,7 @@ object NovaMusicEngine {
                     isLoading = false
                     isPlaying = true
                     notifyState(appContext)
+                    startStateSyncWatchdog(appContext)
                 } catch (_: Exception) {
                     isLoading = false
                     isPlaying = false
@@ -1095,21 +1172,34 @@ object NovaMusicEngine {
                 if (token != playbackToken.get()) return@setOnCompletionListener
                 handleTrackFinished(appContext, track, forceAutoNext = false)
             }
-            mp.setOnErrorListener { _, _, _ ->
-                if (token != playbackToken.get()) return@setOnErrorListener true
+            mp.setOnErrorListener { failedMp, _, _ ->
+                if (token != playbackToken.get() || failedMp !== player) return@setOnErrorListener true
+                if (try { failedMp.isPlaying } catch (_: Exception) { false }) {
+                    isLoading = false
+                    isPlaying = true
+                    notifyState(appContext)
+                    return@setOnErrorListener true
+                }
                 isLoading = false
                 isPlaying = false
                 refreshAndReplaySameTrack(appContext, track, token)
                 true
             }
-            mp.prepareAsync()
             player = mp
+            mp.prepareAsync()
         } catch (_: Exception) {
             refreshAndReplaySameTrack(appContext, track, token)
         }
     }
 
     private fun refreshAndReplaySameTrack(appContext: Context, brokenTrack: NovaTrack, token: Long) {
+        if (isMediaPlayerActuallyPlaying()) {
+            isLoading = false
+            isPlaying = true
+            notifyState(appContext)
+            return
+        }
+        releasePlayerOnly()
         isLoading = true
         loadingStartedAtMs = System.currentTimeMillis()
         notifyState(appContext)
@@ -1123,7 +1213,13 @@ object NovaMusicEngine {
                 ?: results.firstOrNull()
             mainHandler.post {
                 if (token != playbackToken.get()) return@post
-                if (fresh != null && fresh.streamUrl != brokenTrack.streamUrl) {
+                if (isMediaPlayerActuallyPlaying()) {
+                    isLoading = false
+                    isPlaying = true
+                    notifyState(appContext)
+                    return@post
+                }
+                if (fresh != null) {
                     synchronized(queueLock) {
                         if (currentIndex in queue.indices && queue[currentIndex].id == brokenTrack.id) {
                             queue[currentIndex] = fresh
@@ -1296,6 +1392,7 @@ object NovaMusicEngine {
                     requestAudioFocus(appCtx)
                     mp.start()
                     isPlaying = true
+                    startStateSyncWatchdog(appCtx)
                 }
                 notifyState(appCtx)
                 return
@@ -1371,6 +1468,7 @@ object NovaMusicEngine {
         sleepTimerEndMs = 0L
         userExplicitlyPaused = true
         pausedByTransientFocus = false
+        stopStateSyncWatchdog()
         abandonAudioFocus()
         releasePlaybackWakeLock()
         releasePlayerOnly()

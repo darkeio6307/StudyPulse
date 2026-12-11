@@ -11,6 +11,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.TimePickerDialog
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -25,7 +27,10 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.ClipDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextPaint
 import android.net.Uri
@@ -1420,53 +1425,303 @@ object NovaCloudHub {
         }
     }
 
+    /**
+     * Brand-New Glassmorphism Update Available Window UI
+     */
     private fun showUpdateAvailableDialog(activity: Activity, localVer: String, info: AppUpdateInfo) {
-        val msg = "Installed: v$localVer  →  Latest: v${info.versionName}\n\n" +
-            "What's New:\n${info.changelog}\n\n" +
-            "Your login, liked songs, PDFs & widgets stay 100% safe."
-        AlertDialog.Builder(activity)
-            .setTitle("NovaPulse Update Available (v${info.versionName})")
-            .setMessage(msg)
-            .setPositiveButton("Update Now") { _, _ ->
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FA0C2248"), Color.parseColor("#FA050E22"))
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#AA38BDF8"))
+            }
+            setPadding(dp(20), dp(22), dp(20), dp(18))
+        }
+
+        // Top Glowing App Logo + Version Upgrade Pill
+        val logoRing = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            ).apply { shape = GradientDrawable.OVAL }
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                setImageResource(R.drawable.ic_app_logo)
+            })
+        }
+        card.addView(logoRing)
+
+        card.addView(TextView(activity).apply {
+            text = "NEW UPDATE READY"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.18f
+            setPadding(0, dp(12), 0, dp(2))
+        })
+        card.addView(TextView(activity).apply {
+            text = "NovaPulse v${info.versionName}"
+            setTextColor(Color.WHITE)
+            textSize = 21f
+            setTypeface(null, Typeface.BOLD)
+        })
+
+        // Version Jump Badge (v5.0 -> v6.2)
+        card.addView(TextView(activity).apply {
+            text = "v$localVer  →  v${info.versionName}"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(13), dp(4), dp(13), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        })
+
+        // Styled Changelog Box
+        val notesCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#CC040B18"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        }
+        notesCard.addView(TextView(activity).apply {
+            text = "WHAT'S NEW"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.14f
+        })
+        val lines = info.changelog.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        for (ln in lines.take(7)) {
+            val formatted = if (ln.startsWith("•") || ln.startsWith("-")) ln else "• $ln"
+            notesCard.addView(TextView(activity).apply {
+                text = formatted
+                setTextColor(Color.parseColor("#E2E8F0"))
+                textSize = 12.5f
+                setLineSpacing(dp(2).toFloat(), 1.08f)
+                setPadding(0, dp(4), 0, 0)
+            })
+        }
+        card.addView(notesCard)
+
+        card.addView(TextView(activity).apply {
+            text = "Your Google login, Liked songs, PDFs & widgets stay 100% safe."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10.5f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(14))
+        })
+
+        val dlg = AlertDialog.Builder(activity)
+            .setView(card)
+            .setCancelable(true)
+            .create()
+
+        // Action Row: [ Later ]  [ Update Now ]
+        val btnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val btnLater = TextView(activity).apply {
+            text = "Later"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#CC081730"))
+                setStroke(dp(1), Color.parseColor("#4464748B"))
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f).apply { marginEnd = dp(8) }
+            setOnClickListener { dlg.dismiss() }
+        }
+        val btnUpdate = TextView(activity).apply {
+            text = "Update Now"
+            setTextColor(Color.WHITE)
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = RippleDrawable(
+                ColorStateList.valueOf(Color.parseColor("#66FFFFFF")),
+                GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#2563EB"))
+                ).apply {
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1), Color.parseColor("#BAE6FD"))
+                },
+                null
+            )
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f)
+            setOnClickListener {
+                dlg.dismiss()
                 downloadAndInstallApk(activity, info.apkUrl, info.versionName)
             }
-            .setNegativeButton("Later", null)
-            .show()
+        }
+        btnRow.addView(btnLater)
+        btnRow.addView(btnUpdate)
+        card.addView(btnRow)
+
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dlg.show()
     }
 
     /**
-     * Downloads APK directly inside app cache (following GitHub Release redirects) & launches Android Installer
+     * Brand-New Glassmorphism Update Downloader + Multi-Root FileProvider & Browser Fallback
      */
     fun downloadAndInstallApk(activity: Activity, apkUrl: String, versionName: String) {
         val density = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
 
-        val box = LinearLayout(activity).apply {
+        val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(18), dp(22), dp(14))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FA0C2248"), Color.parseColor("#FA050E22"))
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#AA38BDF8"))
+            }
+            setPadding(dp(20), dp(20), dp(20), dp(18))
         }
+
+        val headRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headRow.addView(TextView(activity).apply {
+            text = "Downloading v$versionName"
+            setTextColor(Color.WHITE)
+            textSize = 16.5f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val tvPctBadge = TextView(activity).apply {
+            text = "0%"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#FDE047"))
+            }
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+        }
+        headRow.addView(tvPctBadge)
+        card.addView(headRow)
+
         val tvStatus = TextView(activity).apply {
-            text = "Connecting to update server..."
-            textSize = 13f
+            text = "Connecting to GitHub Release server..."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            setPadding(0, dp(6), 0, dp(12))
         }
+        card.addView(tvStatus)
+
         val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
+                dp(8)
+            )
+            val bgTrack = GradientDrawable().apply {
+                cornerRadius = dp(5).toFloat()
+                setColor(Color.parseColor("#3394A3B8"))
+            }
+            val fillTrack = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            ).apply { cornerRadius = dp(5).toFloat() }
+            progressDrawable = LayerDrawable(arrayOf(bgTrack, ClipDrawable(fillTrack, Gravity.START, ClipDrawable.HORIZONTAL))).apply {
+                setId(0, android.R.id.background)
+                setId(1, android.R.id.progress)
+            }
         }
-        box.addView(tvStatus)
-        box.addView(progressBar)
+        card.addView(progressBar)
 
         val cancelled = AtomicBoolean(false)
         val dlg = AlertDialog.Builder(activity)
-            .setTitle("Downloading NovaPulse v$versionName")
-            .setView(box)
+            .setView(card)
             .setCancelable(false)
-            .setNegativeButton("Cancel") { _, _ -> cancelled.set(true) }
             .create()
+
+        val btnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        val btnBrowser = TextView(activity).apply {
+            text = "Browser"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                cancelled.set(true)
+                dlg.dismiss()
+                openApkInBrowserFallback(activity, apkUrl)
+            }
+        }
+        val btnCancel = TextView(activity).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#3B1219"))
+                setStroke(dp(1), Color.parseColor("#77F87171"))
+            }
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) }
+            setOnClickListener {
+                cancelled.set(true)
+                dlg.dismiss()
+            }
+        }
+        btnRow.addView(btnBrowser)
+        btnRow.addView(btnCancel)
+        card.addView(btnRow)
+
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         dlg.show()
 
         bgExecutor.execute {
@@ -1479,7 +1734,7 @@ object NovaCloudHub {
                         instanceFollowRedirects = false
                         connectTimeout = 15000
                         readTimeout = 30000
-                        setRequestProperty("User-Agent", "NovaPulse-Updater/5.0")
+                        setRequestProperty("User-Agent", "NovaPulse-Updater/6.2")
                     }
                     val code = c.responseCode
                     if (code in 301..308) {
@@ -1516,14 +1771,15 @@ object NovaCloudHub {
                             output.write(buf, 0, n)
                             downloaded += n
                             val now = System.currentTimeMillis()
-                            if (now - lastUiMs > 220L) {
+                            if (now - lastUiMs > 180L) {
                                 lastUiMs = now
                                 val dlMb = String.format(Locale.ENGLISH, "%.1f", downloaded / (1024.0 * 1024.0))
                                 val pct = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
                                 val totalMb = if (totalBytes > 0L) String.format(Locale.ENGLISH, " / %.1f MB", totalBytes / (1024.0 * 1024.0)) else ""
                                 mainHandler.post {
                                     if (!activity.isFinishing && !activity.isDestroyed) {
-                                        tvStatus.text = if (pct >= 0) "Downloaded $dlMb$totalMb ($pct%)" else "Downloaded $dlMb MB..."
+                                        tvStatus.text = if (pct >= 0) "Downloaded $dlMb$totalMb" else "Downloaded $dlMb MB..."
+                                        tvPctBadge.text = if (pct >= 0) "$pct%" else "..."
                                         if (pct >= 0) {
                                             progressBar.isIndeterminate = false
                                             progressBar.progress = pct
@@ -1540,20 +1796,15 @@ object NovaCloudHub {
 
                 mainHandler.post {
                     if (activity.isFinishing || activity.isDestroyed) return@post
-                    try {
-                        dlg.dismiss()
-                    } catch (_: Throwable) {
-                    }
-                    launchApkPackageInstaller(activity, outApk)
+                    try { dlg.dismiss() } catch (_: Throwable) {}
+                    launchApkPackageInstaller(activity, outApk, apkUrl)
                 }
             } catch (e: Exception) {
                 mainHandler.post {
                     if (activity.isFinishing || activity.isDestroyed) return@post
-                    try {
-                        dlg.dismiss()
-                    } catch (_: Throwable) {
-                    }
-                    Toast.makeText(activity, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    try { dlg.dismiss() } catch (_: Throwable) {}
+                    Toast.makeText(activity, "In-app download failed (${e.message}). Opening browser...", Toast.LENGTH_LONG).show()
+                    openApkInBrowserFallback(activity, apkUrl)
                 }
             } finally {
                 conn?.disconnect()
@@ -1561,7 +1812,37 @@ object NovaCloudHub {
         }
     }
 
-    private fun launchApkPackageInstaller(activity: Activity, apkFile: File) {
+    private fun openApkInBrowserFallback(activity: Activity, apkUrl: String) {
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: Throwable) {
+            Toast.makeText(activity, "Could not open browser download link", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun resolveFileProviderUriSafely(activity: Activity, apkFile: File): Uri? {
+        val auth = "${activity.packageName}.fileprovider"
+        // 1. Direct cache/updates file
+        try {
+            return FileProvider.getUriForFile(activity, auth, apkFile)
+        } catch (_: Throwable) {
+        }
+        // 2. Try copying to externalCacheDir/updates or filesDir/updates in case file_paths only allows one of them
+        val altDirs = listOfNotNull(activity.externalCacheDir, activity.filesDir, activity.getExternalFilesDir(null))
+        for (dir in altDirs) {
+            try {
+                val altTarget = File(File(dir, "updates").apply { mkdirs() }, apkFile.name)
+                apkFile.copyTo(altTarget, overwrite = true)
+                return FileProvider.getUriForFile(activity, auth, altTarget)
+            } catch (_: Throwable) {
+            }
+        }
+        return null
+    }
+
+    private fun launchApkPackageInstaller(activity: Activity, apkFile: File, fallbackUrl: String = "") {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
                 Toast.makeText(
@@ -1577,11 +1858,17 @@ object NovaCloudHub {
                 return
             }
 
-            val apkUri = FileProvider.getUriForFile(
-                activity,
-                "${activity.packageName}.fileprovider",
-                apkFile
-            )
+            val apkUri = resolveFileProviderUriSafely(activity, apkFile)
+            if (apkUri == null) {
+                if (fallbackUrl.startsWith("http")) {
+                    Toast.makeText(activity, "Opening direct APK download in browser...", Toast.LENGTH_LONG).show()
+                    openApkInBrowserFallback(activity, fallbackUrl)
+                } else {
+                    Toast.makeText(activity, "Update file_paths.xml to allow cache-path for direct install", Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1589,7 +1876,12 @@ object NovaCloudHub {
             }
             activity.startActivity(installIntent)
         } catch (t: Throwable) {
-            Toast.makeText(activity, "Installer error: ${t.message}", Toast.LENGTH_LONG).show()
+            if (fallbackUrl.startsWith("http")) {
+                Toast.makeText(activity, "Opening direct APK download in browser...", Toast.LENGTH_LONG).show()
+                openApkInBrowserFallback(activity, fallbackUrl)
+            } else {
+                Toast.makeText(activity, "Installer error: ${t.message}", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -2400,14 +2692,19 @@ object NovaCloudHub {
         val tabButtons = mutableListOf<TextView>()
         val tabContainers = mutableListOf<LinearLayout>()
 
-        val tabRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val tabScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
         }
-        val tabTitles = listOf("Notify", "Date-Sheet", "API Sync", "Users", "Update")
+        val tabRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tabTitles = listOf("Notify", "PYQ", "Date-Sheet", "API Sync", "Users", "Update")
 
         fun selectAdminTab(idx: Int) {
             activeAdminTab = idx
@@ -2424,7 +2721,9 @@ object NovaCloudHub {
                     }
                 }
                 tabButtons[i].setTextColor(if (sel) Color.parseColor("#030917") else Color.WHITE)
-                tabContainers[i].visibility = if (sel) View.VISIBLE else View.GONE
+                if (i < tabContainers.size) {
+                    tabContainers[i].visibility = if (sel) View.VISIBLE else View.GONE
+                }
             }
         }
 
@@ -2434,8 +2733,11 @@ object NovaCloudHub {
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(6), dp(9), dp(6), dp(9))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
                     if (i < tabTitles.lastIndex) marginEnd = dp(6)
                 }
                 setOnClickListener { selectAdminTab(i) }
@@ -2443,7 +2745,8 @@ object NovaCloudHub {
             tabButtons.add(btn)
             tabRow.addView(btn)
         }
-        inner.addView(tabRow)
+        tabScroll.addView(tabRow)
+        inner.addView(tabScroll)
 
         // --- TAB 0: SEND CUSTOM NOTIFICATION ---
         val notifyBox = LinearLayout(activity).apply {
@@ -2649,7 +2952,315 @@ object NovaCloudHub {
         tabContainers.add(notifyBox)
         inner.addView(notifyBox)
 
-        // --- TAB 1: GLOBAL DATE-SHEET (SYNCED FOR ALL USERS) ---
+        // --- TAB 1: PYQ & IMPORTANT CODE PUBLISHER (DIRECT PASTE -> LIVE SYNC) ---
+        val pyqAdminBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#CC071326"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        pyqAdminBox.addView(TextView(activity).apply {
+            text = "PYQ & Important Cloud Publisher"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        pyqAdminBox.addView(TextView(activity).apply {
+            text = "Paste compact JSON code below — publishes live to all users with zero APK rebuild."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        var pyqPublishMode = 0 // 0 = PYQ Paper, 1 = Important / Rules
+        val pyqModeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        val btnModePyqPaper = TextView(activity).apply {
+            text = "PYQ Paper"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+        val btnModeImpRule = TextView(activity).apply {
+            text = "Important / Rules"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        pyqModeRow.addView(btnModePyqPaper)
+        pyqModeRow.addView(btnModeImpRule)
+        pyqAdminBox.addView(pyqModeRow)
+
+        // Built-in AI Prompt Helper Card (1-Tap Copy Prompt for ANY AI to turn PDF/Photo -> App JSON!)
+        val aiPromptCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#DD0C2142"), Color.parseColor("#DD050E20"))
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#77FBBF24"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        aiPromptCard.addView(TextView(activity).apply {
+            text = "AI PDF-to-App Code Prompt"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        aiPromptCard.addView(TextView(activity).apply {
+            text = "Copy this prompt & send it with any PYQ PDF or photo to Gemini/ChatGPT — paste the returned JSON below."
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 10.5f
+            setPadding(0, dp(2), 0, dp(8))
+        })
+
+        val tvAiPromptPreview = TextView(activity).apply {
+            text = NovaPyqHub.AI_PROMPT_PYQ_PAPER
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10.5f
+            setTextIsSelectable(true)
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#CC040B18"))
+                setStroke(dp(1), Color.parseColor("#3338BDF8"))
+            }
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        aiPromptCard.addView(tvAiPromptPreview)
+
+        val aiPromptBtnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val btnCopyAiPrompt = TextView(activity).apply {
+            text = "Copy AI Prompt"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+            ).apply { cornerRadius = dp(12).toFloat() }
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(6) }
+        }
+        val btnViewAiPrompt = TextView(activity).apply {
+            text = "View Prompt"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#2638BDF8"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
+            setOnClickListener {
+                val show = tvAiPromptPreview.visibility != View.VISIBLE
+                tvAiPromptPreview.visibility = if (show) View.VISIBLE else View.GONE
+                text = if (show) "Hide Prompt" else "View Prompt"
+            }
+        }
+        aiPromptBtnRow.addView(btnCopyAiPrompt)
+        aiPromptBtnRow.addView(btnViewAiPrompt)
+        aiPromptCard.addView(aiPromptBtnRow)
+        pyqAdminBox.addView(aiPromptCard)
+
+        val etPyqSubOrCat = EditText(activity).apply {
+            hint = "Subject (Physics / Chemistry / Maths / Hindi / English)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val etPyqJsonCode = EditText(activity).apply {
+            hint = "Paste PYQ JSON code here..."
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 12f
+            minLines = 5
+            maxLines = 9
+            gravity = Gravity.TOP or Gravity.START
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+
+        fun updatePyqModeUi() {
+            val isPaper = pyqPublishMode == 0
+            btnModePyqPaper.background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                if (isPaper) setColor(Color.parseColor("#38BDF8"))
+                else {
+                    setColor(Color.parseColor("#99040C1C"))
+                    setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                }
+            }
+            btnModePyqPaper.setTextColor(if (isPaper) Color.parseColor("#030917") else Color.WHITE)
+            btnModeImpRule.background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                if (!isPaper) setColor(Color.parseColor("#FDE047"))
+                else {
+                    setColor(Color.parseColor("#99040C1C"))
+                    setStroke(dp(1), Color.parseColor("#44FBBF24"))
+                }
+            }
+            btnModeImpRule.setTextColor(if (!isPaper) Color.parseColor("#030917") else Color.parseColor("#FDE047"))
+            etPyqSubOrCat.hint = if (isPaper) "Subject (Physics / Chemistry / Maths / Hindi / English)" else "Category (Hindi Vidhayein / English Rules / Physics)"
+            etPyqJsonCode.hint = if (isPaper) {
+                "Paste PYQ JSON: {\"subject\":\"Physics\",\"year\":\"2026\",\"title\":\"...\",\"questions\":[{\"num\":\"1\",\"q\":\"...\",\"sol\":\"...\"}]}"
+            } else {
+                "Paste Important JSON: {\"category\":\"Hindi Vidhayein\",\"title\":\"...\",\"points\":[\"Point 1\",\"Point 2\"]}"
+            }
+            tvAiPromptPreview.text = if (isPaper) NovaPyqHub.AI_PROMPT_PYQ_PAPER else NovaPyqHub.AI_PROMPT_IMPORTANT_NOTES
+            btnCopyAiPrompt.text = if (isPaper) "Copy PYQ AI Prompt" else "Copy Rules AI Prompt"
+        }
+        btnCopyAiPrompt.setOnClickListener {
+            val promptText = if (pyqPublishMode == 0) NovaPyqHub.AI_PROMPT_PYQ_PAPER else NovaPyqHub.AI_PROMPT_IMPORTANT_NOTES
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("NovaPulse AI Prompt", promptText))
+            Toast.makeText(activity, "AI Prompt copied! Send with PDF/Photo to any AI.", Toast.LENGTH_LONG).show()
+        }
+        btnModePyqPaper.setOnClickListener { pyqPublishMode = 0; updatePyqModeUi() }
+        btnModeImpRule.setOnClickListener { pyqPublishMode = 1; updatePyqModeUi() }
+        updatePyqModeUi()
+
+        val adminPyqListContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+
+        val btnPublishPyq = TextView(activity).apply {
+            text = "Publish Live to PYQ Tab"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                val subOrCat = etPyqSubOrCat.text.toString().trim().ifEmpty {
+                    if (pyqPublishMode == 0) "Physics" else "Hindi Vidhayein"
+                }
+                val code = etPyqJsonCode.text.toString().trim()
+                if (code.isEmpty()) {
+                    Toast.makeText(activity, "Paste JSON code first", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                if (pyqPublishMode == 0) {
+                    NovaPyqHub.publishPyqPaperFromCode(subOrCat, code) { ok, msg ->
+                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                        if (ok) etPyqJsonCode.setText("")
+                    }
+                } else {
+                    NovaPyqHub.publishImportantFromCode(subOrCat, code) { ok, msg ->
+                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                        if (ok) etPyqJsonCode.setText("")
+                    }
+                }
+            }
+        }
+
+        val pyqActRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val btnPastePyq = TextView(activity).apply {
+            text = "Paste"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#2638BDF8"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString() ?: ""
+                if (clip.isNotBlank()) {
+                    etPyqJsonCode.setText(clip)
+                    Toast.makeText(activity, "JSON code pasted!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(activity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        btnPublishPyq.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f)
+        pyqActRow.addView(btnPastePyq)
+        pyqActRow.addView(btnPublishPyq)
+
+        pyqAdminBox.addView(etPyqSubOrCat)
+        pyqAdminBox.addView(etPyqJsonCode)
+        pyqAdminBox.addView(pyqActRow)
+        pyqAdminBox.addView(adminPyqListContainer)
+        tabContainers.add(pyqAdminBox)
+        inner.addView(pyqAdminBox)
+
+        // --- TAB 2: GLOBAL DATE-SHEET (SYNCED FOR ALL USERS) ---
         val dateSheetBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -3049,6 +3660,105 @@ object NovaCloudHub {
             val apiNow = getSyncedApiUrl()
             tvCurrentApi.text = if (apiNow.isBlank()) "Active Global API: Built-in Mirrors" else "Active Global API: $apiNow"
 
+            // Refresh Published PYQ & Important list inside Admin Panel
+            adminPyqListContainer.removeAllViews()
+            val livePapers = NovaPyqHub.getPapers()
+            val liveNotes = NovaPyqHub.getImportantNotes()
+            adminPyqListContainer.addView(TextView(activity).apply {
+                text = "Published Live: ${livePapers.size} PYQ Papers • ${liveNotes.size} Important Notes"
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 11f
+                setPadding(0, 0, 0, dp(4))
+            })
+            for (p in livePapers) {
+                val r = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(Color.parseColor("#99040C1C"))
+                        setStroke(dp(1), Color.parseColor("#3838BDF8"))
+                    }
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                }
+                val col = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                col.addView(TextView(activity).apply {
+                    text = "[PYQ] ${p.title}"
+                    setTextColor(Color.WHITE)
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                col.addView(TextView(activity).apply {
+                    text = "${p.subject} • ${p.year} • ${p.questions.size} Qs"
+                    setTextColor(Color.parseColor("#7DD3FC"))
+                    textSize = 10f
+                })
+                val btnDel = TextView(activity).apply {
+                    text = "Delete"
+                    setTextColor(Color.parseColor("#F87171"))
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(8), dp(4), dp(4), dp(4))
+                    setOnClickListener {
+                        NovaPyqHub.deletePyqPaper(p.id) { _, m -> Toast.makeText(activity, m, Toast.LENGTH_SHORT).show() }
+                    }
+                }
+                r.addView(col)
+                r.addView(btnDel)
+                adminPyqListContainer.addView(r)
+            }
+            for (n in liveNotes) {
+                val r = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(Color.parseColor("#99040C1C"))
+                        setStroke(dp(1), Color.parseColor("#44FBBF24"))
+                    }
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6) }
+                }
+                val col = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                col.addView(TextView(activity).apply {
+                    text = "[IMP] ${n.title}"
+                    setTextColor(Color.parseColor("#FDE047"))
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                col.addView(TextView(activity).apply {
+                    text = "${n.category} • ${n.points.size} Points"
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 10f
+                })
+                val btnDel = TextView(activity).apply {
+                    text = "Delete"
+                    setTextColor(Color.parseColor("#F87171"))
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(8), dp(4), dp(4), dp(4))
+                    setOnClickListener {
+                        NovaPyqHub.deleteImportantNote(n.id) { _, m -> Toast.makeText(activity, m, Toast.LENGTH_SHORT).show() }
+                    }
+                }
+                r.addView(col)
+                r.addView(btnDel)
+                adminPyqListContainer.addView(r)
+            }
+
             // Refresh Global Date-Sheet rows inside Admin Panel
             adminExamListContainer.removeAllViews()
             val exams = getGlobalDateSheet()
@@ -3180,7 +3890,7 @@ object NovaCloudHub {
     }
 
     /**
-     * Builds the Dedicated Interactive Help Section Overlay
+     * Expanded Categorized Interactive Help Center Overlay
      */
     fun buildHelpOverlay(
         activity: Activity,
@@ -3218,7 +3928,7 @@ object NovaCloudHub {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            setPadding(dp(14), dp(22), dp(14), dp(32))
+            setPadding(dp(14), dp(22), dp(14), dp(36))
         }
 
         val topRow = LinearLayout(activity).apply {
@@ -3242,53 +3952,628 @@ object NovaCloudHub {
         topRow.addView(tvTitle)
         inner.addView(topRow)
 
-        val topics = listOf(
-            "1. Google Login & Live Cloud Sync" to
-                "Sign in once with your Google account. Your Exam Date-Sheet, Bell Announcements, and Music Server API stay synced automatically in real time.",
-            "2. Bell Icon & 24-Hour Pinned Exam Alerts" to
-                "Tap the Bell icon on the top bar anytime to read announcements with Date, Time, and Live Timers. Within 24 hours of any scheduled exam, a pinned live countdown notification activates automatically (close it anytime using '✕ Dismiss').",
-            "3. NovaMusic Background Playback & Save MP3" to
-                "Pausing a song from the notification bar or mini-player keeps your track ready without killing the player. Online songs stream directly without filling phone storage; tap 'Save MP3' whenever you want to keep a song permanently in Music/NovaPulse.",
-            "4. Auto Device PDF Library & Study Timer" to
-                "Open the Study tab and tap 'ALLOW' on All Files Access once — all NCERT and study PDFs on your phone load automatically with individual saved reading timers.",
-            "5. 3D Home Widgets & Anti-Kill Battery Setup" to
-                "Go to the Widgets tab and tap 'Add' on any of the 10 cyber-HUD widgets to pin it to your Home Screen. Enable 'Anti-Kill Battery Mode' in Settings so MIUI/HyperOS/HiOS never stops your floating pill or widgets."
+        // Hero Banner inside Help Center
+        val hero = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#DD0E254D"), Color.parseColor("#DD050F22"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#7738BDF8"))
+            }
+            setPadding(dp(16), dp(15), dp(16), dp(15))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        hero.addView(TextView(activity).apply {
+            text = "NovaPulse v${getInstalledVersionName(activity)} Knowledge Base"
+            setTextColor(Color.WHITE)
+            textSize = 16.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        hero.addView(TextView(activity).apply {
+            text = "Everything about PYQ 1-Tap Solutions, Music Studio, Live Rooms, Widgets, Notifications & Troubleshooting."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11.5f
+            setPadding(0, dp(4), 0, 0)
+        })
+        inner.addView(hero)
+
+        val categories = listOf("All", "PYQ & Study", "Music & Rooms", "Widgets & Pill", "Alerts & Update")
+        var selectedCat = "All"
+
+        data class HelpItem(val cat: String, val q: String, val a: String)
+        val allTopics = listOf(
+            HelpItem(
+                "PYQ & Study",
+                "1. PYQ Bank & 1-Tap Hidden Solutions",
+                "Open the PYQ tab in the bottom bar to browse previous year board papers by subject. Questions appear clean without spoilers — tap 'Show Solution' below any question only when you want to verify your steps, tick the Done check circle to track progress, or tap 'PDF' in the top-right to export the full solved paper to Downloads/NovaPulse_PYQ."
+            ),
+            HelpItem(
+                "PYQ & Study",
+                "2. Important Tab (Rules & Hindi Vidhayein)",
+                "Switch to 'Important' inside the PYQ tab for curated Hindi Vidhayein (गद्य/पद्य विधाएँ), English grammar rules, high-yield Physics/Chemistry/Maths points, and revision sheets. All papers and notes cache locally on your phone after first load."
+            ),
+            HelpItem(
+                "PYQ & Study",
+                "3. Auto Device PDF Library & Study Timer",
+                "Open the Study tab and tap 'ALLOW' on All Files Access once so every NCERT & study PDF on your phone loads automatically with individual saved reading timers, Favorites filter, and 5x crisp vector zoom."
+            ),
+            HelpItem(
+                "Music & Rooms",
+                "4. Personalized Endless Music Feed & Vibe Mix",
+                "NovaMusic learns from your Liked & Recent songs to build a fresh, duplicate-free Endless Feed every time you open the app. Tap 'Vibe Mix' for an instant multi-artist playlist without touching your search bar. Tap any song for zero-lag 160kbps fast-start streaming."
+            ),
+            HelpItem(
+                "Music & Rooms",
+                "5. Full Player Pro Tools (Up Next, Sleep Timer & Sound FX)",
+                "Tap the mini-player to open the full player. Use 'Up Next' to view or jump inside the Smart Radio queue, tap 'Sleep' to auto-pause music after 15/30/45/60 min while studying at night, and tap 'FX' to switch between Normal, Bass+, Vocal Clear, and Warm Lo-Fi."
+            ),
+            HelpItem(
+                "Music & Rooms",
+                "6. Live Music Rooms & 24/7 Live Radio",
+                "Tap 'Rooms' or 'Radio' in the Music header to create a synced listening room (Host Only or Open mode), share a 1-tap invite link or 6-letter code with friends, or tune into 24/7 Lo-Fi and chill radio streams."
+            ),
+            HelpItem(
+                "Music & Rooms",
+                "7. Save MP3 Offline Without Filling Storage",
+                "Online songs stream directly without wasting storage on hidden caches. Whenever you love a song, tap the download icon or 'Save MP3' to store it permanently inside Music/NovaPulse."
+            ),
+            HelpItem(
+                "Widgets & Pill",
+                "8. Where Did Widgets & Style Move?",
+                "Open the Left Sidebar Slider (top-left menu button) and tap 'Widgets & Style Studio'. From there you can pin any of the 10 3D cyber-HUD widgets, change neon themes, customize your Royal Signature, and configure Floating Pill settings."
+            ),
+            HelpItem(
+                "Widgets & Pill",
+                "9. Floating Pill & Anti-Kill Battery Setup",
+                "Tap 'Start Overlay' on the Home tab to launch the floating clock, study tracker & music pill. In Settings, enable 'Anti-Kill Battery Mode' (Unrestricted) so HiOS/MIUI/HyperOS never stops your pill or widgets in the background."
+            ),
+            HelpItem(
+                "Alerts & Update",
+                "10. Bell Inbox, Colorful Tag Alerts & 24H Exam Countdown",
+                "Tap the Bell icon on the top bar to view Admin announcements with category filters (Important, Update, Notice, Exam). Within 24 hours of any scheduled exam on the Date-Sheet, a pinned live countdown alert starts automatically."
+            ),
+            HelpItem(
+                "Alerts & Update",
+                "11. Seamless In-App Updates & Fixing Install Prompts",
+                "NovaPulse checks for new releases automatically (or tap 'Check for Update' in Sidebar/Settings). On first in-app update, enable 'Allow from this source' when Android asks. If an older version ever hits an installer error, tap 'Browser' inside the updater to grab the APK cleanly."
+            )
         )
 
-        for ((q, a) in topics) {
+        val chipScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val chipRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        chipScroll.addView(chipRow)
+        inner.addView(chipScroll)
+
+        val listBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        inner.addView(listBox)
+
+        lateinit var renderHelp: () -> Unit
+        fun renderHelpChips() {
+            chipRow.removeAllViews()
+            for (c in categories) {
+                val active = c == selectedCat
+                val tv = TextView(activity).apply {
+                    text = c
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(if (active) Color.parseColor("#030917") else Color.parseColor("#CBD5E1"))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        if (active) setColor(Color.parseColor("#38BDF8"))
+                        else {
+                            setColor(Color.parseColor("#CC08152C"))
+                            setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                        }
+                    }
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(7) }
+                    setOnClickListener {
+                        selectedCat = c
+                        renderHelpChips()
+                        renderHelp()
+                    }
+                }
+                chipRow.addView(tv)
+            }
+        }
+
+        renderHelp = {
+            listBox.removeAllViews()
+            val items = allTopics.filter { selectedCat == "All" || it.cat == selectedCat }
+            for ((idxItem, item) in items.withIndex()) {
+                val card = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(Color.parseColor("#DD0B1E3D"), Color.parseColor("#DD050E20"))
+                    ).apply {
+                        cornerRadius = dp(16).toFloat()
+                        setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                    }
+                    setPadding(dp(14), dp(13), dp(14), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(9) }
+                }
+                val tvTag = TextView(activity).apply {
+                    text = item.cat.uppercase(Locale.ENGLISH)
+                    setTextColor(Color.parseColor("#7DD3FC"))
+                    textSize = 9f
+                    setTypeface(null, Typeface.BOLD)
+                    letterSpacing = 0.12f
+                }
+                val tvA = TextView(activity).apply {
+                    text = item.a
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    textSize = 12.5f
+                    setLineSpacing(dp(2).toFloat(), 1.1f)
+                    setPadding(0, dp(7), 0, 0)
+                    visibility = if (idxItem < 2) View.VISIBLE else View.GONE
+                }
+                val tvQ = TextView(activity).apply {
+                    text = item.q
+                    setTextColor(Color.WHITE)
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(2), 0, 0)
+                }
+                card.setOnClickListener {
+                    tvA.visibility = if (tvA.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+                card.addView(tvTag)
+                card.addView(tvQ)
+                card.addView(tvA)
+                listBox.addView(card)
+            }
+        }
+        renderHelpChips()
+        renderHelp()
+
+        scroll.addView(inner)
+        overlay.addView(scroll)
+
+        val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
+        rootFrame.addView(overlay, idx)
+        return overlay
+    }
+
+    /**
+     * Brand-New Full-Screen Glassmorphism Terms & Privacy Overlay (Replaces plain AlertDialog!)
+     */
+    fun buildTermsOverlay(
+        activity: Activity,
+        rootFrame: FrameLayout,
+        insertBefore: View,
+        makeBackBtn: (() -> Unit) -> View,
+        onAcceptMandatory: () -> Unit,
+        onExitMandatory: () -> Unit,
+        onClose: () -> Unit
+    ): Pair<FrameLayout, (Boolean) -> Unit> {
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#FF030917"))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+
+        val scroll = ScrollView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+
+        val inner = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(14), dp(22), dp(14), dp(36))
+        }
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+        }
+        val btnBack = makeBackBtn { onClose() }
+        val tvTitle = TextView(activity).apply {
+            text = "TERMS & PRIVACY"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.14f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(40)
+            }
+        }
+        topRow.addView(btnBack)
+        topRow.addView(tvTitle)
+        inner.addView(topRow)
+
+        val hero = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#DD0E254D"), Color.parseColor("#DD050F22"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#7738BDF8"))
+            }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        hero.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(12) }
+            setImageResource(R.drawable.ic_app_logo)
+        })
+        val hCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hCol.addView(TextView(activity).apply {
+            text = "NovaPulse Privacy Commitment"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+        })
+        hCol.addView(TextView(activity).apply {
+            text = "Transparent, student-first & zero hidden tracking."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11.5f
+        })
+        hero.addView(hCol)
+        inner.addView(hero)
+
+        val sections = listOf(
+            "1. Purpose & Student Scope" to
+                "NovaPulse is a personal productivity companion built for UP Board & college students — uniting PYQ 1-tap solutions, HD PDF reading, 3D glass widgets, floating focus tools, exam countdowns, and music rooms.",
+            "2. Local-First Data Privacy" to
+                "Your PDF files, reading timers, study app usage stats, liked songs, and quick notes stay strictly on your own device. We NEVER upload your private documents, screen content, or personal phone storage to any external server.",
+            "3. Cloud Sync & Google Sign-In" to
+                "Google Sign-In is used only to identify your profile in Music Rooms and keep your Exam Date-Sheet, PYQ papers, and Bell Notifications synced in real time via Firebase.",
+            "4. Why Permissions Are Requested" to
+                "• Display Over Apps: Renders the optional floating pill & night shield.\n• Usage Access: Calculates your daily study goal locally.\n• Storage / Audio: Lists your device PDFs & local songs.\n• Location & Notifications: Powers live weather and 24-hour exam alerts.",
+            "5. Open Audio & Content Fair Use" to
+                "Online music streaming, live radio, and educational PYQ sheets are provided strictly for personal non-commercial study and entertainment use. © 2026 Mohammad Arshad (@Dark_eio)."
+        )
+
+        for ((head, desc) in sections) {
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                background = GradientDrawable().apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#CC0A1C3A"), Color.parseColor("#CC050E20"))
+                ).apply {
                     cornerRadius = dp(16).toFloat()
-                    setColor(Color.parseColor("#CC071326"))
-                    setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                    setStroke(dp(1), Color.parseColor("#4438BDF8"))
                 }
                 setPadding(dp(14), dp(13), dp(14), dp(13))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(10) }
+                ).apply { topMargin = dp(9) }
             }
-            val tvA = TextView(activity).apply {
-                text = a
-                setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 12.5f
-                setLineSpacing(dp(2).toFloat(), 1.05f)
-                setPadding(0, dp(6), 0, 0)
-            }
-            val tvQ = TextView(activity).apply {
-                text = q
-                setTextColor(Color.WHITE)
-                textSize = 14f
+            card.addView(TextView(activity).apply {
+                text = head
+                setTextColor(Color.parseColor("#7DD3FC"))
+                textSize = 13.5f
                 setTypeface(null, Typeface.BOLD)
-                setOnClickListener {
-                    tvA.visibility = if (tvA.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                }
-            }
-            card.addView(tvQ)
-            card.addView(tvA)
+            })
+            card.addView(TextView(activity).apply {
+                text = desc
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 12.2f
+                setLineSpacing(dp(2).toFloat(), 1.1f)
+                setPadding(0, dp(5), 0, 0)
+            })
             inner.addView(card)
         }
+
+        val mandatoryRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        val btnExit = TextView(activity).apply {
+            text = "Exit"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#3B1219"))
+                setStroke(dp(1), Color.parseColor("#77F87171"))
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f).apply { marginEnd = dp(8) }
+            setOnClickListener { onExitMandatory() }
+        }
+        val btnAccept = TextView(activity).apply {
+            text = "Accept & Continue"
+            setTextColor(Color.WHITE)
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#2563EB"))
+            ).apply { cornerRadius = dp(16).toFloat() }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f)
+            setOnClickListener { onAcceptMandatory() }
+        }
+        mandatoryRow.addView(btnExit)
+        mandatoryRow.addView(btnAccept)
+        inner.addView(mandatoryRow)
+
+        scroll.addView(inner)
+        overlay.addView(scroll)
+
+        val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
+        rootFrame.addView(overlay, idx)
+
+        val configureMandatory: (Boolean) -> Unit = { mandatory ->
+            btnBack.visibility = if (mandatory) View.INVISIBLE else View.VISIBLE
+            mandatoryRow.visibility = if (mandatory) View.VISIBLE else View.GONE
+        }
+        return Pair(overlay, configureMandatory)
+    }
+
+    /**
+     * Brand-New Full-Screen Glassmorphism About NovaPulse Overlay (Replaces plain AlertDialog!)
+     */
+    fun buildAboutOverlay(
+        activity: Activity,
+        rootFrame: FrameLayout,
+        insertBefore: View,
+        makeBackBtn: (() -> Unit) -> View,
+        onEditProfile: () -> Unit,
+        onCheckUpdate: () -> Unit,
+        onClose: () -> Unit
+    ): FrameLayout {
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#FF030917"))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+
+        val scroll = ScrollView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+
+        val inner = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(14), dp(22), dp(14), dp(36))
+        }
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+        }
+        val btnBack = makeBackBtn { onClose() }
+        val tvTitle = TextView(activity).apply {
+            text = "ABOUT NOVAPULSE"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.14f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(40)
+            }
+        }
+        topRow.addView(btnBack)
+        topRow.addView(tvTitle)
+        inner.addView(topRow)
+
+        // Hero Brand Card
+        val heroCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#E6102954"), Color.parseColor("#E6050E22"))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#88FBBF24"))
+            }
+            setPadding(dp(20), dp(22), dp(20), dp(20))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        heroCard.addView(FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(74), dp(74))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            ).apply { shape = GradientDrawable.OVAL }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                setImageResource(R.drawable.ic_app_logo)
+            })
+        })
+        heroCard.addView(TextView(activity).apply {
+            text = "NovaPulse Studio"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(12), 0, dp(3))
+        })
+        heroCard.addView(TextView(activity).apply {
+            text = "Version ${getInstalledVersionName(activity)} • Ultra Smooth Edition"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        })
+        heroCard.addView(TextView(activity).apply {
+            text = "Crafted with passion by Mohammad Arshad (@Dark_eio)\nLakhimpur Kheri, Uttar Pradesh, India"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(2).toFloat(), 1.1f)
+            setPadding(0, dp(12), 0, 0)
+        })
+        inner.addView(heroCard)
+
+        // Feature Highlights Grid Cards
+        val highlights = listOf(
+            "PYQ Bank & Important" to "Clean question sheets with 1-tap hidden solutions, Hindi Vidhayein, grammar rules & on-device PDF export.",
+            "NovaMusic Pro Studio" to "Personalized Endless Feed, smart Vibe Mix, Studio Sound FX (Bass+/Vocal/Lo-Fi), Sleep Timer & synced Music Rooms.",
+            "HD Vector PDF Reader" to "Auto-loads every study PDF on your phone with 5x crisp vector zoom, night mode & per-PDF study timers.",
+            "10 Cyber-HUD Widgets" to "3D glass clocks, weather, exam countdown rings, floating pill & 24-hour pinned exam alerts."
+        )
+        for ((hTitle, hDesc) in highlights) {
+            val fCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#CC0A1C3A"), Color.parseColor("#CC050E20"))
+                ).apply {
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(9) }
+            }
+            fCard.addView(TextView(activity).apply {
+                text = hTitle
+                setTextColor(Color.parseColor("#7DD3FC"))
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+            })
+            fCard.addView(TextView(activity).apply {
+                text = hDesc
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 12f
+                setPadding(0, dp(4), 0, 0)
+            })
+            inner.addView(fCard)
+        }
+
+        // Bottom Action Pills: [ Edit Profile ]  [ Check for Update ]
+        val actRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        }
+        val btnEdit = TextView(activity).apply {
+            text = "Edit Profile"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#CC0A1F3F"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                onClose()
+                onEditProfile()
+            }
+        }
+        val btnUpd = TextView(activity).apply {
+            text = "Check for Update"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { onCheckUpdate() }
+        }
+        actRow.addView(btnEdit)
+        actRow.addView(btnUpd)
+        inner.addView(actRow)
 
         scroll.addView(inner)
         overlay.addView(scroll)

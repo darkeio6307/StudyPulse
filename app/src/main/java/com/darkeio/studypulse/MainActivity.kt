@@ -1748,6 +1748,7 @@ class MainActivity : AppCompatActivity() {
         NovaPyqHub.initAndSync(this) {
             if (uiInitialized && !isFinishing && !isDestroyed) {
                 refreshPyqFn?.invoke()
+                if (currentTab == 3) renderPdfLibraryList(force = true)
                 if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
             }
         }
@@ -1905,10 +1906,12 @@ class MainActivity : AppCompatActivity() {
                 val o = arr.optJSONObject(i) ?: continue
                 val u = o.optString("uri")
                 if (u.isBlank()) continue
+                val rawTitle = o.optString("title", "Document.pdf")
+                val resolvedTitle = NovaPyqHub.resolveDisplayTitleForUri(this, u, rawTitle)
                 out.add(
                     PdfLibraryEntry(
                         uri = u,
-                        title = o.optString("title", "Document.pdf"),
+                        title = resolvedTitle,
                         dateText = o.optString("dateText", "Recent"),
                         sizeText = o.optString("sizeText", "PDF"),
                         isFavorite = o.optBoolean("isFavorite", false)
@@ -2117,13 +2120,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun recordPdfInLibrary(uri: Uri, fallbackTitle: String? = null) {
         val uriStr = uri.toString()
-        var displayName = fallbackTitle ?: "Document.pdf"
+        var displayName = fallbackTitle?.trim().orEmpty().ifBlank { "Document.pdf" }
         var sizeBytes = -1L
         if (uri.scheme == "file" || uri.scheme == null) {
             val f = uri.path?.let { File(it) }
             if (f != null && f.exists()) {
-                displayName = f.name
                 sizeBytes = f.length()
+                val mappedFromPyq = NovaPyqHub.resolveDisplayTitleForUri(this, uriStr, f.name)
+                displayName = if (mappedFromPyq != f.name) {
+                    mappedFromPyq
+                } else if (!fallbackTitle.isNullOrBlank() && !fallbackTitle.startsWith("-")) {
+                    fallbackTitle.trim()
+                } else {
+                    f.name
+                }
             }
         } else {
             try {
@@ -2137,9 +2147,7 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
-        if (!displayName.lowercase(Locale.ENGLISH).endsWith(".pdf")) {
-            displayName = "$displayName.pdf"
-        }
+        displayName = NovaPyqHub.resolveDisplayTitleForUri(this, uriStr, displayName)
         val sizeLabel = formatFileSizeShort(sizeBytes)
         val dateLabel = SimpleDateFormat("d MMM yyyy", Locale.ENGLISH).format(Date())
 
@@ -2649,6 +2657,7 @@ class MainActivity : AppCompatActivity() {
                     recordPdfInLibrary(uri, entry.title)
                     val i = Intent(this@MainActivity, PdfReaderActivity::class.java).apply {
                         putExtra(PdfReaderActivity.EXTRA_PDF_URI, uri.toString())
+                        putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, entry.title)
                     }
                     startActivity(i)
                 }
@@ -7705,8 +7714,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchPdfReader(resumeLast: Boolean) {
         if (resumeLast && !prefs.lastPdfUri.isNullOrBlank()) {
+            val cleanTitle = NovaPyqHub.resolveDisplayTitleForUri(this, prefs.lastPdfUri, prefs.lastPdfTitle)
             val i = Intent(this, PdfReaderActivity::class.java).apply {
                 putExtra(PdfReaderActivity.EXTRA_PDF_URI, prefs.lastPdfUri)
+                putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, cleanTitle)
             }
             startActivity(i)
         } else {
@@ -7931,7 +7942,7 @@ class MainActivity : AppCompatActivity() {
         tvHomeStatus.text = if (running) "Floating Pill is LIVE over your screen" else "Tap Start to launch floating overlay"
         styleStartOverlayButton(running)
         tvHomeGreetingPill?.text = computeTimeGreetingLabel()
-        tvStudyLastPdfTitle.text = prefs.lastPdfTitle
+        tvStudyLastPdfTitle.text = NovaPyqHub.resolveDisplayTitleForUri(this, prefs.lastPdfUri, prefs.lastPdfTitle)
 
         val goalMin = prefs.dailyGoalMinutes
         styleChip(btnGoal2h, goalMin == 120)

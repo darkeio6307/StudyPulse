@@ -967,7 +967,8 @@ object NovaCloudHub {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         return try {
             val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            !(am?.isLowRamDevice ?: false)
+            val isLowRam = am?.isLowRamDevice ?: false
+            !isLowRam
         } catch (_: Throwable) {
             true
         }

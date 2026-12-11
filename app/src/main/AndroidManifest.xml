@@ -43,6 +43,7 @@
     </queries>
 
     <application
+        android:name=".NovaApplication"
         android:allowBackup="true"
         android:icon="@drawable/ic_app_logo"
         android:roundIcon="@drawable/ic_app_logo"
@@ -165,6 +166,16 @@
         <receiver
             android:name=".ExamAlertReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".CloudNotifSyncReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.darkeio.studypulse.ACTION_SYNC_CLOUD_NOTIFS" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- 10 Sharp-Cut Cyber Glass Home Screen Widgets -->
         <receiver

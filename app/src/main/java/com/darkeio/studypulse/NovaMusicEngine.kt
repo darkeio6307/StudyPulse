@@ -25,6 +25,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.random.Random
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -208,7 +209,9 @@ object NovaMusicEngine {
         "darshan raval best songs",
         "indie hindi acoustic chill"
     )
-    private var vibeSeedCursor = 0
+    private var vibeSeedCursor = Random.nextInt(0, 100)
+    private val sessionSeedSalt = Random.nextInt(0, 997)
+    private val vibeMixTapCounter = AtomicInteger(0)
 
     private val endlessDiscoverySeeds = listOf(
         "Arijit Singh",
@@ -885,6 +888,25 @@ object NovaMusicEngine {
      * Instagram-style Infinite Music Feed loader:
      * Fetches fresh, deduplicated batches of 12-15 songs seamlessly as the user scrolls down!
      */
+    private fun buildUserTasteArtists(appCtx: Context): List<String> {
+        val prefs = PrefsManager(appCtx)
+        val bucket = LinkedHashSet<String>()
+        for (t in prefs.getLikedTracks()) {
+            val a = extractPrimaryArtist(t.artist)
+            if (a.isNotBlank() && a != "Local Audio" && a != "JioSaavn Stream") bucket.add(a)
+        }
+        for (t in prefs.getRecentTracks().take(18)) {
+            val a = extractPrimaryArtist(t.artist)
+            if (a.isNotBlank() && a != "Local Audio" && a != "JioSaavn Stream") bucket.add(a)
+        }
+        return bucket.toList()
+    }
+
+    /**
+     * Personalized Endless Feed:
+     * Combines user's Liked + Recent artists, song-similarity radio API, and randomized session salt
+     * so EVERY single app launch shows fresh, unique, non-duplicate songs!
+     */
     fun fetchEndlessFeedBatch(
         context: Context,
         batchIndex: Int,
@@ -894,42 +916,140 @@ object NovaMusicEngine {
         val appCtx = context.applicationContext
         val mirrors = getBaseApiMirrors(appCtx)
         radioExecutor.execute {
-            val prefs = PrefsManager(appCtx)
-            val likedArtists = prefs.getLikedTracks()
-                .map { extractPrimaryArtist(it.artist) }
-                .filter { it.isNotBlank() && it != "Local Audio" && it != "JioSaavn Stream" }
-                .distinct()
-            val recentSeed = prefs.recentMusicSeed.trim()
-                .takeIf { it.isNotBlank() && it != "Local Audio" && it != "JioSaavn Stream" }
+            val tasteArtists = buildUserTasteArtists(appCtx)
+            val recentOnline = PrefsManager(appCtx).getRecentTracks()
+                .filter { !it.isLocal && !it.id.startsWith("s_") && !it.id.startsWith("room_") }
 
             val seenIds = excludeIds.toHashSet()
             val seenTitles = HashSet<String>()
-            val out = mutableListOf<NovaTrack>()
+            val pool = mutableListOf<NovaTrack>()
             val totalSeeds = endlessDiscoverySeeds.size
 
-            // Try up to 4 different hit artists/pages until we have 12+ guaranteed fresh songs (NEVER stalls!)
-            for (attempt in 0 until 4) {
-                if (out.size >= 12) break
-                val idx = batchIndex + (attempt * 3)
-                val query = when {
-                    attempt == 0 && batchIndex == 0 && recentSeed != null -> recentSeed
-                    attempt == 0 && batchIndex % 5 == 2 && likedArtists.isNotEmpty() -> likedArtists[batchIndex % likedArtists.size]
-                    else -> endlessDiscoverySeeds[idx % totalSeeds]
-                }
-                val page = ((idx / totalSeeds) % 5) + 1
-                val raw = searchOnlineSync(mirrors, query, 18, page)
-                for (t in raw) {
-                    if (t.streamUrl.isBlank()) continue
-                    val norm = normalizeTitleKey(t.title)
-                    if (seenIds.contains(t.id)) continue
-                    if (norm.length >= 3 && seenTitles.contains(norm)) continue
-                    seenIds.add(t.id)
-                    if (norm.length >= 3) seenTitles.add(norm)
-                    out.add(t)
-                    if (out.size >= 14) break
+            // Step 1: On batch 0, pull real song-to-song recommendations from a random recent/liked song!
+            if (batchIndex == 0 && recentOnline.isNotEmpty()) {
+                val anchor = recentOnline.take(8).random()
+                val encodedId = URLEncoder.encode(anchor.id, "UTF-8")
+                for (base in mirrors) {
+                    val body = httpGet("$base/api/songs/$encodedId/suggestions?limit=14")
+                        ?: httpGet("$base/songs/$encodedId/suggestions?limit=14")
+                    if (body != null) {
+                        val sug = parseSaavnResponse(body)
+                        if (sug.isNotEmpty()) {
+                            pool.addAll(sug.shuffled())
+                            break
+                        }
+                    }
                 }
             }
+
+            // Step 2: Blend user taste artists + session-salted global hits (NEVER same list twice!)
+            for (attempt in 0 until 4) {
+                if (pool.size >= 20) break
+                val saltedIdx = sessionSeedSalt + (batchIndex * 2) + (attempt * 5)
+                val useTaste = tasteArtists.isNotEmpty() && ((attempt == 0 && batchIndex % 2 == 0) || attempt == 2)
+                val query = if (useTaste) {
+                    tasteArtists[saltedIdx % tasteArtists.size]
+                } else {
+                    endlessDiscoverySeeds[saltedIdx % totalSeeds]
+                }
+                val page = ((saltedIdx / totalSeeds) % 4) + 1
+                val raw = searchOnlineSync(mirrors, query, 16, page)
+                pool.addAll(raw.shuffled())
+            }
+
+            // Step 3: Strict deduplication by ID + normalized title + max 2 tracks per artist per batch
+            val artistCounts = HashMap<String, Int>()
+            val out = mutableListOf<NovaTrack>()
+            for (t in pool.shuffled()) {
+                if (t.streamUrl.isBlank()) continue
+                val norm = normalizeTitleKey(t.title)
+                if (seenIds.contains(t.id)) continue
+                if (norm.length >= 3 && seenTitles.contains(norm)) continue
+                val aKey = extractPrimaryArtist(t.artist).lowercase(Locale.ENGLISH)
+                val cnt = artistCounts[aKey] ?: 0
+                if (cnt >= 2) continue
+                artistCounts[aKey] = cnt + 1
+                seenIds.add(t.id)
+                if (norm.length >= 3) seenTitles.add(norm)
+                out.add(t)
+                if (out.size >= 14) break
+            }
             mainHandler.post { onBatchLoaded(out) }
+        }
+    }
+
+    /**
+     * Brand-New Personalized Vibe Mix (NEVER types artist name into search bar!):
+     * Blends multiple artists from user's taste + fresh vibe seeds + song suggestions into a crisp unique mix every tap.
+     */
+    fun fetchPersonalizedVibeMix(
+        context: Context,
+        excludeIds: Set<String> = emptySet(),
+        onLoaded: (List<NovaTrack>, String) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        val mirrors = getBaseApiMirrors(appCtx)
+        val tapNum = vibeMixTapCounter.incrementAndGet()
+        radioExecutor.execute {
+            val tasteArtists = buildUserTasteArtists(appCtx).shuffled()
+            val prefs = PrefsManager(appCtx)
+            val anchorTracks = (prefs.getLikedTracks() + prefs.getRecentTracks())
+                .filter { !it.isLocal && !it.id.startsWith("s_") && !it.id.startsWith("room_") }
+                .distinctBy { it.id }
+                .shuffled()
+
+            val pool = mutableListOf<NovaTrack>()
+            val vibeLabels = listOf("Your Vibe Mix", "Fresh Chill Mix", "Late Night Mix", "Smart Taste Mix")
+            val mixTitle = vibeLabels[(tapNum + sessionSeedSalt) % vibeLabels.size]
+
+            // Pull suggestions from up to 2 different user songs
+            for (anchor in anchorTracks.take(2)) {
+                val encodedId = URLEncoder.encode(anchor.id, "UTF-8")
+                for (base in mirrors) {
+                    val body = httpGet("$base/api/songs/$encodedId/suggestions?limit=12")
+                        ?: httpGet("$base/songs/$encodedId/suggestions?limit=12")
+                    if (body != null) {
+                        val sug = parseSaavnResponse(body)
+                        if (sug.isNotEmpty()) {
+                            pool.addAll(sug)
+                            break
+                        }
+                    }
+                }
+            }
+
+            // Blend 2 random user taste artists + 1 fresh discovery seed
+            val queries = mutableListOf<String>()
+            queries.addAll(tasteArtists.take(2))
+            val discSeed = endlessDiscoverySeeds[(sessionSeedSalt + tapNum * 3) % endlessDiscoverySeeds.size]
+            queries.add(discSeed)
+            if (queries.size < 3) {
+                queries.add(fallbackVibeSeeds[(tapNum + vibeSeedCursor) % fallbackVibeSeeds.size])
+            }
+
+            for ((qi, q) in queries.distinct().take(3).withIndex()) {
+                val pg = ((tapNum + qi) % 3) + 1
+                pool.addAll(searchOnlineSync(mirrors, q, 12, pg))
+            }
+
+            val seenIds = excludeIds.toHashSet()
+            val seenTitles = HashSet<String>()
+            val artistCount = HashMap<String, Int>()
+            val out = mutableListOf<NovaTrack>()
+            for (t in pool.shuffled()) {
+                if (t.streamUrl.isBlank()) continue
+                val norm = normalizeTitleKey(t.title)
+                if (seenIds.contains(t.id)) continue
+                if (norm.length >= 3 && seenTitles.contains(norm)) continue
+                val aKey = extractPrimaryArtist(t.artist).lowercase(Locale.ENGLISH)
+                if ((artistCount[aKey] ?: 0) >= 2) continue
+                artistCount[aKey] = (artistCount[aKey] ?: 0) + 1
+                seenIds.add(t.id)
+                if (norm.length >= 3) seenTitles.add(norm)
+                out.add(t)
+                if (out.size >= 18) break
+            }
+            mainHandler.post { onLoaded(out, mixTitle) }
         }
     }
 
@@ -1127,6 +1247,8 @@ object NovaMusicEngine {
                 ?: root.optJSONArray("results")
                 ?: return emptyList()
 
+            val seenNormTitles = HashSet<String>()
+            val seenIds = HashSet<String>()
             for (i in 0 until results.length()) {
                 val obj = results.optJSONObject(i) ?: continue
                 val id = obj.optString("id", "s_$i")
@@ -1136,6 +1258,11 @@ object NovaMusicEngine {
                 val streamUrl = extractFastAudioStreamUrl(obj.optJSONArray("downloadUrl")) ?: continue
                 val artUrl = extractBestMediaUrl(obj.optJSONArray("image"))
                 val durSec = obj.optLong("duration", 0L)
+
+                // Zero duplicate song titles in search results or suggestions!
+                val normTitle = normalizeTitleKey(title)
+                if (!seenIds.add(id)) continue
+                if (normTitle.length >= 3 && !seenNormTitles.add(normTitle)) continue
 
                 list.add(
                     NovaTrack(

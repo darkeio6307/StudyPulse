@@ -2,11 +2,14 @@ package com.darkeio.studypulse
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlarmManager
+import android.app.Application
 import android.app.DatePickerDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.TimePickerDialog
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -90,9 +93,40 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - OneSignal Push Broadcasting + In-App Bell Notification Inbox (Date & Time | Timer)
  * - Dedicated Interactive Help Section
  */
+class NovaApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        NovaCloudHub.initFromApplication(this)
+    }
+}
+
+class CloudNotifSyncReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: ""
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            NovaCloudHub.scheduleBackgroundDbSync(context)
+        }
+        val pending = goAsync()
+        val finished = AtomicBoolean(false)
+        val finishSafely = {
+            if (finished.compareAndSet(false, true)) {
+                try {
+                    pending.finish()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        Handler(Looper.getMainLooper()).postDelayed({ finishSafely() }, 8500L)
+        NovaCloudHub.checkDatabaseNotificationsOnce(context.applicationContext) {
+            finishSafely()
+        }
+    }
+}
+
 object NovaCloudHub {
 
     const val ONESIGNAL_APP_ID = "4f232aa6-5657-4840-8ca4-1f090e68a73d"
+    const val ACTION_SYNC_CLOUD_NOTIFS = "com.darkeio.studypulse.ACTION_SYNC_CLOUD_NOTIFS"
     private const val PUSH_CHANNEL_ID = "novapulse_announcements_v2"
 
     private val ADMIN_EMAILS = setOf(
@@ -322,23 +356,74 @@ object NovaCloudHub {
         return ssb
     }
 
-    fun init(context: Context, onStateChanged: () -> Unit) {
-        val appCtx = context.applicationContext
-        onStateChangedCallback = onStateChanged
-
+    fun initFromApplication(appCtx: Context) {
+        val ctx = appCtx.applicationContext
         if (!initialized) {
             initialized = true
             try {
                 OneSignal.Debug.logLevel = LogLevel.NONE
-                OneSignal.initWithContext(appCtx, ONESIGNAL_APP_ID)
+                OneSignal.initWithContext(ctx, ONESIGNAL_APP_ID)
                 try {
                     OneSignal.User.pushSubscription.optIn()
                 } catch (_: Throwable) {
                 }
             } catch (_: Throwable) {
             }
-            loadCachedNotifications(appCtx)
+            loadCachedNotifications(ctx)
         }
+        scheduleBackgroundDbSync(ctx)
+        if (getCurrentUser() != null) {
+            attachFirebaseListeners(ctx)
+        }
+    }
+
+    fun scheduleBackgroundDbSync(context: Context) {
+        try {
+            val appCtx = context.applicationContext
+            val am = appCtx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val pi = PendingIntent.getBroadcast(
+                appCtx,
+                7741,
+                Intent(appCtx, CloudNotifSyncReceiver::class.java).apply {
+                    action = ACTION_SYNC_CLOUD_NOTIFS
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.setInexactRepeating(
+                AlarmManager.RTC_WAKEUP,
+                System.currentTimeMillis() + 60_000L,
+                AlarmManager.INTERVAL_FIFTEEN_MINUTES,
+                pi
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun checkDatabaseNotificationsOnce(appCtx: Context, onDone: () -> Unit = {}) {
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("notifications")
+                .limitToLast(10)
+                .get()
+                .addOnSuccessListener { snap ->
+                    try {
+                        processNotificationSnapshot(appCtx, snap, updateUiCache = false)
+                    } catch (_: Throwable) {
+                    }
+                    onDone()
+                }
+                .addOnFailureListener {
+                    onDone()
+                }
+        } catch (_: Throwable) {
+            onDone()
+        }
+    }
+
+    fun init(context: Context, onStateChanged: () -> Unit) {
+        val appCtx = context.applicationContext
+        onStateChangedCallback = onStateChanged
+        initFromApplication(appCtx)
 
         val user = getCurrentUser()
         if (user != null) {
@@ -476,7 +561,79 @@ object NovaCloudHub {
         }
     }
 
-    // ================= FIREBASE REALTIME LISTENERS =================
+    // ================= FIREBASE REALTIME LISTENERS + DB->PANEL ENGINE =================
+
+    private fun markPanelIdPosted(appCtx: Context, notifId: String) {
+        alreadyNotifiedIds.add(notifId)
+        val prefs = cloudPrefs(appCtx)
+        val set = (prefs.getStringSet("panel_posted_ids", emptySet()) ?: emptySet()).toMutableSet()
+        set.add(notifId)
+        val trimmed = if (set.size > 90) set.toList().takeLast(90).toSet() else set
+        prefs.edit().putStringSet("panel_posted_ids", trimmed).apply()
+    }
+
+    private fun processNotificationSnapshot(appCtx: Context, snapshot: DataSnapshot, updateUiCache: Boolean) {
+        val list = mutableListOf<CloudNotification>()
+        val prefs = cloudPrefs(appCtx)
+        val firstRun = !prefs.contains("last_panel_notified_ms")
+        var lastPanelMs = prefs.getLong("last_panel_notified_ms", 0L)
+        if (firstRun || lastPanelMs == 0L) {
+            // Look back 3 hours on first launch so recent Admin announcements are NOT skipped!
+            lastPanelMs = System.currentTimeMillis() - (3L * 60L * 60L * 1000L)
+            prefs.edit().putLong("last_panel_notified_ms", lastPanelMs).apply()
+        }
+
+        val postedSet = (prefs.getStringSet("panel_posted_ids", emptySet()) ?: emptySet()).toMutableSet()
+        var maxNewMs = lastPanelMs
+        val freshToPost = mutableListOf<CloudNotification>()
+
+        for (child in snapshot.children) {
+            val id = child.key ?: continue
+            val heading = child.child("heading").getValue(String::class.java) ?: continue
+            val body = child.child("body").getValue(String::class.java) ?: ""
+            val createdAt = child.child("createdAtMs").getValue(Long::class.java) ?: 0L
+            val targetAt = child.child("targetAtMs").getValue(Long::class.java) ?: 0L
+            val sender = child.child("senderEmail").getValue(String::class.java) ?: ""
+            val badge = child.child("badge").getValue(String::class.java)?.trim()?.ifBlank { "NOTICE" } ?: "NOTICE"
+            val item = CloudNotification(id, heading, body, createdAt, targetAt, sender, badge)
+            list.add(item)
+
+            if (createdAt > lastPanelMs && !postedSet.contains(id) && alreadyNotifiedIds.add(id)) {
+                freshToPost.add(item)
+                if (createdAt > maxNewMs) maxNewMs = createdAt
+            }
+        }
+
+        if (freshToPost.isNotEmpty()) {
+            val maxToShow = if (firstRun) 1 else 3
+            val toDeliver = freshToPost.sortedBy { it.createdAtMs }.takeLast(maxToShow)
+            for (item in freshToPost) {
+                postedSet.add(item.id)
+            }
+            val trimmedPosted = if (postedSet.size > 90) postedSet.toList().takeLast(90).toSet() else postedSet
+            prefs.edit()
+                .putLong("last_panel_notified_ms", maxNewMs)
+                .putStringSet("panel_posted_ids", trimmedPosted)
+                .apply()
+
+            for (item in toDeliver) {
+                postBrandedAnnouncementNotification(
+                    appCtx,
+                    item.heading,
+                    item.body,
+                    item.badge,
+                    notifId = (item.id.hashCode() and 0x7FFF) + 720
+                )
+            }
+        }
+
+        if (updateUiCache) {
+            val sorted = list.sortedByDescending { it.createdAtMs }
+            notificationsList = sorted
+            saveCachedNotifications(appCtx, sorted)
+            notifyUiChanged()
+        }
+    }
 
     fun attachFirebaseListeners(appCtx: Context) {
         if (listenersAttached) return
@@ -489,50 +646,7 @@ object NovaCloudHub {
             db.getReference("notifications").limitToLast(50)
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
-                        val list = mutableListOf<CloudNotification>()
-                        val prefs = cloudPrefs(appCtx)
-                        var lastPanelMs = prefs.getLong("last_panel_notified_ms", 0L)
-                        if (lastPanelMs == 0L) {
-                            // First launch after install: don't spam old history, start tracking from now
-                            lastPanelMs = System.currentTimeMillis() - 5000L
-                            prefs.edit().putLong("last_panel_notified_ms", lastPanelMs).apply()
-                        }
-                        var maxNewMs = lastPanelMs
-                        val freshToPost = mutableListOf<CloudNotification>()
-
-                        for (child in snapshot.children) {
-                            val id = child.key ?: continue
-                            val heading = child.child("heading").getValue(String::class.java) ?: continue
-                            val body = child.child("body").getValue(String::class.java) ?: ""
-                            val createdAt = child.child("createdAtMs").getValue(Long::class.java) ?: 0L
-                            val targetAt = child.child("targetAtMs").getValue(Long::class.java) ?: 0L
-                            val sender = child.child("senderEmail").getValue(String::class.java) ?: ""
-                            val badge = child.child("badge").getValue(String::class.java)?.trim()?.ifBlank { "NOTICE" } ?: "NOTICE"
-                            val item = CloudNotification(id, heading, body, createdAt, targetAt, sender, badge)
-                            list.add(item)
-
-                            if (createdAt > lastPanelMs && alreadyNotifiedIds.add(id)) {
-                                freshToPost.add(item)
-                                if (createdAt > maxNewMs) maxNewMs = createdAt
-                            }
-                        }
-                        if (freshToPost.isNotEmpty()) {
-                            prefs.edit().putLong("last_panel_notified_ms", maxNewMs).apply()
-                            // Post up to 3 latest unseen announcements directly to Android Notification Panel
-                            for (item in freshToPost.sortedBy { it.createdAtMs }.takeLast(3)) {
-                                postBrandedAnnouncementNotification(
-                                    appCtx,
-                                    item.heading,
-                                    item.body,
-                                    item.badge,
-                                    notifId = (item.id.hashCode() and 0x7FFF) + 720
-                                )
-                            }
-                        }
-                        val sorted = list.sortedByDescending { it.createdAtMs }
-                        notificationsList = sorted
-                        saveCachedNotifications(appCtx, sorted)
-                        notifyUiChanged()
+                        processNotificationSnapshot(appCtx, snapshot, updateUiCache = true)
                     }
 
                     override fun onCancelled(error: DatabaseError) {}
@@ -660,7 +774,7 @@ object NovaCloudHub {
         try {
             val db = FirebaseDatabase.getInstance()
             val ref = db.getReference("notifications").push()
-            ref.key?.let { alreadyNotifiedIds.add(it) }
+            ref.key?.let { markPanelIdPosted(appCtx, it) }
             val payload = hashMapOf<String, Any>(
                 "heading" to cleanHead,
                 "body" to cleanBody,
@@ -676,14 +790,14 @@ object NovaCloudHub {
                         sendOneSignalPushAsync(restKey, cleanHead, cleanBody, cleanBadge) { pushOk, pushMsg ->
                             mainHandler.post {
                                 if (pushOk) {
-                                    onResult(true, "[$cleanBadge] Sent to Bell Inbox + OneSignal Push!")
+                                    onResult(true, "[$cleanBadge] DB + Push Sent! ($pushMsg)")
                                 } else {
-                                    onResult(true, "Saved in Bell Inbox! (OneSignal Push note: $pushMsg)")
+                                    onResult(true, "Saved in DB (15m auto-sync)! OneSignal note: $pushMsg")
                                 }
                             }
                         }
                     } else {
-                        onResult(true, "[$cleanBadge] Sent to all users' Bell Inbox!")
+                        onResult(true, "[$cleanBadge] Sent via DB! Users get it live & via 15m background sync.")
                     }
                 }
                 .addOnFailureListener { e ->
@@ -702,58 +816,82 @@ object NovaCloudHub {
         onDone: (Boolean, String) -> Unit
     ) {
         bgExecutor.execute {
-            var conn: HttpURLConnection? = null
-            try {
-                val url = URL("https://api.onesignal.com/notifications")
-                val cleanKey = restApiKey.trim()
-                val authHeader = when {
-                    cleanKey.startsWith("Key ", ignoreCase = true) || cleanKey.startsWith("Basic ", ignoreCase = true) -> cleanKey
-                    cleanKey.startsWith("os_v2_", ignoreCase = true) -> "Key $cleanKey"
-                    else -> "Basic $cleanKey"
-                }
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 9000
-                    readTimeout = 12000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("Authorization", authHeader)
-                }
-
-                val style = resolveBadgeStyle(badge)
-                val boldHeading = toUnicodeBold("[${style.tag}] ${heading.replace("**", "").trim()}")
-                val formattedBody = formatPushBodyWithBold(body).ifBlank { "Tap to open NovaPulse Bell Inbox" }
-                val json = JSONObject().apply {
-                    put("app_id", ONESIGNAL_APP_ID)
-                    put("included_segments", JSONArray().put("Total Subscriptions"))
-                    put("headings", JSONObject().put("en", boldHeading))
-                    put("contents", JSONObject().put("en", formattedBody))
-                    put("android_accent_color", style.oneSignalHex)
-                    put("large_icon", "ic_app_logo")
-                    put("data", JSONObject().put("badge", style.tag))
-                }
-
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(json.toString())
-                    writer.flush()
-                }
-
-                val code = conn.responseCode
-                if (code in 200..299) {
-                    onDone(true, "Push delivered")
-                } else {
-                    val err = try {
-                        conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "HTTP $code"
-                    } catch (_: Exception) {
-                        "HTTP $code"
+            val segmentsToTry = listOf("Total Subscriptions", "Subscribed Users")
+            var lastErr = "Network error"
+            for (seg in segmentsToTry) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("https://api.onesignal.com/notifications")
+                    val cleanKey = restApiKey.trim()
+                    val authHeader = when {
+                        cleanKey.startsWith("Key ", ignoreCase = true) || cleanKey.startsWith("Basic ", ignoreCase = true) -> cleanKey
+                        cleanKey.startsWith("os_v2_", ignoreCase = true) -> "Key $cleanKey"
+                        else -> "Basic $cleanKey"
                     }
-                    onDone(false, err.take(80))
+                    conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 9000
+                        readTimeout = 12000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        setRequestProperty("Authorization", authHeader)
+                    }
+
+                    val style = resolveBadgeStyle(badge)
+                    val boldHeading = toUnicodeBold("[${style.tag}] ${heading.replace("**", "").trim()}")
+                    val formattedBody = formatPushBodyWithBold(body).ifBlank { "Tap to open NovaPulse Bell Inbox" }
+                    val json = JSONObject().apply {
+                        put("app_id", ONESIGNAL_APP_ID)
+                        put("included_segments", JSONArray().put(seg))
+                        put("headings", JSONObject().put("en", boldHeading))
+                        put("contents", JSONObject().put("en", formattedBody))
+                        put("android_accent_color", style.oneSignalHex)
+                        put("large_icon", "ic_app_logo")
+                        put("priority", 10)
+                        put("data", JSONObject().put("badge", style.tag))
+                    }
+
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                        writer.write(json.toString())
+                        writer.flush()
+                    }
+
+                    val code = conn.responseCode
+                    val respText = try {
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        stream?.bufferedReader()?.use { it.readText() } ?: ""
+                    } catch (_: Exception) {
+                        ""
+                    }
+
+                    if (code in 200..299) {
+                        val obj = try { JSONObject(respText) } catch (_: Exception) { JSONObject() }
+                        val pushId = obj.optString("id", "")
+                        val errors = obj.opt("errors")
+                        if (pushId.isNotBlank() && errors == null) {
+                            onDone(true, "Push ID ${pushId.take(8)} ($seg)")
+                            return@execute
+                        } else {
+                            lastErr = errors?.toString()?.take(80) ?: "0 subscribed devices in $seg"
+                            if (lastErr.contains("segment", ignoreCase = true)) {
+                                continue
+                            }
+                            onDone(false, lastErr)
+                            return@execute
+                        }
+                    } else {
+                        lastErr = if (respText.isNotBlank()) respText.take(90) else "HTTP $code"
+                        if (lastErr.contains("segment", ignoreCase = true)) continue
+                        onDone(false, lastErr)
+                        return@execute
+                    }
+                } catch (e: Exception) {
+                    lastErr = e.message ?: "Network error"
+                } finally {
+                    conn?.disconnect()
                 }
-            } catch (e: Exception) {
-                onDone(false, e.message ?: "Network error")
-            } finally {
-                conn?.disconnect()
             }
+            onDone(false, lastErr)
         }
     }
 

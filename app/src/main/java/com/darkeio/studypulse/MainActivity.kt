@@ -1,4 +1,4 @@
-// NovaPulse v7.2 — Book-Page LaTeX PYQ, Year Folders, Full Landscape Mode & Calm Ink UI
+// NovaPulse v8.0 — Direct PDF PYQ Cloud Hub, Year Folders & Native PDF Reader
 package com.darkeio.studypulse
 
 import android.Manifest
@@ -372,6 +372,19 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var lastUsageRefreshMs = 0L
     private var lastUiSyncMs = 0L
+
+    private var pendingAdminPdfCallback: ((Uri) -> Unit)? = null
+
+    private val adminPyqPdfPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null && uiInitialized) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            pendingAdminPdfCallback?.invoke(uri)
+        }
+        pendingAdminPdfCallback = null
+    }
 
     private val pdfLibraryPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null && uiInitialized) {
@@ -5344,6 +5357,10 @@ class MainActivity : AppCompatActivity() {
             insertBefore = fullPlayerOverlay,
             makeBackBtn = makeBack,
             onTestApiUrl = { url, cb -> NovaMusicEngine.testApiMirror(url, cb) },
+            onPickPdfFile = { onPicked ->
+                pendingAdminPdfCallback = onPicked
+                adminPyqPdfPicker.launch(arrayOf("application/pdf"))
+            },
             onClose = { closeAdminPanel() }
         )
         adminOverlay = ov

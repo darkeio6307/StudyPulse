@@ -189,6 +189,47 @@ object NovaPyqHub {
         return u
     }
 
+    fun saveTitleMapping(context: Context, docId: String, title: String) {
+        if (docId.isBlank() || title.isBlank()) return
+        try {
+            val p = pyqPrefs(context)
+            val mapObj = JSONObject(p.getString("title_map_json", "{}") ?: "{}")
+            mapObj.put(docId, title.trim())
+            p.edit().putString("title_map_json", mapObj.toString()).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Resolves any cached PYQ PDF path/URI (e.g. `-P8_apo6hQkKuagebodw.pdf`) back to its real
+     * human-readable paper title (e.g. `UP Board Maths 2026 • Set 324(CX)`).
+     */
+    fun resolveDisplayTitleForUri(context: Context, uriStr: String?, fallbackName: String): String {
+        val rawFallback = fallbackName.trim()
+        val candidates = LinkedHashSet<String>()
+        if (!uriStr.isNullOrBlank()) {
+            val decoded = try { Uri.decode(uriStr) } catch (_: Throwable) { uriStr }
+            val seg = decoded.substringAfterLast('/').substringBefore('?').trim()
+            if (seg.isNotBlank()) candidates.add(seg.removeSuffix(".pdf").removeSuffix(".PDF"))
+        }
+        if (rawFallback.isNotBlank()) {
+            candidates.add(rawFallback.removeSuffix(".pdf").removeSuffix(".PDF"))
+        }
+        for (cand in candidates) {
+            val liveHit = docsList.firstOrNull { it.id == cand }
+            if (liveHit != null && liveHit.title.isNotBlank()) return liveHit.title
+        }
+        try {
+            val mapObj = JSONObject(pyqPrefs(context).getString("title_map_json", "{}") ?: "{}")
+            for (cand in candidates) {
+                val mapped = mapObj.optString(cand, "").trim()
+                if (mapped.isNotBlank()) return mapped
+            }
+        } catch (_: Throwable) {
+        }
+        return rawFallback.ifBlank { "Document.pdf" }
+    }
+
     fun getLocalCachedPdfFile(context: Context, docId: String): File {
         val dir = File(context.applicationContext.filesDir, "novapulse_pyq_pdfs")
         if (!dir.exists()) dir.mkdirs()
@@ -285,7 +326,15 @@ object NovaPyqHub {
                     put("createdAtMs", d.createdAtMs)
                 })
             }
-            pyqPrefs(appCtx).edit().putString("cached_pyq_pdf_docs", arr.toString()).apply()
+            val p = pyqPrefs(appCtx)
+            val mapObj = try { JSONObject(p.getString("title_map_json", "{}") ?: "{}") } catch (_: Throwable) { JSONObject() }
+            for (d in list.take(250)) {
+                if (d.id.isNotBlank() && d.title.isNotBlank()) mapObj.put(d.id, d.title)
+            }
+            p.edit()
+                .putString("cached_pyq_pdf_docs", arr.toString())
+                .putString("title_map_json", mapObj.toString())
+                .apply()
         } catch (_: Throwable) {
         }
     }
@@ -470,7 +519,8 @@ object NovaPyqHub {
                     return@execute
                 }
 
-                // Cache locally on Admin's phone too for instant preview
+                // Cache locally on Admin's phone too for instant preview & save clean title mapping
+                saveTitleMapping(appCtx, docId, finalTitle)
                 try {
                     val localFile = getLocalCachedPdfFile(appCtx, docId)
                     FileOutputStream(localFile).use { it.write(pdfBytes) }
@@ -1122,10 +1172,12 @@ object NovaPyqHub {
 
         lateinit var renderContent: () -> Unit
 
-        fun launchNativePdfReader(file: File) {
+        fun launchNativePdfReader(file: File, doc: PyqPdfDoc) {
+            saveTitleMapping(activity, doc.id, doc.title)
             try {
                 val i = Intent(activity, PdfReaderActivity::class.java).apply {
                     putExtra(PdfReaderActivity.EXTRA_PDF_URI, Uri.fromFile(file).toString())
+                    putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, doc.title)
                 }
                 activity.startActivity(i)
             } catch (t: Throwable) {
@@ -1140,7 +1192,7 @@ object NovaPyqHub {
                     val (_, msg) = saveCachedPdfToPublicDownloads(activity, cached, doc)
                     Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                 } else {
-                    launchNativePdfReader(cached)
+                    launchNativePdfReader(cached, doc)
                 }
                 return
             }
@@ -1171,7 +1223,7 @@ object NovaPyqHub {
                             val (_, msg) = saveCachedPdfToPublicDownloads(activity, file, doc)
                             Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                         } else {
-                            launchNativePdfReader(file)
+                            launchNativePdfReader(file, doc)
                         }
                     } else if (err != null && err != "Cancelled") {
                         Toast.makeText(activity, err, Toast.LENGTH_LONG).show()

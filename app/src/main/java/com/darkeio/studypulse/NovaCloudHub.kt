@@ -2632,6 +2632,7 @@ object NovaCloudHub {
         insertBefore: View,
         makeBackBtn: (() -> Unit) -> View,
         onTestApiUrl: (String, (Boolean, String) -> Unit) -> Unit,
+        onPickPdfFile: ((Uri) -> Unit) -> Unit = {},
         onClose: () -> Unit
     ): Pair<FrameLayout, () -> Unit> {
         val density = activity.resources.displayMetrics.density
@@ -2952,7 +2953,7 @@ object NovaCloudHub {
         tabContainers.add(notifyBox)
         inner.addView(notifyBox)
 
-        // --- TAB 1: PYQ & IMPORTANT CODE PUBLISHER (DIRECT PASTE -> LIVE SYNC) ---
+        // --- TAB 1: DIRECT PYQ & IMPORTANT PDF UPLOADER (LIVE SYNC TO ALL USERS) ---
         val pyqAdminBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -2968,28 +2969,32 @@ object NovaCloudHub {
             ).apply { topMargin = dp(12) }
         }
         pyqAdminBox.addView(TextView(activity).apply {
-            text = "PYQ & Important Cloud Publisher"
+            text = "PYQ & Important PDF Uploader"
             setTextColor(Color.parseColor("#7DD3FC"))
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
         })
         pyqAdminBox.addView(TextView(activity).apply {
-            text = "Paste compact JSON code below — publishes live to all users with zero APK rebuild."
+            text = "Upload any PDF directly from phone (up to 14 MB) or paste a Google Drive link — live for all users instantly."
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 11f
             setPadding(0, dp(2), 0, dp(10))
         })
 
-        var pyqPublishMode = 0 // 0 = PYQ Paper, 1 = Important / Rules
+        var pyqPublishMode = 0 // 0 = PYQ Paper, 1 = Important / Notes
+        var selectedAdminSubOrCat = "Physics"
+        var selectedPdfUri: Uri? = null
+        var isUploadingPdf = false
+
         val pyqModeRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
+            ).apply { bottomMargin = dp(10) }
         }
         val btnModePyqPaper = TextView(activity).apply {
-            text = "PYQ Paper"
+            text = "PYQ Paper PDF"
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -2997,7 +3002,7 @@ object NovaCloudHub {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
         }
         val btnModeImpRule = TextView(activity).apply {
-            text = "Important / Rules"
+            text = "Important / Notes PDF"
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -3008,100 +3013,44 @@ object NovaCloudHub {
         pyqModeRow.addView(btnModeImpRule)
         pyqAdminBox.addView(pyqModeRow)
 
-        // Built-in AI Prompt Helper Card (1-Tap Copy Prompt for ANY AI to turn PDF/Photo -> App JSON!)
-        val aiPromptCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#DD0C2142"), Color.parseColor("#DD050E20"))
-            ).apply {
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.parseColor("#77FBBF24"))
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+        // 1-Tap Subject / Category Selector Chips (Zero typos!)
+        val tvSubPickerLbl = TextView(activity).apply {
+            text = "SELECT SUBJECT"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+            setPadding(dp(2), 0, 0, dp(5))
+        }
+        pyqAdminBox.addView(tvSubPickerLbl)
+
+        val adminSubScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10) }
         }
-        aiPromptCard.addView(TextView(activity).apply {
-            text = "AI PDF-to-App Code Prompt"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-        })
-        aiPromptCard.addView(TextView(activity).apply {
-            text = "Copy this prompt & send it with any PYQ PDF or photo to Gemini/ChatGPT — paste the returned JSON below."
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 10.5f
-            setPadding(0, dp(2), 0, dp(8))
-        })
+        val adminSubChipRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        adminSubScroll.addView(adminSubChipRow)
+        pyqAdminBox.addView(adminSubScroll)
 
-        val tvAiPromptPreview = TextView(activity).apply {
-            text = NovaPyqHub.AI_PROMPT_PYQ_PAPER
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 10.5f
-            setTextIsSelectable(true)
-            visibility = View.GONE
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor("#CC040B18"))
-                setStroke(dp(1), Color.parseColor("#3338BDF8"))
-            }
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+        // Year & Set Code Row (visible in PYQ Paper mode)
+        val yearSetRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
         }
-        aiPromptCard.addView(tvAiPromptPreview)
-
-        val aiPromptBtnRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        val btnCopyAiPrompt = TextView(activity).apply {
-            text = "Copy AI Prompt"
-            setTextColor(Color.parseColor("#030917"))
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
-            ).apply { cornerRadius = dp(12).toFloat() }
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(6) }
-        }
-        val btnViewAiPrompt = TextView(activity).apply {
-            text = "View Prompt"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#2638BDF8"))
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
-            }
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
-            setOnClickListener {
-                val show = tvAiPromptPreview.visibility != View.VISIBLE
-                tvAiPromptPreview.visibility = if (show) View.VISIBLE else View.GONE
-                text = if (show) "Hide Prompt" else "View Prompt"
-            }
-        }
-        aiPromptBtnRow.addView(btnCopyAiPrompt)
-        aiPromptBtnRow.addView(btnViewAiPrompt)
-        aiPromptCard.addView(aiPromptBtnRow)
-        pyqAdminBox.addView(aiPromptCard)
-
-        val etPyqSubOrCat = EditText(activity).apply {
-            hint = "Subject (Physics / Chemistry / Maths / Hindi / English)"
+        val etPyqYear = EditText(activity).apply {
+            hint = "Year (e.g. 2026)"
+            setText("2026")
+            inputType = InputType.TYPE_CLASS_NUMBER
             setHintTextColor(Color.parseColor("#94A3B8"))
             setTextColor(Color.WHITE)
             textSize = 12.5f
@@ -3112,15 +3061,32 @@ object NovaCloudHub {
                 setStroke(dp(1), Color.parseColor("#5538BDF8"))
             }
             setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
-        val etPyqJsonCode = EditText(activity).apply {
-            hint = "Paste PYQ JSON code here..."
+        val etPyqSet = EditText(activity).apply {
+            hint = "Set (e.g. 324(CX))"
             setHintTextColor(Color.parseColor("#94A3B8"))
-            setTextColor(Color.parseColor("#E2E8F0"))
-            textSize = 12f
-            minLines = 5
-            maxLines = 9
-            gravity = Gravity.TOP or Gravity.START
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
+        }
+        yearSetRow.addView(etPyqYear)
+        yearSetRow.addView(etPyqSet)
+        pyqAdminBox.addView(yearSetRow)
+
+        val etPyqTitle = EditText(activity).apply {
+            hint = "Paper Title (optional — auto-fills from PDF name)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setSingleLine(true)
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
                 setColor(Color.parseColor("#99040C1C"))
@@ -3130,7 +3096,160 @@ object NovaCloudHub {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { bottomMargin = dp(10) }
+        }
+        pyqAdminBox.addView(etPyqTitle)
+
+        // Pick PDF Button + Selected File Pill
+        val selectedFileRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#2422C55E"))
+                setStroke(dp(1), Color.parseColor("#7722C55E"))
+            }
+            setPadding(dp(12), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        val tvSelectedPdfInfo = TextView(activity).apply {
+            text = ""
+            setTextColor(Color.parseColor("#86EFAC"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        val btnClearPickedPdf = TextView(activity).apply {
+            text = "Remove"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(4), dp(4), dp(4))
+            setOnClickListener {
+                selectedPdfUri = null
+                selectedFileRow.visibility = View.GONE
+            }
+        }
+        selectedFileRow.addView(tvSelectedPdfInfo)
+        selectedFileRow.addView(btnClearPickedPdf)
+
+        val btnPickPdfPhone = TextView(activity).apply {
+            text = "+ Choose PDF File from Phone"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+            ).apply { cornerRadius = dp(13).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+            setOnClickListener {
+                if (isUploadingPdf) return@setOnClickListener
+                onPickPdfFile { pickedUri ->
+                    selectedPdfUri = pickedUri
+                    val (fName, fSize) = NovaPyqHub.inspectPickedPdf(activity, pickedUri)
+                    tvSelectedPdfInfo.text = "$fName  •  ${NovaPyqHub.formatSize(fSize)}"
+                    selectedFileRow.visibility = View.VISIBLE
+                    if (etPyqTitle.text.isNullOrBlank()) {
+                        etPyqTitle.setText(fName.removeSuffix(".pdf").removeSuffix(".PDF").replace("_", " ").trim())
+                    }
+                }
+            }
+        }
+        pyqAdminBox.addView(btnPickPdfPhone)
+        pyqAdminBox.addView(selectedFileRow)
+
+        val etPyqPdfUrl = EditText(activity).apply {
+            hint = "Optional: Paste Google Drive / Direct PDF URL (for >14 MB PDF)"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 11.5f
+            setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#80040C1C"))
+                setStroke(dp(1), Color.parseColor("#3338BDF8"))
+            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        pyqAdminBox.addView(etPyqPdfUrl)
+
+        val uploadProgressBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        val tvUploadStatus = TextView(activity).apply {
+            text = "Uploading..."
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(2), 0, 0, dp(5))
+        }
+        val pbUploadPdf = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#2A94A3B8"))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(7))
+        }
+        uploadProgressBox.addView(tvUploadStatus)
+        uploadProgressBox.addView(pbUploadPdf)
+        pyqAdminBox.addView(uploadProgressBox)
+
+        fun renderAdminSubjectChips() {
+            adminSubChipRow.removeAllViews()
+            val list = if (pyqPublishMode == 0) {
+                NovaPyqHub.PYQ_SUBJECTS.filter { it != "All" }
+            } else {
+                NovaPyqHub.IMPORTANT_CATEGORIES.filter { it != "All" }
+            }
+            if (selectedAdminSubOrCat !in list) selectedAdminSubOrCat = list.first()
+            for (item in list) {
+                val isSel = item == selectedAdminSubOrCat
+                val chip = TextView(activity).apply {
+                    text = item
+                    textSize = 11.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(if (isSel) Color.parseColor("#030917") else Color.parseColor("#CBD5E1"))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        if (isSel) setColor(Color.parseColor("#38BDF8"))
+                        else {
+                            setColor(Color.parseColor("#99040C1C"))
+                            setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                        }
+                    }
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        selectedAdminSubOrCat = item
+                        renderAdminSubjectChips()
+                    }
+                }
+                adminSubChipRow.addView(chip)
+            }
         }
 
         fun updatePyqModeUi() {
@@ -3153,20 +3272,9 @@ object NovaCloudHub {
                 }
             }
             btnModeImpRule.setTextColor(if (!isPaper) Color.parseColor("#030917") else Color.parseColor("#FDE047"))
-            etPyqSubOrCat.hint = if (isPaper) "Subject (Physics / Chemistry / Maths / Hindi / English)" else "Category (Hindi Vidhayein / English Rules / Physics)"
-            etPyqJsonCode.hint = if (isPaper) {
-                "Paste PYQ JSON: {\"subject\":\"Physics\",\"year\":\"2026\",\"title\":\"...\",\"questions\":[{\"num\":\"1\",\"q\":\"...\",\"sol\":\"...\"}]}"
-            } else {
-                "Paste Important JSON: {\"category\":\"Hindi Vidhayein\",\"title\":\"...\",\"points\":[\"Point 1\",\"Point 2\"]}"
-            }
-            tvAiPromptPreview.text = if (isPaper) NovaPyqHub.AI_PROMPT_PYQ_PAPER else NovaPyqHub.AI_PROMPT_IMPORTANT_NOTES
-            btnCopyAiPrompt.text = if (isPaper) "Copy PYQ AI Prompt" else "Copy Rules AI Prompt"
-        }
-        btnCopyAiPrompt.setOnClickListener {
-            val promptText = if (pyqPublishMode == 0) NovaPyqHub.AI_PROMPT_PYQ_PAPER else NovaPyqHub.AI_PROMPT_IMPORTANT_NOTES
-            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("NovaPulse AI Prompt", promptText))
-            Toast.makeText(activity, "AI Prompt copied! Send with PDF/Photo to any AI.", Toast.LENGTH_LONG).show()
+            tvSubPickerLbl.text = if (isPaper) "SELECT SUBJECT" else "SELECT CATEGORY"
+            yearSetRow.visibility = if (isPaper) View.VISIBLE else View.GONE
+            renderAdminSubjectChips()
         }
         btnModePyqPaper.setOnClickListener { pyqPublishMode = 0; updatePyqModeUi() }
         btnModeImpRule.setOnClickListener { pyqPublishMode = 1; updatePyqModeUi() }
@@ -3177,85 +3285,88 @@ object NovaCloudHub {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
+            ).apply { topMargin = dp(14) }
         }
 
         val btnPublishPyq = TextView(activity).apply {
-            text = "Publish Live to PYQ Tab"
+            text = "Upload & Publish PDF Live"
             setTextColor(Color.WHITE)
-            textSize = 12.5f
+            textSize = 13f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
             ).apply { cornerRadius = dp(14).toFloat() }
-            setPadding(dp(12), dp(11), dp(12), dp(11))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(2) }
             setOnClickListener {
-                val subOrCat = etPyqSubOrCat.text.toString().trim().ifEmpty {
-                    if (pyqPublishMode == 0) "Physics" else "Hindi Vidhayein"
-                }
-                val code = etPyqJsonCode.text.toString().trim()
-                if (code.isEmpty()) {
-                    Toast.makeText(activity, "Paste JSON code first", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                if (pyqPublishMode == 0) {
-                    NovaPyqHub.publishPyqPaperFromCode(subOrCat, code) { ok, msg ->
+                if (isUploadingPdf) return@setOnClickListener
+                val kind = if (pyqPublishMode == 0) "pyq" else "important"
+                val yr = etPyqYear.text.toString().trim().ifBlank { "2026" }
+                val setStr = etPyqSet.text.toString().trim()
+                val titleStr = etPyqTitle.text.toString().trim()
+                val urlStr = etPyqPdfUrl.text.toString().trim()
+                val picked = selectedPdfUri
+
+                if (picked != null) {
+                    isUploadingPdf = true
+                    alpha = 0.6f
+                    uploadProgressBox.visibility = View.VISIBLE
+                    pbUploadPdf.progress = 2
+                    tvUploadStatus.text = "Preparing PDF upload..."
+                    NovaPyqHub.uploadPdfFromDevice(
+                        context = activity,
+                        pdfUri = picked,
+                        kind = kind,
+                        subjectOrCat = selectedAdminSubOrCat,
+                        year = yr,
+                        setCode = setStr,
+                        customTitle = titleStr,
+                        onProgress = { pct, msg ->
+                            pbUploadPdf.progress = pct
+                            tvUploadStatus.text = msg
+                        },
+                        onResult = { ok, msg ->
+                            isUploadingPdf = false
+                            alpha = 1f
+                            uploadProgressBox.visibility = View.GONE
+                            Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                            if (ok) {
+                                selectedPdfUri = null
+                                selectedFileRow.visibility = View.GONE
+                                etPyqTitle.setText("")
+                                etPyqSet.setText("")
+                                etPyqPdfUrl.setText("")
+                            }
+                        }
+                    )
+                } else if (urlStr.isNotBlank()) {
+                    NovaPyqHub.publishPdfFromUrl(
+                        kind = kind,
+                        subjectOrCat = selectedAdminSubOrCat,
+                        year = yr,
+                        setCode = setStr,
+                        customTitle = titleStr,
+                        rawUrl = urlStr
+                    ) { ok, msg ->
                         Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                        if (ok) etPyqJsonCode.setText("")
+                        if (ok) {
+                            etPyqTitle.setText("")
+                            etPyqSet.setText("")
+                            etPyqPdfUrl.setText("")
+                        }
                     }
                 } else {
-                    NovaPyqHub.publishImportantFromCode(subOrCat, code) { ok, msg ->
-                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                        if (ok) etPyqJsonCode.setText("")
-                    }
+                    Toast.makeText(activity, "Choose a PDF file from phone or paste a PDF link first", Toast.LENGTH_SHORT).show()
                 }
             }
         }
 
-        val pyqActRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        val btnPastePyq = TextView(activity).apply {
-            text = "Paste"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#2638BDF8"))
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
-            }
-            setPadding(dp(14), dp(11), dp(14), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f).apply { marginEnd = dp(8) }
-            setOnClickListener {
-                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString() ?: ""
-                if (clip.isNotBlank()) {
-                    etPyqJsonCode.setText(clip)
-                    Toast.makeText(activity, "JSON code pasted!", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(activity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        btnPublishPyq.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f)
-        pyqActRow.addView(btnPastePyq)
-        pyqActRow.addView(btnPublishPyq)
-
-        pyqAdminBox.addView(etPyqSubOrCat)
-        pyqAdminBox.addView(etPyqJsonCode)
-        pyqAdminBox.addView(pyqActRow)
+        pyqAdminBox.addView(btnPublishPyq)
         pyqAdminBox.addView(adminPyqListContainer)
         tabContainers.add(pyqAdminBox)
         inner.addView(pyqAdminBox)
@@ -3660,24 +3771,26 @@ object NovaCloudHub {
             val apiNow = getSyncedApiUrl()
             tvCurrentApi.text = if (apiNow.isBlank()) "Active Global API: Built-in Mirrors" else "Active Global API: $apiNow"
 
-            // Refresh Published PYQ & Important list inside Admin Panel
+            // Refresh Published PYQ & Important PDFs inside Admin Panel
             adminPyqListContainer.removeAllViews()
-            val livePapers = NovaPyqHub.getPapers()
-            val liveNotes = NovaPyqHub.getImportantNotes()
+            val liveDocs = NovaPyqHub.getAllDocs()
+            val pyqCount = liveDocs.count { it.kind == "pyq" }
+            val impCount = liveDocs.count { it.kind == "important" }
             adminPyqListContainer.addView(TextView(activity).apply {
-                text = "Published Live: ${livePapers.size} PYQ Papers • ${liveNotes.size} Important Notes"
+                text = "Live PDFs: $pyqCount PYQ • $impCount Important"
                 setTextColor(Color.parseColor("#94A3B8"))
                 textSize = 11f
                 setPadding(0, 0, 0, dp(4))
             })
-            for (p in livePapers) {
+            for (d in liveDocs) {
+                val isPyq = d.kind == "pyq"
                 val r = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
                         cornerRadius = dp(12).toFloat()
                         setColor(Color.parseColor("#99040C1C"))
-                        setStroke(dp(1), Color.parseColor("#3838BDF8"))
+                        setStroke(dp(1), Color.parseColor(if (isPyq) "#3838BDF8" else "#44FBBF24"))
                     }
                     setPadding(dp(10), dp(8), dp(10), dp(8))
                     layoutParams = LinearLayout.LayoutParams(
@@ -3690,13 +3803,21 @@ object NovaCloudHub {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 }
                 col.addView(TextView(activity).apply {
-                    text = "[PYQ] ${p.title}"
-                    setTextColor(Color.WHITE)
+                    text = (if (isPyq) "[PYQ] " else "[IMP] ") + d.title
+                    setTextColor(if (isPyq) Color.WHITE else Color.parseColor("#FDE047"))
                     textSize = 12f
                     setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 })
+                val metaLine = buildString {
+                    append(d.subject)
+                    if (isPyq) append(" • ${d.year}")
+                    if (d.setCode.isNotBlank()) append(" • Set ${d.setCode}")
+                    if (d.sizeBytes > 0L) append(" • ${NovaPyqHub.formatSize(d.sizeBytes)}")
+                }
                 col.addView(TextView(activity).apply {
-                    text = "${p.subject} • ${p.year} • ${p.questions.size} Qs"
+                    text = metaLine
                     setTextColor(Color.parseColor("#7DD3FC"))
                     textSize = 10f
                 })
@@ -3707,51 +3828,9 @@ object NovaCloudHub {
                     setTypeface(null, Typeface.BOLD)
                     setPadding(dp(8), dp(4), dp(4), dp(4))
                     setOnClickListener {
-                        NovaPyqHub.deletePyqPaper(p.id) { _, m -> Toast.makeText(activity, m, Toast.LENGTH_SHORT).show() }
-                    }
-                }
-                r.addView(col)
-                r.addView(btnDel)
-                adminPyqListContainer.addView(r)
-            }
-            for (n in liveNotes) {
-                val r = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(Color.parseColor("#99040C1C"))
-                        setStroke(dp(1), Color.parseColor("#44FBBF24"))
-                    }
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(6) }
-                }
-                val col = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                col.addView(TextView(activity).apply {
-                    text = "[IMP] ${n.title}"
-                    setTextColor(Color.parseColor("#FDE047"))
-                    textSize = 12f
-                    setTypeface(null, Typeface.BOLD)
-                })
-                col.addView(TextView(activity).apply {
-                    text = "${n.category} • ${n.points.size} Points"
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    textSize = 10f
-                })
-                val btnDel = TextView(activity).apply {
-                    text = "Delete"
-                    setTextColor(Color.parseColor("#F87171"))
-                    textSize = 11f
-                    setTypeface(null, Typeface.BOLD)
-                    setPadding(dp(8), dp(4), dp(4), dp(4))
-                    setOnClickListener {
-                        NovaPyqHub.deleteImportantNote(n.id) { _, m -> Toast.makeText(activity, m, Toast.LENGTH_SHORT).show() }
+                        NovaPyqHub.deletePyqPdf(activity, d.id) { _, m ->
+                            Toast.makeText(activity, m, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
                 r.addView(col)
@@ -3989,8 +4068,8 @@ object NovaCloudHub {
         val allTopics = listOf(
             HelpItem(
                 "PYQ & Study",
-                "1. PYQ Bank & 1-Tap Hidden Solutions",
-                "Open the PYQ tab in the bottom bar to browse previous year board papers by subject. Questions appear clean without spoilers — tap 'Show Solution' below any question only when you want to verify your steps, tick the Done check circle to track progress, or tap 'PDF' in the top-right to export the full solved paper to Downloads/NovaPulse_PYQ."
+                "1. PYQ PDF Bank (Subject & Year Wise)",
+                "Open the PYQ tab in the bottom bar to browse official previous year papers by Subject and Year. Tap any PDF to download once for instant offline reading inside NovaPulse's HD PDF Reader (with pinch-zoom, landscape mode & study timer), or tap the download icon to save a copy into Downloads/NovaPulse_PYQ."
             ),
             HelpItem(
                 "PYQ & Study",

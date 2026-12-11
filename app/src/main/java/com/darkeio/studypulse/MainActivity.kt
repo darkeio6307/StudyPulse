@@ -1,4 +1,4 @@
-// NovaPulse v7.0 — Book-Page PYQ, Clean Exam Icon, Calm Tab Transition & Studio Update
+// NovaPulse v7.2 — Book-Page LaTeX PYQ, Year Folders, Full Landscape Mode & Calm Ink UI
 package com.darkeio.studypulse
 
 import android.Manifest
@@ -14,7 +14,9 @@ import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -616,6 +618,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
 
         try {
             setContentView(R.layout.activity_main)
@@ -716,6 +719,13 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         if (uiInitialized) {
             safeRun("newIntent") { handleWidgetLaunchIntent(intent) }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (uiInitialized && pyqReaderOverlay?.visibility == View.VISIBLE) {
+            refreshPyqFn?.invoke()
         }
     }
 
@@ -6007,6 +6017,7 @@ class MainActivity : AppCompatActivity() {
                     helpOverlay?.visibility == View.VISIBLE -> closeHelpSection()
                     collectionOverlay?.visibility == View.VISIBLE -> closeCollectionPage()
                     sidebarBackdrop.visibility == View.VISIBLE -> closeSidebar()
+                    currentTab == 1 && (tabPyq?.tag as? (() -> Boolean))?.invoke() == true -> Unit
                     currentTab != 0 -> switchTab(0)
                     else -> finish()
                 }

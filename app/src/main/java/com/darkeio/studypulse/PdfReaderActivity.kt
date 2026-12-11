@@ -159,11 +159,20 @@ class PdfReaderActivity : AppCompatActivity() {
     private lateinit var tvPanelSongsStatus: TextView
     private val panelMusicChips = mutableMapOf<String, TextView>()
 
-    // 32 MB Page Bitmap LRU Cache + in-flight render deduplication
-    private val pageCache = object : LruCache<String, Bitmap>(32 * 1024) {
+    // Dynamic 48-96 MB Base Page Cache (RGB_565 -> ~3.8 MB/page = 15-24 pages cached -> ZERO eviction flicker!)
+    private val baseCacheBudgetKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 4L).toInt().coerceIn(48 * 1024, 96 * 1024)
+    private val pageCache = object : LruCache<String, Bitmap>(baseCacheBudgetKb) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
+    // Dedicated 2-page Hi-Res Zoom Cache so pinch-zooming NEVER evicts base pages!
+    private val hiResZoomCache = object : LruCache<String, Bitmap>(2) {
+        override fun sizeOf(key: String, value: Bitmap): Int = 1
+    }
     private val renderingKeys = ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var visibleFirstPage: Int = 0
+    @Volatile
+    private var visibleLastPage: Int = 0
 
     private val musicListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
         runOnUiThread {
@@ -370,7 +379,7 @@ class PdfReaderActivity : AppCompatActivity() {
     private inner class ContinuousDrivePdfView(context: Context) : View(context) {
         private val scroller = OverScroller(context)
         private val bgPaint = Paint().apply { color = Color.parseColor("#FF0B111E") }
-        private val pagePlaceholderPaint = Paint().apply { color = Color.parseColor("#FF182235") }
+        private val pagePlaceholderPaint = Paint().apply { color = Color.parseColor("#FFF8FAFC") }
         private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val pageNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#64748B")
@@ -478,7 +487,8 @@ class PdfReaderActivity : AppCompatActivity() {
         fun setNightInvert(enabled: Boolean) {
             bmpPaint.colorFilter = if (enabled) invertFilter else null
             bgPaint.color = Color.parseColor(if (enabled) "#FF05080F" else "#FF0E1422")
-            pagePlaceholderPaint.color = Color.parseColor(if (enabled) "#FF0F1624" else "#FF1C263B")
+            pagePlaceholderPaint.color = Color.parseColor(if (enabled) "#FF111827" else "#FFF8FAFC")
+            pageNumPaint.color = Color.parseColor(if (enabled) "#64748B" else "#94A3B8")
             invalidate()
         }
 
@@ -637,46 +647,56 @@ class PdfReaderActivity : AppCompatActivity() {
                 }
             }
 
-            // Pick HD render width cleanly (crisp 1.35x at normal view, up to 2150px when zoomed!)
-            val renderTierW = if (scale > 1.75f) {
-                (width * 2.0f).toInt().coerceIn(1440, 2150)
-            } else {
-                (width * 1.35f).toInt().coerceIn(980, 1520)
-            }
-            val fallbackTierW = (width * 1.35f).toInt().coerceIn(980, 1520)
+            val baseTierW = (width * 1.15f).toInt().coerceIn(900, 1280)
+            val isZoomedHd = scale > 1.75f
+            val hiResTierW = (width * 1.95f).toInt().coerceIn(1440, 2000)
 
             val pageW = width * scale
             val leftScreen = -scrollXPos
             var lastVis = firstVis
 
+            // First pass: find exact lastVis so worker skips stale off-screen requests cleanly
             for (i in firstVis until totalPages) {
-                val topDoc = pageTops[i]
-                if (topDoc > viewBotDoc + 40f) break
+                if (pageTops[i] > viewBotDoc + 24f) break
                 lastVis = i
+            }
+            visibleFirstPage = firstVis
+            visibleLastPage = lastVis
+
+            for (i in firstVis..lastVis) {
+                val topDoc = pageTops[i]
                 val topScreen = topDoc * scale - scrollYPos
                 val hScreen = pageHeights[i] * scale
                 dstRect.set(leftScreen, topScreen, leftScreen + pageW, topScreen + hScreen)
 
-                val key = "${pdfUriStr}_${i}_$renderTierW"
-                val bmp = pageCache.get(key)
-                    ?: pageCache.get("${pdfUriStr}_${i}_$fallbackTierW")
+                val baseKey = "${pdfUriStr}_${i}_$baseTierW"
+                val hiKey = "${pdfUriStr}_${i}_$hiResTierW"
+                val hiBmp = if (isZoomedHd) hiResZoomCache.get(hiKey) else null
+                val baseBmp = pageCache.get(baseKey)
+                val drawBmp = when {
+                    hiBmp != null && !hiBmp.isRecycled -> hiBmp
+                    baseBmp != null && !baseBmp.isRecycled -> baseBmp
+                    else -> null
+                }
 
-                if (bmp != null && !bmp.isRecycled) {
-                    srcRect.set(0, 0, bmp.width, bmp.height)
-                    canvas.drawBitmap(bmp, srcRect, dstRect, bmpPaint)
-                    if (pageCache.get(key) == null) {
-                        requestRenderPageAsync(i, renderTierW)
+                if (drawBmp != null) {
+                    srcRect.set(0, 0, drawBmp.width, drawBmp.height)
+                    canvas.drawBitmap(drawBmp, srcRect, dstRect, bmpPaint)
+                    if (isZoomedHd && hiBmp == null) {
+                        requestRenderPageAsync(i, hiResTierW, isHiRes = true, isPrefetch = false)
                     }
                 } else {
                     canvas.drawRect(dstRect, pagePlaceholderPaint)
                     canvas.drawText("Page ${i + 1}", dstRect.centerX(), dstRect.centerY(), pageNumPaint)
-                    requestRenderPageAsync(i, renderTierW)
+                    requestRenderPageAsync(i, baseTierW, isHiRes = false, isPrefetch = false)
                 }
             }
 
-            // Silently pre-render 1 page above & 1 page below for 0-blank-frame Google Drive scrolling!
-            if (firstVis > 0) requestRenderPageAsync(firstVis - 1, fallbackTierW)
-            if (lastVis + 1 < totalPages) requestRenderPageAsync(lastVis + 1, fallbackTierW)
+            // Quietly pre-render 1 page above & 1 page below into the huge RGB_565 base cache (zero flicker!)
+            if (!isZoomedHd) {
+                if (lastVis + 1 < totalPages) requestRenderPageAsync(lastVis + 1, baseTierW, isHiRes = false, isPrefetch = true)
+                if (firstVis > 0) requestRenderPageAsync(firstVis - 1, baseTierW, isHiRes = false, isPrefetch = true)
+            }
         }
     }
 
@@ -1923,26 +1943,51 @@ class PdfReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun requestRenderPageAsync(pageIdx: Int, targetW: Int) {
+    private fun requestRenderPageAsync(
+        pageIdx: Int,
+        targetW: Int,
+        isHiRes: Boolean = false,
+        isPrefetch: Boolean = false
+    ) {
         if (pageIdx < 0 || pageIdx >= totalPages) return
         val key = "${pdfUriStr}_${pageIdx}_$targetW"
-        if (pageCache.get(key) != null) return
+        val already = if (isHiRes) hiResZoomCache.get(key) else pageCache.get(key)
+        if (already != null && !already.isRecycled) return
         if (!renderingKeys.add(key)) return
 
+        val docSnap = pdfUriStr
         renderExecutor.execute {
             var aspectOut = 1.414f
             val bmp = try {
-                synchronized(renderLock) {
-                    val r = pdfRenderer ?: return@synchronized null
-                    if (pageIdx < 0 || pageIdx >= r.pageCount) return@synchronized null
-                    r.openPage(pageIdx).use { page ->
-                        aspectOut = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                        val w = targetW.coerceIn(720, 2200)
-                        val h = (w * aspectOut).toInt().coerceIn(360, 3400)
-                        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        out.eraseColor(Color.WHITE)
-                        page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        out
+                // Fast-scroll guard: skip pages that scrolled far out of viewport while queued
+                val loBound = (visibleFirstPage - 1).coerceAtLeast(0)
+                val hiBound = (visibleLastPage + 1).coerceAtMost((totalPages - 1).coerceAtLeast(0))
+                if (docSnap != pdfUriStr || (isPrefetch && pageIdx !in loBound..hiBound)) {
+                    null
+                } else {
+                    synchronized(renderLock) {
+                        val r = pdfRenderer ?: return@synchronized null
+                        if (pageIdx < 0 || pageIdx >= r.pageCount) return@synchronized null
+                        r.openPage(pageIdx).use { page ->
+                            aspectOut = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                            val w = targetW.coerceIn(720, 2048)
+                            val h = (w * aspectOut).toInt().coerceIn(360, 3200)
+                            val argb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            argb.eraseColor(Color.WHITE)
+                            page.render(argb, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            // Convert opaque PDF sheet to RGB_565 (50% less RAM, identical sharpness -> zero eviction flicker!)
+                            val compact = try {
+                                argb.copy(Bitmap.Config.RGB_565, false)
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (compact != null) {
+                                argb.recycle()
+                                compact
+                            } else {
+                                argb
+                            }
+                        }
                     }
                 }
             } catch (_: Throwable) {
@@ -1951,13 +1996,16 @@ class PdfReaderActivity : AppCompatActivity() {
                 renderingKeys.remove(key)
             }
 
-            if (bmp != null) {
-                pageCache.put(key, bmp)
+            if (bmp != null && docSnap == pdfUriStr) {
+                if (isHiRes) hiResZoomCache.put(key, bmp) else pageCache.put(key, bmp)
                 val finalAspect = aspectOut
                 mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
+                    if (!isFinishing && !isDestroyed && docSnap == pdfUriStr) {
                         drivePdfView.updatePageAspectIfChanged(pageIdx, finalAspect)
-                        drivePdfView.invalidate()
+                        // Redraw ONLY if this page is actually visible right now (prevents off-screen prefetch loops!)
+                        if (pageIdx in visibleFirstPage..visibleLastPage) {
+                            drivePdfView.invalidate()
+                        }
                     }
                 }
             }
@@ -1994,6 +2042,7 @@ class PdfReaderActivity : AppCompatActivity() {
         }
         renderingKeys.clear()
         pageCache.evictAll()
+        hiResZoomCache.evictAll()
     }
 
     private fun formatHms(sec: Long): String {

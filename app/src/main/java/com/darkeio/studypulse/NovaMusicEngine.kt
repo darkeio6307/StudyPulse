@@ -7,6 +7,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -68,6 +70,32 @@ object NovaMusicEngine {
     private val legacyCachePurged = AtomicBoolean(false)
     private val isPrefetchingRadio = AtomicBoolean(false)
     private val consecutiveErrorSkips = AtomicInteger(0)
+
+    // Fast-Sticky API Mirror + 5-min In-Memory Search Cache (instant search & zero dead-mirror delay)
+    @Volatile
+    private var fastestWorkingMirror: String? = null
+    private data class CachedSearchEntry(val tsMs: Long, val tracks: List<NovaTrack>)
+    private val searchCache = LinkedHashMap<String, CachedSearchEntry>(24, 0.75f, true)
+    private val searchCacheLock = Any()
+
+    // Studio AudioFX Engine (Normal / Bass Boost / Vocal Clear / Lo-Fi Warm)
+    const val FX_NORMAL = "NORMAL"
+    const val FX_BASS = "BASS"
+    const val FX_VOCAL = "VOCAL"
+    const val FX_LOFI = "LOFI"
+
+    @Volatile
+    var activeSoundPreset: String = FX_NORMAL
+        private set
+
+    private var bassBoostFx: BassBoost? = null
+    private var equalizerFx: Equalizer? = null
+    @Volatile
+    private var lastWidgetSyncMs: Long = 0L
+    @Volatile
+    private var lastWidgetTrackId: String = ""
+    @Volatile
+    private var pendingSeekOnPreparedMs: Int = 0
 
     private var player: MediaPlayer? = null
     private val queueLock = Any()
@@ -259,6 +287,117 @@ object NovaMusicEngine {
         stateSyncRunnable = null
     }
 
+    fun getSoundPresetLabel(): String = when (activeSoundPreset) {
+        FX_BASS -> "Bass+"
+        FX_VOCAL -> "Vocal"
+        FX_LOFI -> "Lo-Fi"
+        else -> "Normal"
+    }
+
+    fun cycleSoundPreset(context: Context): String {
+        activeSoundPreset = when (activeSoundPreset) {
+            FX_NORMAL -> FX_BASS
+            FX_BASS -> FX_VOCAL
+            FX_VOCAL -> FX_LOFI
+            else -> FX_NORMAL
+        }
+        player?.let { applyAudioFxToPlayer(it) }
+        notifyState(context.applicationContext)
+        return when (activeSoundPreset) {
+            FX_BASS -> "Sound FX: Deep Bass Boost"
+            FX_VOCAL -> "Sound FX: Crystal Vocal Clear"
+            FX_LOFI -> "Sound FX: Warm Lo-Fi Chill"
+            else -> "Sound FX: Balanced Studio (Normal)"
+        }
+    }
+
+    private fun releaseAudioFx() {
+        try { bassBoostFx?.release() } catch (_: Throwable) {}
+        try { equalizerFx?.release() } catch (_: Throwable) {}
+        bassBoostFx = null
+        equalizerFx = null
+    }
+
+    private fun applyAudioFxToPlayer(mp: MediaPlayer) {
+        releaseAudioFx()
+        if (activeSoundPreset == FX_NORMAL) return
+        try {
+            val sessionId = mp.audioSessionId
+            if (sessionId <= 0) return
+
+            if (activeSoundPreset == FX_BASS) {
+                try {
+                    val bb = BassBoost(0, sessionId)
+                    if (bb.strengthSupported) {
+                        bb.setStrength(720.toShort())
+                    }
+                    bb.enabled = true
+                    bassBoostFx = bb
+                } catch (_: Throwable) {
+                }
+            }
+
+            try {
+                val eq = Equalizer(0, sessionId)
+                val bands = eq.numberOfBands.toInt()
+                val range = eq.bandLevelRange
+                val minLvl = range[0].toInt()
+                val maxLvl = range[1].toInt()
+                if (bands >= 3) {
+                    for (b in 0 until bands) {
+                        val frac = if (bands == 1) 0.5f else b.toFloat() / (bands - 1).toFloat()
+                        val targetPct = when (activeSoundPreset) {
+                            FX_BASS -> when {
+                                frac <= 0.25f -> 0.52f
+                                frac <= 0.55f -> 0.10f
+                                else -> 0.18f
+                            }
+                            FX_VOCAL -> when {
+                                frac <= 0.25f -> -0.15f
+                                frac <= 0.70f -> 0.42f
+                                else -> 0.22f
+                            }
+                            FX_LOFI -> when {
+                                frac <= 0.30f -> 0.32f
+                                frac <= 0.65f -> 0.08f
+                                else -> -0.35f
+                            }
+                            else -> 0f
+                        }
+                        val lvl = (targetPct * maxLvl).toInt().coerceIn(minLvl, maxLvl).toShort()
+                        eq.setBandLevel(b.toShort(), lvl)
+                    }
+                    eq.enabled = true
+                    equalizerFx = eq
+                } else {
+                    eq.release()
+                }
+            } catch (_: Throwable) {
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun startSmoothVolumeFadeIn(mp: MediaPlayer, token: Long) {
+        try {
+            mp.setVolume(0.08f, 0.08f)
+            val steps = 6
+            for (s in 1..steps) {
+                val vol = (0.08f + (0.92f * s / steps)).coerceAtMost(1.0f)
+                mainHandler.postDelayed({
+                    if (token == playbackToken.get() && player === mp) {
+                        try {
+                            mp.setVolume(vol, vol)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }, s * 45L)
+            }
+        } catch (_: Throwable) {
+            try { mp.setVolume(1.0f, 1.0f) } catch (_: Throwable) {}
+        }
+    }
+
     private fun notifyState(context: Context? = null) {
         // Always reconcile boolean flag with the real hardware MediaPlayer state first!
         val mpPlaying = isMediaPlayerActuallyPlaying()
@@ -278,8 +417,19 @@ object NovaMusicEngine {
             if (context != null && appCtx != null) {
                 try {
                     MusicPlaybackService.syncService(appCtx)
-                    WidgetRefreshHelper.refreshAllWidgets(appCtx)
                 } catch (_: Throwable) {
+                }
+                val nowMs = System.currentTimeMillis()
+                val curId = latestTrack?.id ?: ""
+                if (curId != lastWidgetTrackId || (nowMs - lastWidgetSyncMs) > 1100L) {
+                    lastWidgetTrackId = curId
+                    lastWidgetSyncMs = nowMs
+                    downloadExecutor.execute {
+                        try {
+                            WidgetRefreshHelper.refreshAllWidgets(appCtx)
+                        } catch (_: Throwable) {
+                        }
+                    }
                 }
             }
             for (l in listeners) {
@@ -629,7 +779,11 @@ object NovaMusicEngine {
             "https://saavn.dev",
             "https://jiosaavn-api-privatecvc2.vercel.app"
         )
-        return if (custom.isNotBlank()) listOf(custom) + defaults else defaults
+        val ordered = LinkedHashSet<String>()
+        if (custom.isNotBlank()) ordered.add(custom.trimEnd('/'))
+        fastestWorkingMirror?.let { ordered.add(it) }
+        ordered.addAll(defaults)
+        return ordered.toList()
     }
 
     fun testApiMirror(baseUrl: String, onResult: (Boolean, String) -> Unit) {
@@ -676,6 +830,14 @@ object NovaMusicEngine {
     }
 
     private fun searchOnlineSync(mirrors: List<String>, query: String, limit: Int): List<NovaTrack> {
+        val cacheKey = "${query.lowercase(Locale.ENGLISH)}|$limit"
+        val now = System.currentTimeMillis()
+        synchronized(searchCacheLock) {
+            val hit = searchCache[cacheKey]
+            if (hit != null && (now - hit.tsMs) < 5L * 60_000L && hit.tracks.isNotEmpty()) {
+                return hit.tracks
+            }
+        }
         val encoded = URLEncoder.encode(query, "UTF-8")
         for (base in mirrors) {
             val urls = listOf(
@@ -685,7 +847,17 @@ object NovaMusicEngine {
             for (u in urls) {
                 val body = httpGet(u) ?: continue
                 val parsed = parseSaavnResponse(body)
-                if (parsed.isNotEmpty()) return parsed
+                if (parsed.isNotEmpty()) {
+                    fastestWorkingMirror = base.trimEnd('/')
+                    synchronized(searchCacheLock) {
+                        searchCache[cacheKey] = CachedSearchEntry(System.currentTimeMillis(), parsed)
+                        if (searchCache.size > 28) {
+                            val oldest = searchCache.keys.firstOrNull()
+                            if (oldest != null) searchCache.remove(oldest)
+                        }
+                    }
+                    return parsed
+                }
             }
         }
         return emptyList()
@@ -977,6 +1149,7 @@ object NovaMusicEngine {
 
     fun playFromQueue(context: Context, tracks: List<NovaTrack>, index: Int) {
         if (tracks.isEmpty() || index !in tracks.indices) return
+        pendingSeekOnPreparedMs = 0
         val token = playbackToken.incrementAndGet()
         consecutiveErrorSkips.set(0)
         val picked: NovaTrack
@@ -986,6 +1159,17 @@ object NovaMusicEngine {
             picked = queue[index]
         }
         playTrackInternal(context.applicationContext, picked, token)
+    }
+
+    fun playTrackAtPosition(context: Context, track: NovaTrack, positionMs: Int) {
+        pendingSeekOnPreparedMs = positionMs.coerceAtLeast(0)
+        val token = playbackToken.incrementAndGet()
+        consecutiveErrorSkips.set(0)
+        synchronized(queueLock) {
+            queue = mutableListOf(track)
+            currentIndex = 0
+        }
+        playTrackInternal(context.applicationContext, track, token)
     }
 
     private fun playTrackInternal(appContext: Context, track: NovaTrack, token: Long) {
@@ -1066,7 +1250,17 @@ object NovaMusicEngine {
                     return@setOnPreparedListener
                 }
                 try {
+                    val seekTarget = pendingSeekOnPreparedMs
+                    pendingSeekOnPreparedMs = 0
+                    if (seekTarget > 1500 && readyPlayer.duration > seekTarget + 2000) {
+                        try {
+                            readyPlayer.seekTo(seekTarget)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    applyAudioFxToPlayer(readyPlayer)
                     readyPlayer.start()
+                    startSmoothVolumeFadeIn(readyPlayer, token)
                     consecutiveErrorSkips.set(0)
                     isLoading = false
                     isPlaying = true
@@ -1479,6 +1673,7 @@ object NovaMusicEngine {
     }
 
     private fun releasePlayerOnly() {
+        releaseAudioFx()
         try {
             player?.stop()
         } catch (_: Exception) {

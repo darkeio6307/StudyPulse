@@ -211,22 +211,36 @@ object NovaMusicEngine {
     private var vibeSeedCursor = 0
 
     private val endlessDiscoverySeeds = listOf(
-        "trending bollywood 2026 hits",
-        "arijit singh romantic hits",
-        "punjabi trending songs 2026",
-        "hindi lofi slow reverb chill",
-        "vishal mishra soulful songs",
-        "ap dhillon karan aujla hits",
-        "atif aslam evergreen hits",
-        "pritam top bollywood hits",
-        "anuv jain indie hindi songs",
-        "jubin nautiyal romantic hits",
-        "shreya ghoshal best songs",
-        "late night drive hindi songs",
-        "darshan raval best hits",
-        "diljit dosanjh party hits",
-        "old bollywood 90s romantic",
-        "indie pop acoustic hindi"
+        "Arijit Singh",
+        "Pritam",
+        "AP Dhillon",
+        "Atif Aslam",
+        "Karan Aujla",
+        "Vishal Mishra",
+        "Diljit Dosanjh",
+        "Jubin Nautiyal",
+        "Anuv Jain",
+        "Darshan Raval",
+        "Shubh",
+        "KK",
+        "Mohit Chauhan",
+        "Shreya Ghoshal",
+        "B Praak",
+        "Sachet Parampara",
+        "Armaan Malik",
+        "Talwiinder",
+        "King",
+        "Aditya Rikhari",
+        "Mithoon",
+        "Badshah",
+        "Yo Yo Honey Singh",
+        "Sidhu Moose Wala",
+        "A R Rahman",
+        "Sachin Jigar",
+        "Amit Trivedi",
+        "Sonu Nigam",
+        "Hindi Lofi",
+        "Bollywood Romantic"
     )
 
     @Volatile
@@ -888,30 +902,32 @@ object NovaMusicEngine {
             val recentSeed = prefs.recentMusicSeed.trim()
                 .takeIf { it.isNotBlank() && it != "Local Audio" && it != "JioSaavn Stream" }
 
-            val query = when {
-                batchIndex == 0 && recentSeed != null -> "$recentSeed top songs"
-                batchIndex % 4 == 1 && likedArtists.isNotEmpty() -> "${likedArtists[batchIndex % likedArtists.size]} hits"
-                else -> endlessDiscoverySeeds[batchIndex % endlessDiscoverySeeds.size]
-            }
-            val page = (batchIndex / endlessDiscoverySeeds.size) + 1
-            var raw = searchOnlineSync(mirrors, query, 16, page)
-            if (raw.size < 6) {
-                val backupSeed = endlessDiscoverySeeds[(batchIndex + 5) % endlessDiscoverySeeds.size]
-                raw = raw + searchOnlineSync(mirrors, backupSeed, 14, 1)
-            }
-
             val seenIds = excludeIds.toHashSet()
             val seenTitles = HashSet<String>()
             val out = mutableListOf<NovaTrack>()
-            for (t in raw) {
-                if (t.streamUrl.isBlank()) continue
-                val norm = normalizeTitleKey(t.title)
-                if (seenIds.contains(t.id)) continue
-                if (norm.length >= 3 && seenTitles.contains(norm)) continue
-                seenIds.add(t.id)
-                if (norm.length >= 3) seenTitles.add(norm)
-                out.add(t)
-                if (out.size >= 14) break
+            val totalSeeds = endlessDiscoverySeeds.size
+
+            // Try up to 4 different hit artists/pages until we have 12+ guaranteed fresh songs (NEVER stalls!)
+            for (attempt in 0 until 4) {
+                if (out.size >= 12) break
+                val idx = batchIndex + (attempt * 3)
+                val query = when {
+                    attempt == 0 && batchIndex == 0 && recentSeed != null -> recentSeed
+                    attempt == 0 && batchIndex % 5 == 2 && likedArtists.isNotEmpty() -> likedArtists[batchIndex % likedArtists.size]
+                    else -> endlessDiscoverySeeds[idx % totalSeeds]
+                }
+                val page = ((idx / totalSeeds) % 5) + 1
+                val raw = searchOnlineSync(mirrors, query, 18, page)
+                for (t in raw) {
+                    if (t.streamUrl.isBlank()) continue
+                    val norm = normalizeTitleKey(t.title)
+                    if (seenIds.contains(t.id)) continue
+                    if (norm.length >= 3 && seenTitles.contains(norm)) continue
+                    seenIds.add(t.id)
+                    if (norm.length >= 3) seenTitles.add(norm)
+                    out.add(t)
+                    if (out.size >= 14) break
+                }
             }
             mainHandler.post { onBatchLoaded(out) }
         }

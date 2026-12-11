@@ -1379,7 +1379,14 @@ object NovaCloudHub {
         try {
             val payload = hashMapOf<String, Any>(
                 "versionName" to cleanVer,
-                "changelog" to changelog.trim().ifEmpty { "Performance improvements & new features." },
+                "changelog" to changelog
+                    .replace("\\r\\n", "\n")
+                    .replace("\\n", "\n")
+                    .replace("n`", "\n")
+                    .replace("`n", "\n")
+                    .replace("`", "")
+                    .trim()
+                    .ifEmpty { "Performance improvements & new features." },
                 "apkUrl" to cleanUrl,
                 "updatedAtMs" to System.currentTimeMillis()
             )
@@ -1516,9 +1523,18 @@ object NovaCloudHub {
             setTypeface(null, Typeface.BOLD)
             letterSpacing = 0.14f
         })
-        val lines = info.changelog.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-        for (ln in lines.take(7)) {
-            val formatted = if (ln.startsWith("•") || ln.startsWith("-")) ln else "• $ln"
+        val cleanChangelog = info.changelog
+            .replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("\r\n", "\n")
+            .replace("n`", "\n")
+            .replace("`n", "\n")
+            .replace("`", "")
+        val lines = cleanChangelog.split("\n")
+            .map { it.trim().trimStart('•', '-', '*').trim() }
+            .filter { it.isNotEmpty() && !it.equals("n", ignoreCase = true) }
+        for (ln in lines.take(8)) {
+            val formatted = "• $ln"
             notesCard.addView(TextView(activity).apply {
                 text = formatted
                 setTextColor(Color.parseColor("#E2E8F0"))

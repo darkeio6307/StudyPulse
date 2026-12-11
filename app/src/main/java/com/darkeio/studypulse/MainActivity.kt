@@ -1,4 +1,4 @@
-// NovaPulse v5.0 — Part 4A (Google Login + Bell Inbox + Admin + Help + Music Rooms & Live Radio)
+// NovaPulse v7.0 — Book-Page PYQ, Clean Exam Icon, Calm Tab Transition & Studio Update
 package com.darkeio.studypulse
 
 import android.Manifest
@@ -1098,17 +1098,25 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawCircle(7.5f, 16.3f, 1.1f, fillPaint)
                 }
                 "pyq_book" -> {
-                    val p = Path().apply {
-                        moveTo(4f, 5.5f)
-                        cubicTo(7f, 4f, 10f, 4.5f, 12f, 6.2f)
-                        cubicTo(14f, 4.5f, 17f, 4f, 20f, 5.5f)
-                        lineTo(20f, 18.5f)
-                        cubicTo(17f, 17f, 14f, 17.5f, 12f, 19.2f)
-                        cubicTo(10f, 17.5f, 7f, 17f, 4f, 18.5f)
-                        close()
+                    // Distinct Exam Paper + Checkmark Sheet icon (completely distinct from Study open book!)
+                    val sheet = Path().apply {
+                        moveTo(6f, 3.5f)
+                        lineTo(14.5f, 3.5f)
+                        lineTo(18.5f, 7.5f)
+                        lineTo(18.5f, 13.2f)
+                        moveTo(18.5f, 20.5f)
+                        lineTo(6f, 20.5f)
+                        lineTo(6f, 3.5f)
                     }
-                    canvas.drawPath(p, strokePaint)
-                    canvas.drawLine(12f, 6.2f, 12f, 19.2f, strokePaint)
+                    canvas.drawPath(sheet, strokePaint)
+                    canvas.drawLine(9f, 9.2f, 14.8f, 9.2f, strokePaint)
+                    canvas.drawLine(9f, 13f, 12.6f, 13f, strokePaint)
+                    val tick = Path().apply {
+                        moveTo(13.8f, 16.8f)
+                        lineTo(16f, 19f)
+                        lineTo(20.5f, 14.2f)
+                    }
+                    canvas.drawPath(tick, strokePaint)
                 }
                 "bell" -> {
                     val bellPath = Path().apply {
@@ -1224,27 +1232,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Never-Seen-Before "NovaPulse Prism Wave Reveal" Tab Transition + Live Heartbeat Pulse Loader:
-     * - Diagonal luminous cyan-gold glass prism light-sweep across the viewport on every tab change
-     * - Top-edge live ECG/NovaPulse heartbeat light wave while switching tabs or fetching data
-     * - 100% pure Canvas GPU drawing, non-touch-blocking, 0% lag
+     * Minimal, Calm 2dp Top Shimmer Hairline (ONLY fires quietly on async search/mix fetches — zero heavy flash!)
      */
     private class NovaPulsePrismOverlay(context: Context) : View(context) {
-        private var sweepFraction = 0f
-        private var sweepActive = false
         private var pulsePhase = 0f
         private var pulseActive = false
-        private var sweepAnim: ValueAnimator? = null
         private var pulseAnim: ValueAnimator? = null
-
-        private val sweepPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ecgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.style = Paint.Style.STROKE
-            this.strokeWidth = 3.2f * context.resources.displayMetrics.density
-            this.strokeCap = Paint.Cap.ROUND
-            this.strokeJoin = Paint.Join.ROUND
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.FILL
         }
-        private val ecgPath = Path()
 
         init {
             isClickable = false
@@ -1253,23 +1249,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun fireTabPrismSweep(accentColor: Int) {
-            sweepAnim?.cancel()
-            sweepActive = true
-            sweepFraction = 0f
-            sweepAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 320L
-                interpolator = DecelerateInterpolator()
-                addUpdateListener {
-                    sweepFraction = it.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
-            ecgPaint.color = accentColor
-            firePulseWave(durationMs = 520L)
+            // Intentionally calm: tab switches use a gentle 150ms fade+lift with zero full-screen flash!
         }
 
-        fun firePulseWave(durationMs: Long = 650L) {
+        fun firePulseWave(durationMs: Long = 520L) {
             pulseAnim?.cancel()
             pulseActive = true
             pulseAnim = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -1284,58 +1267,27 @@ class MainActivity : AppCompatActivity() {
             postDelayed({
                 if (pulsePhase >= 0.98f) {
                     pulseActive = false
-                    sweepActive = false
                     invalidate()
                 }
-            }, durationMs + 40L)
+            }, durationMs + 30L)
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
+            if (!pulseActive || pulsePhase >= 0.99f) return
             val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-
-            if (sweepActive && sweepFraction < 0.99f) {
-                val alphaFade = (kotlin.math.sin(sweepFraction * Math.PI).toFloat() * 64f).toInt().coerceIn(0, 72)
-                val bandW = w * 0.42f
-                val cx = (-bandW) + (w + bandW * 2.2f) * sweepFraction
-                sweepPaint.shader = LinearGradient(
-                    cx - bandW, 0f,
-                    cx + bandW, h * 0.35f,
-                    intArrayOf(
-                        Color.TRANSPARENT,
-                        Color.argb(alphaFade, 56, 189, 248),
-                        Color.argb((alphaFade * 0.9f).toInt(), 253, 224, 71),
-                        Color.TRANSPARENT
-                    ),
-                    floatArrayOf(0f, 0.42f, 0.62f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(0f, 0f, w, h, sweepPaint)
-            }
-
-            if (pulseActive && pulsePhase < 0.99f) {
-                val barY = 4f * resources.displayMetrics.density
-                val pAlpha = ((1f - pulsePhase) * 230f).toInt().coerceIn(0, 230)
-                val headX = w * pulsePhase
-                val tailX = (headX - w * 0.45f).coerceAtLeast(0f)
-                ecgPaint.shader = LinearGradient(
-                    tailX, barY, headX.coerceAtLeast(tailX + 10f), barY,
-                    intArrayOf(Color.TRANSPARENT, Color.argb(pAlpha, 56, 189, 248), Color.argb(pAlpha, 253, 224, 71)),
-                    floatArrayOf(0f, 0.65f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                ecgPath.reset()
-                ecgPath.moveTo(tailX, barY)
-                val spikeX = (headX - 28f * resources.displayMetrics.density).coerceIn(tailX, headX)
-                ecgPath.lineTo((spikeX - 14f).coerceAtLeast(tailX), barY)
-                ecgPath.lineTo((spikeX - 6f).coerceAtLeast(tailX), barY - 4f * resources.displayMetrics.density)
-                ecgPath.lineTo(spikeX, barY + 7f * resources.displayMetrics.density)
-                ecgPath.lineTo((spikeX + 7f).coerceAtMost(headX), barY - 3f * resources.displayMetrics.density)
-                ecgPath.lineTo(headX, barY)
-                canvas.drawPath(ecgPath, ecgPaint)
-            }
+            if (w <= 0f) return
+            val hBar = 2.2f * resources.displayMetrics.density
+            val alpha = ((1f - pulsePhase) * 185f).toInt().coerceIn(0, 185)
+            val headX = w * pulsePhase
+            val tailX = (headX - w * 0.35f).coerceAtLeast(0f)
+            barPaint.shader = LinearGradient(
+                tailX, 0f, headX.coerceAtLeast(tailX + 8f), 0f,
+                intArrayOf(Color.TRANSPARENT, Color.argb(alpha, 56, 189, 248), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.7f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(tailX, 0f, headX, hBar, barPaint)
         }
     }
 
@@ -5968,7 +5920,7 @@ class MainActivity : AppCompatActivity() {
             else -> "NovaMusic"
         }
 
-        // Unique NovaPulse Prism Wave Reveal + Depth Zoom-In Animation on tab change!
+        // Calm, silky-smooth 150ms fade + subtle 6dp vertical glide (zero heavy/flashy distraction!)
         if (changed) {
             val activeView: View? = when (index) {
                 0 -> tabHome
@@ -5980,19 +5932,16 @@ class MainActivity : AppCompatActivity() {
                 else -> null
             }
             activeView?.let { v ->
-                v.alpha = 0f
-                v.scaleX = 0.972f
-                v.scaleY = 0.972f
+                v.animate().cancel()
+                v.alpha = 0.86f
+                v.translationY = dp(6).toFloat()
                 v.animate()
                     .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(220L)
+                    .translationY(0f)
+                    .setDuration(150L)
                     .setInterpolator(DecelerateInterpolator())
                     .start()
             }
-            val sweepColor = if (index == 1 || index == 2) goldColor else activeColor
-            prismTransitionView?.fireTabPrismSweep(sweepColor)
         }
 
         if (index == 1) {
@@ -6044,9 +5993,12 @@ class MainActivity : AppCompatActivity() {
                     inboxOverlay?.visibility == View.VISIBLE -> closeNotificationInbox()
                     liveRoomsOverlay?.visibility == View.VISIBLE -> closeLiveRoomsAndRadio()
                     pyqReaderOverlay?.visibility == View.VISIBLE -> {
-                        pyqReaderOverlay?.animate()?.alpha(0f)?.setDuration(150L)?.withEndAction {
+                        val closer = pyqReaderOverlay?.tag as? (() -> Unit)
+                        if (closer != null) {
+                            closer.invoke()
+                        } else {
                             pyqReaderOverlay?.visibility = View.GONE
-                        }?.start()
+                        }
                     }
                     termsOverlay?.visibility == View.VISIBLE -> {
                         if (prefs.termsAccepted) closeTermsOverlay()

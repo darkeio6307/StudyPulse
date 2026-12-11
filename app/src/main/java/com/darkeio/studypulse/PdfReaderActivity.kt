@@ -289,10 +289,10 @@ class PdfReaderActivity : AppCompatActivity() {
                 "gemini" -> {
                     val p = Path().apply {
                         moveTo(12f, 2.2f)
-                        quadraticTo(12.8f, 10.6f, 21.8f, 12f)
-                        quadraticTo(12.8f, 13.4f, 12f, 21.8f)
-                        quadraticTo(11.2f, 13.4f, 2.2f, 12f)
-                        quadraticTo(11.2f, 10.6f, 12f, 2.2f)
+                        quadTo(12.8f, 10.6f, 21.8f, 12f)
+                        quadTo(12.8f, 13.4f, 12f, 21.8f)
+                        quadTo(11.2f, 13.4f, 2.2f, 12f)
+                        quadTo(11.2f, 10.6f, 12f, 2.2f)
                         close()
                     }
                     canvas.drawPath(p, fp)

@@ -602,7 +602,7 @@ object NovaMusicEngine {
             .replace(Regex("""[^a-z0-9\s]"""), " ")
             .trim()
         val stop = setOf("the", "a", "an", "of", "in", "to", "for", "and", "or", "is", "se", "ke", "ki", "ka", "ko", "mein", "hai", "ho", "na")
-        return cleaned.split(Regex("\s+")).filter { it.length >= 2 && it !in stop }
+        return cleaned.split(Regex("\\s+")).filter { it.length >= 2 && it !in stop }
     }
 
     /**
@@ -668,7 +668,7 @@ object NovaMusicEngine {
         "lofi_chill" -> listOf("hindi lofi chill songs", "late night lofi bollywood", "indian chill study beats")
         "punjabi_vibe" -> listOf("punjabi chill hits", "karan aujla shubh hits", "ap dhillon diljit songs")
         "indie_acoustic" -> listOf("indian indie acoustic hits", "anuv jain aditya rikhari", "mitraz prateek kuhad songs")
-        "energetic_hiphop" -> listOf("indian hip hop hits", "kr$na seedhe maut divine", "trending rap bass hits")
+        "energetic_hiphop" -> listOf("indian hip hop hits", "krsna seedhe maut divine", "trending rap bass hits")
         "english_pop" -> listOf("trending english pop chill", "the weeknd lana del rey", "global viral night vibes")
         "retro_classic" -> listOf("kk mohit chauhan evergreen", "90s bollywood romantic hits", "atf aslam sonu nigam classics")
         "sad_emotional" -> listOf("hindi emotional soulful hits", "vishal mishra darshan raval", "arijit singh emotional songs")

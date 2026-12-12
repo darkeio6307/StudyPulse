@@ -23,13 +23,18 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 object WidgetRefreshHelper {
 
@@ -51,6 +56,7 @@ object WidgetRefreshHelper {
     const val ACTION_MUSIC_PREV = "com.darkeio.studypulse.WIDGET_MUSIC_PREV"
     const val ACTION_MUSIC_PLAY_PAUSE = "com.darkeio.studypulse.WIDGET_MUSIC_PLAY_PAUSE"
     const val ACTION_MUSIC_NEXT = "com.darkeio.studypulse.WIDGET_MUSIC_NEXT"
+    const val ACTION_CYCLE_GREETING = "com.darkeio.studypulse.CYCLE_GREETING"
 
     fun refreshAllWidgets(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
@@ -88,6 +94,9 @@ object WidgetRefreshHelper {
 
         val googleIds = manager.getAppWidgetIds(ComponentName(context, GoogleSearchWidgetProvider::class.java))
         for (id in googleIds) GoogleSearchWidgetProvider.updateSingle(context, manager, id)
+
+        val greetIds = manager.getAppWidgetIds(ComponentName(context, GreetingsWidgetProvider::class.java))
+        for (id in greetIds) GreetingsWidgetProvider.updateSingle(context, manager, id)
     }
 
     fun buildMainPendingIntent(context: Context, actionTag: String, reqCode: Int): PendingIntent {
@@ -110,9 +119,58 @@ object WidgetRefreshHelper {
         }
     }
 
+    fun extractFriendlyFirstName(rawInput: String): String {
+        val cleaned = rawInput.trim()
+        if (cleaned.isBlank()) return ""
+        val tokens = cleaned
+            .replace(Regex("[._\\-0-9]+"), " ")
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.length in 2..14 && it.all { ch -> ch.isLetter() } }
+        if (tokens.isEmpty()) return ""
+
+        val skipPrefixes = setOf("mohammad", "mohammed", "muhammad", "md", "mr", "ms", "mrs", "dr", "student", "user", "admin")
+        val picked = tokens.firstOrNull { it.lowercase(Locale.ENGLISH) !in skipPrefixes } ?: tokens.last()
+        return picked.lowercase(Locale.ENGLISH).replaceFirstChar { it.uppercaseChar() }
+    }
+
+    /**
+     * Picks the logged-in user's real name dynamically:
+     * 1) Custom name explicitly set in Settings (ignoring default developer placeholders)
+     * 2) Signed-in Google Account displayName or email username
+     * 3) Empty string (clean generic greeting — never hardcodes "Arshad" for other users!)
+     */
+    fun resolveUserWidgetName(prefs: PrefsManager): String {
+        val defaultDevNames = setOf("mohammad arshad", "dark_eio", "@dark_eio", "novapulse", "student", "")
+        val customDev = prefs.devName.trim()
+        if (customDev.lowercase(Locale.ENGLISH) !in defaultDevNames) {
+            val n = extractFriendlyFirstName(customDev)
+            if (n.isNotBlank()) return n
+        }
+
+        val customSig = prefs.signatureName.trim()
+        if (customSig.lowercase(Locale.ENGLISH) !in defaultDevNames && !customSig.equals("arshad", ignoreCase = true)) {
+            val n = extractFriendlyFirstName(customSig)
+            if (n.isNotBlank()) return n
+        }
+
+        val cloudUser = try { NovaCloudHub.getCurrentUser() } catch (_: Throwable) { null }
+        val gDisplay = cloudUser?.displayName?.trim().orEmpty()
+        if (gDisplay.isNotBlank()) {
+            val n = extractFriendlyFirstName(gDisplay)
+            if (n.isNotBlank()) return n
+        }
+        val gEmail = cloudUser?.email?.trim().orEmpty()
+        if (gEmail.contains("@")) {
+            val emailPrefix = gEmail.substringBefore("@")
+            val n = extractFriendlyFirstName(emailPrefix)
+            if (n.isNotBlank()) return n
+        }
+        return ""
+    }
+
     /**
      * Renders true HD (up to 840px) aspect-ratio-matched photo with crisp rounded corners & metallic border
-     * Fixes both blurriness and stretching/squishing on ANY widget size!
      */
     fun loadHdRoundedPhotoFrame(
         context: Context,
@@ -142,7 +200,6 @@ object WidgetRefreshHelper {
                 targetW = (maxSide * ratio).roundToInt().coerceAtLeast(320)
             }
 
-            // Decode high-resolution source (>= 1200px) so downscaling stays razor sharp
             var sample = 1
             while (bounds.outWidth / (sample * 2) >= targetW && bounds.outHeight / (sample * 2) >= targetH) {
                 sample *= 2
@@ -164,7 +221,6 @@ object WidgetRefreshHelper {
             val photoRect = RectF(stroke / 2f, stroke / 2f, targetW - stroke / 2f, targetH - stroke / 2f)
             val clipPath = Path().apply { addRoundRect(photoRect, radius, radius, Path.Direction.CW) }
 
-            // Exact aspect-preserving center crop so photo NEVER stretches or looks distorted
             val srcRatio = raw.width.toFloat() / raw.height.coerceAtLeast(1).toFloat()
             val dstRatio = photoRect.width() / photoRect.height().coerceAtLeast(1f)
             val srcRect = if (srcRatio > dstRatio) {
@@ -203,6 +259,478 @@ object WidgetRefreshHelper {
         } catch (_: Throwable) {
             null
         }
+    }
+}
+
+/**
+ * Shared Ultra-Premium Liquid-Glass Obsidian Renderer across ALL NovaPulse Home Screen Widgets!
+ * Matches the translucent obsidian frosted glass, soft radial ambient accents, top glass sheen,
+ * and razor-thin luminous rim of the Google Search Pill widget.
+ */
+internal object LiquidGlassWidgetPainter {
+
+    data class GlassPalette(
+        val accent1: Int,
+        val accent2: Int,
+        val bgLeft: Int,
+        val bgMid: Int,
+        val bgRight: Int
+    )
+
+    fun palette(themeStyle: String): GlassPalette = when (themeStyle) {
+        PrefsManager.THEME_EMERALD_CYAN -> GlassPalette(
+            accent1 = Color.parseColor("#34D399"),
+            accent2 = Color.parseColor("#38BDF8"),
+            bgLeft = Color.parseColor("#DF06181C"),
+            bgMid = Color.parseColor("#E8040D16"),
+            bgRight = Color.parseColor("#DF071B26")
+        )
+        PrefsManager.THEME_ROSE_VIOLET -> GlassPalette(
+            accent1 = Color.parseColor("#F472B6"),
+            accent2 = Color.parseColor("#A78BFA"),
+            bgLeft = Color.parseColor("#DF180922"),
+            bgMid = Color.parseColor("#E80A0618"),
+            bgRight = Color.parseColor("#DF160B28")
+        )
+        else -> GlassPalette(
+            accent1 = Color.parseColor("#38BDF8"),
+            accent2 = Color.parseColor("#FDE047"),
+            bgLeft = Color.parseColor("#DF09162D"),
+            bgMid = Color.parseColor("#E8050B18"),
+            bgRight = Color.parseColor("#DF0B1830")
+        )
+    }
+
+    fun drawObsidianCard(
+        c: Canvas,
+        rect: RectF,
+        radius: Float,
+        pal: GlassPalette,
+        strokeW: Float,
+        glow1Alpha: Int = 46,
+        glow2Alpha: Int = 36
+    ) {
+        val path = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+
+        // 1. Frosted obsidian dark glass body
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(pal.bgLeft, pal.bgMid, pal.bgRight),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // 2. Clipped soft radial accent halos + upper specular reflection
+        c.save()
+        c.clipPath(path)
+
+        val rGlow = maxOf(rect.width(), rect.height()) * 0.42f
+        c.drawCircle(rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.28f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.28f, rGlow,
+                Color.argb(glow1Alpha, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+        c.drawCircle(rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow,
+                Color.argb(glow2Alpha, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // Upper-half liquid glass sheen
+        c.drawRect(
+            RectF(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.44f),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, rect.top, 0f, rect.top + rect.height() * 0.44f,
+                    Color.argb(25, 255, 255, 255),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            }
+        )
+        c.restore()
+
+        // 3. Razor-thin luminous hairline rim
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokeW
+            shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(
+                    Color.argb(190, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                    Color.argb(115, 255, 255, 255),
+                    Color.argb(185, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+    }
+
+    fun renderFrostedCardBg(w: Int, h: Int, themeStyle: String, radiusPx: Float = 48f): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pad = (minOf(w, h) * 0.025f).coerceIn(4f, 10f)
+        val rect = RectF(pad, pad, w - pad, h - pad)
+        val stroke = (minOf(w, h) * 0.012f).coerceIn(2.4f, 4.5f)
+        drawObsidianCard(c, rect, radiusPx, palette(themeStyle), stroke)
+        return bmp
+    }
+
+    /**
+     * Brand-New Liquid-Glass Obsidian Exam Countdown Card (Full HD Canvas, 100% distortion-free!)
+     */
+    fun renderLiquidCountdownCard(
+        title: String,
+        targetDate: String,
+        subLine: String,
+        daysLeft: Int,
+        progressPct: Int,
+        themeStyle: String,
+        wDp: Int,
+        hDp: Int
+    ): Bitmap {
+        val w = 1080
+        val aspect = hDp.coerceIn(78, 160).toFloat() / wDp.coerceIn(240, 440).toFloat()
+        val h = (w * aspect).roundToInt().coerceIn(280, 420)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val sc = h / 320f
+        val pal = palette(themeStyle)
+
+        val pad = 8f * sc
+        val cardRect = RectF(pad, pad, w - pad, h - pad)
+        val cardRadius = 48f * sc
+        drawObsidianCard(c, cardRect, cardRadius, pal, strokeW = 3.0f * sc, glow1Alpha = 50, glow2Alpha = 42)
+
+        // Right-side floating circular obsidian medallion with razor-sharp luminous progress ring!
+        val ringR = (h * 0.34f).coerceAtMost(112f * sc)
+        val ringCx = w - pad - ringR - 36f * sc
+        val ringCy = h / 2f
+
+        // Medallion fill
+        c.drawCircle(ringCx, ringCy, ringR + 12f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#C8040915")
+        })
+        c.drawCircle(ringCx, ringCy, ringR + 12f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f * sc
+            color = Color.parseColor("#33FFFFFF")
+        })
+
+        // Ring track
+        val arcRect = RectF(ringCx - ringR, ringCy - ringR, ringCx + ringR, ringCy + ringR)
+        c.drawArc(arcRect, 0f, 360f, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 13f * sc
+            color = Color.parseColor("#26FFFFFF")
+        })
+
+        // Luminous progress arc
+        val clampedPct = progressPct.coerceIn(0, 100)
+        val sweep = (clampedPct / 100f * 360f).coerceAtLeast(18f)
+        c.drawArc(arcRect, -90f, sweep, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 13f * sc
+            strokeCap = Paint.Cap.ROUND
+            shader = LinearGradient(
+                arcRect.left, arcRect.top, arcRect.right, arcRect.bottom,
+                pal.accent1, pal.accent2, Shader.TileMode.CLAMP
+            )
+        })
+
+        // Crisp glowing tip dot on ring arc
+        val endRad = Math.toRadians((-90f + sweep).toDouble())
+        val dotX = ringCx + (ringR * cos(endRad)).toFloat()
+        val dotY = ringCy + (ringR * sin(endRad)).toFloat()
+        c.drawCircle(dotX, dotY, 7f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+
+        // Big bold days number + clean DAYS LEFT label
+        val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = if (daysLeft >= 100) 64f * sc else 74f * sc
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        c.drawText(daysLeft.toString(), ringCx, ringCy + 14f * sc, numPaint)
+
+        val lblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(225, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1))
+            textSize = 20f * sc
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            letterSpacing = 0.08f
+            textAlign = Paint.Align.CENTER
+        }
+        c.drawText(if (daysLeft == 1) "DAY LEFT" else "DAYS LEFT", ringCx, ringCy + 48f * sc, lblPaint)
+
+        // Left-side clean content block
+        val leftX = pad + 42f * sc
+        val contentRight = ringCx - ringR - 46f * sc
+        val maxLeftW = (contentRight - leftX).coerceAtLeast(220f)
+
+        // Micro frosted tag pill (top-left)
+        val badgeText = subLine.uppercase(Locale.ENGLISH).take(28)
+        val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.accent2
+            textSize = 21f * sc
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            letterSpacing = 0.06f
+        }
+        val tagW = (tagPaint.measureText(badgeText) + 34f * sc).coerceAtMost(maxLeftW)
+        val tagRect = RectF(leftX, pad + 32f * sc, leftX + tagW, pad + 72f * sc)
+        c.drawRoundRect(tagRect, 20f * sc, 20f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(38, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
+        })
+        c.drawRoundRect(tagRect, 20f * sc, 20f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * sc
+            color = Color.argb(120, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
+        })
+        val tagFm = tagPaint.fontMetrics
+        c.drawText(
+            ellipsizeText(badgeText, tagPaint, tagW - 28f * sc),
+            tagRect.left + 17f * sc,
+            tagRect.centerY() - (tagFm.ascent + tagFm.descent) / 2f,
+            tagPaint
+        )
+
+        // Main Exam Title
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 46f * sc
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        while (titlePaint.measureText(title) > maxLeftW && titlePaint.textSize > 30f * sc) {
+            titlePaint.textSize -= 2f
+        }
+        c.drawText(ellipsizeText(title, titlePaint, maxLeftW), leftX, pad + 138f * sc, titlePaint)
+
+        // Target Date + Progress Percent
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            textSize = 27f * sc
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        val metaStr = "Target: $targetDate  •  $clampedPct%"
+        c.drawText(ellipsizeText(metaStr, metaPaint, maxLeftW), leftX, pad + 186f * sc, metaPaint)
+
+        // Sleek frosted progress capsule bar
+        val barTop = h - pad - 62f * sc
+        val barH = 18f * sc
+        val barRect = RectF(leftX, barTop, contentRight, barTop + barH)
+        c.drawRoundRect(barRect, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#28FFFFFF")
+        })
+        val fillW = (barRect.width() * (clampedPct / 100f)).coerceAtLeast(barH)
+        val fillRect = RectF(barRect.left, barRect.top, barRect.left + fillW, barRect.bottom)
+        c.drawRoundRect(fillRect, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                fillRect.left, 0f, fillRect.right, 0f,
+                pal.accent1, pal.accent2, Shader.TileMode.CLAMP
+            )
+        })
+        c.drawCircle(fillRect.right - barH / 2f, fillRect.centerY(), barH * 0.36f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+        })
+
+        return bmp
+    }
+
+    /**
+     * Brand-New Liquid-Glass Royal Signature Banner (Clean Obsidian Glass + Minimal Crown + Glowing Signature)
+     */
+    fun renderLiquidSignatureBanner(
+        context: Context,
+        name: String,
+        tagline: String,
+        themeStyle: String
+    ): Bitmap {
+        val w = 1080
+        val h = 290
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pal = palette(themeStyle)
+
+        val cardRect = RectF(8f, 8f, w - 8f, h - 8f)
+        drawObsidianCard(c, cardRect, 54f, pal, strokeW = 3.0f, glow1Alpha = 48, glow2Alpha = 44)
+
+        // Minimal crisp golden crown icon centered at top
+        val cx = w / 2f
+        val cy = 62f
+        val crownPath = Path().apply {
+            moveTo(cx - 28f, cy + 12f)
+            lineTo(cx - 34f, cy - 10f)
+            lineTo(cx - 12f, cy + 1f)
+            lineTo(cx, cy - 18f)
+            lineTo(cx + 12f, cy + 1f)
+            lineTo(cx + 34f, cy - 10f)
+            lineTo(cx + 28f, cy + 12f)
+            close()
+        }
+        c.drawPath(crownPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(cx - 34f, cy - 18f, cx + 34f, cy + 14f, pal.accent2, pal.accent1, Shader.TileMode.CLAMP)
+        })
+
+        val sigTf = CyberWidgetRenderer.loadSafeFont(context, "font_signature", Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
+        val dispName = name.trim().ifBlank { "NovaPulse" }
+        val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = sigTf
+            textSize = 74f
+            textAlign = Paint.Align.CENTER
+            shader = LinearGradient(w * 0.2f, 0f, w * 0.8f, 0f, Color.WHITE, pal.accent2, Shader.TileMode.CLAMP)
+        }
+        while (namePaint.measureText(dispName) > w - 120f && namePaint.textSize > 42f) {
+            namePaint.textSize -= 2f
+        }
+        c.drawText(dispName, cx, 168f, namePaint)
+
+        // Subtle luminous divider hairline
+        c.drawLine(cx - 160f, 198f, cx + 160f, 198f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = 2.2f
+            shader = LinearGradient(
+                cx - 160f, 0f, cx + 160f, 0f,
+                intArrayOf(Color.TRANSPARENT, pal.accent1, pal.accent2, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.3f, 0.7f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        val tagText = tagline.trim().ifBlank { "DREAM BIGGER • ACHIEVE GREATER" }.uppercase(Locale.ENGLISH)
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            textSize = 24f
+            letterSpacing = 0.14f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        c.drawText(ellipsizeText(tagText, subPaint, w - 120f), cx, 238f, subPaint)
+        return bmp
+    }
+
+    /**
+     * Liquid-Glass Clock Ring, Weather Panel & Star Pill for the 4x2 Clock & Weather Widget
+     */
+    fun renderLiquidClockRing(themeStyle: String): Bitmap {
+        val s = 440
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pal = palette(themeStyle)
+        val cx = s / 2f
+        val cy = s / 2f
+        val outerR = s * 0.46f
+
+        // Frosted dark obsidian dial
+        c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy * 0.72f, outerR * 1.1f,
+                intArrayOf(pal.bgLeft, pal.bgMid, Color.parseColor("#EC030712")),
+                floatArrayOf(0f, 0.6f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        // Ambient radial accent mist
+        c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx - outerR * 0.35f, cy - outerR * 0.35f, outerR * 1.1f,
+                Color.argb(46, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+        // 60 sleek micro-ticks
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+        for (i in 0 until 60) {
+            val angle = Math.toRadians(i * 6.0 - 90.0)
+            val isMajor = i % 5 == 0
+            val rIn = outerR - if (isMajor) 26f else 15f
+            val rOut = outerR - 8f
+            tickPaint.strokeWidth = if (isMajor) 4.0f else 1.8f
+            tickPaint.color = if (i % 15 == 0) pal.accent2 else if (isMajor) pal.accent1 else Color.parseColor("#44FFFFFF")
+            c.drawLine(
+                cx + (rIn * cos(angle)).toFloat(),
+                cy + (rIn * sin(angle)).toFloat(),
+                cx + (rOut * cos(angle)).toFloat(),
+                cy + (rOut * sin(angle)).toFloat(),
+                tickPaint
+            )
+        }
+        // Razor-thin luminous rim
+        c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.5f
+            shader = LinearGradient(
+                cx - outerR, cy - outerR, cx + outerR, cy + outerR,
+                intArrayOf(pal.accent1, Color.argb(130, 255, 255, 255), pal.accent2),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        return bmp
+    }
+
+    fun renderLiquidMusicBarBg(themeStyle: String): Bitmap {
+        val w = 880
+        val h = 360
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pal = palette(themeStyle)
+        val rect = RectF(8f, 8f, w - 8f, h - 8f)
+        drawObsidianCard(c, rect, 48f, pal, strokeW = 3.0f, glow1Alpha = 48, glow2Alpha = 38)
+
+        // Subtle decorative frosted audio waveform along bottom edge
+        val bars = 26
+        val startX = 56f
+        val endX = w - 56f
+        val step = (endX - startX) / bars
+        val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(startX, 0f, endX, 0f, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+            alpha = 64
+        }
+        for (i in 0 until bars) {
+            val hFrac = (0.3f + 0.7f * kotlin.math.abs(sin(i * 0.65))).toFloat()
+            val bh = 28f * hFrac
+            val bx = startX + i * step
+            c.drawRoundRect(RectF(bx, h - 22f - bh, bx + step * 0.52f, h - 22f), 4f, 4f, wavePaint)
+        }
+        return bmp
+    }
+
+    fun ellipsizeText(text: String, paint: Paint, maxWidth: Float): String {
+        if (paint.measureText(text) <= maxWidth) return text
+        var end = text.length
+        while (end > 1 && paint.measureText(text.substring(0, end) + "...") > maxWidth) {
+            end--
+        }
+        return text.substring(0, end.coerceAtLeast(1)).trimEnd() + "..."
+    }
+
+    fun wrapLines(text: String, paint: Paint, maxWidth: Float, maxLines: Int): List<String> {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty()) return emptyList()
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        for (word in words) {
+            val cand = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(cand) <= maxWidth) {
+                current = StringBuilder(cand)
+            } else {
+                if (current.isNotEmpty()) lines.add(current.toString())
+                current = StringBuilder(word)
+                if (lines.size >= maxLines - 1) break
+            }
+        }
+        if (current.isNotEmpty() && lines.size < maxLines) {
+            lines.add(ellipsizeText(current.toString(), paint, maxWidth))
+        }
+        return lines.take(maxLines)
     }
 }
 
@@ -256,9 +784,9 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
-            views.setImageViewBitmap(R.id.ivClockRingBg, CyberWidgetRenderer.renderClockRingOnly(prefs.themeStyle, context))
-            views.setImageViewBitmap(R.id.ivWeatherPanelBg, CyberWidgetRenderer.renderWeatherPanelOnly(prefs.themeStyle, context))
-            views.setImageViewBitmap(R.id.ivStarPillBg, CyberWidgetRenderer.renderStarPillOnly(prefs.themeStyle, context))
+            views.setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
+            views.setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(480, 260, prefs.themeStyle, 44f))
+            views.setImageViewBitmap(R.id.ivStarPillBg, LiquidGlassWidgetPainter.renderFrostedCardBg(480, 120, prefs.themeStyle, 54f))
 
             if (weather != null) {
                 views.setTextViewText(R.id.tvWidgetTemp, "${weather.tempC}°C")
@@ -316,7 +844,7 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        updateSingle(context, appWidgetManager, appWidgetId)
+        updateSingle(context, appWidgetManager, appWidgetId, newOptions)
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -324,25 +852,17 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        fun updateSingle(
+            context: Context,
+            manager: AppWidgetManager,
+            widgetId: Int,
+            overrideOpts: Bundle? = null
+        ) {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_board_countdown)
 
             val daysLeft = prefs.getDaysUntilExam()
             val progress = prefs.getCountdownProgress()
-
-            views.setImageViewBitmap(
-                R.id.ivCountdownBg,
-                CyberWidgetRenderer.renderCountdownWidgetBg(840, 250, prefs.themeStyle, context)
-            )
-            views.setImageViewBitmap(
-                R.id.ivCountdownRingBadge,
-                CyberWidgetRenderer.renderCountdownRingBadge(context, daysLeft, progress, prefs.themeStyle)
-            )
-
-            views.setTextViewText(R.id.tvCountdownTitle, prefs.boardExamTitle)
-            views.setTextViewText(R.id.tvCountdownTargetDate, "Target: ${prefs.getFormattedExamDate()}  •  $progress%")
-            views.setProgressBar(R.id.pbCountdown, 100, progress, false)
 
             val nowMs = System.currentTimeMillis()
             val nextPaper = prefs.getExamSheetList()
@@ -350,11 +870,32 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
                 .minByOrNull { it.dateMillis }
 
             val subLine = when {
-                daysLeft == 0 -> "EXAM DAY! Give your best • NovaPulse"
-                nextPaper != null -> "Next Paper: ${nextPaper.subject}"
-                else -> "Stay Locked In • ${prefs.devHandle}"
+                daysLeft == 0 -> "EXAM DAY! ALL THE BEST"
+                nextPaper != null -> "NEXT PAPER: ${nextPaper.subject}"
+                else -> "STAY LOCKED IN"
             }
-            views.setTextViewText(R.id.tvCountdownSub, subLine)
+
+            val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
+            val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(240, 440)
+            val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 98).coerceIn(78, 160)
+
+            // Render entire crisp Liquid-Glass Obsidian Countdown card directly onto ivCountdownBg (zero overlap, 100% HD!)
+            val fullCardBmp = LiquidGlassWidgetPainter.renderLiquidCountdownCard(
+                title = prefs.boardExamTitle,
+                targetDate = prefs.getFormattedExamDate(),
+                subLine = subLine,
+                daysLeft = daysLeft,
+                progressPct = progress,
+                themeStyle = prefs.themeStyle,
+                wDp = wDp,
+                hDp = hDp
+            )
+            views.setImageViewBitmap(R.id.ivCountdownBg, fullCardBmp)
+            views.setViewVisibility(R.id.ivCountdownRingBadge, View.GONE)
+            views.setViewVisibility(R.id.tvCountdownTitle, View.GONE)
+            views.setViewVisibility(R.id.tvCountdownTargetDate, View.GONE)
+            views.setViewVisibility(R.id.pbCountdown, View.GONE)
+            views.setViewVisibility(R.id.tvCountdownSub, View.GONE)
 
             views.setOnClickPendingIntent(
                 R.id.widgetCountdownRoot,
@@ -411,7 +952,7 @@ class StudyFocusWidgetProvider : AppWidgetProvider() {
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_study_focus)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(780, 230, prefs.themeStyle, 34f, context)
+            val bgBmp = LiquidGlassWidgetPainter.renderFrostedCardBg(840, 260, prefs.themeStyle, 46f)
             views.setImageViewBitmap(R.id.ivFocusBg, bgBmp)
 
             val studiedMin = (stats.totalStudySeconds / 60L).toInt()
@@ -472,11 +1013,11 @@ class SignatureNameWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_signature_name)
 
-            val fullBmp = CyberWidgetRenderer.renderSignatureBannerFull(
-                context,
-                prefs.signatureName,
-                prefs.signatureTagline,
-                prefs.themeStyle
+            val fullBmp = LiquidGlassWidgetPainter.renderLiquidSignatureBanner(
+                context = context,
+                name = prefs.signatureName,
+                tagline = prefs.signatureTagline,
+                themeStyle = prefs.themeStyle
             )
             views.setImageViewBitmap(R.id.ivSignatureBg, fullBmp)
             views.setViewVisibility(R.id.tvSignatureName, View.GONE)
@@ -538,7 +1079,7 @@ class MusicBarWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_music_bar)
 
-            val bgBmp = CyberWidgetRenderer.renderMusicBarBg(prefs.themeStyle, context)
+            val bgBmp = LiquidGlassWidgetPainter.renderLiquidMusicBarBg(prefs.themeStyle)
             views.setImageViewBitmap(R.id.ivMusicBarBg, bgBmp)
 
             val inAppTrack = NovaMusicEngine.currentTrack
@@ -612,7 +1153,7 @@ class SocialVibesWidgetProvider : AppWidgetProvider() {
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_social_vibes)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f, context)
+            val bgBmp = LiquidGlassWidgetPainter.renderFrostedCardBg(540, 540, prefs.themeStyle, 62f)
             views.setImageViewBitmap(R.id.ivSocialBg, bgBmp)
 
             val chatLabel = if (prefs.socialChatLabel == "Humari Baatein") "Our Chats" else prefs.socialChatLabel
@@ -663,7 +1204,7 @@ class QuickNotesWidgetProvider : AppWidgetProvider() {
             val prefs = PrefsManager(context)
             val views = RemoteViews(context.packageName, R.layout.widget_quick_notes)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f, context)
+            val bgBmp = LiquidGlassWidgetPainter.renderFrostedCardBg(540, 540, prefs.themeStyle, 62f)
             views.setImageViewBitmap(R.id.ivNotesBg, bgBmp)
             views.setTextViewText(R.id.tvNotesBody, prefs.quickNoteText.ifBlank { "Tap to write a note..." })
 
@@ -725,7 +1266,7 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.ivPhotoContent, View.GONE)
                 views.setViewVisibility(R.id.tvPhotoHint, View.GONE)
             } else {
-                val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(420, 420, prefs.themeStyle, 36f, context)
+                val bgBmp = LiquidGlassWidgetPainter.renderFrostedCardBg(540, 540, prefs.themeStyle, 62f)
                 views.setImageViewBitmap(R.id.ivPhotoFrameBg, bgBmp)
                 views.setViewVisibility(R.id.ivPhotoContent, View.VISIBLE)
                 views.setImageViewResource(R.id.ivPhotoContent, R.drawable.ic_app_logo)
@@ -742,11 +1283,374 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
 }
 
 /**
- * Brand-New Ultra-Premium Liquid-Glass Google Search Pill Widget (Locked 56dp Slim Height):
- * - Computes exact bitmap aspect ratio from live widget widthDp so pill & icons NEVER stretch vertically!
- * - Ultra-clean obsidian frosted glass capsule with subtle top specular sheen & theme-synced hairline rim
- * - Friendly time-aware personalized prompt (e.g. "Hey Arshad, ask anything..." / "Kuch search karein?")
- * - Inset frosted right-side dual-action capsule housing crisp 4-color Mic & Lens icons
+ * Brand-New 2x2 Liquid-Glass Obsidian Greetings Widget:
+ * - Dynamic sky/mood ambient glow & custom vector icons for Morning, Afternoon, Evening, Night & Late Night
+ * - Automatically personalizes with user's Custom Name / Google Display Name / Email Username
+ * - Tap widget anytime to cycle to the next warm, pyaari greeting right on Home Screen (zero app flash!)
+ */
+class GreetingsWidgetProvider : AppWidgetProvider() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        val act = intent.action ?: return
+        when (act) {
+            WidgetRefreshHelper.ACTION_CYCLE_GREETING -> {
+                val gp = context.getSharedPreferences("novapulse_greetings_v1", Context.MODE_PRIVATE)
+                val nextIdx = (gp.getInt("quote_idx", 0) + 1) % 12
+                gp.edit().putInt("quote_idx", nextIdx).apply()
+                updateAll(context)
+            }
+            BootReceiver.ACTION_REFRESH_WIDGETS,
+            AppWidgetManager.ACTION_APPWIDGET_UPDATE,
+            Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_TIME_CHANGED -> updateAll(context)
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingle(context, appWidgetManager, appWidgetId, newOptions)
+    }
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        for (id in appWidgetIds) updateSingle(context, appWidgetManager, id)
+    }
+
+    companion object {
+        fun updateAll(context: Context) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, GreetingsWidgetProvider::class.java))
+            for (id in ids) updateSingle(context, mgr, id)
+        }
+
+        fun updateSingle(
+            context: Context,
+            manager: AppWidgetManager,
+            widgetId: Int,
+            overrideOpts: Bundle? = null
+        ) {
+            try {
+                val prefs = PrefsManager(context)
+                val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
+                val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160).coerceIn(110, 400)
+                val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160).coerceIn(110, 400)
+                val quoteIdx = context.getSharedPreferences("novapulse_greetings_v1", Context.MODE_PRIVATE)
+                    .getInt("quote_idx", 0)
+                val userName = WidgetRefreshHelper.resolveUserWidgetName(prefs)
+
+                val bmp = renderGreetingsCardBitmap(userName, quoteIdx, wDp, hDp)
+                val views = RemoteViews(context.packageName, R.layout.widget_greetings)
+                views.setImageViewBitmap(R.id.ivGreetingsBg, bmp)
+
+                // Tap to cycle to a fresh pyaari greeting without opening the app!
+                val cyclePi = PendingIntent.getBroadcast(
+                    context,
+                    9501 + widgetId,
+                    Intent(context, GreetingsWidgetProvider::class.java).apply {
+                        action = WidgetRefreshHelper.ACTION_CYCLE_GREETING
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                views.setOnClickPendingIntent(R.id.widgetGreetingsRoot, cyclePi)
+                WidgetRefreshHelper.safeUpdate(manager, widgetId, views)
+            } catch (_: Throwable) {
+            }
+        }
+
+        private data class GreetingSlot(
+            val title: String,
+            val iconKind: String,
+            val accent1: Int,
+            val accent2: Int,
+            val bgTop: Int,
+            val bgBot: Int,
+            val messages: List<String>
+        )
+
+        private fun getGreetingSlot(hour: Int): GreetingSlot = when (hour) {
+            in 5..11 -> GreetingSlot(
+                title = "Good Morning",
+                iconKind = "sunrise",
+                accent1 = Color.parseColor("#FDE047"),
+                accent2 = Color.parseColor("#38BDF8"),
+                bgTop = Color.parseColor("#DF1A1624"),
+                bgBot = Color.parseColor("#EA071022"),
+                messages = listOf(
+                    "Nayi subah, nayi umeed — aaj ka din mast jayega",
+                    "Uth ja champ, har chhota step aage le jata hai",
+                    "Fresh mind, fresh start — make today count!",
+                    "Thodi si smile aur full energy ke saath shuru kar"
+                )
+            )
+            in 12..16 -> GreetingSlot(
+                title = "Good Afternoon",
+                iconKind = "sun",
+                accent1 = Color.parseColor("#FBBF24"),
+                accent2 = Color.parseColor("#60A5FA"),
+                bgTop = Color.parseColor("#DF121D33"),
+                bgBot = Color.parseColor("#EA050D1E"),
+                messages = listOf(
+                    "Thoda paani pi le aur halki si break le le",
+                    "Aadha din nikal gaya, abhi full power baki hai!",
+                    "Stay calm, stay sharp — you're doing great",
+                    "Ek chhota focus sprint aur sab set ho jayega"
+                )
+            )
+            in 17..20 -> GreetingSlot(
+                title = "Good Evening",
+                iconKind = "sunset",
+                accent1 = Color.parseColor("#FB923C"),
+                accent2 = Color.parseColor("#F472B6"),
+                bgTop = Color.parseColor("#DF221028"),
+                bgBot = Color.parseColor("#EA080B1C"),
+                messages = listOf(
+                    "Shaam ka sukoon — thoda music, thoda revision",
+                    "Golden hour vibes — breathe easy & recharge",
+                    "Aaj jitna kiya uske liye proud feel kar!",
+                    "Chai ya lo-fi ke saath mast evening vibe"
+                )
+            )
+            in 21..23 -> GreetingSlot(
+                title = "Good Night",
+                iconKind = "moon",
+                accent1 = Color.parseColor("#818CF8"),
+                accent2 = Color.parseColor("#38BDF8"),
+                bgTop = Color.parseColor("#DF0C1330"),
+                bgBot = Color.parseColor("#EE040714"),
+                messages = listOf(
+                    "Aaj ka effort kaafi tha — ab aaram se so ja",
+                    "Sweet dreams — kal nayi energy se milte hain",
+                    "Phone thoda side rakh aur achi neend le",
+                    "Shant raat, pyaare khwaab — take good rest"
+                )
+            )
+            else -> GreetingSlot(
+                title = "Late Night",
+                iconKind = "stars",
+                accent1 = Color.parseColor("#C084FC"),
+                accent2 = Color.parseColor("#FDE047"),
+                bgTop = Color.parseColor("#DF110C29"),
+                bgBot = Color.parseColor("#EE040612"),
+                messages = listOf(
+                    "Sab so rahe hain, tu apna future bana raha hai",
+                    "Quiet night, sharp focus — zyada late mat jagna",
+                    "Midnight hustle — thoda rest bhi zaroori hai",
+                    "Taaron ke neeche sukoon — keep shining bright"
+                )
+            )
+        }
+
+        private fun renderGreetingsCardBitmap(userName: String, quoteIdx: Int, wDp: Int, hDp: Int): Bitmap {
+            val ratio = (wDp.toFloat() / hDp.toFloat()).coerceIn(0.65f, 1.85f)
+            val baseSide = 600
+            val w: Int
+            val h: Int
+            if (ratio >= 1f) {
+                w = baseSide
+                h = (baseSide / ratio).roundToInt().coerceAtLeast(360)
+            } else {
+                h = baseSide
+                w = (baseSide * ratio).roundToInt().coerceAtLeast(360)
+            }
+
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val minSide = minOf(w, h).toFloat()
+            val sc = minSide / 580f
+
+            val cal = Calendar.getInstance()
+            val slot = getGreetingSlot(cal.get(Calendar.HOUR_OF_DAY))
+            val pal = LiquidGlassWidgetPainter.GlassPalette(
+                accent1 = slot.accent1,
+                accent2 = slot.accent2,
+                bgLeft = slot.bgTop,
+                bgMid = Color.parseColor("#E9060C1C"),
+                bgRight = slot.bgBot
+            )
+
+            val pad = 10f * sc
+            val rect = RectF(pad, pad, w - pad, h - pad)
+            val radius = 64f * sc
+            LiquidGlassWidgetPainter.drawObsidianCard(c, rect, radius, pal, strokeW = 3.2f * sc, glow1Alpha = 58, glow2Alpha = 42)
+
+            // Top row: Left Date pill + Right Glowing Time-of-Day Icon medallion
+            val topPad = pad + 38f * sc
+            val sidePad = pad + 38f * sc
+            val dateStr = SimpleDateFormat("EEE • d MMM", Locale.ENGLISH).format(Date()).uppercase(Locale.ENGLISH)
+            val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E2E8F0")
+                textSize = 23f * sc
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                letterSpacing = 0.06f
+            }
+            val dateW = datePaint.measureText(dateStr) + 34f * sc
+            val dateRect = RectF(sidePad, topPad, sidePad + dateW, topPad + 46f * sc)
+            c.drawRoundRect(dateRect, 23f * sc, 23f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#38192C4E")
+            })
+            c.drawRoundRect(dateRect, 23f * sc, 23f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f * sc
+                color = Color.parseColor("#38FFFFFF")
+            })
+            val dfm = datePaint.fontMetrics
+            c.drawText(dateStr, dateRect.left + 17f * sc, dateRect.centerY() - (dfm.ascent + dfm.descent) / 2f, datePaint)
+
+            // Right glowing icon disc
+            val discR = 38f * sc
+            val discCx = w - sidePad - discR
+            val discCy = topPad + discR * 0.72f
+            c.drawCircle(discCx, discCy, discR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#C4040915")
+            })
+            c.drawCircle(discCx, discCy, discR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.0f * sc
+                shader = LinearGradient(
+                    discCx - discR, discCy - discR, discCx + discR, discCy + discR,
+                    slot.accent1, slot.accent2, Shader.TileMode.CLAMP
+                )
+            })
+            drawGreetingIcon(c, slot.iconKind, discCx, discCy, 20f * sc, slot.accent1, slot.accent2)
+
+            // Main Greeting Title + Personalized Name
+            val textMaxW = (w - sidePad * 2f).coerceAtLeast(200f)
+            val greetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 48f * sc
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            }
+            while (greetPaint.measureText(slot.title) > textMaxW && greetPaint.textSize > 32f * sc) {
+                greetPaint.textSize -= 2f
+            }
+            val greetY = topPad + 126f * sc
+            c.drawText(slot.title, sidePad, greetY, greetPaint)
+
+            val displayName = if (userName.isNotBlank()) "$userName ✨" else "Shine On ✨"
+            val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 44f * sc
+                typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                shader = LinearGradient(sidePad, 0f, sidePad + textMaxW * 0.75f, 0f, slot.accent1, slot.accent2, Shader.TileMode.CLAMP)
+            }
+            while (namePaint.measureText(displayName) > textMaxW && namePaint.textSize > 28f * sc) {
+                namePaint.textSize -= 2f
+            }
+            val nameY = greetY + 56f * sc
+            c.drawText(displayName, sidePad, nameY, namePaint)
+
+            // Subtle divider line
+            val divY = nameY + 26f * sc
+            c.drawLine(sidePad, divY, sidePad + 115f * sc, divY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                strokeWidth = 3.2f * sc
+                strokeCap = Paint.Cap.ROUND
+                shader = LinearGradient(sidePad, 0f, sidePad + 115f * sc, 0f, slot.accent1, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+
+            // Sweet wrapped greeting message
+            val msg = slot.messages[(quoteIdx + cal.get(Calendar.DAY_OF_YEAR)) % slot.messages.size]
+            val msgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E2E8F0")
+                textSize = 29f * sc
+                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            }
+            val lines = LiquidGlassWidgetPainter.wrapLines(msg, msgPaint, textMaxW, maxLines = 3)
+            var lineY = divY + 46f * sc
+            for (ln in lines) {
+                c.drawText(ln, sidePad, lineY, msgPaint)
+                lineY += 38f * sc
+            }
+
+            // Bottom subtle live mood hint
+            val footY = h - pad - 34f * sc
+            c.drawCircle(sidePad + 7f * sc, footY - 8f * sc, 5.5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = slot.accent1
+            })
+            val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                textSize = 21f * sc
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+            c.drawText("Tap for a new vibe", sidePad + 22f * sc, footY, footPaint)
+
+            return bmp
+        }
+
+        private fun drawGreetingIcon(c: Canvas, kind: String, cx: Float, cy: Float, r: Float, c1: Int, c2: Int) {
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, c1, c2, Shader.TileMode.CLAMP)
+            }
+            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = r * 0.16f
+                strokeCap = Paint.Cap.ROUND
+                color = c1
+            }
+            when (kind) {
+                "sunrise" -> {
+                    c.drawArc(RectF(cx - r * 0.65f, cy - r * 0.35f, cx + r * 0.65f, cy + r * 0.95f), 180f, 180f, true, fill)
+                    c.drawLine(cx - r * 0.95f, cy + r * 0.38f, cx + r * 0.95f, cy + r * 0.38f, stroke)
+                    c.drawLine(cx, cy - r * 0.92f, cx, cy - r * 0.56f, stroke)
+                    c.drawLine(cx - r * 0.7f, cy - r * 0.52f, cx - r * 0.45f, cy - r * 0.28f, stroke)
+                    c.drawLine(cx + r * 0.7f, cy - r * 0.52f, cx + r * 0.45f, cy - r * 0.28f, stroke)
+                }
+                "sun" -> {
+                    c.drawCircle(cx, cy, r * 0.52f, fill)
+                    for (i in 0 until 8) {
+                        val a = Math.toRadians(i * 45.0)
+                        c.drawLine(
+                            cx + (r * 0.70f * cos(a)).toFloat(),
+                            cy + (r * 0.70f * sin(a)).toFloat(),
+                            cx + (r * 0.98f * cos(a)).toFloat(),
+                            cy + (r * 0.98f * sin(a)).toFloat(),
+                            stroke
+                        )
+                    }
+                }
+                "sunset" -> {
+                    c.drawArc(RectF(cx - r * 0.65f, cy - r * 0.45f, cx + r * 0.65f, cy + r * 0.85f), 180f, 180f, true, fill)
+                    c.drawLine(cx - r * 0.95f, cy + r * 0.25f, cx + r * 0.95f, cy + r * 0.25f, stroke)
+                    stroke.color = c2
+                    c.drawLine(cx - r * 0.62f, cy + r * 0.56f, cx + r * 0.62f, cy + r * 0.56f, stroke)
+                }
+                else -> {
+                    // Glowing crescent moon + tiny twinkling star
+                    val moonPath = Path().apply {
+                        addCircle(cx - r * 0.08f, cy, r * 0.72f, Path.Direction.CW)
+                    }
+                    val cutPath = Path().apply {
+                        addCircle(cx + r * 0.34f, cy - r * 0.24f, r * 0.62f, Path.Direction.CW)
+                    }
+                    moonPath.op(cutPath, Path.Op.DIFFERENCE)
+                    c.drawPath(moonPath, fill)
+                    // 4-point sparkle star beside moon
+                    val sx = cx + r * 0.55f
+                    val sy = cy - r * 0.45f
+                    val sr = r * 0.28f
+                    val star = Path().apply {
+                        moveTo(sx, sy - sr)
+                        quadTo(sx, sy, sx + sr, sy)
+                        quadTo(sx, sy, sx, sy + sr)
+                        quadTo(sx, sy, sx - sr, sy)
+                        quadTo(sx, sy, sx, sy - sr)
+                        close()
+                    }
+                    c.drawPath(star, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c2 })
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Ultra-Premium Liquid-Glass Google Search Pill Widget (Locked 56dp Slim Height):
+ * - Direct PendingIntent launch to Google Search, Google Voice Search (Mic) & Google Lens — ZERO app flash!
+ * - Dynamic user name (Custom Settings -> Google DisplayName -> Email Username -> Clean generic)
  */
 class GoogleSearchWidgetProvider : AppWidgetProvider() {
 
@@ -774,62 +1678,91 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
 
     companion object {
 
+        private const val GOOGLE_PKG = "com.google.android.googlequicksearchbox"
+
         fun updateAll(context: Context) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, GoogleSearchWidgetProvider::class.java))
             for (id in ids) updateSingle(context, mgr, id)
         }
 
-        private fun extractFriendlyFirstName(rawInput: String): String {
-            val cleaned = rawInput.trim()
-            if (cleaned.isBlank()) return ""
-            val tokens = cleaned
-                .replace(Regex("[._\\-0-9]+"), " ")
-                .trim()
-                .split(Regex("\\s+"))
-                .filter { it.length in 2..14 && it.all { ch -> ch.isLetter() } }
-            if (tokens.isEmpty()) return ""
-
-            val skipPrefixes = setOf("mohammad", "mohammed", "muhammad", "md", "mr", "ms", "mrs", "dr", "student", "user", "admin")
-            val picked = tokens.firstOrNull { it.lowercase(Locale.ENGLISH) !in skipPrefixes } ?: tokens.last()
-            return picked.lowercase(Locale.ENGLISH).replaceFirstChar { it.uppercaseChar() }
+        private fun isExportedAndResolvable(context: Context, intent: Intent): Boolean {
+            return try {
+                val info = context.packageManager.resolveActivity(intent, 0) ?: return false
+                info.activityInfo?.exported == true
+            } catch (_: Throwable) {
+                false
+            }
         }
 
-        private fun resolveUserWidgetName(prefs: PrefsManager): String {
-            // 1. Check if user explicitly customized their own name in Settings (ignore default developer placeholder!)
-            val defaultDevNames = setOf("mohammad arshad", "dark_eio", "@dark_eio", "novapulse", "student", "")
-            val customDev = prefs.devName.trim()
-            if (customDev.lowercase(Locale.ENGLISH) !in defaultDevNames) {
-                val n = extractFriendlyFirstName(customDev)
-                if (n.isNotBlank()) return n
+        private fun buildDirectGooglePendingIntent(
+            context: Context,
+            mode: String,
+            fallbackAction: String,
+            reqCode: Int
+        ): PendingIntent {
+            val candidates: List<Intent> = when (mode) {
+                "voice" -> listOf(
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "$GOOGLE_PKG.VoiceSearchActivity")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    },
+                    Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                        setPackage(GOOGLE_PKG)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                    Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                "lens" -> listOfNotNull(
+                    context.packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "com.google.android.apps.search.lens.LensExportedActivity")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "com.google.android.apps.lens.MainActivity")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                else -> listOfNotNull(
+                    Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "$GOOGLE_PKG.SearchActivity")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    },
+                    context.packageManager.getLaunchIntentForPackage(GOOGLE_PKG)?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
             }
 
-            val customSig = prefs.signatureName.trim()
-            if (customSig.lowercase(Locale.ENGLISH) !in defaultDevNames && !customSig.equals("arshad", ignoreCase = true)) {
-                val n = extractFriendlyFirstName(customSig)
-                if (n.isNotBlank()) return n
+            val resolved = candidates.firstOrNull { isExportedAndResolvable(context, it) }
+            if (resolved != null) {
+                return PendingIntent.getActivity(
+                    context,
+                    reqCode,
+                    resolved,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
             }
-
-            // 2. Otherwise automatically pick signed-in Google Account displayName or Email username!
-            val cloudUser = try { NovaCloudHub.getCurrentUser() } catch (_: Throwable) { null }
-            val gDisplay = cloudUser?.displayName?.trim().orEmpty()
-            if (gDisplay.isNotBlank()) {
-                val n = extractFriendlyFirstName(gDisplay)
-                if (n.isNotBlank()) return n
-            }
-            val gEmail = cloudUser?.email?.trim().orEmpty()
-            if (gEmail.contains("@")) {
-                val emailPrefix = gEmail.substringBefore("@")
-                val n = extractFriendlyFirstName(emailPrefix)
-                if (n.isNotBlank()) return n
-            }
-
-            // 3. Not signed in & default settings -> clean generic friendly prompt (never hardcode "Arshad"!)
-            return ""
+            return WidgetRefreshHelper.buildMainPendingIntent(context, fallbackAction, reqCode)
         }
 
         private fun buildFriendlySearchPrompt(prefs: PrefsManager): String {
-            val firstName = resolveUserWidgetName(prefs)
+            val firstName = WidgetRefreshHelper.resolveUserWidgetName(prefs)
             val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
             return if (firstName.isNotBlank()) {
                 when (hr) {
@@ -857,7 +1790,6 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             try {
                 val prefs = PrefsManager(context)
                 val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
-                // Match exact width-to-56dp height ratio so icons & typography are 100% distortion-free!
                 val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(220, 440)
                 val promptText = buildFriendlySearchPrompt(prefs)
                 val bmp = renderLuxuryGlassPillBitmap(prefs.themeStyle, wDp, promptText)
@@ -867,15 +1799,15 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
 
                 views.setOnClickPendingIntent(
                     R.id.hitGoogleSearch,
-                    WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH, 9101 + widgetId)
+                    buildDirectGooglePendingIntent(context, "search", WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH, 9101 + widgetId)
                 )
                 views.setOnClickPendingIntent(
                     R.id.hitGoogleVoice,
-                    WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE, 9201 + widgetId)
+                    buildDirectGooglePendingIntent(context, "voice", WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE, 9201 + widgetId)
                 )
                 views.setOnClickPendingIntent(
                     R.id.hitGoogleLens,
-                    WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS, 9301 + widgetId)
+                    buildDirectGooglePendingIntent(context, "lens", WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS, 9301 + widgetId)
                 )
                 WidgetRefreshHelper.safeUpdate(manager, widgetId, views)
             } catch (_: Throwable) {
@@ -888,99 +1820,15 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             val h = (w.toFloat() * pillHeightDp / widgetWidthDp.toFloat()).roundToInt().coerceIn(156, 224)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
-            val sc = h / 186f // Proportional scale unit so circles stay 100% round at any launcher grid width!
-
-            val (accent1, accent2, bgLeft, bgMid, bgRight) = when (themeStyle) {
-                PrefsManager.THEME_EMERALD_CYAN -> arrayOf(
-                    Color.parseColor("#34D399"),
-                    Color.parseColor("#38BDF8"),
-                    Color.parseColor("#DF06181C"),
-                    Color.parseColor("#E6040D16"),
-                    Color.parseColor("#DF071B26")
-                )
-                PrefsManager.THEME_ROSE_VIOLET -> arrayOf(
-                    Color.parseColor("#F472B6"),
-                    Color.parseColor("#A78BFA"),
-                    Color.parseColor("#DF180922"),
-                    Color.parseColor("#E60A0618"),
-                    Color.parseColor("#DF160B28")
-                )
-                else -> arrayOf(
-                    Color.parseColor("#38BDF8"),
-                    Color.parseColor("#FDE047"),
-                    Color.parseColor("#DF09162D"),
-                    Color.parseColor("#E8050B18"),
-                    Color.parseColor("#DF0B1830")
-                )
-            }
+            val sc = h / 186f
+            val pal = LiquidGlassWidgetPainter.palette(themeStyle)
 
             val pad = 7f * sc
             val pillRect = RectF(pad, pad, w - pad, h - pad)
             val radius = pillRect.height() / 2f
-            val pillPath = Path().apply { addRoundRect(pillRect, radius, radius, Path.Direction.CW) }
+            LiquidGlassWidgetPainter.drawObsidianCard(c, pillRect, radius, pal, strokeW = 2.8f * sc, glow1Alpha = 44, glow2Alpha = 34)
 
-            // 1. Sleek Translucent Obsidian Liquid-Glass Body
-            c.drawPath(pillPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
-                    intArrayOf(bgLeft, bgMid, bgRight),
-                    floatArrayOf(0f, 0.5f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            })
-
-            // 2. Soft Ambient Glows + Top Specular Glass Reflection (clipped cleanly inside pill)
-            c.save()
-            c.clipPath(pillPath)
-
-            c.drawCircle(95f * sc, h * 0.5f, 165f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    95f * sc, h * 0.5f, 165f * sc,
-                    Color.argb(44, Color.red(accent1), Color.green(accent1), Color.blue(accent1)),
-                    Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP
-                )
-            })
-            c.drawCircle(w - 130f * sc, h * 0.5f, 175f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    w - 130f * sc, h * 0.5f, 175f * sc,
-                    Color.argb(34, Color.red(accent2), Color.green(accent2), Color.blue(accent2)),
-                    Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP
-                )
-            })
-
-            // Subtle upper-half liquid glass highlight
-            c.drawRect(
-                RectF(pillRect.left, pillRect.top, pillRect.right, pillRect.top + pillRect.height() * 0.46f),
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        0f, pillRect.top, 0f, pillRect.top + pillRect.height() * 0.46f,
-                        Color.argb(26, 255, 255, 255),
-                        Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP
-                    )
-                }
-            )
-            c.restore()
-
-            // 3. Razor-Thin Premium Luminous Glass Rim
-            c.drawPath(pillPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 2.8f * sc
-                shader = LinearGradient(
-                    pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
-                    intArrayOf(
-                        Color.argb(190, Color.red(accent1), Color.green(accent1), Color.blue(accent1)),
-                        Color.argb(120, 255, 255, 255),
-                        Color.argb(185, Color.red(accent2), Color.green(accent2), Color.blue(accent2))
-                    ),
-                    floatArrayOf(0f, 0.52f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            })
-
-            // 4. Left Floating Dark Medallion + Crisp 4-Color Google 'G'
+            // Left Floating Dark Medallion + Crisp 4-Color Google 'G'
             val gCx = pad + radius
             val gCy = h / 2f
             val gDiscR = 54f * sc
@@ -992,14 +1840,14 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
                 strokeWidth = 2.0f * sc
                 shader = LinearGradient(
                     gCx - gDiscR, gCy - gDiscR, gCx + gDiscR, gCy + gDiscR,
-                    Color.argb(170, Color.red(accent1), Color.green(accent1), Color.blue(accent1)),
-                    Color.argb(150, Color.red(accent2), Color.green(accent2), Color.blue(accent2)),
+                    Color.argb(170, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                    Color.argb(150, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)),
                     Shader.TileMode.CLAMP
                 )
             })
             drawGoogleG(c, gCx, gCy, 27f * sc)
 
-            // 5. Right Inset Frosted Dual-Action Capsule (Mic at 79% width, Lens at 93% width)
+            // Right Inset Frosted Dual-Action Capsule (Mic at 79% width, Lens at 92.5% width)
             val micCx = w * 0.79f
             val lensCx = w * 0.925f
             val capsuleLeft = w * 0.72f + 4f * sc
@@ -1018,7 +1866,6 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
                 color = Color.parseColor("#3DFFFFFF")
             })
 
-            // Hairline separator between Mic & Lens inside the inset glass capsule
             val midCapX = (micCx + lensCx) / 2f
             c.drawLine(midCapX, capsuleTop + 22f * sc, midCapX, capsuleBot - 22f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 strokeWidth = 1.6f * sc
@@ -1028,7 +1875,7 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             drawGoogleMic(c, micCx, gCy, sc * 0.88f)
             drawGoogleLens(c, lensCx, gCy, sc * 0.88f)
 
-            // 6. Friendly Personalized Prompt Text (auto-fits smoothly between 'G' and right capsule!)
+            // Friendly Personalized Prompt Text
             val textLeft = gCx + gDiscR + 28f * sc
             val maxTextW = (capsuleLeft - textLeft - 20f * sc).coerceAtLeast(120f)
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1037,7 +1884,6 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 letterSpacing = 0.01f
             }
-            // Gently scale down font size slightly if name/prompt is long so nothing ever gets clipped!
             while (textPaint.measureText(promptText) > maxTextW && textPaint.textSize > 26f * sc) {
                 textPaint.textSize -= 2f
             }

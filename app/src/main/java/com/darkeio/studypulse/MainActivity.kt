@@ -6326,6 +6326,7 @@ class MainActivity : AppCompatActivity() {
         btnFullPlayerLike.setOnClickListener {
             val t = NovaMusicEngine.currentTrack ?: return@setOnClickListener
             val liked = prefs.toggleLikedTrack(t)
+            NovaMusicEngine.recordLikeSignal(this, t, liked)
             btnFullPlayerLike.text = if (liked) "♥" else "♡"
             refreshMusicStatsAndCarousels(force = true)
             if (collectionOverlay?.visibility == View.VISIBLE) refreshActiveCollectionContent()
@@ -6754,6 +6755,8 @@ class MainActivity : AppCompatActivity() {
                     val isCurrentlySelected = NovaMusicEngine.currentTrack?.id == track.id
                     if (isCurrentlySelected) {
                         NovaMusicEngine.togglePlayPause(this@MainActivity)
+                    } else if (activeMusicFilter == "ONLINE" && holderMap === musicRowHolders) {
+                        NovaMusicEngine.playSearchTrackWithSmartRadio(this@MainActivity, track)
                     } else {
                         val playList = sourceQueue ?: currentTrackList
                         val safeIdx = playList.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else queueIndex }
@@ -6879,6 +6882,8 @@ class MainActivity : AppCompatActivity() {
                     val isCurrentlySelected = NovaMusicEngine.currentTrack?.id == track.id
                     if (isCurrentlySelected) {
                         NovaMusicEngine.togglePlayPause(this@MainActivity)
+                    } else if (activeMusicFilter == "ONLINE" && holderMap === musicRowHolders) {
+                        NovaMusicEngine.playSearchTrackWithSmartRadio(this@MainActivity, track)
                     } else {
                         val playList = sourceQueue ?: currentTrackList
                         val safeIdx = playList.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else queueIndex }
@@ -6916,6 +6921,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 setOnClickListener {
                     isLiked = prefs.toggleLikedTrack(track)
+                    NovaMusicEngine.recordLikeSignal(this@MainActivity, track, isLiked)
                     setImageDrawable(
                         VectorGlyphDrawable(
                             if (isLiked) "heart_filled" else "heart_outline",
@@ -7975,6 +7981,7 @@ class MainActivity : AppCompatActivity() {
             if (fresh != null) {
                 bindWeatherUi(fresh)
                 refreshWidgetsAsync()
+                NovaCloudHub.checkAndNotifyBadWeather(this, fresh, forceTest = false)
                 if (showErrorToast) Toast.makeText(this, "Weather updated: ${fresh.cityName}", Toast.LENGTH_SHORT).show()
             } else if (showErrorToast) {
                 Toast.makeText(this, "City not found. Check spelling (e.g. Lakhimpur Kheri)", Toast.LENGTH_LONG).show()
@@ -8011,6 +8018,10 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Live Weather Report")
             .setMessage(msg)
             .setPositiveButton("Refresh Now") { _, _ -> fetchAndDisplayWeather() }
+            .setNeutralButton("Test Alert") { _, _ ->
+                NovaCloudHub.postTestBadWeatherAlert(this, w)
+                Toast.makeText(this, "Bad Weather Alert notification triggered!", Toast.LENGTH_SHORT).show()
+            }
             .setNegativeButton("Close", null)
             .show()
     }

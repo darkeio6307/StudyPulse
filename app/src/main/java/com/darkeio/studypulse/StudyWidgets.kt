@@ -13,9 +13,11 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -89,7 +91,7 @@ object WidgetRefreshHelper {
 
     fun buildMainPendingIntent(context: Context, actionTag: String, reqCode: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_WIDGET_ACTION, actionTag)
         }
         return PendingIntent.getActivity(
@@ -737,15 +739,30 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
     }
 }
 
+/**
+ * Brand-New Flagship Frosted Cyber-Glass Google Search Bar Widget (4x1):
+ * - High-DPI Canvas-rendered frosted glass capsule synced to active NovaPulse theme (Blue-Gold / Emerald / Rose)
+ * - True 4-color precision Google 'G' emblem inside a glowing circular glass disc
+ * - Dedicated frosted circular Mic & Lens action buttons with pixel-aligned touch targets
+ */
 class GoogleSearchWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == BootReceiver.ACTION_REFRESH_WIDGETS) {
-            val mgr = AppWidgetManager.getInstance(context)
-            val ids = mgr.getAppWidgetIds(ComponentName(context, GoogleSearchWidgetProvider::class.java))
-            if (ids.isNotEmpty()) onUpdate(context, mgr, ids)
+        val act = intent.action ?: return
+        if (act == BootReceiver.ACTION_REFRESH_WIDGETS || act == AppWidgetManager.ACTION_APPWIDGET_UPDATE) {
+            updateAll(context)
         }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingle(context, appWidgetManager, appWidgetId)
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -753,26 +770,266 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+
+        fun updateAll(context: Context) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, GoogleSearchWidgetProvider::class.java))
+            for (id in ids) updateSingle(context, mgr, id)
+        }
+
         fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
-            val prefs = PrefsManager(context)
-            val views = RemoteViews(context.packageName, R.layout.widget_google_search)
+            try {
+                val prefs = PrefsManager(context)
+                val bmp = renderPremiumGoogleBarBitmap(prefs.themeStyle)
 
-            val bgBmp = CyberWidgetRenderer.renderChamferedGlassBg(780, 150, prefs.themeStyle, 28f, context)
-            views.setImageViewBitmap(R.id.ivGoogleBg, bgBmp)
+                val views = RemoteViews(context.packageName, R.layout.widget_google_search)
+                views.setImageViewBitmap(R.id.ivGoogleWidgetBg, bmp)
 
-            views.setOnClickPendingIntent(
-                R.id.btnGoogleTextSearch,
-                WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH, 320)
+                views.setOnClickPendingIntent(
+                    R.id.hitGoogleSearch,
+                    WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH, 9101 + widgetId)
+                )
+                views.setOnClickPendingIntent(
+                    R.id.hitGoogleVoice,
+                    WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE, 9201 + widgetId)
+                )
+                views.setOnClickPendingIntent(
+                    R.id.hitGoogleLens,
+                    WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS, 9301 + widgetId)
+                )
+                WidgetRefreshHelper.safeUpdate(manager, widgetId, views)
+            } catch (_: Throwable) {
+            }
+        }
+
+        private fun renderPremiumGoogleBarBitmap(themeStyle: String): Bitmap {
+            val w = 1080
+            val h = 216
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+
+            val (accent1, accent2, bgStart, bgEnd) = when (themeStyle) {
+                PrefsManager.THEME_EMERALD_CYAN -> arrayOf(
+                    Color.parseColor("#34D399"),
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#EC071E22"),
+                    Color.parseColor("#F004101B")
+                )
+                PrefsManager.THEME_ROSE_VIOLET -> arrayOf(
+                    Color.parseColor("#F472B6"),
+                    Color.parseColor("#A78BFA"),
+                    Color.parseColor("#EC1E0B29"),
+                    Color.parseColor("#F00B071C")
+                )
+                else -> arrayOf(
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#FDE047"),
+                    Color.parseColor("#EC0A1B38"),
+                    Color.parseColor("#F2050D1E")
+                )
+            }
+
+            val pad = 12f
+            val pillRect = RectF(pad, pad, w - pad, h - pad)
+            val radius = (h - pad * 2f) / 2f
+            val pillPath = Path().apply { addRoundRect(pillRect, radius, radius, Path.Direction.CW) }
+
+            // 1. Deep Frosted Glass Capsule Body
+            c.drawPath(pillPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
+                    intArrayOf(bgStart, bgEnd, bgStart),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+
+            // 2. Subtle Inner Aurora Glows + Top Glass Specular Sheen (clipped inside pill)
+            c.save()
+            c.clipPath(pillPath)
+
+            c.drawCircle(140f, h * 0.5f, 210f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    140f, h * 0.5f, 210f,
+                    Color.argb(46, Color.red(accent1), Color.green(accent1), Color.blue(accent1)),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            })
+            c.drawCircle(w - 150f, h * 0.5f, 230f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    w - 150f, h * 0.5f, 230f,
+                    Color.argb(42, Color.red(accent2), Color.green(accent2), Color.blue(accent2)),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            })
+
+            c.drawRect(
+                RectF(pillRect.left, pillRect.top, pillRect.right, pillRect.top + (pillRect.height() * 0.44f)),
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, pillRect.top, 0f, pillRect.top + pillRect.height() * 0.44f,
+                        Color.argb(30, 255, 255, 255),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP
+                    )
+                }
             )
-            views.setOnClickPendingIntent(
-                R.id.btnGoogleVoice,
-                WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE, 321)
+            c.restore()
+
+            // 3. Outer Luminous Dual-Tone Gradient Border
+            c.drawPath(pillPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 4.2f
+                shader = LinearGradient(
+                    pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
+                    intArrayOf(accent1, Color.parseColor("#AAFFFFFF"), accent2),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+
+            // 4. Left Glowing Circular Disc + Precision 4-Color Google 'G' Logo
+            val gCx = 110f
+            val gCy = h / 2f
+            val gDiscR = 62f
+            c.drawCircle(gCx, gCy, gDiscR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E6040B1A")
+            })
+            c.drawCircle(gCx, gCy, gDiscR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.8f
+                shader = LinearGradient(gCx - gDiscR, gCy - gDiscR, gCx + gDiscR, gCy + gDiscR, accent1, accent2, Shader.TileMode.CLAMP)
+            })
+            drawGoogleG(c, gCx, gCy, 32f)
+
+            // 5. Crisp Modern "Search Google..." Label
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#E2E8F0")
+                textSize = 46f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                letterSpacing = 0.02f
+            }
+            val fm = textPaint.fontMetrics
+            val textY = h / 2f - (fm.ascent + fm.descent) / 2f
+            c.drawText("Search Google...", 202f, textY, textPaint)
+
+            // Subtle Vertical Glass Divider before right controls
+            val divX = w * 0.72f - 6f
+            c.drawLine(divX, h * 0.27f, divX, h * 0.73f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                strokeWidth = 2.2f
+                color = Color.parseColor("#38FFFFFF")
+            })
+
+            // 6. Right Mic Circular Glass Button (aligned to hitGoogleVoice: 72% -> 86%, center = 79%)
+            val micCx = w * 0.79f
+            val micCy = h / 2f
+            drawActionGlassDisc(c, micCx, micCy, 56f, accent1)
+            drawGoogleMic(c, micCx, micCy)
+
+            // 7. Right Lens Circular Glass Button (aligned to hitGoogleLens: 86% -> 100%, center = 93%)
+            val lensCx = w * 0.93f - 4f
+            val lensCy = h / 2f
+            drawActionGlassDisc(c, lensCx, lensCy, 56f, accent2)
+            drawGoogleLens(c, lensCx, lensCy)
+
+            return bmp
+        }
+
+        private fun drawActionGlassDisc(canvas: Canvas, cx: Float, cy: Float, r: Float, rimAccent: Int) {
+            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#4414284B")
+            })
+            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.4f
+                color = Color.argb(120, Color.red(rimAccent), Color.green(rimAccent), Color.blue(rimAccent))
+            })
+        }
+
+        private fun drawGoogleG(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+            val arcRect = RectF(cx - r, cy - r, cx + r, cy + r)
+            val strokeW = r * 0.42f
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = strokeW
+                strokeCap = Paint.Cap.BUTT
+            }
+            p.color = Color.parseColor("#EA4335")
+            canvas.drawArc(arcRect, 200f, 118f, false, p)
+            p.color = Color.parseColor("#FBBC05")
+            canvas.drawArc(arcRect, 145f, 62f, false, p)
+            p.color = Color.parseColor("#34A853")
+            canvas.drawArc(arcRect, 38f, 112f, false, p)
+            p.color = Color.parseColor("#4285F4")
+            canvas.drawArc(arcRect, -12f, 56f, false, p)
+            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#4285F4")
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(
+                RectF(cx - 2f, cy - strokeW * 0.48f, cx + r + strokeW * 0.45f, cy + strokeW * 0.52f),
+                4f, 4f, barPaint
             )
-            views.setOnClickPendingIntent(
-                R.id.btnGoogleLens,
-                WidgetRefreshHelper.buildMainPendingIntent(context, WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS, 322)
-            )
-            WidgetRefreshHelper.safeUpdate(manager, widgetId, views)
+        }
+
+        private fun drawGoogleMic(canvas: Canvas, cx: Float, cy: Float) {
+            val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#4285F4")
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(RectF(cx - 12f, cy - 30f, cx + 12f, cy + 6f), 12f, 12f, headPaint)
+
+            val arcRect = RectF(cx - 23f, cy - 20f, cx + 23f, cy + 17f)
+            val cradle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 6.2f
+                strokeCap = Paint.Cap.ROUND
+            }
+            cradle.color = Color.parseColor("#FBBC05")
+            canvas.drawArc(arcRect, 118f, 62f, false, cradle)
+            cradle.color = Color.parseColor("#EA4335")
+            canvas.drawArc(arcRect, 0f, 124f, false, cradle)
+
+            val green = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#34A853")
+                style = Paint.Style.STROKE
+                strokeWidth = 6.2f
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawLine(cx, cy + 18f, cx, cy + 31f, green)
+            canvas.drawLine(cx - 12f, cy + 31f, cx + 12f, cy + 31f, green)
+        }
+
+        private fun drawGoogleLens(canvas: Canvas, cx: Float, cy: Float) {
+            val s = 23f
+            val r = 11f
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 6.2f
+                strokeCap = Paint.Cap.ROUND
+            }
+            p.color = Color.parseColor("#4285F4")
+            canvas.drawArc(RectF(cx - s, cy - s, cx - s + r * 2f, cy - s + r * 2f), 180f, 90f, false, p)
+            canvas.drawLine(cx - s + r, cy - s, cx + 2f, cy - s, p)
+            canvas.drawLine(cx - s, cy - s + r, cx - s, cy + 2f, p)
+
+            p.color = Color.parseColor("#EA4335")
+            canvas.drawArc(RectF(cx + s - r * 2f, cy - s, cx + s, cy - s + r * 2f), 270f, 90f, false, p)
+            canvas.drawLine(cx + 2f, cy - s, cx + s - r, cy - s, p)
+            canvas.drawLine(cx + s, cy - s + r, cx + s, cy + 2f, p)
+
+            p.color = Color.parseColor("#FBBC05")
+            canvas.drawArc(RectF(cx - s, cy + s - r * 2f, cx - s + r * 2f, cy + s), 90f, 90f, false, p)
+            canvas.drawLine(cx - s, cy + 2f, cx - s, cy + s - r, p)
+            canvas.drawLine(cx - s + r, cy + s, cx + 2f, cy + s, p)
+
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            fill.color = Color.parseColor("#34A853")
+            canvas.drawCircle(cx + 15f, cy + 15f, 6.5f, fill)
+            fill.color = Color.parseColor("#4285F4")
+            canvas.drawCircle(cx, cy, 9.5f, fill)
         }
     }
 }

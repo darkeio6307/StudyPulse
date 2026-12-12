@@ -2,48 +2,56 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="2dp">
+    android:paddingLeft="4dp"
+    android:paddingRight="4dp">
 
-    <ImageView
-        android:id="@+id/ivGoogleWidgetBg"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:scaleType="fitXY"
-        android:contentDescription="Google Glass Search Widget" />
+        android:layout_height="56dp"
+        android:layout_gravity="center_vertical">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
-
-        <FrameLayout
-            android:id="@+id/hitGoogleSearch"
-            android:layout_width="0dp"
+        <ImageView
+            android:id="@+id/ivGoogleWidgetBg"
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_weight="0.72"
-            android:background="@android:color/transparent"
-            android:clickable="true"
-            android:focusable="true" />
+            android:scaleType="fitXY"
+            android:contentDescription="NovaPulse Google Search Pill" />
 
-        <FrameLayout
-            android:id="@+id/hitGoogleVoice"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_weight="0.14"
-            android:background="@android:color/transparent"
-            android:clickable="true"
-            android:focusable="true" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
 
-        <FrameLayout
-            android:id="@+id/hitGoogleLens"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="0.14"
-            android:background="@android:color/transparent"
-            android:clickable="true"
-            android:focusable="true" />
+            <FrameLayout
+                android:id="@+id/hitGoogleSearch"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.72"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="true" />
 
-    </LinearLayout>
+            <FrameLayout
+                android:id="@+id/hitGoogleVoice"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.14"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <FrameLayout
+                android:id="@+id/hitGoogleLens"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.14"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="true" />
+
+        </LinearLayout>
+
+    </FrameLayout>
 
 </FrameLayout>

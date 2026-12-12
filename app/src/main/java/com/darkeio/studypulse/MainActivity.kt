@@ -361,7 +361,7 @@ class MainActivity : AppCompatActivity() {
     private var tvSideStatLiked: TextView? = null
     private var tvSideStatLocal: TextView? = null
 
-    // Ultra-Smooth 90Hz/120Hz/144Hz scroll & background offload engine
+    // Ultra-Smooth 90Hz/120Hz/144Hz Lazy-Loading & Background Offload Engine
     private val bgUiExecutor = Executors.newSingleThreadExecutor()
     private var lastCountdownCacheKey = ""
     private var cachedCountdownRing: Bitmap? = null
@@ -372,6 +372,34 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var lastUsageRefreshMs = 0L
     private var lastUiSyncMs = 0L
+    private var lastWidgetRefreshMs = 0L
+
+    // On-Demand Lazy Initialization Flags (keeps app cold-start fast & low-RAM!)
+    private var pyqTabBuilt = false
+    private var studyPdfUiBuilt = false
+    private var widgetGalleryBuilt = false
+    private var settingsEnhancedBuilt = false
+    private var sidebarEnhancedBuilt = false
+    private var musicFeedInitialized = false
+    private var pdfVisibleLimit = 20
+    private var cachedStatusBarTop = 0
+
+    // Guaranteed Voice Search fallback launcher for Google Widget Mic button
+    private val voiceSearchFallbackLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (!spoken.isNullOrBlank()) {
+            try {
+                val url = "https://www.google.com/search?q=" + Uri.encode(spoken)
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                finish()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private var pendingAdminPdfCallback: ((Uri) -> Unit)? = null
 
@@ -658,8 +686,6 @@ class MainActivity : AppCompatActivity() {
 
         safeRun("smoothScroll") { optimizeScrollPerformance() }
         safeRun("mockupMusic") { buildMockupNovaMusicUi() }
-        safeRun("mockupPdfStudy") { buildPdfLibraryStudyUi() }
-        safeRun("collectionPage") { buildCollectionOverlayPage() }
         safeRun("enhanceMini") { enhanceMiniPlayerBar() }
         safeRun("redesignFullPlayer") {
             redesignFullPlayerOverlay()
@@ -670,12 +696,6 @@ class MainActivity : AppCompatActivity() {
             upgradeHomeWelcomeAndOverlayUi()
         }
         safeRun("homeExamSheet") { injectHomeExamSheetCard() }
-        safeRun("fixSettings") {
-            injectExtraArtworkPickersIntoSettings()
-            setupModernPermissionRows()
-            injectStudyToolsIntoSettings()
-        }
-        safeRun("sidebarTools") { rebuildPremiumSidebarUi() }
         safeRun("cloudHubInit") {
             NovaCloudHub.init(this) {
                 if (uiInitialized && !isFinishing && !isDestroyed) {
@@ -692,7 +712,6 @@ class MainActivity : AppCompatActivity() {
         safeRun("switchTints") { fixNeonSwitchTints() }
         safeRun("fonts") { applyStylishFonts() }
         safeRun("artwork") { loadAppArtwork() }
-        safeRun("widgetGallery") { buildWidgetGallery() }
         safeRun("navSidebar") { setupNavigationAndSidebar() }
         safeRun("homeListeners") { setupHomeAndWidgetsListeners() }
         safeRun("musicListeners") { setupMusicAndPlayerListeners() }
@@ -705,14 +724,6 @@ class MainActivity : AppCompatActivity() {
         safeRun("widgetSchedule") { schedulePeriodicWidgetRefresh() }
         safeRun("examAlerts") { ExamReminderManager.rescheduleAll(this) }
         safeRun("musicEngine") { NovaMusicEngine.addListener(novaMusicListener) }
-
-        safeRun("localAudio") {
-            if (hasAudioPermission()) {
-                loadLocalSongsIntoUnifiedList(forceShow = false)
-            }
-            applyMusicFilter("ALL")
-        }
-        safeRun("autoScanPdfs") { scanDevicePdfsAsync(forceRefresh = true) }
 
         if (!prefs.termsAccepted) {
             safeRun("terms") { showTermsDialog(mandatory = true) }
@@ -746,10 +757,12 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         if (!uiInitialized) return
         safeRun("seedPdf") { seedLastPdfIntoLibraryIfNeeded() }
-        safeRun("rescanPdfs") { scanDevicePdfsAsync(forceRefresh = false) }
+        if (currentTab == 3 && studyPdfUiBuilt) {
+            safeRun("rescanPdfs") { scanDevicePdfsAsync(forceRefresh = false) }
+        }
         safeRun("cloudSyncResume") { syncCloudAuthUiState() }
         safeRun("syncUiState") { syncUiState() }
-        refreshWidgetsAsync()
+        refreshWidgetsAsync(force = false)
         if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
             mainHandler.removeCallbacks(musicSeekTicker)
             mainHandler.post(musicSeekTicker)
@@ -779,14 +792,18 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun refreshWidgetsAsync() {
+    private fun refreshWidgetsAsync(force: Boolean = true) {
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastWidgetRefreshMs) < 25_000L) return
+        lastWidgetRefreshMs = now
         val appCtx = applicationContext
-        Thread {
+        bgUiExecutor.execute {
             try {
                 WidgetRefreshHelper.refreshAllWidgets(appCtx)
+                GoogleSearchWidgetProvider.updateAll(appCtx)
             } catch (_: Throwable) {
             }
-        }.start()
+        }
     }
 
     private fun bindViews() {
@@ -1342,7 +1359,6 @@ class MainActivity : AppCompatActivity() {
                 endColor = endColor
             )
         }
-        view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     }
 
     private fun clipViewRounded(view: View, cornerDp: Int) {
@@ -1385,14 +1401,6 @@ class MainActivity : AppCompatActivity() {
                 v.isNestedScrollingEnabled = true
                 (v.getChildAt(0) as? ViewGroup)?.let { inner ->
                     inner.clipToPadding = false
-                    for (i in 0 until inner.childCount) {
-                        val child = inner.getChildAt(i)
-                        // Only GPU-cache fixed compact cards; skip giant dynamic list containers to prevent low-end GPU texture stalls
-                        val isDynamicList = (child is LinearLayout && child.childCount > 8)
-                        if (child.background != null && !isDynamicList) {
-                            child.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                        }
-                    }
                 }
             }
             optimizeHorizontalChildren(v)
@@ -1726,25 +1734,7 @@ class MainActivity : AppCompatActivity() {
         val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
         val tabContainer = tabWidgets.parent as? ViewGroup
 
-        // 1. Build PYQ + Important Tab & Full-Screen Paper Reader
-        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
-        val (pyqScroll, readerOv, refreshFn) = NovaPyqHub.buildPyqTabAndReader(
-            activity = this,
-            rootFrame = rootFrame,
-            insertReaderBefore = fullPlayerOverlay,
-            makeBackBtn = makeBack
-        )
-        tabPyq = pyqScroll
-        pyqReaderOverlay = readerOv
-        refreshPyqFn = refreshFn
-
-        if (tabContainer != null && pyqScroll.parent == null) {
-            tabContainer.addView(
-                pyqScroll,
-                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            )
-        }
-
+        // 1. Sync PYQ metadata quietly; inflate full PYQ Tab UI lazily on first PYQ tab tap!
         NovaPyqHub.initAndSync(this) {
             if (uiInitialized && !isFinishing && !isDestroyed) {
                 refreshPyqFn?.invoke()
@@ -2414,6 +2404,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 setOnClickListener {
                     activePdfFilter = key
+                    pdfVisibleLimit = 20
                     updatePdfFilterChipStyles()
                     renderPdfLibraryList()
                 }
@@ -2511,7 +2502,7 @@ class MainActivity : AppCompatActivity() {
 
         val savedItems = loadPdfLibraryList()
         val queryCheck = etPdfSearch?.text?.toString()?.trim()?.lowercase(Locale.ENGLISH) ?: ""
-        val pdfSig = "$activePdfFilter|$queryCheck|${hasAllFilesPermission()}|$isScanningDevicePdfs|${savedItems.size}|${devicePdfsCache.size}|${savedItems.take(5).joinToString(",") { "${it.uri}:${it.isFavorite}" }}"
+        val pdfSig = "$activePdfFilter|$queryCheck|$pdfVisibleLimit|${hasAllFilesPermission()}|$isScanningDevicePdfs|${savedItems.size}|${devicePdfsCache.size}|${savedItems.take(5).joinToString(",") { "${it.uri}:${it.isFavorite}" }}"
         if (!force && pdfSig == lastPdfListSignature && container.childCount > 0) return
         lastPdfListSignature = pdfSig
         container.removeAllViews()
@@ -2638,7 +2629,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        for (entry in filtered.take(120)) {
+        val showItems = filtered.take(pdfVisibleLimit)
+        for (entry in showItems) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2748,6 +2740,32 @@ class MainActivity : AppCompatActivity() {
             }
 
             container.addView(row)
+        }
+
+        if (filtered.size > pdfVisibleLimit) {
+            val remaining = filtered.size - pdfVisibleLimit
+            val btnLoadMore = TextView(this).apply {
+                text = "Load More PDFs (+${minOf(20, remaining)} of $remaining left)"
+                setTextColor(Color.parseColor("#7DD3FC"))
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#CC0A1D3B"))
+                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                }
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(12); bottomMargin = dp(8) }
+                setOnClickListener {
+                    pdfVisibleLimit += 20
+                    renderPdfLibraryList(force = true)
+                }
+            }
+            container.addView(btnLoadMore)
         }
     }
     // ================= MOCKUP-EXACT NOVAMUSIC UI =================
@@ -3310,6 +3328,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openCollectionPage(key: String) {
+        if (collectionOverlay == null) {
+            buildCollectionOverlayPage()
+            if (cachedStatusBarTop > 0) {
+                collectionRootLinear?.let { cr ->
+                    cr.setPadding(cr.paddingLeft, dp(16) + cachedStatusBarTop, cr.paddingRight, cr.paddingBottom)
+                }
+            }
+        }
         val overlay = collectionOverlay ?: return
         activeCollectionKey = key
         refreshActiveCollectionContent()
@@ -3790,6 +3816,7 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(topBarNormal) { _, insets ->
             val st = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
             if (st > 0) {
+                cachedStatusBarTop = st
                 topBarNormal.layoutParams = topBarNormal.layoutParams.apply { height = topBarBaseH + st }
                 topBarNormal.setPadding(topBarNormal.paddingLeft, dp(4) + st, topBarNormal.paddingRight, topBarNormal.paddingBottom)
                 musicRootLinear.setPadding(musicRootLinear.paddingLeft, musicBaseTop + st, musicRootLinear.paddingRight, musicRootLinear.paddingBottom)
@@ -5196,8 +5223,7 @@ class MainActivity : AppCompatActivity() {
             topBarGroup.addView(bellWrap, statusIdx + 1)
         }
 
-        // 2. Inject Google Account & Help Card at the top of Settings
-        injectCloudAccountCardIntoSettings()
+        // 2. Settings Account card is built lazily on first Settings tab open
 
         // 3. Register lightweight Music Room status listener + lazy-inflate overlays only when opened
         NovaLiveHub.setRoomStatusListener {
@@ -5906,6 +5932,67 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun ensurePyqTabBuilt() {
+        if (pyqTabBuilt) return
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
+        val tabContainer = tabWidgets.parent as? ViewGroup ?: return
+        pyqTabBuilt = true
+        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+        val (pyqScroll, readerOv, refreshFn) = NovaPyqHub.buildPyqTabAndReader(
+            activity = this,
+            rootFrame = rootFrame,
+            insertReaderBefore = fullPlayerOverlay,
+            makeBackBtn = makeBack
+        )
+        tabPyq = pyqScroll
+        pyqReaderOverlay = readerOv
+        refreshPyqFn = refreshFn
+        if (pyqScroll.parent == null) {
+            tabContainer.addView(
+                pyqScroll,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        }
+    }
+
+    private fun ensureStudyPdfUiBuilt() {
+        if (studyPdfUiBuilt) return
+        studyPdfUiBuilt = true
+        buildPdfLibraryStudyUi()
+        if (cachedStatusBarTop > 0) {
+            pdfRootLinear?.let { pr ->
+                pr.setPadding(pr.paddingLeft, dp(14) + cachedStatusBarTop, pr.paddingRight, pr.paddingBottom)
+            }
+        }
+    }
+
+    private fun ensureWidgetGalleryBuilt() {
+        if (widgetGalleryBuilt) return
+        widgetGalleryBuilt = true
+        buildWidgetGallery()
+    }
+
+    private fun ensureSettingsEnhancedBuilt() {
+        if (settingsEnhancedBuilt) return
+        settingsEnhancedBuilt = true
+        injectExtraArtworkPickersIntoSettings()
+        setupModernPermissionRows()
+        injectStudyToolsIntoSettings()
+        injectCloudAccountCardIntoSettings()
+        syncCloudAuthUiState()
+        syncUiState()
+    }
+
+    private fun ensureSidebarEnhancedBuilt() {
+        if (sidebarEnhancedBuilt) return
+        sidebarEnhancedBuilt = true
+        rebuildPremiumSidebarUi()
+        if (cachedStatusBarTop > 0) {
+            sidebarPanel.setPadding(sidebarPanel.paddingLeft, dp(18) + cachedStatusBarTop, sidebarPanel.paddingRight, sidebarPanel.paddingBottom)
+        }
+        syncCloudAuthUiState()
+    }
+
     private fun switchTab(index: Int) {
         val changed = (currentTab != index)
         currentTab = index
@@ -5980,22 +6067,42 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (index == 1) {
-            refreshPyqFn?.invoke()
-        } else if (index == 2) {
-            if (localSongsCache.isEmpty() && hasAudioPermission()) {
-                loadLocalSongsIntoUnifiedList(forceShow = false)
+        when (index) {
+            1 -> {
+                ensurePyqTabBuilt()
+                tabPyq?.visibility = View.VISIBLE
+                refreshPyqFn?.invoke()
             }
-            refreshMusicStatsAndCarousels(force = false)
-        } else if (index == 3) {
-            if (devicePdfsCache.isEmpty()) scanDevicePdfsAsync(forceRefresh = true)
-            renderPdfLibraryList()
+            2 -> {
+                if (!musicFeedInitialized) {
+                    musicFeedInitialized = true
+                    if (hasAudioPermission()) {
+                        loadLocalSongsIntoUnifiedList(forceShow = false)
+                    }
+                    applyMusicFilter("ALL")
+                } else if (localSongsCache.isEmpty() && hasAudioPermission()) {
+                    loadLocalSongsIntoUnifiedList(forceShow = false)
+                }
+                refreshMusicStatsAndCarousels(force = false)
+            }
+            3 -> {
+                ensureStudyPdfUiBuilt()
+                if (devicePdfsCache.isEmpty()) scanDevicePdfsAsync(forceRefresh = true)
+                renderPdfLibraryList()
+            }
+            4 -> {
+                ensureSettingsEnhancedBuilt()
+            }
+            5 -> {
+                ensureWidgetGalleryBuilt()
+            }
         }
         updateMiniPlayerVisibility()
     }
 
     private fun openSidebar() {
         if (sidebarBackdrop.visibility == View.VISIBLE) return
+        ensureSidebarEnhancedBuilt()
         renderDeveloperProfile()
         tvSideStatDays?.text = prefs.getDaysUntilExam().toString()
         tvSideStatLiked?.text = prefs.getLikedTracks().size.toString()
@@ -7671,23 +7778,86 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun tryStartVoiceIntent(intent: Intent): Boolean {
+        return try {
+            startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun openGoogleAction(mode: String) {
         try {
             when (mode) {
-                "voice" -> startActivity(Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                "voice" -> {
+                    val gPkg = "com.google.android.googlequicksearchbox"
+                    // Stage 1: Direct Google App Web Voice Search
+                    val directWebVoice = Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                        setPackage(gPkg)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (tryStartVoiceIntent(directWebVoice)) {
+                        finish()
+                        return
+                    }
+                    // Stage 2: Direct Google App Voice Command / Assistant Mic
+                    val directVoiceCmd = Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                        setPackage(gPkg)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (tryStartVoiceIntent(directVoiceCmd)) {
+                        finish()
+                        return
+                    }
+                    // Stage 3: System-wide Web Voice Search
+                    val sysWebVoice = Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (tryStartVoiceIntent(sysWebVoice)) {
+                        finish()
+                        return
+                    }
+                    // Stage 4: Guaranteed Speech Recognizer -> auto-opens Google Search with spoken words!
+                    try {
+                        val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search Google...")
+                        }
+                        voiceSearchFallbackLauncher.launch(recIntent)
+                        return
+                    } catch (_: Throwable) {
+                    }
+                    // Stage 5: System Voice Command or Google App fallback
+                    val fallbackVoice = Intent(Intent.ACTION_VOICE_COMMAND).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    if (!tryStartVoiceIntent(fallbackVoice)) {
+                        val gApp = packageManager.getLaunchIntentForPackage(gPkg)
+                        if (gApp != null) startActivity(gApp)
+                        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+                    }
+                    finish()
+                }
                 "lens" -> {
-                    val lensLaunch = packageManager.getLaunchIntentForPackage("com.google.ar.lens")
-                        ?: packageManager.getLaunchIntentForPackage("com.google.android.googlequicksearchbox")
-                    if (lensLaunch != null) startActivity(lensLaunch)
-                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com")))
+                    val lensDeep = Intent(Intent.ACTION_VIEW, Uri.parse("googleapp://lens")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (!tryStartVoiceIntent(lensDeep)) {
+                        val lensLaunch = packageManager.getLaunchIntentForPackage("com.google.ar.lens")
+                            ?: packageManager.getLaunchIntentForPackage("com.google.android.googlequicksearchbox")
+                        if (lensLaunch != null) startActivity(lensLaunch)
+                        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com")))
+                    }
+                    finish()
                 }
                 else -> {
                     val gApp = packageManager.getLaunchIntentForPackage("com.google.android.googlequicksearchbox")
                     if (gApp != null) startActivity(gApp)
                     else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+                    finish()
                 }
             }
-            finish()
         } catch (_: Exception) {
             Toast.makeText(this, "Could not launch Google", Toast.LENGTH_SHORT).show()
         }

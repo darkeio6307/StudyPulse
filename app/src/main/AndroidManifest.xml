@@ -57,6 +57,16 @@
         <intent>
             <action android:name="android.intent.action.SHOW_ALARMS" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google" android:host="lens" />
+        </intent>
+        <intent>
+            <action android:name="com.google.android.googlequicksearchbox.GOOGLE_SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="android.search.action.GLOBAL_SEARCH" />
+        </intent>
     </queries>
 
     <application
@@ -332,6 +342,22 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_google_search_info" />
+        </receiver>
+
+        <receiver
+            android:name=".GreetingsWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Greetings (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="com.darkeio.studypulse.CYCLE_GREETING" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
         </receiver>
 
         <provider

@@ -5787,7 +5787,8 @@ class MainActivity : AppCompatActivity() {
             WidgetEntry("Our Vibes Social Card", "2×2", "Cute editable chat & reels tracker", SocialVibesWidgetProvider::class.java),
             WidgetEntry("My Quick Notes", "2×2", "Sticky 3D neon glass note card", QuickNotesWidgetProvider::class.java),
             WidgetEntry("Neon Photo Frame", "2×2", "Flush rounded glowing personal photo widget", PhotoFrameWidgetProvider::class.java),
-            WidgetEntry("Google Glass Search Bar", "4×1", "Direct Search, Voice & Google Lens bar", GoogleSearchWidgetProvider::class.java)
+            WidgetEntry("Google Glass Search Bar", "4×1", "Direct Search, Voice & Google Lens bar", GoogleSearchWidgetProvider::class.java),
+            WidgetEntry("Liquid-Glass Greetings", "2×2", "Morning, Afternoon, Evening & Night wishes (tap to cycle)", GreetingsWidgetProvider::class.java)
         )
 
         for (entry in entries) {
@@ -7784,8 +7785,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun tryStartVoiceIntent(intent: Intent): Boolean {
+    private fun tryStartExportedExternalIntent(intent: Intent): Boolean {
         return try {
+            val resolved = packageManager.resolveActivity(intent, 0) ?: return false
+            if (resolved.activityInfo?.exported != true) return false
             startActivity(intent)
             true
         } catch (_: Throwable) {
@@ -7793,40 +7796,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun finishRelaySafely() {
+        // Delay finish slightly so Android 14/15 never tears down the newly launched Google Voice/Lens window!
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed) {
+                try {
+                    finish()
+                } catch (_: Throwable) {
+                }
+            }
+        }, 650L)
+    }
+
     private fun openGoogleAction(mode: String) {
+        val gPkg = "com.google.android.googlequicksearchbox"
         try {
             when (mode) {
                 "voice" -> {
-                    val gPkg = "com.google.android.googlequicksearchbox"
-                    // Stage 1: Direct Google App Web Voice Search
-                    val directWebVoice = Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
-                        setPackage(gPkg)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val voiceCandidates = listOf(
+                        Intent(Intent.ACTION_MAIN).apply {
+                            component = ComponentName(gPkg, "$gPkg.VoiceSearchActivity")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        },
+                        Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                            setPackage(gPkg)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        },
+                        Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                            setPackage(gPkg)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        },
+                        Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                    for (cand in voiceCandidates) {
+                        if (tryStartExportedExternalIntent(cand)) {
+                            finishRelaySafely()
+                            return
+                        }
                     }
-                    if (tryStartVoiceIntent(directWebVoice)) {
-                        finish()
-                        return
-                    }
-                    // Stage 2: Direct Google App Voice Command / Assistant Mic
-                    val directVoiceCmd = Intent(Intent.ACTION_VOICE_COMMAND).apply {
-                        setPackage(gPkg)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    if (tryStartVoiceIntent(directVoiceCmd)) {
-                        finish()
-                        return
-                    }
-                    // Stage 3: System-wide Web Voice Search
-                    val sysWebVoice = Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    if (tryStartVoiceIntent(sysWebVoice)) {
-                        finish()
-                        return
-                    }
-                    // Stage 4: Guaranteed Speech Recognizer -> auto-opens Google Search with spoken words!
+                    // Guaranteed Native Android Speech Recognizer -> auto-searches Google with spoken words!
                     try {
                         val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -7836,32 +7847,52 @@ class MainActivity : AppCompatActivity() {
                         return
                     } catch (_: Throwable) {
                     }
-                    // Stage 5: System Voice Command or Google App fallback
-                    val fallbackVoice = Intent(Intent.ACTION_VOICE_COMMAND).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                    if (!tryStartVoiceIntent(fallbackVoice)) {
+                    val gApp = packageManager.getLaunchIntentForPackage(gPkg)
+                    if (gApp != null) startActivity(gApp)
+                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+                    finishRelaySafely()
+                }
+                "lens" -> {
+                    val lensCandidates = listOfNotNull(
+                        packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        },
+                        Intent(Intent.ACTION_MAIN).apply {
+                            component = ComponentName(gPkg, "com.google.android.apps.search.lens.LensExportedActivity")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        },
+                        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
+                            setPackage(gPkg)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        },
+                        Intent(Intent.ACTION_MAIN).apply {
+                            component = ComponentName(gPkg, "com.google.android.apps.lens.MainActivity")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                    for (cand in lensCandidates) {
+                        if (tryStartExportedExternalIntent(cand)) {
+                            finishRelaySafely()
+                            return
+                        }
+                    }
+                    // Guaranteed Web Google Lens fallback (never dead-ends!)
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/upload")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                    finishRelaySafely()
+                }
+                else -> {
+                    val searchCand = Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
+                        setPackage(gPkg)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                    if (!tryStartExportedExternalIntent(searchCand)) {
                         val gApp = packageManager.getLaunchIntentForPackage(gPkg)
                         if (gApp != null) startActivity(gApp)
                         else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
                     }
-                    finish()
-                }
-                "lens" -> {
-                    val lensDeep = Intent(Intent.ACTION_VIEW, Uri.parse("googleapp://lens")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    if (!tryStartVoiceIntent(lensDeep)) {
-                        val lensLaunch = packageManager.getLaunchIntentForPackage("com.google.ar.lens")
-                            ?: packageManager.getLaunchIntentForPackage("com.google.android.googlequicksearchbox")
-                        if (lensLaunch != null) startActivity(lensLaunch)
-                        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com")))
-                    }
-                    finish()
-                }
-                else -> {
-                    val gApp = packageManager.getLaunchIntentForPackage("com.google.android.googlequicksearchbox")
-                    if (gApp != null) startActivity(gApp)
-                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
-                    finish()
+                    finishRelaySafely()
                 }
             }
         } catch (_: Exception) {

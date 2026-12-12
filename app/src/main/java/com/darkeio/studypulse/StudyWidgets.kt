@@ -784,9 +784,9 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             val cleaned = rawInput.trim()
             if (cleaned.isBlank()) return ""
             val tokens = cleaned
-                .replace(Regex("[._\-0-9]+"), " ")
+                .replace(Regex("[._\\-0-9]+"), " ")
                 .trim()
-                .split(Regex("\s+"))
+                .split(Regex("\\s+"))
                 .filter { it.length in 2..14 && it.all { ch -> ch.isLetter() } }
             if (tokens.isEmpty()) return ""
 

@@ -29,7 +29,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.animation.ValueAnimator
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.text.TextUtils
@@ -41,6 +43,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -69,6 +72,8 @@ import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /**
@@ -88,7 +93,16 @@ class PdfReaderActivity : AppCompatActivity() {
 
     private lateinit var prefs: PrefsManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val renderExecutor = Executors.newSingleThreadExecutor()
+    private val renderExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread({
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) {}
+            r.run()
+        }, "NovaPdfWorker").apply { isDaemon = true }
+    }
+    private data class RenderJob(val pageIdx: Int, val targetW: Int, val isHiRes: Boolean, val isPrefetch: Boolean, val docSnap: String)
+    private val pendingRenderDeque = LinkedBlockingDeque<RenderJob>()
+    private val renderPumpRunning = AtomicBoolean(false)
+    private var reusableScratchArgb: Bitmap? = null
     private val renderLock = Any()
 
     private var pdfUri: Uri? = null
@@ -159,16 +173,19 @@ class PdfReaderActivity : AppCompatActivity() {
     private lateinit var tvPanelSongsStatus: TextView
     private val panelMusicChips = mutableMapOf<String, TextView>()
 
-    // Dynamic 48-96 MB Base Page Cache (RGB_565 -> ~3.8 MB/page = 15-24 pages cached -> ZERO eviction flicker!)
+    // Dynamic 48-96 MB Int-Keyed Base Page Cache (ZERO per-frame String allocations in onDraw!)
     private val baseCacheBudgetKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 4L).toInt().coerceIn(48 * 1024, 96 * 1024)
-    private val pageCache = object : LruCache<String, Bitmap>(baseCacheBudgetKb) {
-        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    private val pageCache = object : LruCache<Int, Bitmap>(baseCacheBudgetKb) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
     // Dedicated 2-page Hi-Res Zoom Cache so pinch-zooming NEVER evicts base pages!
-    private val hiResZoomCache = object : LruCache<String, Bitmap>(2) {
-        override fun sizeOf(key: String, value: Bitmap): Int = 1
+    private val hiResZoomCache = object : LruCache<Int, Bitmap>(2) {
+        override fun sizeOf(key: Int, value: Bitmap): Int = 1
     }
-    private val renderingKeys = ConcurrentHashMap.newKeySet<String>()
+    private val renderingBasePages = ConcurrentHashMap.newKeySet<Int>()
+    private val renderingHiResPages = ConcurrentHashMap.newKeySet<Int>()
+    @Volatile
+    private var cachedBaseTierW: Int = 0
     @Volatile
     private var visibleFirstPage: Int = 0
     @Volatile
@@ -188,6 +205,7 @@ class PdfReaderActivity : AppCompatActivity() {
         keepAwakeMode = prefs.keepScreenAwake
         nightInvertMode = pdfReaderPrefs().getBoolean("pdf_night_mode", false)
         applyKeepAwakeFlag()
+        unlockHighRefreshRate()
 
         buildPurePdfReaderUi()
         setupBackNavigation()
@@ -249,6 +267,24 @@ class PdfReaderActivity : AppCompatActivity() {
     private fun applyKeepAwakeFlag() {
         if (keepAwakeMode) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun unlockHighRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val activeDisplay = display ?: return
+                val cur = activeDisplay.mode
+                val best = activeDisplay.supportedModes
+                    .filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                    .maxByOrNull { it.refreshRate }
+                if (best != null && best.refreshRate > cur.refreshRate) {
+                    window.attributes = window.attributes.apply {
+                        preferredDisplayModeId = best.modeId
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     // ================= VECTOR ICONS (CRISP ZERO-EMOJI DESIGN) =================
@@ -377,12 +413,14 @@ class PdfReaderActivity : AppCompatActivity() {
     // ================= GOOGLE-DRIVE STYLE CONTINUOUS VERTICAL SCROLL + PINCH ZOOM PDF VIEW =================
 
     private inner class ContinuousDrivePdfView(context: Context) : View(context) {
-        private val scroller = OverScroller(context)
+        private val scroller = OverScroller(context).apply {
+            setFriction(ViewConfiguration.getScrollFriction() * 0.78f)
+        }
         private val bgPaint = Paint().apply { color = Color.parseColor("#FF0B111E") }
         private val pagePlaceholderPaint = Paint().apply { color = Color.parseColor("#FFF8FAFC") }
-        private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val pageNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#64748B")
+            color = Color.parseColor("#94A3B8")
             textSize = 13f * resources.displayMetrics.density
             textAlign = Paint.Align.CENTER
         }
@@ -401,6 +439,8 @@ class PdfReaderActivity : AppCompatActivity() {
         private var scale = 1f
         private var scrollXPos = 0f
         private var scrollYPos = 0f
+        private var zoomAnim: ValueAnimator? = null
+        private var isActivelyDragging = false
 
         private var pageTops = FloatArray(0)
         private var pageHeights = FloatArray(0)
@@ -408,10 +448,19 @@ class PdfReaderActivity : AppCompatActivity() {
         private val pageGapPx = dp(8).toFloat()
         private var pendingJumpPage = -1
 
+        private var baseTierW = 1080
+        private var hiResTierW = 1800
+
         private val dstRect = RectF()
         private val srcRect = Rect()
 
         private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                zoomAnim?.cancel()
+                if (!scroller.isFinished) scroller.forceFinished(true)
+                return true
+            }
+
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val prev = scale
                 val next = (scale * detector.scaleFactor).coerceIn(1f, 5f)
@@ -421,54 +470,65 @@ class PdfReaderActivity : AppCompatActivity() {
                 scrollYPos = (scrollYPos + detector.focusY) * ratio - detector.focusY
                 scale = next
                 clampScroll()
-                invalidate()
+                postInvalidateOnAnimation()
                 return true
             }
         })
 
         private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean {
+                zoomAnim?.cancel()
                 if (!scroller.isFinished) scroller.forceFinished(true)
                 return true
             }
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                // Tap ANYWHERE on the PDF screen -> opens the Floating Glass Smart Panel (same as old!)
                 if (smartPanelOpen) closeSmartFloatingPanel()
                 else openSmartFloatingPanel(tabIndex = activePanelTab)
                 return true
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (scale > 1.35f) {
-                    val ratio = 1f / scale
-                    scrollXPos = 0f
-                    scrollYPos = ((scrollYPos + e.y) * ratio - e.y)
-                    scale = 1f
-                } else {
-                    val target = 2.4f
-                    val ratio = target / scale
-                    scrollXPos = (scrollXPos + e.x) * ratio - e.x
-                    scrollYPos = (scrollYPos + e.y) * ratio - e.y
-                    scale = target
+                zoomAnim?.cancel()
+                if (!scroller.isFinished) scroller.forceFinished(true)
+                val startScale = scale
+                val targetScale = if (scale > 1.35f) 1f else 2.35f
+                val startX = scrollXPos
+                val startY = scrollYPos
+                val ratio = targetScale / startScale
+                val endX = if (targetScale <= 1.01f) 0f else ((startX + e.x) * ratio - e.x)
+                val endY = ((startY + e.y) * ratio - e.y)
+
+                zoomAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 210L
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { anim ->
+                        val f = anim.animatedValue as Float
+                        scale = startScale + (targetScale - startScale) * f
+                        scrollXPos = startX + (endX - startX) * f
+                        scrollYPos = startY + (endY - startY) * f
+                        clampScroll()
+                        postInvalidateOnAnimation()
+                    }
+                    start()
                 }
-                clampScroll()
-                invalidate()
                 return true
             }
 
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
                 if (scaleDetector.isInProgress) return false
+                isActivelyDragging = true
                 scrollXPos += distanceX
                 scrollYPos += distanceY
                 clampScroll()
                 updateCurrentVisiblePageIndex()
-                invalidate()
+                postInvalidateOnAnimation()
                 return true
             }
 
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
                 if (scaleDetector.isInProgress) return false
+                isActivelyDragging = false
                 val maxX = maxScrollX().roundToInt()
                 val maxY = maxScrollY().roundToInt()
                 scroller.fling(
@@ -489,10 +549,11 @@ class PdfReaderActivity : AppCompatActivity() {
             bgPaint.color = Color.parseColor(if (enabled) "#FF05080F" else "#FF0E1422")
             pagePlaceholderPaint.color = Color.parseColor(if (enabled) "#FF111827" else "#FFF8FAFC")
             pageNumPaint.color = Color.parseColor(if (enabled) "#64748B" else "#94A3B8")
-            invalidate()
+            postInvalidateOnAnimation()
         }
 
         fun onDocumentLoaded(startPage: Int) {
+            zoomAnim?.cancel()
             scale = 1f
             scrollXPos = 0f
             scrollYPos = 0f
@@ -502,10 +563,11 @@ class PdfReaderActivity : AppCompatActivity() {
                 jumpToPageImmediate(pendingJumpPage)
                 pendingJumpPage = -1
             }
-            invalidate()
+            postInvalidateOnAnimation()
         }
 
         fun recomputeLayoutPreservingPage(targetPage: Int) {
+            zoomAnim?.cancel()
             scale = 1f
             scrollXPos = 0f
             pendingJumpPage = targetPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
@@ -514,28 +576,42 @@ class PdfReaderActivity : AppCompatActivity() {
                 jumpToPageImmediate(pendingJumpPage)
                 pendingJumpPage = -1
             }
-            invalidate()
+            postInvalidateOnAnimation()
         }
 
         fun jumpToPageImmediate(pageIndex: Int) {
             if (totalPages <= 0 || pageIndex !in pageTops.indices) return
+            zoomAnim?.cancel()
             if (!scroller.isFinished) scroller.forceFinished(true)
             currentPageIndex = pageIndex
             scrollYPos = pageTops[pageIndex] * scale
             clampScroll()
-            syncPageIndicators()
-            invalidate()
+            if (smartPanelOpen) syncPageIndicators()
+            postInvalidateOnAnimation()
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            if (w > 0 && totalPages > 0) {
-                rebuildPageGeometry()
-                if (pendingJumpPage >= 0) {
-                    jumpToPageImmediate(pendingJumpPage)
-                    pendingJumpPage = -1
-                } else {
-                    clampScroll()
+            if (w > 0) {
+                val nextBaseW = (w * 1.10f).toInt().coerceIn(880, 1220)
+                hiResTierW = (w * 1.90f).toInt().coerceIn(1440, 1980)
+                if (cachedBaseTierW != nextBaseW) {
+                    cachedBaseTierW = nextBaseW
+                    baseTierW = nextBaseW
+                    pageCache.evictAll()
+                    hiResZoomCache.evictAll()
+                    renderingBasePages.clear()
+                    renderingHiResPages.clear()
+                    pendingRenderDeque.clear()
+                }
+                if (totalPages > 0) {
+                    rebuildPageGeometry()
+                    if (pendingJumpPage >= 0) {
+                        jumpToPageImmediate(pendingJumpPage)
+                        pendingJumpPage = -1
+                    } else {
+                        clampScroll()
+                    }
                 }
             }
         }
@@ -569,7 +645,7 @@ class PdfReaderActivity : AppCompatActivity() {
                 scrollYPos = (scrollYPos + delta).coerceAtLeast(0f)
             }
             clampScroll()
-            invalidate()
+            postInvalidateOnAnimation()
         }
 
         private fun maxScrollX(): Float = (width * scale - width).coerceAtLeast(0f)
@@ -604,7 +680,8 @@ class PdfReaderActivity : AppCompatActivity() {
             val clamped = found.coerceIn(0, totalPages - 1)
             if (clamped != currentPageIndex) {
                 currentPageIndex = clamped
-                syncPageIndicators()
+                // ZERO layout passes during active scrolling — sync seekbar/labels ONLY if panel is actually open!
+                if (smartPanelOpen) syncPageIndicators()
             }
         }
 
@@ -622,6 +699,13 @@ class PdfReaderActivity : AppCompatActivity() {
         override fun onTouchEvent(event: MotionEvent): Boolean {
             scaleDetector.onTouchEvent(event)
             gestureDetector.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                if (isActivelyDragging) {
+                    isActivelyDragging = false
+                    // Trigger quiet prefetch once finger lifts without a fast fling
+                    if (scroller.isFinished) postInvalidateOnAnimation()
+                }
+            }
             return true
         }
 
@@ -633,7 +717,7 @@ class PdfReaderActivity : AppCompatActivity() {
             val viewTopDoc = scrollYPos / scale
             val viewBotDoc = (scrollYPos + height) / scale
 
-            // Binary-search first visible page for O(log N) instant rendering even on 300-page PDFs!
+            // O(log N) binary search for first visible page
             var firstVis = 0
             var lo = 0
             var hi = totalPages - 1
@@ -647,32 +731,27 @@ class PdfReaderActivity : AppCompatActivity() {
                 }
             }
 
-            val baseTierW = (width * 1.15f).toInt().coerceIn(900, 1280)
             val isZoomedHd = scale > 1.75f
-            val hiResTierW = (width * 1.95f).toInt().coerceIn(1440, 2000)
-
             val pageW = width * scale
             val leftScreen = -scrollXPos
             var lastVis = firstVis
 
-            // First pass: find exact lastVis so worker skips stale off-screen requests cleanly
             for (i in firstVis until totalPages) {
-                if (pageTops[i] > viewBotDoc + 24f) break
+                if (pageTops[i] > viewBotDoc + 20f) break
                 lastVis = i
             }
             visibleFirstPage = firstVis
             visibleLastPage = lastVis
 
+            // Zero-allocation Int-keyed cache lookup inside 120Hz draw loop!
             for (i in firstVis..lastVis) {
                 val topDoc = pageTops[i]
                 val topScreen = topDoc * scale - scrollYPos
                 val hScreen = pageHeights[i] * scale
                 dstRect.set(leftScreen, topScreen, leftScreen + pageW, topScreen + hScreen)
 
-                val baseKey = "${pdfUriStr}_${i}_$baseTierW"
-                val hiKey = "${pdfUriStr}_${i}_$hiResTierW"
-                val hiBmp = if (isZoomedHd) hiResZoomCache.get(hiKey) else null
-                val baseBmp = pageCache.get(baseKey)
+                val hiBmp = if (isZoomedHd) hiResZoomCache.get(i) else null
+                val baseBmp = pageCache.get(i)
                 val drawBmp = when {
                     hiBmp != null && !hiBmp.isRecycled -> hiBmp
                     baseBmp != null && !baseBmp.isRecycled -> baseBmp
@@ -682,7 +761,7 @@ class PdfReaderActivity : AppCompatActivity() {
                 if (drawBmp != null) {
                     srcRect.set(0, 0, drawBmp.width, drawBmp.height)
                     canvas.drawBitmap(drawBmp, srcRect, dstRect, bmpPaint)
-                    if (isZoomedHd && hiBmp == null) {
+                    if (isZoomedHd && hiBmp == null && !isActivelyDragging && scroller.isFinished) {
                         requestRenderPageAsync(i, hiResTierW, isHiRes = true, isPrefetch = false)
                     }
                 } else {
@@ -692,9 +771,11 @@ class PdfReaderActivity : AppCompatActivity() {
                 }
             }
 
-            // Quietly pre-render 1 page above & 1 page below into the huge RGB_565 base cache (zero flicker!)
-            if (!isZoomedHd) {
+            // Quietly pre-render 2 pages ahead + 1 page behind ONLY when not in a high-speed fling (zero frame drops!)
+            val isFastFlinging = !scroller.isFinished && kotlin.math.abs(scroller.currVelocity) > 2200f
+            if (!isZoomedHd && !isFastFlinging) {
                 if (lastVis + 1 < totalPages) requestRenderPageAsync(lastVis + 1, baseTierW, isHiRes = false, isPrefetch = true)
+                if (lastVis + 2 < totalPages) requestRenderPageAsync(lastVis + 2, baseTierW, isHiRes = false, isPrefetch = true)
                 if (firstVis > 0) requestRenderPageAsync(firstVis - 1, baseTierW, isHiRes = false, isPrefetch = true)
             }
         }
@@ -1692,6 +1773,8 @@ class PdfReaderActivity : AppCompatActivity() {
                 setOnClickListener {
                     if (NovaMusicEngine.currentTrack?.id == track.id) {
                         NovaMusicEngine.togglePlayPause(this@PdfReaderActivity)
+                    } else if (activePanelMusicFilter == "SEARCH") {
+                        NovaMusicEngine.playSearchTrackWithSmartRadio(this@PdfReaderActivity, track)
                     } else {
                         NovaMusicEngine.playFromQueue(this@PdfReaderActivity, tracks, idx)
                     }
@@ -1950,62 +2033,86 @@ class PdfReaderActivity : AppCompatActivity() {
         isPrefetch: Boolean = false
     ) {
         if (pageIdx < 0 || pageIdx >= totalPages) return
-        val key = "${pdfUriStr}_${pageIdx}_$targetW"
-        val already = if (isHiRes) hiResZoomCache.get(key) else pageCache.get(key)
+        val already = if (isHiRes) hiResZoomCache.get(pageIdx) else pageCache.get(pageIdx)
         if (already != null && !already.isRecycled) return
-        if (!renderingKeys.add(key)) return
+        val inFlightSet = if (isHiRes) renderingHiResPages else renderingBasePages
+        if (!inFlightSet.add(pageIdx)) return
 
-        val docSnap = pdfUriStr
+        val job = RenderJob(pageIdx, targetW, isHiRes, isPrefetch, pdfUriStr)
+        // Visible pages jump to the FRONT of the queue immediately; prefetch pages wait at the BACK!
+        if (isPrefetch) pendingRenderDeque.offerLast(job) else pendingRenderDeque.offerFirst(job)
+        pumpRenderQueue()
+    }
+
+    private fun pumpRenderQueue() {
+        if (!renderPumpRunning.compareAndSet(false, true)) return
         renderExecutor.execute {
-            var aspectOut = 1.414f
-            val bmp = try {
-                // Fast-scroll guard: skip pages that scrolled far out of viewport while queued
-                val loBound = (visibleFirstPage - 1).coerceAtLeast(0)
-                val hiBound = (visibleLastPage + 1).coerceAtMost((totalPages - 1).coerceAtLeast(0))
-                if (docSnap != pdfUriStr || (isPrefetch && pageIdx !in loBound..hiBound)) {
-                    null
-                } else {
-                    synchronized(renderLock) {
-                        val r = pdfRenderer ?: return@synchronized null
-                        if (pageIdx < 0 || pageIdx >= r.pageCount) return@synchronized null
-                        r.openPage(pageIdx).use { page ->
-                            aspectOut = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                            val w = targetW.coerceIn(720, 2048)
-                            val h = (w * aspectOut).toInt().coerceIn(360, 3200)
-                            val argb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            argb.eraseColor(Color.WHITE)
-                            page.render(argb, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            // Convert opaque PDF sheet to RGB_565 (50% less RAM, identical sharpness -> zero eviction flicker!)
-                            val compact = try {
-                                argb.copy(Bitmap.Config.RGB_565, false)
-                            } catch (_: Throwable) {
-                                null
-                            }
-                            if (compact != null) {
-                                argb.recycle()
-                                compact
-                            } else {
-                                argb
-                            }
+            try {
+                while (!isFinishing && !isDestroyed) {
+                    val job = pendingRenderDeque.pollFirst() ?: break
+                    processSingleRenderJob(job)
+                }
+            } finally {
+                renderPumpRunning.set(false)
+                if (pendingRenderDeque.isNotEmpty() && !isFinishing && !isDestroyed) {
+                    pumpRenderQueue()
+                }
+            }
+        }
+    }
+
+    private fun processSingleRenderJob(job: RenderJob) {
+        val inFlightSet = if (job.isHiRes) renderingHiResPages else renderingBasePages
+        var aspectOut = 1.414f
+        val bmp = try {
+            val loBound = (visibleFirstPage - 1).coerceAtLeast(0)
+            val hiBound = (visibleLastPage + 2).coerceAtMost((totalPages - 1).coerceAtLeast(0))
+            if (job.docSnap != pdfUriStr || job.pageIdx !in loBound..hiBound) {
+                null
+            } else {
+                synchronized(renderLock) {
+                    val r = pdfRenderer ?: return@synchronized null
+                    if (job.pageIdx < 0 || job.pageIdx >= r.pageCount) return@synchronized null
+                    r.openPage(job.pageIdx).use { page ->
+                        aspectOut = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                        val w = job.targetW.coerceIn(720, 2048)
+                        val h = (w * aspectOut).toInt().coerceIn(360, 3200)
+
+                        // Reuse a single scratch ARGB_8888 bitmap -> ZERO 10MB GC freezes during scrolling!
+                        var scratch = reusableScratchArgb
+                        if (scratch == null || scratch.isRecycled || scratch.width != w || scratch.height != h) {
+                            try { scratch?.recycle() } catch (_: Throwable) {}
+                            scratch = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            reusableScratchArgb = scratch
                         }
+                        scratch.eraseColor(Color.WHITE)
+                        page.render(scratch, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+                        // Compact to RGB_565 (50% less RAM) & pre-warm GPU texture off the UI thread!
+                        val compact = try {
+                            scratch.copy(Bitmap.Config.RGB_565, false)
+                        } catch (_: Throwable) {
+                            scratch.copy(Bitmap.Config.ARGB_8888, false)
+                        }
+                        try { compact?.prepareToDraw() } catch (_: Throwable) {}
+                        compact
                     }
                 }
-            } catch (_: Throwable) {
-                null
-            } finally {
-                renderingKeys.remove(key)
             }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            inFlightSet.remove(job.pageIdx)
+        }
 
-            if (bmp != null && docSnap == pdfUriStr) {
-                if (isHiRes) hiResZoomCache.put(key, bmp) else pageCache.put(key, bmp)
-                val finalAspect = aspectOut
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed && docSnap == pdfUriStr) {
-                        drivePdfView.updatePageAspectIfChanged(pageIdx, finalAspect)
-                        // Redraw ONLY if this page is actually visible right now (prevents off-screen prefetch loops!)
-                        if (pageIdx in visibleFirstPage..visibleLastPage) {
-                            drivePdfView.invalidate()
-                        }
+        if (bmp != null && job.docSnap == pdfUriStr) {
+            if (job.isHiRes) hiResZoomCache.put(job.pageIdx, bmp) else pageCache.put(job.pageIdx, bmp)
+            val finalAspect = aspectOut
+            mainHandler.post {
+                if (!isFinishing && !isDestroyed && job.docSnap == pdfUriStr) {
+                    drivePdfView.updatePageAspectIfChanged(job.pageIdx, finalAspect)
+                    if (job.pageIdx in visibleFirstPage..visibleLastPage) {
+                        drivePdfView.postInvalidateOnAnimation()
                     }
                 }
             }
@@ -2040,9 +2147,15 @@ class PdfReaderActivity : AppCompatActivity() {
             pfd = null
             totalPages = 0
         }
-        renderingKeys.clear()
+        pendingRenderDeque.clear()
+        renderingBasePages.clear()
+        renderingHiResPages.clear()
         pageCache.evictAll()
         hiResZoomCache.evictAll()
+        synchronized(renderLock) {
+            try { reusableScratchArgb?.recycle() } catch (_: Throwable) {}
+            reusableScratchArgb = null
+        }
     }
 
     private fun formatHms(sec: Long): String {

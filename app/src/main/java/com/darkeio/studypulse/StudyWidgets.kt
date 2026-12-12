@@ -26,6 +26,7 @@ import android.provider.Settings
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
@@ -244,6 +245,7 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
         wm.fetchRealTimeWeather { fresh ->
             if (fresh != null) {
                 for (id in appWidgetIds) updateSingle(context, appWidgetManager, id, fresh)
+                NovaCloudHub.checkAndNotifyBadWeather(context.applicationContext, fresh, forceTest = false)
             }
             finishSafe()
         }
@@ -740,10 +742,11 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
 }
 
 /**
- * Brand-New Flagship Frosted Cyber-Glass Google Search Bar Widget (4x1):
- * - High-DPI Canvas-rendered frosted glass capsule synced to active NovaPulse theme (Blue-Gold / Emerald / Rose)
- * - True 4-color precision Google 'G' emblem inside a glowing circular glass disc
- * - Dedicated frosted circular Mic & Lens action buttons with pixel-aligned touch targets
+ * Brand-New Ultra-Premium Liquid-Glass Google Search Pill Widget (Locked 56dp Slim Height):
+ * - Computes exact bitmap aspect ratio from live widget widthDp so pill & icons NEVER stretch vertically!
+ * - Ultra-clean obsidian frosted glass capsule with subtle top specular sheen & theme-synced hairline rim
+ * - Friendly time-aware personalized prompt (e.g. "Hey Arshad, ask anything..." / "Kuch search karein?")
+ * - Inset frosted right-side dual-action capsule housing crisp 4-color Mic & Lens icons
  */
 class GoogleSearchWidgetProvider : AppWidgetProvider() {
 
@@ -762,7 +765,7 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        updateSingle(context, appWidgetManager, appWidgetId)
+        updateSingle(context, appWidgetManager, appWidgetId, newOptions)
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -777,10 +780,87 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             for (id in ids) updateSingle(context, mgr, id)
         }
 
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        private fun extractFriendlyFirstName(rawInput: String): String {
+            val cleaned = rawInput.trim()
+            if (cleaned.isBlank()) return ""
+            val tokens = cleaned
+                .replace(Regex("[._\-0-9]+"), " ")
+                .trim()
+                .split(Regex("\s+"))
+                .filter { it.length in 2..14 && it.all { ch -> ch.isLetter() } }
+            if (tokens.isEmpty()) return ""
+
+            val skipPrefixes = setOf("mohammad", "mohammed", "muhammad", "md", "mr", "ms", "mrs", "dr", "student", "user", "admin")
+            val picked = tokens.firstOrNull { it.lowercase(Locale.ENGLISH) !in skipPrefixes } ?: tokens.last()
+            return picked.lowercase(Locale.ENGLISH).replaceFirstChar { it.uppercaseChar() }
+        }
+
+        private fun resolveUserWidgetName(prefs: PrefsManager): String {
+            // 1. Check if user explicitly customized their own name in Settings (ignore default developer placeholder!)
+            val defaultDevNames = setOf("mohammad arshad", "dark_eio", "@dark_eio", "novapulse", "student", "")
+            val customDev = prefs.devName.trim()
+            if (customDev.lowercase(Locale.ENGLISH) !in defaultDevNames) {
+                val n = extractFriendlyFirstName(customDev)
+                if (n.isNotBlank()) return n
+            }
+
+            val customSig = prefs.signatureName.trim()
+            if (customSig.lowercase(Locale.ENGLISH) !in defaultDevNames && !customSig.equals("arshad", ignoreCase = true)) {
+                val n = extractFriendlyFirstName(customSig)
+                if (n.isNotBlank()) return n
+            }
+
+            // 2. Otherwise automatically pick signed-in Google Account displayName or Email username!
+            val cloudUser = try { NovaCloudHub.getCurrentUser() } catch (_: Throwable) { null }
+            val gDisplay = cloudUser?.displayName?.trim().orEmpty()
+            if (gDisplay.isNotBlank()) {
+                val n = extractFriendlyFirstName(gDisplay)
+                if (n.isNotBlank()) return n
+            }
+            val gEmail = cloudUser?.email?.trim().orEmpty()
+            if (gEmail.contains("@")) {
+                val emailPrefix = gEmail.substringBefore("@")
+                val n = extractFriendlyFirstName(emailPrefix)
+                if (n.isNotBlank()) return n
+            }
+
+            // 3. Not signed in & default settings -> clean generic friendly prompt (never hardcode "Arshad"!)
+            return ""
+        }
+
+        private fun buildFriendlySearchPrompt(prefs: PrefsManager): String {
+            val firstName = resolveUserWidgetName(prefs)
+            val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            return if (firstName.isNotBlank()) {
+                when (hr) {
+                    in 5..11 -> "Hey $firstName, ask anything..."
+                    in 12..16 -> "Kuch dhundhna hai, $firstName?"
+                    in 17..20 -> "What's on your mind, $firstName?"
+                    else -> "Late night doubt, $firstName?"
+                }
+            } else {
+                when (hr) {
+                    in 5..11 -> "Good morning! Ask anything..."
+                    in 12..16 -> "Kuch dhundhna hai?"
+                    in 17..20 -> "What's on your mind?"
+                    else -> "Late night study? Ask anything..."
+                }
+            }
+        }
+
+        fun updateSingle(
+            context: Context,
+            manager: AppWidgetManager,
+            widgetId: Int,
+            overrideOpts: Bundle? = null
+        ) {
             try {
                 val prefs = PrefsManager(context)
-                val bmp = renderPremiumGoogleBarBitmap(prefs.themeStyle)
+                val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
+                // Match exact width-to-56dp height ratio so icons & typography are 100% distortion-free!
+                val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(220, 440)
+                val promptText = buildFriendlySearchPrompt(prefs)
+                val bmp = renderLuxuryGlassPillBitmap(prefs.themeStyle, wDp, promptText)
 
                 val views = RemoteViews(context.packageName, R.layout.widget_google_search)
                 views.setImageViewBitmap(R.id.ivGoogleWidgetBg, bmp)
@@ -802,75 +882,81 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun renderPremiumGoogleBarBitmap(themeStyle: String): Bitmap {
+        private fun renderLuxuryGlassPillBitmap(themeStyle: String, widgetWidthDp: Int, promptText: String): Bitmap {
             val w = 1080
-            val h = 216
+            val pillHeightDp = 56f
+            val h = (w.toFloat() * pillHeightDp / widgetWidthDp.toFloat()).roundToInt().coerceIn(156, 224)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp)
+            val sc = h / 186f // Proportional scale unit so circles stay 100% round at any launcher grid width!
 
-            val (accent1, accent2, bgStart, bgEnd) = when (themeStyle) {
+            val (accent1, accent2, bgLeft, bgMid, bgRight) = when (themeStyle) {
                 PrefsManager.THEME_EMERALD_CYAN -> arrayOf(
                     Color.parseColor("#34D399"),
                     Color.parseColor("#38BDF8"),
-                    Color.parseColor("#EC071E22"),
-                    Color.parseColor("#F004101B")
+                    Color.parseColor("#DF06181C"),
+                    Color.parseColor("#E6040D16"),
+                    Color.parseColor("#DF071B26")
                 )
                 PrefsManager.THEME_ROSE_VIOLET -> arrayOf(
                     Color.parseColor("#F472B6"),
                     Color.parseColor("#A78BFA"),
-                    Color.parseColor("#EC1E0B29"),
-                    Color.parseColor("#F00B071C")
+                    Color.parseColor("#DF180922"),
+                    Color.parseColor("#E60A0618"),
+                    Color.parseColor("#DF160B28")
                 )
                 else -> arrayOf(
                     Color.parseColor("#38BDF8"),
                     Color.parseColor("#FDE047"),
-                    Color.parseColor("#EC0A1B38"),
-                    Color.parseColor("#F2050D1E")
+                    Color.parseColor("#DF09162D"),
+                    Color.parseColor("#E8050B18"),
+                    Color.parseColor("#DF0B1830")
                 )
             }
 
-            val pad = 12f
+            val pad = 7f * sc
             val pillRect = RectF(pad, pad, w - pad, h - pad)
-            val radius = (h - pad * 2f) / 2f
+            val radius = pillRect.height() / 2f
             val pillPath = Path().apply { addRoundRect(pillRect, radius, radius, Path.Direction.CW) }
 
-            // 1. Deep Frosted Glass Capsule Body
+            // 1. Sleek Translucent Obsidian Liquid-Glass Body
             c.drawPath(pillPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
-                    intArrayOf(bgStart, bgEnd, bgStart),
-                    floatArrayOf(0f, 0.55f, 1f),
+                    intArrayOf(bgLeft, bgMid, bgRight),
+                    floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP
                 )
             })
 
-            // 2. Subtle Inner Aurora Glows + Top Glass Specular Sheen (clipped inside pill)
+            // 2. Soft Ambient Glows + Top Specular Glass Reflection (clipped cleanly inside pill)
             c.save()
             c.clipPath(pillPath)
 
-            c.drawCircle(140f, h * 0.5f, 210f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            c.drawCircle(95f * sc, h * 0.5f, 165f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = RadialGradient(
-                    140f, h * 0.5f, 210f,
-                    Color.argb(46, Color.red(accent1), Color.green(accent1), Color.blue(accent1)),
+                    95f * sc, h * 0.5f, 165f * sc,
+                    Color.argb(44, Color.red(accent1), Color.green(accent1), Color.blue(accent1)),
                     Color.TRANSPARENT,
                     Shader.TileMode.CLAMP
                 )
             })
-            c.drawCircle(w - 150f, h * 0.5f, 230f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            c.drawCircle(w - 130f * sc, h * 0.5f, 175f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = RadialGradient(
-                    w - 150f, h * 0.5f, 230f,
-                    Color.argb(42, Color.red(accent2), Color.green(accent2), Color.blue(accent2)),
+                    w - 130f * sc, h * 0.5f, 175f * sc,
+                    Color.argb(34, Color.red(accent2), Color.green(accent2), Color.blue(accent2)),
                     Color.TRANSPARENT,
                     Shader.TileMode.CLAMP
                 )
             })
 
+            // Subtle upper-half liquid glass highlight
             c.drawRect(
-                RectF(pillRect.left, pillRect.top, pillRect.right, pillRect.top + (pillRect.height() * 0.44f)),
+                RectF(pillRect.left, pillRect.top, pillRect.right, pillRect.top + pillRect.height() * 0.46f),
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = LinearGradient(
-                        0f, pillRect.top, 0f, pillRect.top + pillRect.height() * 0.44f,
-                        Color.argb(30, 255, 255, 255),
+                        0f, pillRect.top, 0f, pillRect.top + pillRect.height() * 0.46f,
+                        Color.argb(26, 255, 255, 255),
                         Color.TRANSPARENT,
                         Shader.TileMode.CLAMP
                     )
@@ -878,74 +964,88 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             )
             c.restore()
 
-            // 3. Outer Luminous Dual-Tone Gradient Border
+            // 3. Razor-Thin Premium Luminous Glass Rim
             c.drawPath(pillPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 4.2f
+                strokeWidth = 2.8f * sc
                 shader = LinearGradient(
                     pillRect.left, pillRect.top, pillRect.right, pillRect.bottom,
-                    intArrayOf(accent1, Color.parseColor("#AAFFFFFF"), accent2),
-                    floatArrayOf(0f, 0.5f, 1f),
+                    intArrayOf(
+                        Color.argb(190, Color.red(accent1), Color.green(accent1), Color.blue(accent1)),
+                        Color.argb(120, 255, 255, 255),
+                        Color.argb(185, Color.red(accent2), Color.green(accent2), Color.blue(accent2))
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
                 )
             })
 
-            // 4. Left Glowing Circular Disc + Precision 4-Color Google 'G' Logo
-            val gCx = 110f
+            // 4. Left Floating Dark Medallion + Crisp 4-Color Google 'G'
+            val gCx = pad + radius
             val gCy = h / 2f
-            val gDiscR = 62f
+            val gDiscR = 54f * sc
             c.drawCircle(gCx, gCy, gDiscR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#E6040B1A")
+                color = Color.parseColor("#CC040915")
             })
             c.drawCircle(gCx, gCy, gDiscR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 2.8f
-                shader = LinearGradient(gCx - gDiscR, gCy - gDiscR, gCx + gDiscR, gCy + gDiscR, accent1, accent2, Shader.TileMode.CLAMP)
+                strokeWidth = 2.0f * sc
+                shader = LinearGradient(
+                    gCx - gDiscR, gCy - gDiscR, gCx + gDiscR, gCy + gDiscR,
+                    Color.argb(170, Color.red(accent1), Color.green(accent1), Color.blue(accent1)),
+                    Color.argb(150, Color.red(accent2), Color.green(accent2), Color.blue(accent2)),
+                    Shader.TileMode.CLAMP
+                )
             })
-            drawGoogleG(c, gCx, gCy, 32f)
+            drawGoogleG(c, gCx, gCy, 27f * sc)
 
-            // 5. Crisp Modern "Search Google..." Label
+            // 5. Right Inset Frosted Dual-Action Capsule (Mic at 79% width, Lens at 93% width)
+            val micCx = w * 0.79f
+            val lensCx = w * 0.925f
+            val capsuleLeft = w * 0.72f + 4f * sc
+            val capsuleRight = w - pad - 14f * sc
+            val capsuleTop = pad + 18f * sc
+            val capsuleBot = h - pad - 18f * sc
+            val capRect = RectF(capsuleLeft, capsuleTop, capsuleRight, capsuleBot)
+            val capR = capRect.height() / 2f
+
+            c.drawRoundRect(capRect, capR, capR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#38192C4E")
+            })
+            c.drawRoundRect(capRect, capR, capR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.8f * sc
+                color = Color.parseColor("#3DFFFFFF")
+            })
+
+            // Hairline separator between Mic & Lens inside the inset glass capsule
+            val midCapX = (micCx + lensCx) / 2f
+            c.drawLine(midCapX, capsuleTop + 22f * sc, midCapX, capsuleBot - 22f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                strokeWidth = 1.6f * sc
+                color = Color.parseColor("#2EFFFFFF")
+            })
+
+            drawGoogleMic(c, micCx, gCy, sc * 0.88f)
+            drawGoogleLens(c, lensCx, gCy, sc * 0.88f)
+
+            // 6. Friendly Personalized Prompt Text (auto-fits smoothly between 'G' and right capsule!)
+            val textLeft = gCx + gDiscR + 28f * sc
+            val maxTextW = (capsuleLeft - textLeft - 20f * sc).coerceAtLeast(120f)
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#E2E8F0")
-                textSize = 46f
+                color = Color.parseColor("#E6EEF8")
+                textSize = 40f * sc
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                letterSpacing = 0.02f
+                letterSpacing = 0.01f
+            }
+            // Gently scale down font size slightly if name/prompt is long so nothing ever gets clipped!
+            while (textPaint.measureText(promptText) > maxTextW && textPaint.textSize > 26f * sc) {
+                textPaint.textSize -= 2f
             }
             val fm = textPaint.fontMetrics
             val textY = h / 2f - (fm.ascent + fm.descent) / 2f
-            c.drawText("Search Google...", 202f, textY, textPaint)
-
-            // Subtle Vertical Glass Divider before right controls
-            val divX = w * 0.72f - 6f
-            c.drawLine(divX, h * 0.27f, divX, h * 0.73f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                strokeWidth = 2.2f
-                color = Color.parseColor("#38FFFFFF")
-            })
-
-            // 6. Right Mic Circular Glass Button (aligned to hitGoogleVoice: 72% -> 86%, center = 79%)
-            val micCx = w * 0.79f
-            val micCy = h / 2f
-            drawActionGlassDisc(c, micCx, micCy, 56f, accent1)
-            drawGoogleMic(c, micCx, micCy)
-
-            // 7. Right Lens Circular Glass Button (aligned to hitGoogleLens: 86% -> 100%, center = 93%)
-            val lensCx = w * 0.93f - 4f
-            val lensCy = h / 2f
-            drawActionGlassDisc(c, lensCx, lensCy, 56f, accent2)
-            drawGoogleLens(c, lensCx, lensCy)
+            c.drawText(promptText, textLeft, textY, textPaint)
 
             return bmp
-        }
-
-        private fun drawActionGlassDisc(canvas: Canvas, cx: Float, cy: Float, r: Float, rimAccent: Int) {
-            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#4414284B")
-            })
-            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 2.4f
-                color = Color.argb(120, Color.red(rimAccent), Color.green(rimAccent), Color.blue(rimAccent))
-            })
         }
 
         private fun drawGoogleG(canvas: Canvas, cx: Float, cy: Float, r: Float) {
@@ -969,22 +1069,22 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
                 style = Paint.Style.FILL
             }
             canvas.drawRoundRect(
-                RectF(cx - 2f, cy - strokeW * 0.48f, cx + r + strokeW * 0.45f, cy + strokeW * 0.52f),
-                4f, 4f, barPaint
+                RectF(cx - 1.5f, cy - strokeW * 0.48f, cx + r + strokeW * 0.44f, cy + strokeW * 0.52f),
+                3f, 3f, barPaint
             )
         }
 
-        private fun drawGoogleMic(canvas: Canvas, cx: Float, cy: Float) {
+        private fun drawGoogleMic(canvas: Canvas, cx: Float, cy: Float, s: Float) {
             val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#4285F4")
                 style = Paint.Style.FILL
             }
-            canvas.drawRoundRect(RectF(cx - 12f, cy - 30f, cx + 12f, cy + 6f), 12f, 12f, headPaint)
+            canvas.drawRoundRect(RectF(cx - 11f * s, cy - 29f * s, cx + 11f * s, cy + 5f * s), 11f * s, 11f * s, headPaint)
 
-            val arcRect = RectF(cx - 23f, cy - 20f, cx + 23f, cy + 17f)
+            val arcRect = RectF(cx - 21f * s, cy - 19f * s, cx + 21f * s, cy + 16f * s)
             val cradle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 6.2f
+                strokeWidth = 5.6f * s
                 strokeCap = Paint.Cap.ROUND
             }
             cradle.color = Color.parseColor("#FBBC05")
@@ -995,41 +1095,41 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             val green = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#34A853")
                 style = Paint.Style.STROKE
-                strokeWidth = 6.2f
+                strokeWidth = 5.6f * s
                 strokeCap = Paint.Cap.ROUND
             }
-            canvas.drawLine(cx, cy + 18f, cx, cy + 31f, green)
-            canvas.drawLine(cx - 12f, cy + 31f, cx + 12f, cy + 31f, green)
+            canvas.drawLine(cx, cy + 17f * s, cx, cy + 29f * s, green)
+            canvas.drawLine(cx - 11f * s, cy + 29f * s, cx + 11f * s, cy + 29f * s, green)
         }
 
-        private fun drawGoogleLens(canvas: Canvas, cx: Float, cy: Float) {
-            val s = 23f
-            val r = 11f
+        private fun drawGoogleLens(canvas: Canvas, cx: Float, cy: Float, s: Float) {
+            val box = 21f * s
+            val r = 10f * s
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 6.2f
+                strokeWidth = 5.6f * s
                 strokeCap = Paint.Cap.ROUND
             }
             p.color = Color.parseColor("#4285F4")
-            canvas.drawArc(RectF(cx - s, cy - s, cx - s + r * 2f, cy - s + r * 2f), 180f, 90f, false, p)
-            canvas.drawLine(cx - s + r, cy - s, cx + 2f, cy - s, p)
-            canvas.drawLine(cx - s, cy - s + r, cx - s, cy + 2f, p)
+            canvas.drawArc(RectF(cx - box, cy - box, cx - box + r * 2f, cy - box + r * 2f), 180f, 90f, false, p)
+            canvas.drawLine(cx - box + r, cy - box, cx + 2f * s, cy - box, p)
+            canvas.drawLine(cx - box, cy - box + r, cx - box, cy + 2f * s, p)
 
             p.color = Color.parseColor("#EA4335")
-            canvas.drawArc(RectF(cx + s - r * 2f, cy - s, cx + s, cy - s + r * 2f), 270f, 90f, false, p)
-            canvas.drawLine(cx + 2f, cy - s, cx + s - r, cy - s, p)
-            canvas.drawLine(cx + s, cy - s + r, cx + s, cy + 2f, p)
+            canvas.drawArc(RectF(cx + box - r * 2f, cy - box, cx + box, cy - box + r * 2f), 270f, 90f, false, p)
+            canvas.drawLine(cx + 2f * s, cy - box, cx + box - r, cy - box, p)
+            canvas.drawLine(cx + box, cy - box + r, cx + box, cy + 2f * s, p)
 
             p.color = Color.parseColor("#FBBC05")
-            canvas.drawArc(RectF(cx - s, cy + s - r * 2f, cx - s + r * 2f, cy + s), 90f, 90f, false, p)
-            canvas.drawLine(cx - s, cy + 2f, cx - s, cy + s - r, p)
-            canvas.drawLine(cx - s + r, cy + s, cx + 2f, cy + s, p)
+            canvas.drawArc(RectF(cx - box, cy + box - r * 2f, cx - box + r * 2f, cy + box), 90f, 90f, false, p)
+            canvas.drawLine(cx - box, cy + 2f * s, cx - box, cy + box - r, p)
+            canvas.drawLine(cx - box + r, cy + box, cx + 2f * s, cy + box, p)
 
             val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
             fill.color = Color.parseColor("#34A853")
-            canvas.drawCircle(cx + 15f, cy + 15f, 6.5f, fill)
+            canvas.drawCircle(cx + 14f * s, cy + 14f * s, 5.8f * s, fill)
             fill.color = Color.parseColor("#4285F4")
-            canvas.drawCircle(cx, cy, 9.5f, fill)
+            canvas.drawCircle(cx, cy, 8.6f * s, fill)
         }
     }
 }

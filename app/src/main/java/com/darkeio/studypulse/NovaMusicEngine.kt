@@ -571,12 +571,59 @@ object NovaMusicEngine {
 
     // ================= SMART ANTI-REPEAT & UP-NEXT QUEUE API =================
 
+    private val variantNoiseRegex = Regex(
+        """\b(remix|lofi|lo\s*fi|slowed|reverb|unplugged|acoustic|instrumental|karaoke|cover|mashup|reprise|version|female|male|sad|dance|club|dj|8d|ringtone|sped\s*up|status|lyrics|lyric|live|official|audio|video|from|mix|edit|extended|radio|acoustic|flip|bootleg|trap|bass|boosted|chill)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun normalizeTitleKey(title: String): String {
         return title
             .lowercase(Locale.ENGLISH)
-            .replace(Regex("""\(.*?\)|\[.*?\]|feat\..*|ft\..*"""), "")
+            .replace(Regex("""\(.*?\)|\[.*?\]|\{.*?\}"""), " ")
+            .substringBefore(" - ")
+            .substringBefore(" | ")
+            .substringBefore(" – ")
+            .substringBefore(" — ")
+            .substringBefore(" : ")
+            .replace(Regex("""feat\..*|ft\..*"""), " ")
+            .replace(variantNoiseRegex, " ")
             .replace(Regex("""[^a-z0-9]"""), "")
-            .take(26)
+            .take(24)
+    }
+
+    private fun extractTitleTokens(title: String): List<String> {
+        val cleaned = title
+            .lowercase(Locale.ENGLISH)
+            .replace(Regex("""\(.*?\)|\[.*?\]"""), " ")
+            .substringBefore(" - ")
+            .substringBefore(" | ")
+            .substringBefore(" – ")
+            .replace(variantNoiseRegex, " ")
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .trim()
+        val stop = setOf("the", "a", "an", "of", "in", "to", "for", "and", "or", "is", "se", "ke", "ki", "ka", "ko", "mein", "hai", "ho", "na")
+        return cleaned.split(Regex("\s+")).filter { it.length >= 2 && it !in stop }
+    }
+
+    /**
+     * Strong duplicate/remix/version detector: catches "Kesariya" vs "Kesariya - Dance Mix" / "Kesariya (Slowed + Reverb)" / "Kesariya Lo-Fi"!
+     */
+    private fun isSameSongVariant(titleA: String, titleB: String): Boolean {
+        val normA = normalizeTitleKey(titleA)
+        val normB = normalizeTitleKey(titleB)
+        if (normA.isEmpty() || normB.isEmpty()) return false
+        if (normA == normB) return true
+        if (normA.length >= 5 && normB.length >= 5 && (normA.contains(normB) || normB.contains(normA))) return true
+
+        val tokA = extractTitleTokens(titleA)
+        val tokB = extractTitleTokens(titleB)
+        if (tokA.isEmpty() || tokB.isEmpty()) return false
+        if (tokA.size >= 2 && tokB.size >= 2 && tokA[0] == tokB[0] && tokA[1] == tokB[1]) return true
+        val setA = tokA.toSet()
+        val setB = tokB.toSet()
+        val inter = setA.intersect(setB).size
+        val minSz = minOf(setA.size, setB.size)
+        return minSz >= 2 && (inter.toFloat() / minSz.toFloat()) >= 0.72f
     }
 
     private fun extractPrimaryArtist(rawArtist: String): String {
@@ -585,6 +632,175 @@ object NovaMusicEngine {
             .substringBefore(",")
             .substringBefore("&")
             .trim()
+    }
+
+    private fun extractAllArtists(rawArtist: String): List<String> {
+        return rawArtist
+            .substringBefore(" • Room:")
+            .split(",", "&")
+            .map { it.trim() }
+            .filter { it.length >= 2 && !it.equals("Local Audio", true) && !it.equals("JioSaavn Stream", true) && !it.equals("Unknown Artist", true) }
+            .distinct()
+    }
+
+    // ================= PERSISTENT DEEP SONG PERSONALIZATION ENGINE =================
+
+    private fun tastePrefs(appCtx: Context) =
+        appCtx.applicationContext.getSharedPreferences("novapulse_taste_v2", Context.MODE_PRIVATE)
+
+    private val tasteLock = Any()
+
+    private fun detectTrackVibeBucket(track: NovaTrack): String {
+        val text = "${track.title} ${track.artist}".lowercase(Locale.ENGLISH)
+        return when {
+            listOf("lofi", "lo-fi", "slowed", "reverb", "chill", "study", "rain").any { it in text } -> "lofi_chill"
+            listOf("ap dhillon", "diljit", "karan aujla", "sidhu", "shubh", "talwiinder", "guru randhawa", "badshah", "honey singh", "punjabi").any { it in text } -> "punjabi_vibe"
+            listOf("anuv jain", "prateek kuhad", "mitraz", "zaeden", "when chai", "aditya rikhari", "kaavish", "bayaan", "coke studio", "bargad", "husn").any { it in text } -> "indie_acoustic"
+            listOf("phonk", "brazilian", "montagem", "gym", "hardstyle", "sigma", "drill", "rap").any { it in text } -> "energetic_hiphop"
+            listOf("weeknd", "billie eilish", "taylor swift", "ed sheeran", "justin", "lana del rey", "arctic monkeys", "imagine dragons", "libianca", "coldplay", "eminem", "jvke", "d4vd").any { it in text } -> "english_pop"
+            listOf("kumar sanu", "udit narayan", "kishore", "lata", "rafi", "sonu nigam", "kk", "mohit chauhan", "90s", "retro").any { it in text } -> "retro_classic"
+            listOf("sad", "bewafa", "dard", "tanhai", "yaad", "judai", "majboor", "broken", "heartbreak", "b praak", "darshan raval", "vishal mishra").any { it in text } -> "sad_emotional"
+            else -> "romantic_hindi"
+        }
+    }
+
+    private fun vibeBucketToDiscoveryQueries(bucket: String): List<String> = when (bucket) {
+        "lofi_chill" -> listOf("hindi lofi chill songs", "late night lofi bollywood", "indian chill study beats")
+        "punjabi_vibe" -> listOf("punjabi chill hits", "karan aujla shubh hits", "ap dhillon diljit songs")
+        "indie_acoustic" -> listOf("indian indie acoustic hits", "anuv jain aditya rikhari", "mitraz prateek kuhad songs")
+        "energetic_hiphop" -> listOf("indian hip hop hits", "kr$na seedhe maut divine", "trending rap bass hits")
+        "english_pop" -> listOf("trending english pop chill", "the weeknd lana del rey", "global viral night vibes")
+        "retro_classic" -> listOf("kk mohit chauhan evergreen", "90s bollywood romantic hits", "atf aslam sonu nigam classics")
+        "sad_emotional" -> listOf("hindi emotional soulful hits", "vishal mishra darshan raval", "arijit singh emotional songs")
+        else -> listOf("bollywood romantic hits 2025", "arijit singh jubinnautiyal hits", "hindi soulful love songs")
+    }
+
+    private fun adjustTasteSignal(appCtx: Context, track: NovaTrack, artistDelta: Int, vibeDelta: Int) {
+        if (track.isLocal) return
+        val artists = extractAllArtists(track.artist)
+        val vibe = detectTrackVibeBucket(track)
+        synchronized(tasteLock) {
+            try {
+                val p = tastePrefs(appCtx)
+                val aJson = JSONObject(p.getString("artist_scores", "{}") ?: "{}")
+                for (a in artists.take(2)) {
+                    val key = a.lowercase(Locale.ENGLISH)
+                    val cur = aJson.optInt(key, 0)
+                    val next = (cur + artistDelta).coerceIn(-12, 60)
+                    aJson.put(key, next)
+                    // Also save display casing
+                    p.edit().putString("aname_$key", a).apply()
+                }
+                // Keep top 45 artists cleanly bounded
+                if (aJson.length() > 50) {
+                    val keys = aJson.keys().asSequence().toList()
+                        .sortedByDescending { aJson.optInt(it, 0) }
+                        .take(40)
+                    val trimmed = JSONObject()
+                    for (k in keys) trimmed.put(k, aJson.optInt(k, 0))
+                    p.edit().putString("artist_scores", trimmed.toString()).apply()
+                } else {
+                    p.edit().putString("artist_scores", aJson.toString()).apply()
+                }
+
+                val vJson = JSONObject(p.getString("vibe_scores", "{}") ?: "{}")
+                val curV = vJson.optInt(vibe, 0)
+                vJson.put(vibe, (curV + vibeDelta).coerceIn(-10, 80))
+                p.edit().putString("vibe_scores", vJson.toString()).apply()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun recordLikeSignal(context: Context, track: NovaTrack, liked: Boolean) {
+        val appCtx = context.applicationContext
+        radioExecutor.execute {
+            adjustTasteSignal(appCtx, track, artistDelta = if (liked) 8 else -4, vibeDelta = if (liked) 5 else -2)
+        }
+    }
+
+    private fun readArtistAffinityMap(appCtx: Context): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        synchronized(tasteLock) {
+            try {
+                val aJson = JSONObject(tastePrefs(appCtx).getString("artist_scores", "{}") ?: "{}")
+                val it = aJson.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    out[k] = aJson.optInt(k, 0)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return out
+    }
+
+    private fun readVibeAffinityMap(appCtx: Context): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        synchronized(tasteLock) {
+            try {
+                val vJson = JSONObject(tastePrefs(appCtx).getString("vibe_scores", "{}") ?: "{}")
+                val it = vJson.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    out[k] = vJson.optInt(k, 0)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return out
+    }
+
+    private fun getTopPreferredVibes(appCtx: Context): List<String> {
+        val map = readVibeAffinityMap(appCtx)
+        return map.entries
+            .filter { it.value > 0 }
+            .sortedByDescending { it.value }
+            .map { it.key }
+    }
+
+    private fun scoreCandidateForUser(
+        candidate: NovaTrack,
+        artistAffinity: Map<String, Int>,
+        vibeAffinity: Map<String, Int>,
+        anchorVibe: String?,
+        directSuggestionBonus: Boolean
+    ): Double {
+        var score = if (directSuggestionBonus) 14.0 else 4.0
+        val artists = extractAllArtists(candidate.artist)
+        var bestArtistScore = 0
+        for (a in artists) {
+            val s = artistAffinity[a.lowercase(Locale.ENGLISH)] ?: 0
+            if (s != 0 && kotlin.math.abs(s) > kotlin.math.abs(bestArtistScore)) {
+                bestArtistScore = s
+            }
+        }
+        score += (bestArtistScore.coerceIn(-10, 35) * 0.55)
+
+        val candVibe = detectTrackVibeBucket(candidate)
+        val vScore = vibeAffinity[candVibe] ?: 0
+        score += (vScore.coerceIn(-8, 40) * 0.32)
+
+        if (anchorVibe != null && candVibe == anchorVibe) {
+            score += 6.5
+        }
+
+        // Gentle time-of-day vibe alignment (late night -> chill/lofi/romantic/indie boost)
+        val hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        if ((hr >= 22 || hr <= 4) && candVibe in setOf("lofi_chill", "romantic_hindi", "indie_acoustic", "sad_emotional")) {
+            score += 3.5
+        }
+
+        // Slight penalty for noisy remix/slowed/karaoke uploads unless user specifically loves lofi_chill
+        val titleLower = candidate.title.lowercase(Locale.ENGLISH)
+        val userLovesLofi = (vibeAffinity["lofi_chill"] ?: 0) >= 6
+        if (!userLovesLofi && listOf("slowed", "reverb", "8d", "karaoke", "ringtone", "mashup", "sped up").any { it in titleLower }) {
+            score -= 9.0
+        }
+
+        // Controlled discovery randomness so feed feels alive & fresh every time
+        score += (Math.random() * 7.5)
+        return score
     }
 
     private fun markTrackPlayed(track: NovaTrack) {
@@ -610,10 +826,13 @@ object NovaMusicEngine {
         }
     }
 
-    private fun isTrackAlreadyPlayedOrDuplicate(candidate: NovaTrack, existingIds: Set<String>, existingTitles: Set<String>): Boolean {
+    private fun isTrackAlreadyPlayedOrDuplicate(candidate: NovaTrack, existingIds: Set<String>, existingTitles: Set<String>, existingRawTitles: List<String> = emptyList()): Boolean {
         if (existingIds.contains(candidate.id)) return true
         val norm = normalizeTitleKey(candidate.title)
         if (norm.length >= 3 && existingTitles.contains(norm)) return true
+        for (raw in existingRawTitles) {
+            if (isSameSongVariant(raw, candidate.title)) return true
+        }
         synchronized(queueLock) {
             if (playedHistoryIds.contains(candidate.id)) return true
             if (norm.length >= 3 && playedTitleKeys.contains(norm)) return true
@@ -984,16 +1203,35 @@ object NovaMusicEngine {
      */
     private fun buildUserTasteArtists(appCtx: Context): List<String> {
         val prefs = PrefsManager(appCtx)
-        val bucket = LinkedHashSet<String>()
+        val scoreMap = readArtistAffinityMap(appCtx)
+        val pTaste = tastePrefs(appCtx)
+        val ranked = LinkedHashSet<String>()
+
+        // 1. Highest-affinity artists learned from full listens & likes (excluding skipped/disliked artists!)
+        val topLearned = scoreMap.entries
+            .filter { it.value >= 2 }
+            .sortedByDescending { it.value }
+            .take(12)
+        for ((k, _) in topLearned) {
+            val niceName = pTaste.getString("aname_$k", k) ?: k
+            if (niceName.isNotBlank()) ranked.add(niceName)
+        }
+
+        // 2. Liked tracks artists
         for (t in prefs.getLikedTracks()) {
             val a = extractPrimaryArtist(t.artist)
-            if (a.isNotBlank() && a != "Local Audio" && a != "JioSaavn Stream") bucket.add(a)
+            if (a.isNotBlank() && a != "Local Audio" && a != "JioSaavn Stream" && (scoreMap[a.lowercase(Locale.ENGLISH)] ?: 0) >= 0) {
+                ranked.add(a)
+            }
         }
+        // 3. Recent tracks artists
         for (t in prefs.getRecentTracks().take(18)) {
             val a = extractPrimaryArtist(t.artist)
-            if (a.isNotBlank() && a != "Local Audio" && a != "JioSaavn Stream") bucket.add(a)
+            if (a.isNotBlank() && a != "Local Audio" && a != "JioSaavn Stream" && (scoreMap[a.lowercase(Locale.ENGLISH)] ?: 0) >= 0) {
+                ranked.add(a)
+            }
         }
-        return bucket.toList()
+        return ranked.toList()
     }
 
     /**
@@ -1036,35 +1274,56 @@ object NovaMusicEngine {
                 }
             }
 
-            // Step 2: Blend user taste artists + session-salted global hits (NEVER same list twice!)
+            val topVibes = getTopPreferredVibes(appCtx)
+            val artistAffinity = readArtistAffinityMap(appCtx)
+            val vibeAffinity = readVibeAffinityMap(appCtx)
+            val directSugIds = pool.map { it.id }.toHashSet()
+
+            // Step 2: Blend user's top affinity artists + learned mood/vibe queries + fresh discovery seeds!
             for (attempt in 0 until 4) {
-                if (pool.size >= 20) break
+                if (pool.size >= 24) break
                 val saltedIdx = sessionSeedSalt + (batchIndex * 2) + (attempt * 5)
-                val useTaste = tasteArtists.isNotEmpty() && ((attempt == 0 && batchIndex % 2 == 0) || attempt == 2)
-                val query = if (useTaste) {
-                    tasteArtists[saltedIdx % tasteArtists.size]
-                } else {
-                    endlessDiscoverySeeds[saltedIdx % totalSeeds]
+                val query = when {
+                    attempt == 0 && tasteArtists.isNotEmpty() -> tasteArtists[saltedIdx % tasteArtists.size]
+                    attempt == 1 && topVibes.isNotEmpty() -> {
+                        val vBucket = topVibes[saltedIdx % topVibes.size]
+                        val vQueries = vibeBucketToDiscoveryQueries(vBucket)
+                        vQueries[saltedIdx % vQueries.size]
+                    }
+                    attempt == 2 && tasteArtists.size >= 2 -> tasteArtists[(saltedIdx + 1) % tasteArtists.size]
+                    else -> endlessDiscoverySeeds[saltedIdx % totalSeeds]
                 }
                 val page = ((saltedIdx / totalSeeds) % 4) + 1
                 val raw = searchOnlineSync(mirrors, query, 16, page)
-                pool.addAll(raw.shuffled())
+                pool.addAll(raw)
             }
 
-            // Step 3: Strict deduplication by ID + normalized title + max 2 tracks per artist per batch
+            // Step 3: Score every track against user's taste profile + strict variant/remix deduplication + max 2/artist
+            val rankedPool = pool.sortedByDescending { t ->
+                scoreCandidateForUser(
+                    candidate = t,
+                    artistAffinity = artistAffinity,
+                    vibeAffinity = vibeAffinity,
+                    anchorVibe = topVibes.firstOrNull(),
+                    directSuggestionBonus = directSugIds.contains(t.id)
+                )
+            }
             val artistCounts = HashMap<String, Int>()
+            val chosenRawTitles = mutableListOf<String>()
             val out = mutableListOf<NovaTrack>()
-            for (t in pool.shuffled()) {
+            for (t in rankedPool) {
                 if (t.streamUrl.isBlank()) continue
                 val norm = normalizeTitleKey(t.title)
                 if (seenIds.contains(t.id)) continue
                 if (norm.length >= 3 && seenTitles.contains(norm)) continue
+                if (chosenRawTitles.any { isSameSongVariant(it, t.title) }) continue
                 val aKey = extractPrimaryArtist(t.artist).lowercase(Locale.ENGLISH)
                 val cnt = artistCounts[aKey] ?: 0
                 if (cnt >= 2) continue
                 artistCounts[aKey] = cnt + 1
                 seenIds.add(t.id)
                 if (norm.length >= 3) seenTitles.add(norm)
+                chosenRawTitles.add(t.title)
                 out.add(t)
                 if (out.size >= 14) break
             }
@@ -1227,65 +1486,92 @@ object NovaMusicEngine {
             }
         }
 
-        // Layer 3: User Taste Seed (from Liked songs or Rotating Vibe Mix so radio NEVER stalls)
-        if (rawPool.size < 8) {
-            val prefs = PrefsManager(context)
-            val likedArtists = prefs.getLikedTracks()
-                .map { extractPrimaryArtist(it.artist) }
-                .filter { it.isNotBlank() && it != "Local Audio" && it != "JioSaavn Stream" }
-                .distinct()
-            val query = if (likedArtists.isNotEmpty()) {
-                "${likedArtists.random()} hit songs"
+        val directSuggestionIds = rawPool.map { it.id }.toHashSet()
+        val seedVibe = detectTrackVibeBucket(seedTrack)
+        val artistAffinity = readArtistAffinityMap(context)
+        val vibeAffinity = readVibeAffinityMap(context)
+        val tasteArtists = buildUserTasteArtists(context)
+
+        // Layer 3: Always blend User Taste + Seed Mood Vibe so radio is deeply personalized AND never stalls!
+        if (rawPool.size < 14) {
+            val queries = mutableListOf<String>()
+            val vibeQs = vibeBucketToDiscoveryQueries(seedVibe)
+            queries.add(vibeQs[(vibeSeedCursor++) % vibeQs.size])
+            if (tasteArtists.isNotEmpty()) {
+                val pickArtist = tasteArtists.take(6).random()
+                queries.add("$pickArtist best songs")
             } else {
-                val q = fallbackVibeSeeds[vibeSeedCursor % fallbackVibeSeeds.size]
-                vibeSeedCursor++
-                q
+                queries.add(fallbackVibeSeeds[(vibeSeedCursor++) % fallbackVibeSeeds.size])
             }
-            rawPool.addAll(searchOnlineSync(mirrors, query, 14))
+            for (q in queries.distinct().take(2)) {
+                rawPool.addAll(searchOnlineSync(mirrors, q, 12))
+            }
         }
 
-        // Layer 4: Curated Variety Ranking (Deduplicate by ID & Normalized Title + Rotate Artists)
+        // Layer 4: Strict Same-Song Variant / Remix Filtering + Taste-Aware Ranking!
         val existingIds = HashSet<String>()
         val existingTitles = HashSet<String>()
+        val existingRawTitles = mutableListOf<String>()
         synchronized(queueLock) {
             for (q in queue) {
                 existingIds.add(q.id)
                 val norm = normalizeTitleKey(q.title)
                 if (norm.length >= 3) existingTitles.add(norm)
+                existingRawTitles.add(q.title)
             }
         }
         existingIds.add(seedTrack.id)
         val seedNorm = normalizeTitleKey(seedTrack.title)
         if (seedNorm.length >= 3) existingTitles.add(seedNorm)
+        existingRawTitles.add(seedTrack.title)
 
         val fresh = mutableListOf<NovaTrack>()
         for (item in rawPool) {
             if (item.streamUrl.isBlank()) continue
-            if (isTrackAlreadyPlayedOrDuplicate(item, existingIds, existingTitles)) continue
+            if (isTrackAlreadyPlayedOrDuplicate(item, existingIds, existingTitles, existingRawTitles)) continue
             existingIds.add(item.id)
             val norm = normalizeTitleKey(item.title)
             if (norm.length >= 3) existingTitles.add(norm)
+            existingRawTitles.add(item.title)
             fresh.add(item)
         }
 
-        // Spotify/YT Music Variety Shuffle: prefer different artists/moods first, then rest
-        val seedArtistLower = extractPrimaryArtist(seedTrack.artist).lowercase(Locale.ENGLISH)
-        val diverseFirst = fresh.filter {
-            extractPrimaryArtist(it.artist).lowercase(Locale.ENGLISH) != seedArtistLower
-        }.shuffled()
-        val sameArtistNext = fresh.filter {
-            extractPrimaryArtist(it.artist).lowercase(Locale.ENGLISH) == seedArtistLower
-        }.shuffled()
+        val scored = fresh.sortedByDescending { item ->
+            scoreCandidateForUser(
+                candidate = item,
+                artistAffinity = artistAffinity,
+                vibeAffinity = vibeAffinity,
+                anchorVibe = seedVibe,
+                directSuggestionBonus = directSuggestionIds.contains(item.id)
+            )
+        }
 
-        // Interleave: 2 fresh similar artists -> 1 same artist -> repeat (feels just like Spotify/YT Radio!)
+        // Spotify/YT Music Variety Interleave: 2 personalized diverse artists -> 1 same artist -> repeat
+        val seedArtistLower = extractPrimaryArtist(seedTrack.artist).lowercase(Locale.ENGLISH)
+        val diverseFirst = scored.filter {
+            extractPrimaryArtist(it.artist).lowercase(Locale.ENGLISH) != seedArtistLower
+        }
+        val sameArtistNext = scored.filter {
+            extractPrimaryArtist(it.artist).lowercase(Locale.ENGLISH) == seedArtistLower
+        }
+
         val interleaved = mutableListOf<NovaTrack>()
+        val perArtistCap = HashMap<String, Int>()
+        fun tryAdd(t: NovaTrack) {
+            val ak = extractPrimaryArtist(t.artist).lowercase(Locale.ENGLISH)
+            val cnt = perArtistCap[ak] ?: 0
+            if (cnt < 2) {
+                perArtistCap[ak] = cnt + 1
+                interleaved.add(t)
+            }
+        }
         var di = 0
         var si = 0
-        while (di < diverseFirst.size || si < sameArtistNext.size) {
+        while ((di < diverseFirst.size || si < sameArtistNext.size) && interleaved.size < 16) {
             repeat(2) {
-                if (di < diverseFirst.size) interleaved.add(diverseFirst[di++])
+                if (di < diverseFirst.size) tryAdd(diverseFirst[di++])
             }
-            if (si < sameArtistNext.size) interleaved.add(sameArtistNext[si++])
+            if (si < sameArtistNext.size) tryAdd(sameArtistNext[si++])
         }
         return interleaved.take(15)
     }
@@ -1511,6 +1797,23 @@ object NovaMusicEngine {
             picked = queue[index]
         }
         playTrackInternal(context.applicationContext, picked, token)
+    }
+
+    /**
+     * Spotify/YT Music Search Playback:
+     * When user plays a song from Search results, queues ONLY that song and immediately builds
+     * a fresh Personalized Smart Radio behind it — NEVER auto-playing remix/slowed duplicates from search!
+     */
+    fun playSearchTrackWithSmartRadio(context: Context, track: NovaTrack) {
+        pendingSeekOnPreparedMs = 0
+        val token = playbackToken.incrementAndGet()
+        consecutiveErrorSkips.set(0)
+        consecutiveAutoSkips.set(0)
+        synchronized(queueLock) {
+            queue = mutableListOf(track)
+            currentIndex = 0
+        }
+        playTrackInternal(context.applicationContext, track, token)
     }
 
     fun playTrackAtPosition(context: Context, track: NovaTrack, positionMs: Int) {
@@ -1894,18 +2197,34 @@ object NovaMusicEngine {
         val prefs = PrefsManager(appContext)
         val autoNextOn = forceAutoNext || prefs.musicAutoNextSimilar
 
-        // 1. First, advance cleanly to the next UNPLAYED song already waiting in the prefetched queue!
+        // Learn from user's listening engagement: completed or long listens boost artist & mood affinity!
+        if (!finishedTrack.isLocal) {
+            val playedMs = lastKnownPlayPosMs
+            val durMs = lastKnownDurationMs
+            val completedNaturally = !forceAutoNext
+            val longListen = playedMs >= 42_000 || (durMs > 20_000 && playedMs >= (durMs * 0.45f).toInt())
+            if (completedNaturally || longListen) {
+                radioExecutor.execute {
+                    adjustTasteSignal(appContext, finishedTrack, artistDelta = if (completedNaturally) 4 else 2, vibeDelta = if (completedNaturally) 3 else 1)
+                }
+            }
+        }
+
+        // 1. First, advance cleanly to the next UNPLAYED & NON-DUPLICATE song already waiting in queue!
         val nextInQueue: NovaTrack? = synchronized(queueLock) {
             if (queue.size > 1 && currentIndex in queue.indices) {
-                val curNorm = normalizeTitleKey(finishedTrack.title)
                 if (shuffleEnabled) {
                     val unplayedIdx = queue.indices.filter { idx ->
                         idx != currentIndex &&
                             !playedHistoryIds.contains(queue[idx].id) &&
-                            normalizeTitleKey(queue[idx].title) != curNorm
+                            !isSameSongVariant(finishedTrack.title, queue[idx].title)
                     }
                     val chosen = unplayedIdx.randomOrNull()
-                        ?: queue.indices.filter { it != currentIndex && queue[it].id != finishedTrack.id }.randomOrNull()
+                        ?: queue.indices.filter {
+                            it != currentIndex &&
+                                queue[it].id != finishedTrack.id &&
+                                !isSameSongVariant(finishedTrack.title, queue[it].title)
+                        }.randomOrNull()
                     if (chosen != null) {
                         currentIndex = chosen
                         queue[chosen]
@@ -1915,7 +2234,7 @@ object NovaMusicEngine {
                     var found: NovaTrack? = null
                     while (scan < queue.size) {
                         val cand = queue[scan]
-                        if (cand.id != finishedTrack.id && normalizeTitleKey(cand.title) != curNorm) {
+                        if (cand.id != finishedTrack.id && !isSameSongVariant(finishedTrack.title, cand.title)) {
                             currentIndex = scan
                             found = cand
                             break
@@ -1979,7 +2298,7 @@ object NovaMusicEngine {
             val finNorm = normalizeTitleKey(finishedTrack.title)
             var smartMix = fetchSmartRadioMixSync(appContext, finishedTrack)
             var nextPick = smartMix.firstOrNull {
-                it.id != finishedTrack.id && normalizeTitleKey(it.title) != finNorm
+                it.id != finishedTrack.id && !isSameSongVariant(finishedTrack.title, it.title)
             }
 
             // Second-chance fallback: try a fresh guaranteed Bollywood/Lo-Fi seed if primary artist returned empty
@@ -2093,6 +2412,12 @@ object NovaMusicEngine {
         consecutiveAutoSkips.set(0)
         val cur = currentTrack
         if (cur != null) {
+            val posNow = getCurrentPositionMs()
+            if (!cur.isLocal && currentTrackStartedPlaying && posNow in 1000..15_000) {
+                radioExecutor.execute {
+                    adjustTasteSignal(appCtx, cur, artistDelta = -2, vibeDelta = -1)
+                }
+            }
             cancelPrepareTimeout()
             stopStateSyncWatchdog()
             handleTrackFinished(appCtx, cur, forceAutoNext = true)

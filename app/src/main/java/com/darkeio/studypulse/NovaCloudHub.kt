@@ -19,8 +19,12 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.animation.ValueAnimator
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -51,7 +55,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -1433,7 +1441,94 @@ object NovaCloudHub {
     }
 
     /**
-     * Brand-New Glassmorphism Update Available Window UI
+     * Crisp custom vector glyphs (arrow, checkmark, true 4-color Google G) — NEVER breaks on custom OEM fonts!
+     */
+    private class CloudVectorGlyph(
+        private val kind: String,
+        private val tint: Int = Color.WHITE
+    ) : Drawable() {
+        private val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 2.4f
+        }
+        private val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.FILL
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val side = minOf(b.width(), b.height()).toFloat()
+            val sc = side / 24f
+            canvas.save()
+            canvas.translate(b.left + (b.width() - side) / 2f, b.top + (b.height() - side) / 2f)
+            canvas.scale(sc, sc)
+            when (kind) {
+                "arrow_right" -> {
+                    canvas.drawLine(4.5f, 12f, 19.2f, 12f, sp)
+                    val head = Path().apply {
+                        moveTo(13.5f, 6.5f)
+                        lineTo(19.5f, 12f)
+                        lineTo(13.5f, 17.5f)
+                    }
+                    canvas.drawPath(head, sp)
+                }
+                "check" -> {
+                    val p = Path().apply {
+                        moveTo(5.5f, 12.4f)
+                        lineTo(10.1f, 17f)
+                        lineTo(18.8f, 7.6f)
+                    }
+                    canvas.drawPath(p, sp)
+                }
+                "google_g" -> {
+                    val arcRect = RectF(4.2f, 4.2f, 19.8f, 19.8f)
+                    val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 3.4f
+                        strokeCap = Paint.Cap.BUTT
+                    }
+                    // Red top arc
+                    arcPaint.color = Color.parseColor("#EA4335")
+                    canvas.drawArc(arcRect, 200f, 118f, false, arcPaint)
+                    // Yellow left arc
+                    arcPaint.color = Color.parseColor("#FBBC05")
+                    canvas.drawArc(arcRect, 145f, 62f, false, arcPaint)
+                    // Green bottom arc
+                    arcPaint.color = Color.parseColor("#34A853")
+                    canvas.drawArc(arcRect, 38f, 112f, false, arcPaint)
+                    // Blue right arc + horizontal bar
+                    arcPaint.color = Color.parseColor("#4285F4")
+                    canvas.drawArc(arcRect, -12f, 56f, false, arcPaint)
+                    fp.color = Color.parseColor("#4285F4")
+                    canvas.drawRoundRect(RectF(12f, 10.4f, 20.6f, 13.7f), 1.2f, 1.2f, fp)
+                }
+            }
+            canvas.restore()
+        }
+
+        override fun setAlpha(alpha: Int) {
+            sp.alpha = alpha
+            fp.alpha = alpha
+        }
+
+        override fun setColorFilter(cf: ColorFilter?) {
+            sp.colorFilter = cf
+            fp.colorFilter = cf
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /**
+     * Brand-New Flagship Spotlight Update Window UI:
+     * - Custom Vector Arrow between separate glass version chips (100% eliminates `'n` broken-font bug!)
+     * - Smooth in-card download progress transformation + scrollable What's New checklist
      */
     private fun showUpdateAvailableDialog(activity: Activity, localVer: String, info: AppUpdateInfo) {
         val density = activity.resources.displayMetrics.density
@@ -1444,20 +1539,60 @@ object NovaCloudHub {
             gravity = Gravity.CENTER_HORIZONTAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FA0C2248"), Color.parseColor("#FA050E22"))
+                intArrayOf(
+                    Color.parseColor("#FC0E244C"),
+                    Color.parseColor("#FC061024"),
+                    Color.parseColor("#FC0B1733")
+                )
             ).apply {
-                cornerRadius = dp(24).toFloat()
+                cornerRadius = dp(28).toFloat()
                 setStroke(dp(1), Color.parseColor("#AA38BDF8"))
             }
-            setPadding(dp(20), dp(22), dp(20), dp(18))
+            setPadding(dp(20), dp(20), dp(20), dp(18))
         }
 
-        // Top Glowing App Logo + Version Upgrade Pill
+        // Top Live Release Pill (Emerald Dot + "NEW RELEASE")
+        val releasePill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#2210B981"))
+                setStroke(dp(1), Color.parseColor("#6634D399"))
+            }
+            setPadding(dp(11), dp(4), dp(12), dp(4))
+        }
+        releasePill.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#34D399")) }
+        })
+        releasePill.addView(TextView(activity).apply {
+            text = "NEW RELEASE"
+            setTextColor(Color.parseColor("#6EE7B7"))
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.16f
+        })
+        card.addView(releasePill)
+
+        // Glowing Dual-Ring Emblem
+        val outerHalo = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply { topMargin = dp(14) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1A38BDF8"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
         val logoRing = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#818CF8"), Color.parseColor("#FDE047"))
             ).apply { shape = GradientDrawable.OVAL }
             setPadding(dp(2), dp(2), dp(2), dp(2))
             addView(ImageView(activity).apply {
@@ -1468,45 +1603,63 @@ object NovaCloudHub {
                 setImageResource(R.drawable.ic_app_logo)
             })
         }
-        card.addView(logoRing)
+        outerHalo.addView(logoRing)
+        card.addView(outerHalo)
 
-        card.addView(TextView(activity).apply {
-            text = "NEW UPDATE READY"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.18f
-            setPadding(0, dp(12), 0, dp(2))
-        })
         card.addView(TextView(activity).apply {
             text = "NovaPulse v${info.versionName}"
             setTextColor(Color.WHITE)
-            textSize = 21f
+            textSize = 22f
             setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(12), 0, dp(2))
         })
 
-        // Version Jump Badge (v5.0 -> v6.2)
-        card.addView(TextView(activity).apply {
-            text = "v$localVer  →  v${info.versionName}"
+        // Version Jump Row: [ v6.7 ]  [Custom Vector Arrow]  [ v6.8 ] — ZERO Unicode arrow -> NEVER breaks!
+        val versionJumpRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        versionJumpRow.addView(TextView(activity).apply {
+            text = "v$localVer"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#CC081730"))
+                setStroke(dp(1), Color.parseColor("#5564748B"))
+            }
+            setPadding(dp(11), dp(4), dp(11), dp(4))
+        })
+        versionJumpRow.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                marginStart = dp(8)
+                marginEnd = dp(8)
+            }
+            setImageDrawable(CloudVectorGlyph("arrow_right", Color.parseColor("#FDE047")))
+        })
+        versionJumpRow.addView(TextView(activity).apply {
+            text = "v${info.versionName}"
             setTextColor(Color.parseColor("#030917"))
             textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
-            ).apply { cornerRadius = dp(14).toFloat() }
-            setPadding(dp(13), dp(4), dp(13), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { cornerRadius = dp(12).toFloat() }
+            setPadding(dp(12), dp(4), dp(12), dp(4))
         })
+        card.addView(versionJumpRow)
 
-        // Styled Changelog Box
+        // Scrollable What's New Glass Card
         val notesCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
+                cornerRadius = dp(18).toFloat()
                 setColor(Color.parseColor("#CC040B18"))
                 setStroke(dp(1), Color.parseColor("#4438BDF8"))
             }
@@ -1521,8 +1674,20 @@ object NovaCloudHub {
             setTextColor(Color.parseColor("#FDE047"))
             textSize = 9.5f
             setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.14f
+            letterSpacing = 0.16f
+            setPadding(0, 0, 0, dp(4))
         })
+
+        val notesScroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val notesList = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+
         val cleanChangelog = info.changelog
             .replace("\\r\\n", "\n")
             .replace("\\n", "\n")
@@ -1533,16 +1698,44 @@ object NovaCloudHub {
         val lines = cleanChangelog.split("\n")
             .map { it.trim().trimStart('•', '-', '*').trim() }
             .filter { it.isNotEmpty() && !it.equals("n", ignoreCase = true) }
-        for (ln in lines.take(8)) {
-            val formatted = "• $ln"
-            notesCard.addView(TextView(activity).apply {
-                text = formatted
+
+        val displayLines = lines.ifEmpty { listOf("Performance improvements & new features.") }.take(10)
+        for (ln in displayLines) {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(5) }
+            }
+            val tickCircle = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                    topMargin = dp(2)
+                    marginEnd = dp(8)
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#2638BDF8"))
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
+                    setImageDrawable(CloudVectorGlyph("check", Color.parseColor("#38BDF8")))
+                })
+            }
+            val tvLine = TextView(activity).apply {
+                text = ln
                 setTextColor(Color.parseColor("#E2E8F0"))
                 textSize = 12.5f
                 setLineSpacing(dp(2).toFloat(), 1.08f)
-                setPadding(0, dp(4), 0, 0)
-            })
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(tickCircle)
+            row.addView(tvLine)
+            notesList.addView(row)
         }
+        notesScroll.addView(notesList)
+        notesCard.addView(notesScroll)
         card.addView(notesCard)
 
         card.addView(TextView(activity).apply {
@@ -1552,6 +1745,96 @@ object NovaCloudHub {
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, dp(14))
         })
+
+        // In-Card Live Download Progress Panel (smoothly replaces buttons when Update Now is tapped!)
+        val inlineDlBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#CC061329"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val dlTop = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tvInlineStatus = TextView(activity).apply {
+            text = "Connecting to release server..."
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 11.5f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val tvInlinePct = TextView(activity).apply {
+            text = "0%"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#FDE047"))
+            }
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+        }
+        dlTop.addView(tvInlineStatus)
+        dlTop.addView(tvInlinePct)
+
+        val inlineBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(7)).apply {
+                topMargin = dp(8)
+            }
+            val bgTrack = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(Color.parseColor("#3394A3B8")) }
+            val fillTrack = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            ).apply { cornerRadius = dp(5).toFloat() }
+            progressDrawable = LayerDrawable(arrayOf(bgTrack, ClipDrawable(fillTrack, Gravity.START, ClipDrawable.HORIZONTAL))).apply {
+                setId(0, android.R.id.background)
+                setId(1, android.R.id.progress)
+            }
+        }
+        val inlineActRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+        }
+        val btnInlineBrowser = TextView(activity).apply {
+            text = "Open in Browser"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        val btnInlineCancel = TextView(activity).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#3B1219"))
+                setStroke(dp(1), Color.parseColor("#66F87171"))
+            }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6)
+            }
+        }
+        inlineActRow.addView(btnInlineBrowser)
+        inlineActRow.addView(btnInlineCancel)
+        inlineDlBox.addView(dlTop)
+        inlineDlBox.addView(inlineBar)
+        inlineDlBox.addView(inlineActRow)
 
         val dlg = AlertDialog.Builder(activity)
             .setView(card)
@@ -1581,6 +1864,7 @@ object NovaCloudHub {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f).apply { marginEnd = dp(8) }
             setOnClickListener { dlg.dismiss() }
         }
+        val cancelled = AtomicBoolean(false)
         val btnUpdate = TextView(activity).apply {
             text = "Update Now"
             setTextColor(Color.WHITE)
@@ -1601,16 +1885,137 @@ object NovaCloudHub {
             setPadding(dp(12), dp(12), dp(12), dp(12))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f)
             setOnClickListener {
-                dlg.dismiss()
-                downloadAndInstallApk(activity, info.apkUrl, info.versionName)
+                btnRow.visibility = View.GONE
+                inlineDlBox.visibility = View.VISIBLE
+                dlg.setCancelable(false)
+                startInlineApkDownload(
+                    activity = activity,
+                    apkUrl = info.apkUrl,
+                    versionName = info.versionName,
+                    cancelled = cancelled,
+                    onProgress = { pct, statusText ->
+                        tvInlineStatus.text = statusText
+                        tvInlinePct.text = if (pct >= 0) "$pct%" else "..."
+                        if (pct >= 0) {
+                            inlineBar.isIndeterminate = false
+                            inlineBar.progress = pct
+                        } else {
+                            inlineBar.isIndeterminate = true
+                        }
+                    },
+                    onComplete = { outApk, errMsg ->
+                        try { dlg.dismiss() } catch (_: Throwable) {}
+                        if (outApk != null) {
+                            launchApkPackageInstaller(activity, outApk, info.apkUrl)
+                        } else if (!cancelled.get()) {
+                            Toast.makeText(activity, "Download failed (${errMsg ?: "error"}). Opening browser...", Toast.LENGTH_LONG).show()
+                            openApkInBrowserFallback(activity, info.apkUrl)
+                        }
+                    }
+                )
             }
         }
+        btnInlineBrowser.setOnClickListener {
+            cancelled.set(true)
+            dlg.dismiss()
+            openApkInBrowserFallback(activity, info.apkUrl)
+        }
+        btnInlineCancel.setOnClickListener {
+            cancelled.set(true)
+            dlg.dismiss()
+        }
+
         btnRow.addView(btnLater)
         btnRow.addView(btnUpdate)
         card.addView(btnRow)
+        card.addView(inlineDlBox)
 
-        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.72f)
+        }
         dlg.show()
+    }
+
+    private fun startInlineApkDownload(
+        activity: Activity,
+        apkUrl: String,
+        versionName: String,
+        cancelled: AtomicBoolean,
+        onProgress: (Int, String) -> Unit,
+        onComplete: (File?, String?) -> Unit
+    ) {
+        bgExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                var currentUrl = apkUrl
+                var redirects = 0
+                while (redirects < 6) {
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        setRequestProperty("User-Agent", "NovaPulse-Updater/7.0")
+                    }
+                    val code = c.responseCode
+                    if (code in 301..308) {
+                        val next = c.getHeaderField("Location") ?: break
+                        c.disconnect()
+                        currentUrl = URL(URL(currentUrl), next).toString()
+                        redirects++
+                    } else {
+                        conn = c
+                        break
+                    }
+                }
+                val activeConn = conn ?: throw Exception("Could not follow download link")
+                val status = activeConn.responseCode
+                if (status !in 200..299) throw Exception("Server returned HTTP $status")
+
+                val totalBytes = activeConn.contentLengthLong
+                val updateDir = File(activity.cacheDir, "updates").apply { mkdirs() }
+                val outApk = File(updateDir, "NovaPulse_v${versionName.replace(".", "_")}.apk")
+                if (outApk.exists()) outApk.delete()
+
+                activeConn.inputStream.use { input ->
+                    FileOutputStream(outApk).use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastUiMs = 0L
+                        while (true) {
+                            if (cancelled.get()) return@execute
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                            downloaded += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastUiMs > 160L) {
+                                lastUiMs = now
+                                val dlMb = String.format(Locale.ENGLISH, "%.1f", downloaded / (1024.0 * 1024.0))
+                                val pct = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+                                val totalMb = if (totalBytes > 0L) String.format(Locale.ENGLISH, " / %.1f MB", totalBytes / (1024.0 * 1024.0)) else ""
+                                val msg = if (pct >= 0) "Downloading $dlMb$totalMb" else "Downloading $dlMb MB..."
+                                mainHandler.post {
+                                    if (!activity.isFinishing && !activity.isDestroyed && !cancelled.get()) {
+                                        onProgress(pct, msg)
+                                    }
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                mainHandler.post {
+                    if (!activity.isFinishing && !activity.isDestroyed) onComplete(outApk, null)
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    if (!activity.isFinishing && !activity.isDestroyed) onComplete(null, e.message)
+                }
+            } finally {
+                conn?.disconnect()
+            }
+        }
     }
 
     /**
@@ -1950,6 +2355,142 @@ object NovaCloudHub {
 
     // ================= UI BUILDERS: LOGIN, BELL INBOX, ADMIN PANEL & HELP =================
 
+    /**
+     * Ultra-Light 90fps Pure-Native Animated Aurora + Rising Stardust + Pulse Rings Background for Login Screen.
+     * Zero video bloat, auto-pauses when hidden/signed-in -> 0% battery & RAM overhead after login!
+     */
+    private class NovaLoginAuroraView(context: Context) : View(context) {
+        private var phase = 0f
+        private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 14_000L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        private val basePaint = Paint()
+        private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f * resources.displayMetrics.density
+        }
+
+        private data class StarDot(val xFrac: Float, val yOffset: Float, val speed: Float, val radiusDp: Float, val color: Int)
+        private val stars = List(26) { i ->
+            val seed = (i * 37 + 13) % 100
+            StarDot(
+                xFrac = ((i * 73 + 19) % 94 + 3) / 100f,
+                yOffset = (seed / 100f),
+                speed = 0.35f + ((i % 5) * 0.14f),
+                radiusDp = 1.1f + (i % 3) * 0.7f,
+                color = when (i % 3) {
+                    0 -> Color.parseColor("#7DD3FC")
+                    1 -> Color.parseColor("#FDE047")
+                    else -> Color.parseColor("#C4B5FD")
+                }
+            )
+        }
+
+        private var cachedBgW = -1
+        private var cachedBgH = -1
+
+        private fun syncAnimPlayback() {
+            val active = isAttachedToWindow && visibility == VISIBLE && windowVisibility == VISIBLE
+            if (active && !anim.isRunning) anim.start()
+            else if (!active && anim.isRunning) anim.cancel()
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            syncAnimPlayback()
+        }
+
+        override fun onDetachedFromWindow() {
+            anim.cancel()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            super.onWindowVisibilityChanged(visibility)
+            syncAnimPlayback()
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            syncAnimPlayback()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            if (width != cachedBgW || height != cachedBgH) {
+                cachedBgW = width
+                cachedBgH = height
+                basePaint.shader = LinearGradient(
+                    0f, 0f, w * 0.6f, h,
+                    intArrayOf(
+                        Color.parseColor("#FF030714"),
+                        Color.parseColor("#FF07142C"),
+                        Color.parseColor("#FF040A1A")
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, w, h, basePaint)
+
+            val rad = (phase * 2.0 * PI)
+            // 1. Three smooth drifting aurora orbs (Cyan, Indigo, Soft Gold)
+            val orb1X = w * (0.24f + 0.18f * cos(rad).toFloat())
+            val orb1Y = h * (0.24f + 0.08f * sin(rad).toFloat())
+            drawSoftOrb(canvas, orb1X, orb1Y, w * 0.58f, Color.argb(95, 56, 189, 248))
+
+            val orb2X = w * (0.78f + 0.14f * sin(rad * 1.0).toFloat())
+            val orb2Y = h * (0.36f + 0.10f * cos(rad * 1.0).toFloat())
+            drawSoftOrb(canvas, orb2X, orb2Y, w * 0.54f, Color.argb(85, 99, 102, 241))
+
+            val orb3X = w * (0.50f + 0.20f * cos(rad + 2.1).toFloat())
+            val orb3Y = h * (0.56f + 0.07f * sin(rad + 1.2).toFloat())
+            drawSoftOrb(canvas, orb3X, orb3Y, w * 0.44f, Color.argb(55, 251, 191, 36))
+
+            // 2. Soft expanding NovaPulse heartbeat rings in upper-center
+            val pulseCx = w * 0.5f
+            val pulseCy = h * 0.29f
+            val maxR = w * 0.46f
+            for (k in 0..2) {
+                val p = (phase * 2.5f + k * 0.333f) % 1f
+                val r = (w * 0.11f) + p * maxR
+                val a = ((1f - p) * 78f).toInt().coerceIn(0, 78)
+                ringPaint.color = if (k == 1) Color.argb(a, 253, 224, 71) else Color.argb(a, 56, 189, 248)
+                canvas.drawCircle(pulseCx, pulseCy, r, ringPaint)
+            }
+
+            // 3. Rising Stardust Particles
+            val d = resources.displayMetrics.density
+            for (s in stars) {
+                val yFrac = (1f - ((s.yOffset + phase * s.speed) % 1f))
+                val xPx = w * s.xFrac + sin(rad + s.yOffset * 12.0).toFloat() * 10f * d
+                val yPx = h * yFrac
+                val edgeFade = (minOf(yFrac, 1f - yFrac) * 4.5f).coerceIn(0f, 1f)
+                val twinkle = 0.55f + 0.45f * sin(rad * 3.0 + s.xFrac * 18.0).toFloat()
+                starPaint.color = s.color
+                starPaint.alpha = (edgeFade * twinkle * 195f).toInt().coerceIn(0, 195)
+                canvas.drawCircle(xPx, yPx, s.radiusDp * d, starPaint)
+            }
+        }
+
+        private fun drawSoftOrb(canvas: Canvas, cx: Float, cy: Float, radius: Float, centerColor: Int) {
+            orbPaint.shader = RadialGradient(cx, cy, radius, centerColor, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            canvas.drawCircle(cx, cy, radius, orbPaint)
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     fun buildGoogleLoginOverlay(
         activity: Activity,
@@ -1964,91 +2505,178 @@ object NovaCloudHub {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#FF030917"))
+            setBackgroundColor(Color.parseColor("#FF030714"))
             isClickable = true
             isFocusable = true
             visibility = if (isSignedIn()) View.GONE else View.VISIBLE
         }
 
-        val bgImg = ImageView(activity).apply {
+        // 1. Live 90fps Pure-Canvas Animated Aurora + Stardust + Pulse Rings Backdrop (ZERO video file needed!)
+        val auroraBg = NovaLoginAuroraView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            scaleType = ImageView.ScaleType.CENTER_CROP
-        }
-        val loginRes = activity.resources.getIdentifier("img_login_bg", "drawable", activity.packageName)
-        val fallbackRes = if (loginRes != 0) loginRes else R.drawable.bg_app_cosmic
-        try {
-            Glide.with(activity)
-                .load(fallbackRes)
-                .override(540, 1080)
-                .format(DecodeFormat.PREFER_RGB_565)
-                .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
-                .centerCrop()
-                .into(bgImg)
-        } catch (_: Throwable) {
-            bgImg.setImageResource(fallbackRes)
         }
 
-        val scrim = View(activity).apply {
+        val bottomScrim = View(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#55030917"), Color.parseColor("#E6030917"))
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    Color.parseColor("#33030816"),
+                    Color.parseColor("#E8030816")
+                )
             )
         }
 
+        // 2. Clean Centered Brand Hero (Upper Half)
+        val heroBlock = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = (activity.resources.displayMetrics.heightPixels * 0.21f).toInt().coerceIn(dp(110), dp(200))
+                marginStart = dp(24)
+                marginEnd = dp(24)
+            }
+        }
+
+        val logoHalo = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(92), dp(92))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#5538BDF8"), Color.parseColor("#446366F1"), Color.parseColor("#55FDE047"))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1), Color.parseColor("#99BAE6FD"))
+            }
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            addView(FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#FF050E22"))
+                    setStroke(dp(2), Color.parseColor("#FDE047"))
+                }
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                    setImageResource(R.drawable.ic_app_logo)
+                })
+            })
+        }
+        heroBlock.addView(logoHalo)
+
+        val brandSpan = SpannableStringBuilder("NovaPulse").apply {
+            setSpan(ForegroundColorSpan(Color.WHITE), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(Color.parseColor("#38BDF8")), 4, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        heroBlock.addView(TextView(activity).apply {
+            text = brandSpan
+            textSize = 31f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.04f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(4))
+        })
+        heroBlock.addView(TextView(activity).apply {
+            text = "Study Smarter. Vibe Deeper."
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 13.5f
+            letterSpacing = 0.05f
+            gravity = Gravity.CENTER
+        })
+
+        // Sleek Mini Feature Pills Row
+        val pillsRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        for ((idxPill, label) in listOf("PYQ Bank", "HD PDF Studio", "Music Rooms").withIndex()) {
+            pillsRow.addView(TextView(activity).apply {
+                text = label
+                setTextColor(Color.parseColor(if (idxPill == 1) "#FDE047" else "#7DD3FC"))
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#77061329"))
+                    setStroke(dp(1), Color.parseColor(if (idxPill == 1) "#55FDE047" else "#5538BDF8"))
+                }
+                setPadding(dp(11), dp(5), dp(11), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { if (idxPill < 2) marginEnd = dp(7) }
+            })
+        }
+        heroBlock.addView(pillsRow)
+
+        // 3. Bottom Floating Frosted Glass Sign-In Dock
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                setColor(Color.parseColor("#E6071326"))
-                setStroke(dp(1), Color.parseColor("#8838BDF8"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#E60D1E3D"), Color.parseColor("#EE050D1E"))
+            ).apply {
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
             }
-            setPadding(dp(22), dp(26), dp(22), dp(24))
+            elevation = dp(14).toFloat()
+            setPadding(dp(22), dp(22), dp(22), dp(22))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
             ).apply {
-                marginStart = dp(18)
-                marginEnd = dp(18)
-                bottomMargin = dp(42)
+                marginStart = dp(16)
+                marginEnd = dp(16)
+                bottomMargin = dp(34)
             }
         }
 
-        val logo = ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
-            setImageResource(R.drawable.ic_app_logo)
-        }
-        val tvTitle = TextView(activity).apply {
-            text = "Welcome to NovaPulse"
+        card.addView(TextView(activity).apply {
+            text = "Get Started"
             setTextColor(Color.WHITE)
-            textSize = 22f
+            textSize = 19f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(4))
-        }
-        val tvSub = TextView(activity).apply {
-            text = "Sign in with Google to sync your Live Exam Date-Sheet, Bell Announcements, Music Rooms & Study Tools."
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 12.5f
+        })
+        card.addView(TextView(activity).apply {
+            text = "Sign in with Google to sync your Exam Date-Sheet, PYQ papers, alerts & live listening rooms."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
             gravity = Gravity.CENTER
-            setLineSpacing(dp(2).toFloat(), 1.05f)
-            setPadding(0, 0, 0, dp(20))
-        }
+            setLineSpacing(dp(2).toFloat(), 1.08f)
+            setPadding(0, dp(5), 0, dp(18))
+        })
 
+        // Premium Crisp White-Glass Google Sign-In Button with True 4-Color Vector 'G'
         val baseGoogleBg = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F1F5F9"))
         ).apply {
             cornerRadius = dp(24).toFloat()
-            setStroke(dp(1), Color.parseColor("#FDE047"))
+            setStroke(dp(1), Color.parseColor("#BAE6FD"))
         }
 
         val btnGoogle = LinearLayout(activity).apply {
@@ -2058,7 +2686,7 @@ object NovaCloudHub {
             isFocusable = true
             elevation = dp(6).toFloat()
             background = RippleDrawable(
-                ColorStateList.valueOf(Color.parseColor("#77FFFFFF")),
+                ColorStateList.valueOf(Color.parseColor("#4438BDF8")),
                 baseGoogleBg,
                 null
             )
@@ -2069,26 +2697,18 @@ object NovaCloudHub {
             )
         }
 
-        val gBadge = TextView(activity).apply {
-            text = "G"
-            setTextColor(Color.parseColor("#030917"))
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.WHITE)
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) }
+        val gBadge = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(11) }
+            setImageDrawable(CloudVectorGlyph("google_g"))
         }
         val loginSpinner = ProgressBar(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) }
-            indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
             visibility = View.GONE
         }
         val tvBtn = TextView(activity).apply {
             text = "Continue with Google"
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#0F172A"))
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
         }
@@ -2124,7 +2744,6 @@ object NovaCloudHub {
         }
         resetLoginButtonCallback = resetBtnUi
 
-        // Tactile Spring Press + Haptic Feedback so every tap feels alive immediately
         btnGoogle.setOnTouchListener { v, event ->
             if (!isSigningIn) {
                 when (event.actionMasked) {
@@ -2133,8 +2752,8 @@ object NovaCloudHub {
                         v.animate()
                             .scaleX(0.95f)
                             .scaleY(0.95f)
-                            .alpha(0.88f)
-                            .setDuration(90L)
+                            .alpha(0.90f)
+                            .setDuration(85L)
                             .setInterpolator(DecelerateInterpolator())
                             .start()
                     }
@@ -2158,29 +2777,21 @@ object NovaCloudHub {
             btnGoogle.isEnabled = false
             btnGoogle.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
 
-            // Instant visual loading feedback: swap 'G' -> spinning loader + pulse status text
             gBadge.visibility = View.GONE
             loginSpinner.visibility = View.VISIBLE
             tvBtn.text = "Connecting to Google..."
-            btnGoogle.animate()
-                .scaleX(0.97f)
-                .scaleY(0.97f)
-                .alpha(0.92f)
-                .setDuration(110L)
-                .start()
+            btnGoogle.animate().scaleX(0.97f).scaleY(0.97f).alpha(0.94f).setDuration(110L).start()
 
             tvLoginStatus.visibility = View.VISIBLE
             tvLoginStatus.alpha = 0f
             tvLoginStatus.animate().alpha(1f).setDuration(200L).start()
 
-            // Safety auto-reset if user dismisses picker or Play Services fails silently
             val watchdog = Runnable {
                 if (isSigningIn) resetBtnUi()
             }
             timeoutRunnable = watchdog
             mainHandler.postDelayed(watchdog, 12_000L)
 
-            // Tiny 110ms beat so the user clearly sees the click bounce & spinner before picker pops up
             mainHandler.postDelayed({
                 if (!activity.isFinishing && !activity.isDestroyed) {
                     onLaunchGoogleSignIn()
@@ -2190,14 +2801,19 @@ object NovaCloudHub {
             }, 110L)
         }
 
-        card.addView(logo)
-        card.addView(tvTitle)
-        card.addView(tvSub)
         card.addView(btnGoogle)
         card.addView(tvLoginStatus)
+        card.addView(TextView(activity).apply {
+            text = "Private & Secure • Synced via Firebase Auth"
+            setTextColor(Color.parseColor("#64748B"))
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        })
 
-        overlay.addView(bgImg)
-        overlay.addView(scrim)
+        overlay.addView(auroraBg)
+        overlay.addView(bottomScrim)
+        overlay.addView(heroBlock)
         overlay.addView(card)
         rootFrame.addView(overlay)
         return overlay

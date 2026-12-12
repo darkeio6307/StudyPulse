@@ -132,9 +132,12 @@ class CloudNotifSyncReceiver : BroadcastReceiver() {
                 }
             }
         }
-        Handler(Looper.getMainLooper()).postDelayed({ finishSafely() }, 8500L)
-        NovaCloudHub.checkDatabaseNotificationsOnce(context.applicationContext) {
-            finishSafely()
+        Handler(Looper.getMainLooper()).postDelayed({ finishSafely() }, 9500L)
+        val appCtx = context.applicationContext
+        NovaCloudHub.checkDatabaseNotificationsOnce(appCtx) {
+            NovaCloudHub.checkBackgroundWeatherAlertOnce(appCtx) {
+                finishSafely()
+            }
         }
     }
 }
@@ -144,6 +147,7 @@ object NovaCloudHub {
     const val ONESIGNAL_APP_ID = "4f232aa6-5657-4840-8ca4-1f090e68a73d"
     const val ACTION_SYNC_CLOUD_NOTIFS = "com.darkeio.studypulse.ACTION_SYNC_CLOUD_NOTIFS"
     private const val PUSH_CHANNEL_ID = "novapulse_announcements_v2"
+    private const val WEATHER_ALERT_CHANNEL_ID = "novapulse_bad_weather_alerts_v1"
 
     private val ADMIN_EMAILS = setOf(
         "moharshad687@gmail.com",
@@ -1260,6 +1264,236 @@ object NovaCloudHub {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
             nm.notify(notifId, normalBuilder.build())
         } catch (_: Throwable) {
+        }
+    }
+
+    // ================= SMART BAD WEATHER ALERT SYSTEM =================
+
+    private data class BadWeatherAlert(
+        val key: String,
+        val severity: Int, // 2 = Moderate, 3 = Severe
+        val badge: String,
+        val title: String,
+        val message: String,
+        val accentHex: String
+    )
+
+    private fun evaluateBadWeather(w: WeatherData): BadWeatherAlert? {
+        val city = w.cityName.ifBlank { "Your Area" }
+        val desc = WeatherManager.describeCode(w.weatherCode)
+        val statsLine = "${w.tempC}°C (Feels ${w.feelsLikeC}°C) • Wind ${w.windKmh} km/h • Rain ${w.rainChance}%"
+
+        return when {
+            w.weatherCode in setOf(95, 96, 99) -> BadWeatherAlert(
+                key = "THUNDERSTORM",
+                severity = 3,
+                badge = "STORM ALERT",
+                title = "Thunderstorm Alert • $city",
+                message = "$desc ($statsLine). Tez bijli aur toofan ka khatra hai — ghar ke andar safe raho!",
+                accentHex = "#EF4444"
+            )
+            w.weatherCode in setOf(65, 67, 82) || w.rainChance.toDouble() >= 85.0 -> BadWeatherAlert(
+                key = "HEAVY_RAIN",
+                severity = 3,
+                badge = "HEAVY RAIN",
+                title = "Heavy Rain Alert • $city",
+                message = "$desc ($statsLine). Tez baarish hone wali hai — bahar jao to umbrella zaroor lena!",
+                accentHex = "#38BDF8"
+            )
+            w.tempC.toDouble() >= 42.0 || w.feelsLikeC.toDouble() >= 45.0 -> BadWeatherAlert(
+                key = "HEATWAVE",
+                severity = 3,
+                badge = "HEATWAVE",
+                title = "Extreme Heat Alert • $city",
+                message = "$statsLine. Bahut tez garmi aur loo chal rahi hai — paani pite raho aur dhoop se bacho!",
+                accentHex = "#F97316"
+            )
+            w.windKmh.toDouble() >= 35.0 -> BadWeatherAlert(
+                key = "HIGH_WIND",
+                severity = 2,
+                badge = "WIND ALERT",
+                title = "Strong Wind / Aandhi • $city",
+                message = "$desc ($statsLine). Tez hawa chal rahi hai — khidki band rakho aur dhyan se bahar niklo.",
+                accentHex = "#FBBF24"
+            )
+            w.weatherCode in setOf(61, 63, 66, 80, 81) || w.rainChance.toDouble() >= 70.0 -> BadWeatherAlert(
+                key = "RAIN",
+                severity = 2,
+                badge = "RAIN ALERT",
+                title = "Rain Expected • $city",
+                message = "$desc ($statsLine). Mausam kharab aur baarish ka chance hai — umbrella sath rakhna.",
+                accentHex = "#38BDF8"
+            )
+            w.weatherCode in setOf(45, 48) || w.tempC.toDouble() <= 6.0 -> BadWeatherAlert(
+                key = "FOG_COLD",
+                severity = 2,
+                badge = "COLD / FOG",
+                title = if (w.weatherCode in setOf(45, 48)) "Dense Fog Alert • $city" else "Cold Wave Alert • $city",
+                message = "$desc ($statsLine). Ghana kohra / tez thand hai — garam kapde pehno aur sambhal ke chalna!",
+                accentHex = "#818CF8"
+            )
+            w.weatherCode in setOf(51, 53, 55, 56, 57) -> BadWeatherAlert(
+                key = "DRIZZLE",
+                severity = 2,
+                badge = "WEATHER",
+                title = "Drizzle & Bad Weather • $city",
+                message = "$desc ($statsLine). Halki baarish shuru ho rahi hai — bahar jaane se pehle taiyar rehna.",
+                accentHex = "#60A5FA"
+            )
+            else -> null
+        }
+    }
+
+    /**
+     * Checks live weather and posts a rich Bad Weather Alert notification when weather turns bad.
+     * Built-in 4-hour smart cooldown prevents notification spam (unless severity escalates to Severe!).
+     */
+    fun checkAndNotifyBadWeather(context: Context, weather: WeatherData, forceTest: Boolean = false) {
+        val appCtx = context.applicationContext
+        val evaluated = evaluateBadWeather(weather)
+        val alert = if (evaluated != null) {
+            evaluated
+        } else if (forceTest) {
+            val city = weather.cityName.ifBlank { "Your City" }
+            BadWeatherAlert(
+                key = "TEST_STORM",
+                severity = 3,
+                badge = "WEATHER ALERT",
+                title = "Bad Weather Alert (Test) • $city",
+                message = "Live: ${weather.tempC}°C • Wind ${weather.windKmh} km/h • Rain ${weather.rainChance}%. Jab bhi baarish, aandhi, kohra ya tez garmi hogi, aisa alert aayega!",
+                accentHex = "#38BDF8"
+            )
+        } else {
+            return
+        }
+
+        val p = cloudPrefs(appCtx)
+        val now = System.currentTimeMillis()
+        if (!forceTest) {
+            val lastKey = p.getString("last_bad_weather_key", "") ?: ""
+            val lastMs = p.getLong("last_bad_weather_ms", 0L)
+            val lastSev = p.getInt("last_bad_weather_sev", 0)
+            val cooldownMs = 4L * 60L * 60L * 1000L // 4 hours cooldown for same/lower severity
+            if ((now - lastMs) < cooldownMs && (alert.key == lastKey || alert.severity <= lastSev)) {
+                return
+            }
+            p.edit()
+                .putString("last_bad_weather_key", alert.key)
+                .putLong("last_bad_weather_ms", now)
+                .putInt("last_bad_weather_sev", alert.severity)
+                .apply()
+        }
+
+        postBadWeatherNotificationInternal(appCtx, alert)
+    }
+
+    fun postTestBadWeatherAlert(context: Context, cached: WeatherData?) {
+        if (cached != null) {
+            checkAndNotifyBadWeather(context, cached, forceTest = true)
+            return
+        }
+        val appCtx = context.applicationContext
+        val sampleAlert = BadWeatherAlert(
+            key = "TEST_STORM",
+            severity = 3,
+            badge = "WEATHER ALERT",
+            title = "Bad Weather Alert (Test)",
+            message = "Jab bhi baarish, tez aandhi, kohra ya tez garmi hogi, NovaPulse aapko turant aisa alert bhejega!",
+            accentHex = "#38BDF8"
+        )
+        postBadWeatherNotificationInternal(appCtx, sampleAlert)
+    }
+
+    private fun postBadWeatherNotificationInternal(appCtx: Context, alert: BadWeatherAlert) {
+        try {
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val accentColor = Color.parseColor(alert.accentHex)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        WEATHER_ALERT_CHANNEL_ID,
+                        "Bad Weather Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Alerts for thunderstorm, heavy rain, dense fog, strong wind & heatwave"
+                        enableLights(true)
+                        lightColor = accentColor
+                        enableVibration(true)
+                    }
+                )
+            }
+
+            val openIntent = Intent(appCtx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(WidgetRefreshHelper.EXTRA_WIDGET_ACTION, WidgetRefreshHelper.ACTION_OPEN_WEATHER)
+            }
+            val openPi = PendingIntent.getActivity(
+                appCtx,
+                9812,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val boldTitle = toUnicodeBold(alert.title)
+            val badgeStyle = BadgeStyle(alert.badge, alert.accentHex, "#38BDF8", "#FFFFFF", "#0E2A47", "FF38BDF8")
+            val logoBmp = try { renderBrandedNotificationLogo(appCtx, badgeStyle) } catch (_: Throwable) { null }
+
+            val builder = NotificationCompat.Builder(appCtx, WEATHER_ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_clock)
+                .setColor(accentColor)
+                .setSubText(alert.badge)
+                .setContentTitle(boldTitle)
+                .setContentText(alert.message)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(boldTitle)
+                        .bigText(alert.message)
+                )
+                .setContentIntent(openPi)
+                .setAutoCancel(true)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+            if (logoBmp != null) {
+                builder.setLargeIcon(logoBmp)
+            }
+            nm.notify(9812, builder.build())
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Background weather check invoked by CloudNotifSyncReceiver (throttled to 30 min to save battery & data).
+     */
+    fun checkBackgroundWeatherAlertOnce(appCtx: Context, onDone: () -> Unit = {}) {
+        val p = cloudPrefs(appCtx)
+        val now = System.currentTimeMillis()
+        val lastCheck = p.getLong("last_bg_weather_check_ms", 0L)
+        if ((now - lastCheck) < 30L * 60L * 1000L) {
+            onDone()
+            return
+        }
+        p.edit().putLong("last_bg_weather_check_ms", now).apply()
+        try {
+            val wm = WeatherManager(appCtx)
+            val finished = AtomicBoolean(false)
+            val finishSafe = {
+                if (finished.compareAndSet(false, true)) {
+                    try { wm.shutdown() } catch (_: Throwable) {}
+                    onDone()
+                }
+            }
+            mainHandler.postDelayed({ finishSafe() }, 6500L)
+            wm.fetchRealTimeWeather { fresh ->
+                if (fresh != null) {
+                    checkAndNotifyBadWeather(appCtx, fresh, forceTest = false)
+                }
+                finishSafe()
+            }
+        } catch (_: Throwable) {
+            onDone()
         }
     }
 

@@ -18,27 +18,47 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:gravity="center"
-        android:padding="14dp">
+        android:gravity="center_horizontal"
+        android:padding="13dp">
 
-        <TextClock
-            android:id="@+id/tcSquareDate"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:format12Hour="EEE • dd MMM"
-            android:format24Hour="EEE • dd MMM"
-            android:textAllCaps="true"
-            android:textColor="#7DD3FC"
-            android:textSize="10.5sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.08" />
-
+        <!-- Top Strip: Date Pill on Left + Live Weather Icon on Right -->
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:gravity="bottom"
-            android:layout_marginTop="4dp">
+            android:gravity="center_vertical">
+
+            <TextClock
+                android:id="@+id/tcSquareDate"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:format12Hour="EEE • dd MMM"
+                android:format24Hour="EEE • dd MMM"
+                android:textAllCaps="true"
+                android:textColor="#7DD3FC"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.06"
+                android:maxLines="1" />
+
+            <ImageView
+                android:id="@+id/ivSquareWatchWeatherIcon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:scaleType="fitCenter"
+                android:background="@android:color/transparent"
+                android:contentDescription="Weather Icon" />
+
+        </LinearLayout>
+
+        <!-- Centerpiece Bold Luxury Digital Time -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="horizontal"
+            android:gravity="center">
 
             <TextClock
                 android:id="@+id/tcSquareTime"
@@ -47,7 +67,7 @@
                 android:format12Hour="h:mm"
                 android:format24Hour="HH:mm"
                 android:textColor="#FFFFFF"
-                android:textSize="36sp"
+                android:textSize="38sp"
                 android:textStyle="bold"
                 android:fontFamily="sans-serif-condensed" />
 
@@ -56,7 +76,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
-                android:layout_marginBottom="5dp"
+                android:layout_marginTop="12dp"
                 android:format12Hour="a"
                 android:format24Hour=""
                 android:textAllCaps="true"
@@ -66,17 +86,30 @@
 
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvSquareWatchMeta"
-            android:layout_width="wrap_content"
+        <!-- Bottom Weather Pill (Direct tap opens Phone Weather App!) -->
+        <LinearLayout
+            android:id="@+id/squareWatchWeatherPill"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:text="NOVAPULSE"
-            android:textColor="#CBD5E1"
-            android:textSize="10sp"
-            android:textStyle="bold"
-            android:maxLines="1"
-            android:ellipsize="end" />
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:id="@+id/tvSquareWatchMeta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="16°C • Overcast"
+                android:textColor="#E2E8F0"
+                android:textSize="10.5sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+        </LinearLayout>
 
     </LinearLayout>
 

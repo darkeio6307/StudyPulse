@@ -28,6 +28,7 @@ import android.speech.RecognizerIntent
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -679,45 +680,118 @@ internal object LiquidGlassWidgetPainter {
     }
 
     /**
-     * Brand-New 2x2 Chokor (Square) Liquid-Glass Watch Background
+     * Sleek Vertical Liquid-Glass Star Pill for the right edge of 4x2 Clock & Weather Widget
      */
-    fun renderSquareWatchBg(themeStyle: String): Bitmap {
-        val s = 560
-        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+    fun renderLiquidVerticalStarPill(themeStyle: String): Bitmap {
+        val w = 112
+        val h = 360
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val pal = palette(themeStyle)
 
-        val pad = 10f
-        val rect = RectF(pad, pad, s - pad, s - pad)
-        drawObsidianCard(c, rect, 72f, pal, strokeW = 3.6f, glow1Alpha = 56, glow2Alpha = 44)
+        val pad = 6f
+        val rect = RectF(pad, pad, w - pad, h - pad)
+        val r = rect.width() / 2f
+        drawObsidianCard(c, rect, r, pal, strokeW = 2.8f, glow1Alpha = 52, glow2Alpha = 44)
 
-        // Sleek inner watch bezel frame
-        val innerRect = RectF(32f, 32f, s - 32f, s - 32f)
-        c.drawRoundRect(innerRect, 54f, 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Glowing 4-point star at top
+        val cx = w / 2f
+        val sy = 64f
+        val sr = 20f
+        val star = Path().apply {
+            moveTo(cx, sy - sr)
+            quadTo(cx, sy, cx + sr, sy)
+            quadTo(cx, sy, cx, sy + sr)
+            quadTo(cx, sy, cx - sr, sy)
+            quadTo(cx, sy, cx, sy - sr)
+            close()
+        }
+        c.drawPath(star, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(cx - sr, sy - sr, cx + sr, sy + sr, Color.WHITE, pal.accent2, Shader.TileMode.CLAMP)
+        })
+
+        // 4 sleek vertical status dots descending down the obsidian pill
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val ys = floatArrayOf(134f, 182f, 230f, 286f)
+        ys.forEachIndexed { idx, yPos ->
+            val rad = if (idx == 3) 8.5f else 4.2f
+            dotPaint.color = when (idx) {
+                0 -> Color.parseColor("#66FFFFFF")
+                1 -> Color.parseColor("#99FFFFFF")
+                2 -> pal.accent1
+                else -> pal.accent2
+            }
+            c.drawCircle(cx, yPos, rad, dotPaint)
+        }
+        return bmp
+    }
+
+    /**
+     * Upgraded 2x2 Chokor (Square) Smartwatch Ultra Liquid-Glass Bezel Background:
+     * Aspect-ratio locked, precision bezel ticks, recessed top header glow & bottom frosted weather pill!
+     */
+    fun renderSquareWatchBg(themeStyle: String, wDp: Int = 160, hDp: Int = 160): Bitmap {
+        val ratio = (wDp.coerceIn(110, 380).toFloat() / hDp.coerceIn(110, 380).toFloat()).coerceIn(0.68f, 1.75f)
+        val base = 600
+        val w = if (ratio >= 1f) base else (base * ratio).roundToInt().coerceAtLeast(380)
+        val h = if (ratio >= 1f) (base / ratio).roundToInt().coerceAtLeast(380) else base
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val sc = minOf(w, h) / 580f
+        val pal = palette(themeStyle)
+
+        val pad = 10f * sc
+        val rect = RectF(pad, pad, w - pad, h - pad)
+        val outerR = 76f * sc
+        drawObsidianCard(c, rect, outerR, pal, strokeW = 3.4f * sc, glow1Alpha = 58, glow2Alpha = 46)
+
+        // Inner luxury smartwatch bezel frame
+        val inset = 28f * sc
+        val innerRect = RectF(inset, inset, w - inset, h - inset)
+        c.drawRoundRect(innerRect, 58f * sc, 58f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.0f
+            strokeWidth = 2.0f * sc
             color = Color.parseColor("#2AFFFFFF")
         })
 
-        // 4 subtle luxury watch cardinal markers (12, 3, 6, 9 o'clock)
-        val markP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Precision side tick marks along left & right watch bezel (Smartwatch Ultra style!)
+        val tickP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeCap = Paint.Cap.ROUND
-            strokeWidth = 5.5f
+            strokeWidth = 3.2f * sc
         }
-        val mid = s / 2f
-        markP.color = pal.accent2
-        c.drawLine(mid, 46f, mid, 68f, markP) // 12
-        c.drawLine(mid, s - 68f, mid, s - 46f, markP) // 6
-        markP.color = pal.accent1
-        c.drawLine(46f, mid, 68f, mid, markP) // 9
-        c.drawLine(s - 68f, mid, s - 46f, mid, markP) // 3
+        val midY = h / 2f
+        val tickOffsets = floatArrayOf(-72f, -36f, 0f, 36f, 72f)
+        for (off in tickOffsets) {
+            val isCenter = off == 0f
+            val len = if (isCenter) 18f * sc else 10f * sc
+            tickP.color = if (isCenter) pal.accent1 else Color.parseColor("#44FFFFFF")
+            val ty = midY + off * sc
+            c.drawLine(inset + 8f * sc, ty, inset + 8f * sc + len, ty, tickP)
+            tickP.color = if (isCenter) pal.accent2 else Color.parseColor("#44FFFFFF")
+            c.drawLine(w - inset - 8f * sc - len, ty, w - inset - 8f * sc, ty, tickP)
+        }
 
-        // Corner micro-dots for precision smartwatch vibe
-        val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#44FFFFFF") }
-        c.drawCircle(76f, 76f, 3.5f, dotP)
-        c.drawCircle(s - 76f, 76f, 3.5f, dotP)
-        c.drawCircle(76f, s - 76f, 3.5f, dotP)
-        c.drawCircle(s - 76f, s - 76f, 3.5f, dotP)
+        // Soft spotlight halo behind the big digital timepiece
+        c.drawCircle(w / 2f, midY, 170f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w / 2f, midY, 170f * sc,
+                Color.argb(34, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // Bottom inset frosted glass pill behind live weather temp & condition
+        val pillH = 74f * sc
+        val pillRect = RectF(44f * sc, h - 42f * sc - pillH, w - 44f * sc, h - 42f * sc)
+        c.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4414284B")
+        })
+        c.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f * sc
+            shader = LinearGradient(pillRect.left, 0f, pillRect.right, 0f, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+        })
 
         return bmp
     }
@@ -1137,28 +1211,206 @@ internal object LiquidGlassWidgetPainter {
         return bmp
     }
 
-    fun renderLiquidMusicBarBg(themeStyle: String): Bitmap {
-        val w = 880
-        val h = 360
+    /**
+     * Ultra-Sleek Compact Liquid-Glass Obsidian Music Player Background (Locked 108dp ratio — zero dead space!)
+     */
+    fun renderLiquidMusicBarBg(themeStyle: String, wDp: Int = 324, playing: Boolean = false): Bitmap {
+        val w = 1080
+        val h = (w.toFloat() * 108f / wDp.coerceIn(240, 440).toFloat()).roundToInt().coerceIn(280, 430)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
+        val sc = h / 340f
         val pal = palette(themeStyle)
-        val rect = RectF(8f, 8f, w - 8f, h - 8f)
-        drawObsidianCard(c, rect, 48f, pal, strokeW = 3.0f, glow1Alpha = 48, glow2Alpha = 38)
 
-        val bars = 26
-        val startX = 56f
-        val endX = w - 56f
-        val step = (endX - startX) / bars
-        val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(startX, 0f, endX, 0f, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
-            alpha = 64
+        val pad = 8f * sc
+        val rect = RectF(pad, pad, w - pad, h - pad)
+        val radius = 56f * sc
+        drawObsidianCard(
+            c, rect, radius, pal,
+            strokeW = 3.0f * sc,
+            glow1Alpha = if (playing) 66 else 44,
+            glow2Alpha = if (playing) 54 else 34
+        )
+
+        // Subtle frosted control-capsule shelf on the bottom-right behind Prev / Play / Next
+        val dockLeft = 296f * sc
+        val dockRight = (w - 42f * sc).coerceAtLeast(dockLeft + 260f * sc)
+        val dockBot = h - 34f * sc
+        val dockTop = dockBot - 118f * sc
+        if (dockRight > dockLeft + 180f) {
+            val dockRect = RectF(dockLeft, dockTop, dockRight, dockBot)
+            c.drawRoundRect(dockRect, 59f * sc, 59f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#34162A4C")
+            })
+            c.drawRoundRect(dockRect, 59f * sc, 59f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f * sc
+                color = Color.parseColor("#2EFFFFFF")
+            })
         }
-        for (i in 0 until bars) {
-            val hFrac = (0.3f + 0.7f * kotlin.math.abs(sin(i * 0.65))).toFloat()
-            val bh = 28f * hFrac
-            val bx = startX + i * step
-            c.drawRoundRect(RectF(bx, h - 22f - bh, bx + step * 0.52f, h - 22f), 4f, 4f, wavePaint)
+
+        // Minimal 4-bar studio equalizer indicator on far right inside the control capsule
+        val eqBaseX = w - 122f * sc
+        val eqBotY = h - 66f * sc
+        val eqHeights = if (playing) floatArrayOf(28f, 52f, 38f, 46f) else floatArrayOf(16f, 26f, 20f, 14f)
+        val eqPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(eqBaseX, eqBotY - 56f * sc, eqBaseX + 60f * sc, eqBotY, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+            alpha = if (playing) 225 else 110
+        }
+        eqHeights.forEachIndexed { idx, bh ->
+            val x = eqBaseX + idx * 14f * sc
+            c.drawRoundRect(RectF(x, eqBotY - bh * sc, x + 8f * sc, eqBotY), 4f * sc, 4f * sc, eqPaint)
+        }
+
+        return bmp
+    }
+
+    /**
+     * Renders a crisp rounded-square album cover (or bespoke obsidian neon vinyl disc when idle)
+     */
+    fun renderMusicAlbumArt(rawArt: Bitmap?, themeStyle: String, playing: Boolean): Bitmap {
+        val s = 260
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pal = palette(themeStyle)
+        val pad = 4f
+        val rect = RectF(pad, pad, s - pad, s - pad)
+        val r = 48f
+        val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
+
+        c.save()
+        c.clipPath(clip)
+        if (rawArt != null && !rawArt.isRecycled && rawArt.width > 16 && rawArt.height > 16) {
+            val side = minOf(rawArt.width, rawArt.height)
+            val left = (rawArt.width - side) / 2
+            val top = (rawArt.height - side) / 2
+            c.drawBitmap(
+                rawArt,
+                Rect(left, top, left + side, top + side),
+                rect,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            )
+        } else {
+            // Luxury obsidian vinyl & glowing music note medallion when idle
+            c.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, 0f, s.toFloat(), s.toFloat(), Color.parseColor("#FF0F254A"), Color.parseColor("#FF040A18"), Shader.TileMode.CLAMP)
+            })
+            val cx = s / 2f
+            val cy = s / 2f
+            c.drawCircle(cx, cy, 88f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    cx, cy, 88f,
+                    Color.argb(if (playing) 85 else 55, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            })
+            // Vinyl grooves
+            val grooveP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f
+                color = Color.parseColor("#33FFFFFF")
+            }
+            c.drawCircle(cx, cy, 78f, grooveP)
+            c.drawCircle(cx, cy, 58f, grooveP)
+            // Crisp musical note glyph in center
+            val noteP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(cx - 32f, cy - 38f, cx + 34f, cy + 38f, Color.WHITE, pal.accent2, Shader.TileMode.CLAMP)
+                style = Paint.Style.STROKE
+                strokeWidth = 9f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val noteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(cx - 32f, cy - 38f, cx + 34f, cy + 38f, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+                style = Paint.Style.FILL
+            }
+            val stem = Path().apply {
+                moveTo(cx - 16f, cy + 28f)
+                lineTo(cx - 16f, cy - 26f)
+                lineTo(cx + 30f, cy - 36f)
+                lineTo(cx + 30f, cy + 16f)
+            }
+            c.drawPath(stem, noteP)
+            c.drawCircle(cx - 26f, cy + 28f, 14f, noteFill)
+            c.drawCircle(cx + 20f, cy + 16f, 14f, noteFill)
+        }
+        c.restore()
+
+        // Razor-thin luminous album border
+        c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.5f
+            shader = LinearGradient(0f, 0f, s.toFloat(), s.toFloat(), pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+        })
+        return bmp
+    }
+
+    /**
+     * Renders razor-sharp Liquid-Glass media control buttons (Prev, Glowing Circular Play/Pause, Next)
+     */
+    fun renderMusicControlButton(kind: String, themeStyle: String, playing: Boolean): Bitmap {
+        val s = 120
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pal = palette(themeStyle)
+        val cx = s / 2f
+        val cy = s / 2f
+
+        when (kind) {
+            "play_pause" -> {
+                val r = 52f
+                c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(cx - r, cy - r, cx + r, cy + r, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+                })
+                c.drawCircle(cx, cy, r - 1.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.5f
+                    color = Color.parseColor("#99FFFFFF")
+                })
+                val glyphP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#040B18")
+                    style = Paint.Style.FILL
+                }
+                if (playing) {
+                    c.drawRoundRect(RectF(cx - 17f, cy - 21f, cx - 5f, cy + 21f), 4f, 4f, glyphP)
+                    c.drawRoundRect(RectF(cx + 5f, cy - 21f, cx + 17f, cy + 21f), 4f, 4f, glyphP)
+                } else {
+                    val tri = Path().apply {
+                        moveTo(cx - 12f, cy - 22f)
+                        lineTo(cx + 22f, cy)
+                        lineTo(cx - 12f, cy + 22f)
+                        close()
+                    }
+                    c.drawPath(tri, glyphP)
+                }
+            }
+            "prev" -> {
+                val r = 46f
+                c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#30FFFFFF") })
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+                c.drawRoundRect(RectF(cx - 18f, cy - 16f, cx - 12f, cy + 16f), 3f, 3f, p)
+                val tri = Path().apply {
+                    moveTo(cx + 16f, cy - 16f)
+                    lineTo(cx - 9f, cy)
+                    lineTo(cx + 16f, cy + 16f)
+                    close()
+                }
+                c.drawPath(tri, p)
+            }
+            else -> {
+                val r = 46f
+                c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#30FFFFFF") })
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+                c.drawRoundRect(RectF(cx + 12f, cy - 16f, cx + 18f, cy + 16f), 3f, 3f, p)
+                val tri = Path().apply {
+                    moveTo(cx - 16f, cy - 16f)
+                    lineTo(cx + 9f, cy)
+                    lineTo(cx - 16f, cy + 16f)
+                    close()
+                }
+                c.drawPath(tri, p)
+            }
         }
         return bmp
     }
@@ -1245,8 +1497,9 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
             views.setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
-            views.setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(480, 260, prefs.themeStyle, 44f))
-            views.setImageViewBitmap(R.id.ivStarPillBg, LiquidGlassWidgetPainter.renderFrostedCardBg(480, 120, prefs.themeStyle, 54f))
+            views.setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(600, 260, prefs.themeStyle, 52f))
+            views.setImageViewBitmap(R.id.ivStarPillBg, CyberWidgetRenderer.renderStarPillOnly(prefs.themeStyle, context))
+            views.setViewVisibility(R.id.ivWidgetWeatherIcon, View.VISIBLE)
 
             if (weather != null) {
                 views.setTextViewText(R.id.tvWidgetTemp, "${weather.tempC}°C")
@@ -1305,29 +1558,64 @@ class SquareWatchWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingle(context, appWidgetManager, appWidgetId, newOptions)
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         for (id in appWidgetIds) updateSingle(context, appWidgetManager, id)
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        fun updateSingle(
+            context: Context,
+            manager: AppWidgetManager,
+            widgetId: Int,
+            overrideOpts: Bundle? = null
+        ) {
             try {
                 val prefs = PrefsManager(context)
+                val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
+                val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160).coerceIn(110, 380)
+                val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160).coerceIn(110, 380)
+
                 val views = RemoteViews(context.packageName, R.layout.widget_square_watch)
                 views.setImageViewBitmap(
                     R.id.ivSquareWatchBg,
-                    LiquidGlassWidgetPainter.renderSquareWatchBg(prefs.themeStyle)
+                    LiquidGlassWidgetPainter.renderSquareWatchBg(prefs.themeStyle, wDp, hDp)
                 )
                 val cached = prefs.getCachedWeather()
-                val meta = if (cached != null) {
-                    "${cached.tempC}°C  •  ${WeatherManager.describeCode(cached.weatherCode)}"
+                if (cached != null) {
+                    views.setTextViewText(
+                        R.id.tvSquareWatchMeta,
+                        "${cached.tempC}°C  •  ${WeatherManager.describeCode(cached.weatherCode)}"
+                    )
+                    views.setImageViewBitmap(
+                        R.id.ivSquareWatchWeatherIcon,
+                        LiquidGlassWidgetPainter.renderPremiumWeatherIconBitmap(cached.weatherCode, cached.isDay)
+                    )
                 } else {
-                    "NOVAPULSE"
+                    views.setTextViewText(R.id.tvSquareWatchMeta, "Tap for Weather")
+                    views.setImageViewBitmap(
+                        R.id.ivSquareWatchWeatherIcon,
+                        LiquidGlassWidgetPainter.renderPremiumWeatherIconBitmap(1, true)
+                    )
                 }
-                views.setTextViewText(R.id.tvSquareWatchMeta, meta)
+
+                // Watch face opens Phone Clock directly; Bottom Weather Pill opens Phone Weather directly!
                 views.setOnClickPendingIntent(
                     R.id.widgetSquareWatchRoot,
                     WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(context, 9701 + widgetId)
+                )
+                views.setOnClickPendingIntent(
+                    R.id.squareWatchWeatherPill,
+                    WidgetRefreshHelper.buildDirectPhoneWeatherPendingIntent(context, 9751 + widgetId)
                 )
                 WidgetRefreshHelper.safeUpdate(manager, widgetId, views)
             } catch (_: Throwable) {
@@ -1583,17 +1871,66 @@ class MusicBarWidgetProvider : AppWidgetProvider() {
         }, 220L)
     }
 
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingle(context, appWidgetManager, appWidgetId, newOptions)
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         for (id in appWidgetIds) updateSingle(context, appWidgetManager, id)
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
-            val prefs = PrefsManager(context)
-            val views = RemoteViews(context.packageName, R.layout.widget_music_bar)
+        @Volatile
+        private var lastArtUrl: String = ""
+        @Volatile
+        private var lastArtBmp: Bitmap? = null
 
-            val bgBmp = LiquidGlassWidgetPainter.renderLiquidMusicBarBg(prefs.themeStyle)
-            views.setImageViewBitmap(R.id.ivMusicBarBg, bgBmp)
+        private fun resolveTrackArtBitmap(context: Context, track: NovaTrack?): Bitmap? {
+            val artStr = track?.artworkUrl?.trim().orEmpty()
+            if (artStr.isBlank()) return null
+            if (artStr == lastArtUrl && lastArtBmp?.isRecycled == false) return lastArtBmp
+            return try {
+                val bmp = when {
+                    artStr.startsWith("content://") || artStr.startsWith("file://") -> {
+                        context.contentResolver.openInputStream(Uri.parse(artStr))?.use {
+                            BitmapFactory.decodeStream(it)
+                        }
+                    }
+                    artStr.startsWith("http") -> {
+                        val conn = URL(artStr).openConnection().apply {
+                            connectTimeout = 2800
+                            readTimeout = 3200
+                        }
+                        conn.getInputStream().use { BitmapFactory.decodeStream(it) }
+                    }
+                    else -> null
+                }
+                if (bmp != null) {
+                    lastArtUrl = artStr
+                    lastArtBmp = bmp
+                }
+                bmp
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        fun updateSingle(
+            context: Context,
+            manager: AppWidgetManager,
+            widgetId: Int,
+            overrideOpts: Bundle? = null
+        ) {
+            val prefs = PrefsManager(context)
+            val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
+            val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(240, 440)
+            val views = RemoteViews(context.packageName, R.layout.widget_music_bar)
 
             val inAppTrack = NovaMusicEngine.currentTrack
             val playing = NovaMusicEngine.isPlaying || MediaListenerService.isPlaying
@@ -1602,11 +1939,30 @@ class MusicBarWidgetProvider : AppWidgetProvider() {
                 ?: "Nothing Playing"
             val artist = inAppTrack?.artist ?: if (playing) "Now Playing" else "Tap to open NovaMusic"
 
+            views.setImageViewBitmap(
+                R.id.ivMusicBarBg,
+                LiquidGlassWidgetPainter.renderLiquidMusicBarBg(prefs.themeStyle, wDp, playing)
+            )
+            val rawArt = resolveTrackArtBitmap(context, inAppTrack)
+            views.setImageViewBitmap(
+                R.id.ivMusicArt,
+                LiquidGlassWidgetPainter.renderMusicAlbumArt(rawArt, prefs.themeStyle, playing)
+            )
+
             views.setTextViewText(R.id.tvMusicTitle, title)
             views.setTextViewText(R.id.tvMusicArtist, artist)
-            views.setImageViewResource(
+
+            views.setImageViewBitmap(
+                R.id.btnMusicPrev,
+                LiquidGlassWidgetPainter.renderMusicControlButton("prev", prefs.themeStyle, playing)
+            )
+            views.setImageViewBitmap(
                 R.id.btnMusicPlayPause,
-                if (playing) R.drawable.ic_pause else R.drawable.ic_play
+                LiquidGlassWidgetPainter.renderMusicControlButton("play_pause", prefs.themeStyle, playing)
+            )
+            views.setImageViewBitmap(
+                R.id.btnMusicNext,
+                LiquidGlassWidgetPainter.renderMusicControlButton("next", prefs.themeStyle, playing)
             )
 
             views.setOnClickPendingIntent(

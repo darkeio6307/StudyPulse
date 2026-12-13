@@ -192,7 +192,9 @@ object NovaCloudHub {
         val email: String,
         val photoUrl: String,
         val lastSeenMs: Long,
-        val isAdmin: Boolean
+        val isAdmin: Boolean,
+        val appVersion: String = "",
+        val deviceModel: String = ""
     )
 
     data class AppUpdateInfo(
@@ -569,13 +571,19 @@ object NovaCloudHub {
 
         try {
             val db = FirebaseDatabase.getInstance()
+            val devMan = Build.MANUFACTURER?.trim().orEmpty()
+            val devMod = Build.MODEL?.trim().orEmpty()
+            val cleanDevice = if (devMod.startsWith(devMan, ignoreCase = true)) devMod else "$devMan $devMod".trim()
+            val installedVer = getInstalledVersionName(appCtx)
             val userMap = hashMapOf<String, Any>(
                 "uid" to user.uid,
                 "name" to (user.displayName ?: email.substringBefore("@").ifBlank { "Student" }),
                 "email" to email,
                 "photoUrl" to (user.photoUrl?.toString() ?: ""),
                 "lastSeenMs" to System.currentTimeMillis(),
-                "isAdmin" to isAdmin
+                "isAdmin" to isAdmin,
+                "appVersion" to installedVer,
+                "deviceModel" to cleanDevice.take(36)
             )
             db.getReference("users").child(user.uid).updateChildren(userMap)
         } catch (_: Throwable) {
@@ -755,7 +763,9 @@ object NovaCloudHub {
                             val photo = child.child("photoUrl").getValue(String::class.java) ?: ""
                             val lastSeen = child.child("lastSeenMs").getValue(Long::class.java) ?: 0L
                             val adminFlag = child.child("isAdmin").getValue(Boolean::class.java) ?: isAdminEmail(email)
-                            users.add(CloudUser(uid, name, email, photo, lastSeen, adminFlag))
+                            val appVer = child.child("appVersion").getValue(String::class.java)?.trim() ?: ""
+                            val devModel = child.child("deviceModel").getValue(String::class.java)?.trim() ?: ""
+                            users.add(CloudUser(uid, name, email, photo, lastSeen, adminFlag, appVer, devModel))
                         }
                         usersList = users.sortedByDescending { it.lastSeenMs }
                         notifyUiChanged()
@@ -4497,6 +4507,30 @@ object NovaCloudHub {
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
         }
+        val tvUsersVersionSummary = TextView(activity).apply {
+            text = "Version breakdown loading..."
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 11f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        var activeUserVerFilter = "ALL"
+        val userFilterRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val userFilterChips = LinkedHashMap<String, TextView>()
         val usersListContainer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -4505,6 +4539,8 @@ object NovaCloudHub {
             ).apply { topMargin = dp(8) }
         }
         usersBox.addView(tvUsersHeader)
+        usersBox.addView(tvUsersVersionSummary)
+        usersBox.addView(userFilterRow)
         usersBox.addView(usersListContainer)
         tabContainers.add(usersBox)
         inner.addView(usersBox)
@@ -4755,34 +4791,126 @@ object NovaCloudHub {
                 adminExamListContainer.addView(r)
             }
 
-            // Refresh Registered Users list
+            // Refresh Registered Users list with Live App Version Tracking!
             val allUsers = getRegisteredUsers()
-            tvUsersHeader.text = "Registered Google Users (${allUsers.size})"
-            usersListContainer.removeAllViews()
-            if (allUsers.isEmpty()) {
-                usersListContainer.addView(TextView(activity).apply {
-                    text = "No users synced yet."
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    textSize = 12f
-                })
+            val latestRefVer = latestPublishedUpdate?.versionName?.takeIf { it.isNotBlank() }
+                ?: getInstalledVersionName(activity)
+
+            fun isUserLatest(u: CloudUser): Boolean {
+                if (u.appVersion.isBlank()) return false
+                return !isNewerVersion(latestRefVer, u.appVersion)
+            }
+
+            fun formatSeenAgo(ms: Long): String {
+                if (ms <= 0L) return "Unknown"
+                val diff = (System.currentTimeMillis() - ms).coerceAtLeast(0L)
+                val mins = diff / 60_000L
+                val hrs = mins / 60L
+                val days = hrs / 24L
+                return when {
+                    mins < 2L -> "Online now"
+                    mins < 60L -> "${mins}m ago"
+                    hrs < 24L -> "${hrs}h ago"
+                    else -> "${days}d ago"
+                }
+            }
+
+            val latestCnt = allUsers.count { isUserLatest(it) }
+            val outdatedCnt = allUsers.count { it.appVersion.isNotBlank() && !isUserLatest(it) }
+            val legacyCnt = allUsers.count { it.appVersion.isBlank() }
+
+            val verCountsText = allUsers
+                .groupBy { it.appVersion.ifBlank { "Old/Pre-track" } }
+                .entries
+                .sortedByDescending { it.value.size }
+                .joinToString("  •  ") { (v, list) ->
+                    val label = if (v.startsWith("Old")) v else "v$v"
+                    "$label: ${list.size}"
+                }
+
+            tvUsersHeader.text = "Registered Users (${allUsers.size})  •  Latest v$latestRefVer"
+            tvUsersVersionSummary.text = if (allUsers.isEmpty()) {
+                "Waiting for users to sync..."
             } else {
-                for (u in allUsers) {
+                "Latest: $latestCnt  |  Outdated: $outdatedCnt  |  Older: $legacyCnt
+Breakdown: $verCountsText"
+            }
+
+            fun renderFilteredUsersList() {
+                // Build/update filter chips once
+                if (userFilterChips.isEmpty()) {
+                    val fSpecs = listOf("ALL" to "All", "LATEST" to "Latest", "OUTDATED" to "Outdated")
+                    for ((fk, fl) in fSpecs) {
+                        val chip = TextView(activity).apply {
+                            text = fl
+                            textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
+                            gravity = Gravity.CENTER
+                            setPadding(dp(12), dp(6), dp(12), dp(6))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                if (fk != "OUTDATED") marginEnd = dp(6)
+                            }
+                            setOnClickListener {
+                                activeUserVerFilter = fk
+                                renderFilteredUsersList()
+                            }
+                        }
+                        userFilterChips[fk] = chip
+                        userFilterRow.addView(chip)
+                    }
+                }
+                userFilterChips["ALL"]?.text = "All (${allUsers.size})"
+                userFilterChips["LATEST"]?.text = "Latest ($latestCnt)"
+                userFilterChips["OUTDATED"]?.text = "Old (${outdatedCnt + legacyCnt})"
+                for ((fk, tv) in userFilterChips) {
+                    val sel = fk == activeUserVerFilter
+                    tv.setTextColor(if (sel) Color.parseColor("#030917") else Color.parseColor("#CBD5E1"))
+                    tv.background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        if (sel) {
+                            setColor(Color.parseColor(if (fk == "OUTDATED") "#FBBF24" else "#38BDF8"))
+                        } else {
+                            setColor(Color.parseColor("#99040C1C"))
+                            setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                        }
+                    }
+                }
+
+                val filteredUsers = when (activeUserVerFilter) {
+                    "LATEST" -> allUsers.filter { isUserLatest(it) }
+                    "OUTDATED" -> allUsers.filter { !isUserLatest(it) }
+                    else -> allUsers
+                }
+
+                usersListContainer.removeAllViews()
+                if (filteredUsers.isEmpty()) {
+                    usersListContainer.addView(TextView(activity).apply {
+                        text = if (allUsers.isEmpty()) "No users synced yet." else "No users in this version filter."
+                        setTextColor(Color.parseColor("#94A3B8"))
+                        textSize = 12f
+                        setPadding(dp(4), dp(8), dp(4), dp(8))
+                    })
+                    return
+                }
+
+                for (u in filteredUsers) {
+                    val onLatest = isUserLatest(u)
                     val uRow = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                         background = GradientDrawable().apply {
-                            cornerRadius = dp(12).toFloat()
+                            cornerRadius = dp(14).toFloat()
                             setColor(Color.parseColor("#99040C1C"))
                             setStroke(dp(1), Color.parseColor(if (u.isAdmin) "#88FBBF24" else "#3838BDF8"))
                         }
-                        setPadding(dp(10), dp(8), dp(10), dp(8))
+                        setPadding(dp(10), dp(9), dp(10), dp(9))
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(6) }
+                        ).apply { topMargin = dp(7) }
                     }
                     val avatar = ImageView(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+                        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) }
                         setImageResource(R.drawable.ic_app_logo)
                     }
                     if (u.photoUrl.isNotBlank()) {
@@ -4808,27 +4936,95 @@ object NovaCloudHub {
                     uCol.addView(TextView(activity).apply {
                         text = u.email
                         setTextColor(Color.parseColor("#94A3B8"))
-                        textSize = 10.5f
+                        textSize = 10f
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                     })
-                    val roleBadge = TextView(activity).apply {
-                        text = if (u.isAdmin) "ADMIN" else "USER"
-                        setTextColor(Color.parseColor(if (u.isAdmin) "#FDE047" else "#7DD3FC"))
+                    val metaParts = mutableListOf(formatSeenAgo(u.lastSeenMs))
+                    if (u.deviceModel.isNotBlank()) metaParts.add(u.deviceModel)
+                    uCol.addView(TextView(activity).apply {
+                        text = metaParts.joinToString(" • ")
+                        setTextColor(Color.parseColor("#64748B"))
+                        textSize = 9.5f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, dp(2), 0, 0)
+                    })
+
+                    val rightBadges = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.END
+                    }
+
+                    val verText = when {
+                        u.appVersion.isBlank() -> "Old Build"
+                        onLatest -> "v${u.appVersion} ✓"
+                        else -> "v${u.appVersion} ↑"
+                    }
+                    val verBadge = TextView(activity).apply {
+                        text = verText
                         textSize = 9.5f
                         setTypeface(null, Typeface.BOLD)
+                        setTextColor(
+                            Color.parseColor(
+                                when {
+                                    u.appVersion.isBlank() -> "#94A3B8"
+                                    onLatest -> "#4ADE80"
+                                    else -> "#FBBF24"
+                                }
+                            )
+                        )
                         background = GradientDrawable().apply {
                             cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor(if (u.isAdmin) "#33FBBF24" else "#152B49"))
+                            setColor(
+                                Color.parseColor(
+                                    when {
+                                        u.appVersion.isBlank() -> "#22475569"
+                                        onLatest -> "#2222C55E"
+                                        else -> "#28F59E0B"
+                                    }
+                                )
+                            )
+                            setStroke(
+                                dp(1),
+                                Color.parseColor(
+                                    when {
+                                        u.appVersion.isBlank() -> "#4464748B"
+                                        onLatest -> "#7722C55E"
+                                        else -> "#77F59E0B"
+                                    }
+                                )
+                            )
                         }
                         setPadding(dp(8), dp(3), dp(8), dp(3))
                     }
+                    val roleBadge = TextView(activity).apply {
+                        text = if (u.isAdmin) "ADMIN" else "USER"
+                        setTextColor(Color.parseColor(if (u.isAdmin) "#FDE047" else "#7DD3FC"))
+                        textSize = 8.5f
+                        setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(8).toFloat()
+                            setColor(Color.parseColor(if (u.isAdmin) "#33FBBF24" else "#152B49"))
+                        }
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(4) }
+                    }
+
+                    rightBadges.addView(verBadge)
+                    rightBadges.addView(roleBadge)
+
                     uRow.addView(avatar)
                     uRow.addView(uCol)
-                    uRow.addView(roleBadge)
+                    uRow.addView(rightBadges)
                     usersListContainer.addView(uRow)
                 }
             }
+
+            renderFilteredUsersList()
         }
 
         return Pair(overlay, refreshAdminFn)

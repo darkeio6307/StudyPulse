@@ -2755,7 +2755,7 @@ object NovaCloudHub {
             visibility = if (isSignedIn()) View.GONE else View.VISIBLE
         }
 
-        // 1. Live 90fps Pure-Canvas Animated Aurora + Stardust + Pulse Rings Backdrop (ZERO video file needed!)
+        // 1. Live 90fps Animated Aurora + Stardust + Pulse Rings Backdrop (auto-pauses after login!)
         val auroraBg = NovaLoginAuroraView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2771,38 +2771,73 @@ object NovaCloudHub {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.TRANSPARENT,
-                    Color.parseColor("#33030816"),
-                    Color.parseColor("#E8030816")
+                    Color.parseColor("#22030714"),
+                    Color.parseColor("#4D030816"),
+                    Color.parseColor("#EE030816")
                 )
             )
         }
 
-        // 2. Clean Centered Brand Hero (Upper Half)
-        val heroBlock = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+        // Responsive Scrollable Container so every screen size fits with ZERO clipping or overlap!
+        val mainScroll = ScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                topMargin = (activity.resources.displayMetrics.heightPixels * 0.21f).toInt().coerceIn(dp(110), dp(200))
-                marginStart = dp(24)
-                marginEnd = dp(24)
-            }
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
 
+        val rootCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setPadding(dp(18), dp(46), dp(18), dp(26))
+        }
+
+        // 2. Top Live Version & Edition Pill
+        val topBadge = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#8807162E"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(12), dp(5), dp(13), dp(5))
+        }
+        topBadge.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(7) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#34D399"))
+            }
+        })
+        topBadge.addView(TextView(activity).apply {
+            text = "NOVAPULSE v${getInstalledVersionName(activity)}  •  PRO STUDIO"
+            setTextColor(Color.parseColor("#BAE6FD"))
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.12f
+        })
+        rootCol.addView(topBadge)
+
+        // 3. Brand Hero with Glowing Dual-Ring Emblem (uses new ic_app_logo!)
         val logoHalo = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(92), dp(92))
+            layoutParams = LinearLayout.LayoutParams(dp(92), dp(92)).apply { topMargin = dp(20) }
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#5538BDF8"), Color.parseColor("#446366F1"), Color.parseColor("#55FDE047"))
+                intArrayOf(Color.parseColor("#6638BDF8"), Color.parseColor("#556366F1"), Color.parseColor("#66FDE047"))
             ).apply {
                 shape = GradientDrawable.OVAL
-                setStroke(dp(1), Color.parseColor("#99BAE6FD"))
+                setStroke(dp(1), Color.parseColor("#AABAE6FD"))
             }
-            setPadding(dp(7), dp(7), dp(7), dp(7))
+            elevation = dp(10).toFloat()
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             addView(FrameLayout(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2813,7 +2848,7 @@ object NovaCloudHub {
                     setColor(Color.parseColor("#FF050E22"))
                     setStroke(dp(2), Color.parseColor("#FDE047"))
                 }
-                setPadding(dp(4), dp(4), dp(4), dp(4))
+                setPadding(dp(3), dp(3), dp(3), dp(3))
                 addView(ImageView(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2823,98 +2858,372 @@ object NovaCloudHub {
                 })
             })
         }
-        heroBlock.addView(logoHalo)
+        rootCol.addView(logoHalo)
 
         val brandSpan = SpannableStringBuilder("NovaPulse").apply {
             setSpan(ForegroundColorSpan(Color.WHITE), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(ForegroundColorSpan(Color.parseColor("#38BDF8")), 4, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        heroBlock.addView(TextView(activity).apply {
+        rootCol.addView(TextView(activity).apply {
             text = brandSpan
             textSize = 31f
             setTypeface(null, Typeface.BOLD)
             letterSpacing = 0.04f
             gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, dp(4))
+            setPadding(0, dp(13), 0, dp(3))
         })
-        heroBlock.addView(TextView(activity).apply {
-            text = "Study Smarter. Vibe Deeper."
+        rootCol.addView(TextView(activity).apply {
+            text = "Study Smarter • Vibe Deeper • Stay Ahead"
             setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 13.5f
-            letterSpacing = 0.05f
+            textSize = 12.5f
+            letterSpacing = 0.04f
             gravity = Gravity.CENTER
         })
 
-        // Sleek Mini Feature Pills Row
-        val pillsRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(16) }
-        }
-        for ((idxPill, label) in listOf("PYQ Bank", "HD PDF Studio", "Music Rooms").withIndex()) {
-            pillsRow.addView(TextView(activity).apply {
-                text = label
-                setTextColor(Color.parseColor(if (idxPill == 1) "#FDE047" else "#7DD3FC"))
-                textSize = 10.5f
-                setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#77061329"))
-                    setStroke(dp(1), Color.parseColor(if (idxPill == 1) "#55FDE047" else "#5538BDF8"))
-                }
-                setPadding(dp(11), dp(5), dp(11), dp(5))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { if (idxPill < 2) marginEnd = dp(7) }
-            })
-        }
-        heroBlock.addView(pillsRow)
+        // 4. INTERACTIVE APP FEATURE SPOTLIGHT SHOWCASE CARD (Auto-cycles + Tap to Explore!)
+        data class LoginFeatureSlide(
+            val tag: String,
+            val title: String,
+            val desc: String,
+            val bullet1: String,
+            val bullet2: String,
+            val accentHex: String,
+            val badgeBgHex: String
+        )
 
-        // 3. Bottom Floating Frosted Glass Sign-In Dock
+        val featureSlides = listOf(
+            LoginFeatureSlide(
+                tag = "BOARD PYQ & FORMULAS",
+                title = "Class 12 PYQ Bank & Formula Hub",
+                desc = "Official previous year papers organized by subject & year, plus your own subject-wise Formula PDFs.",
+                bullet1 = "1-tap offline PYQ download & instant HD viewing",
+                bullet2 = "Rough Scratchpad with Math & Science symbol bar",
+                accentHex = "#38BDF8",
+                badgeBgHex = "#2438BDF8"
+            ),
+            LoginFeatureSlide(
+                tag = "120HZ PDF STUDIO",
+                title = "Butter-Smooth Native PDF Reader",
+                desc = "Read NCERT books, notes & question banks at 120Hz with zero lag and smart distraction-free tools.",
+                bullet1 = "Built-in Study Timer, Night Mode & 5x crisp zoom",
+                bullet2 = "1-tap Ask Gemini & floating in-PDF Music Studio",
+                accentHex = "#A78BFA",
+                badgeBgHex = "#24A78BFA"
+            ),
+            LoginFeatureSlide(
+                tag = "NOVAMUSIC PRO",
+                title = "Endless Music & Live Friend Rooms",
+                desc = "Stream ad-free music with an adaptive Smart Taste engine that learns your mood morning to night.",
+                bullet1 = "Sound FX (Bass+, Vocal, Lo-Fi) & Sleep Timer",
+                bullet2 = "Sync songs live with friends in real-time Rooms",
+                accentHex = "#F472B6",
+                badgeBgHex = "#24F472B6"
+            ),
+            LoginFeatureSlide(
+                tag = "LIQUID-GLASS WIDGETS",
+                title = "12 Obsidian Home Screen Widgets",
+                desc = "Upgrade your phone home screen with matching frosted glass widgets personalized with your name.",
+                bullet1 = "Google Search Bar (Direct Mic & Lens) + Square Watch",
+                bullet2 = "Exam Countdown Ring, 2x2 Greetings & Music Bar",
+                accentHex = "#FDE047",
+                badgeBgHex = "#24FDE047"
+            ),
+            LoginFeatureSlide(
+                tag = "LIVE SMART ALERTS",
+                title = "Exam Date-Sheet & Weather Alerts",
+                desc = "Never miss an exam paper, school notice, or sudden storm with live background cloud sync.",
+                bullet1 = "Automatic 24-hour pinned live exam countdown",
+                bullet2 = "Smart bad-weather alerts for rain, fog & storms",
+                accentHex = "#34D399",
+                badgeBgHex = "#2434D399"
+            )
+        )
+
+        var currentSlide = 0
+
+        val featureCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#DD0C1E3E"), Color.parseColor("#E6050D1E"))
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(16), dp(15), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(18) }
+        }
+
+        val featTopRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tvSlideTag = TextView(activity).apply {
+            text = featureSlides[0].tag
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.11f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#2438BDF8"))
+            }
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }
+        val featSpacer = View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
+        }
+        val tvSlideCounter = TextView(activity).apply {
+            text = "1 / ${featureSlides.size}  •  Tap next"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+        }
+        featTopRow.addView(tvSlideTag)
+        featTopRow.addView(featSpacer)
+        featTopRow.addView(tvSlideCounter)
+        featureCard.addView(featTopRow)
+
+        val tvSlideTitle = TextView(activity).apply {
+            text = featureSlides[0].title
+            setTextColor(Color.WHITE)
+            textSize = 16.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        val tvSlideDesc = TextView(activity).apply {
+            text = featureSlides[0].desc
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            setLineSpacing(dp(2).toFloat(), 1.1f)
+        }
+        featureCard.addView(tvSlideTitle)
+        featureCard.addView(tvSlideDesc)
+
+        fun makeFeatureBulletRow(): Pair<LinearLayout, TextView> {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(7) }
+            }
+            val tickWrap = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#2838BDF8"))
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                    setImageDrawable(CloudVectorGlyph("check", Color.parseColor("#38BDF8")))
+                })
+            }
+            val tv = TextView(activity).apply {
+                setTextColor(Color.parseColor("#E2E8F0"))
+                textSize = 11.5f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(tickWrap)
+            row.addView(tv)
+            return row to tv
+        }
+        val (bRow1, tvBullet1) = makeFeatureBulletRow()
+        val (bRow2, tvBullet2) = makeFeatureBulletRow()
+        featureCard.addView(bRow1)
+        featureCard.addView(bRow2)
+
+        // Slide Indicator Dots + "All Features" Link Row
+        val dotsBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(13) }
+        }
+        val dotsRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val slideDots = mutableListOf<View>()
+        for (i in featureSlides.indices) {
+            val dot = View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(if (i == 0) dp(22) else dp(7), dp(7)).apply {
+                    marginEnd = dp(6)
+                }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(Color.parseColor(if (i == 0) "#38BDF8" else "#4494A3B8"))
+                }
+            }
+            slideDots.add(dot)
+            dotsRow.addView(dot)
+        }
+
+        val btnAllFeaturesModal = TextView(activity).apply {
+            text = "All Features →"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(4), dp(2), dp(4))
+            setOnClickListener {
+                val summary = featureSlides.mapIndexed { idx, s ->
+                    "${idx + 1}. ${s.title}\n    • ${s.bullet1}\n    • ${s.bullet2}"
+                }.joinToString("\n\n")
+                AlertDialog.Builder(activity)
+                    .setTitle("Inside NovaPulse v${getInstalledVersionName(activity)}")
+                    .setMessage(summary)
+                    .setPositiveButton("Awesome!", null)
+                    .show()
+            }
+        }
+        dotsBar.addView(dotsRow)
+        dotsBar.addView(btnAllFeaturesModal)
+        featureCard.addView(dotsBar)
+
+        fun applySlide(idx: Int, animate: Boolean) {
+            currentSlide = idx % featureSlides.size
+            val s = featureSlides[currentSlide]
+            val accentCol = Color.parseColor(s.accentHex)
+
+            val applyContent = {
+                tvSlideTag.text = s.tag
+                tvSlideTag.setTextColor(accentCol)
+                tvSlideTag.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor(s.badgeBgHex))
+                }
+                tvSlideCounter.text = "${currentSlide + 1} / ${featureSlides.size}  •  Tap next"
+                tvSlideTitle.text = s.title
+                tvSlideDesc.text = s.desc
+                tvBullet1.text = s.bullet1
+                tvBullet2.text = s.bullet2
+
+                featureCard.background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#DD0C1E3E"), Color.parseColor("#E6050D1E"))
+                ).apply {
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), Color.argb(140, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+                }
+
+                slideDots.forEachIndexed { dIdx, v ->
+                    val active = dIdx == currentSlide
+                    v.layoutParams = LinearLayout.LayoutParams(if (active) dp(22) else dp(7), dp(7)).apply {
+                        marginEnd = dp(6)
+                    }
+                    v.background = GradientDrawable().apply {
+                        cornerRadius = dp(4).toFloat()
+                        setColor(if (active) accentCol else Color.parseColor("#4494A3B8"))
+                    }
+                }
+            }
+
+            if (animate) {
+                featureCard.animate().alpha(0.75f).setDuration(90L).withEndAction {
+                    applyContent()
+                    featureCard.animate().alpha(1f).setDuration(150L).start()
+                }.start()
+            } else {
+                applyContent()
+            }
+        }
+
+        applySlide(0, animate = false)
+        featureCard.setOnClickListener {
+            applySlide(currentSlide + 1, animate = true)
+        }
+
+        // Gentle auto-advance carousel ONLY while login overlay is visible (zero CPU when logged in!)
+        val slideAutoRunner = object : Runnable {
+            override fun run() {
+                if (overlay.visibility == View.VISIBLE && !activity.isFinishing && !activity.isDestroyed) {
+                    applySlide(currentSlide + 1, animate = true)
+                    mainHandler.postDelayed(this, 4200L)
+                }
+            }
+        }
+        if (overlay.visibility == View.VISIBLE) {
+            mainHandler.postDelayed(slideAutoRunner, 4200L)
+        }
+        rootCol.addView(featureCard)
+
+        // Flexible spacer pushes the Sign-In Dock smoothly toward the bottom on tall screens
+        rootCol.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(16), 1f)
+        })
+
+        // 5. Bottom Floating Frosted Glass Sign-In Dock
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#E60D1E3D"), Color.parseColor("#EE050D1E"))
+                intArrayOf(Color.parseColor("#EC0D1E3D"), Color.parseColor("#F2050D1E"))
             ).apply {
                 cornerRadius = dp(28).toFloat()
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                setStroke(dp(1), Color.parseColor("#7738BDF8"))
             }
             elevation = dp(14).toFloat()
-            setPadding(dp(22), dp(22), dp(22), dp(22))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
-            ).apply {
-                marginStart = dp(16)
-                marginEnd = dp(16)
-                bottomMargin = dp(34)
-            }
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
 
+        // Compact Trust Pills Strip: Cloud Sync • Zero Ads • 100% Free
+        val trustRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+        }
+        for ((tIdx, tText) in listOf("Cloud Sync", "Zero Ads", "100% Free").withIndex()) {
+            trustRow.addView(TextView(activity).apply {
+                text = tText
+                setTextColor(Color.parseColor(if (tIdx == 1) "#4ADE80" else "#CBD5E1"))
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#77061329"))
+                    setStroke(dp(1), Color.parseColor("#3338BDF8"))
+                }
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { if (tIdx < 2) marginEnd = dp(7) }
+            })
+        }
+        card.addView(trustRow)
+
         card.addView(TextView(activity).apply {
-            text = "Get Started"
+            text = "Ready to Jump In?"
             setTextColor(Color.WHITE)
-            textSize = 19f
+            textSize = 18.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
         })
         card.addView(TextView(activity).apply {
-            text = "Sign in with Google to sync your Exam Date-Sheet, PYQ papers, alerts & live listening rooms."
+            text = "Sign in with Google to personalize your widgets & sync your board prep live."
             setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 12f
+            textSize = 11.8f
             gravity = Gravity.CENTER
             setLineSpacing(dp(2).toFloat(), 1.08f)
-            setPadding(0, dp(5), 0, dp(18))
+            setPadding(0, dp(4), 0, dp(16))
         })
 
-        // Premium Crisp White-Glass Google Sign-In Button with True 4-Color Vector 'G'
+        // Ultra-Crisp White-Glass Google Sign-In Button with True 4-Color Vector 'G'
         val baseGoogleBg = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F1F5F9"))
@@ -3052,13 +3361,15 @@ object NovaCloudHub {
             setTextColor(Color.parseColor("#64748B"))
             textSize = 10f
             gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         })
+
+        rootCol.addView(card)
+        mainScroll.addView(rootCol)
 
         overlay.addView(auroraBg)
         overlay.addView(bottomScrim)
-        overlay.addView(heroBlock)
-        overlay.addView(card)
+        overlay.addView(mainScroll)
         rootFrame.addView(overlay)
         return overlay
     }

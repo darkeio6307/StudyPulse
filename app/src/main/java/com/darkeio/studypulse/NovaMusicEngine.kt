@@ -643,70 +643,164 @@ object NovaMusicEngine {
             .distinct()
     }
 
-    // ================= PERSISTENT DEEP SONG PERSONALIZATION ENGINE =================
+    // ================= ADVANCED MUSIC TASTE ENGINE v6.0 =================
+    // Multi-signal personalization:
+    // 1) Listen-completion ratio (Full listen >=75% = +5, Partial >=35% = +2, Quick Skip <15s = -3 + cooldown)
+    // 2) Time-of-Day Contextual Taste (Morning / Afternoon / Evening / Late Night separate mood memory!)
+    // 3) Co-Artist Graph (connects duet/collab artists so related singers surface automatically)
+    // 4) Dislike / Skip-Cooldown Memory (explicit "Less Like This" or repeated skips never loop back)
+    // 5) 75% Familiar Taste + 25% Fresh Discovery balance + Live Taste Summary Label
 
     private fun tastePrefs(appCtx: Context) =
         appCtx.applicationContext.getSharedPreferences("novapulse_taste_v2", Context.MODE_PRIVATE)
 
     private val tasteLock = Any()
 
+    private fun currentTimeSlotKey(): String {
+        val hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        return when (hr) {
+            in 5..11 -> "morning"
+            in 12..16 -> "afternoon"
+            in 17..21 -> "evening"
+            else -> "night"
+        }
+    }
+
+    private fun vibeDisplayName(bucket: String): String = when (bucket) {
+        "lofi_chill" -> "Lo-Fi Chill"
+        "punjabi_vibe" -> "Punjabi Beats"
+        "indie_acoustic" -> "Indie Acoustic"
+        "energetic_hiphop" -> "Hip-Hop & Rap"
+        "english_pop" -> "English Pop"
+        "retro_classic" -> "90s & Evergreen"
+        "sad_emotional" -> "Soulful & Sad"
+        else -> "Romantic Hindi"
+    }
+
     private fun detectTrackVibeBucket(track: NovaTrack): String {
         val text = "${track.title} ${track.artist}".lowercase(Locale.ENGLISH)
         return when {
-            listOf("lofi", "lo-fi", "slowed", "reverb", "chill", "study", "rain").any { it in text } -> "lofi_chill"
-            listOf("ap dhillon", "diljit", "karan aujla", "sidhu", "shubh", "talwiinder", "guru randhawa", "badshah", "honey singh", "punjabi").any { it in text } -> "punjabi_vibe"
-            listOf("anuv jain", "prateek kuhad", "mitraz", "zaeden", "when chai", "aditya rikhari", "kaavish", "bayaan", "coke studio", "bargad", "husn").any { it in text } -> "indie_acoustic"
-            listOf("phonk", "brazilian", "montagem", "gym", "hardstyle", "sigma", "drill", "rap").any { it in text } -> "energetic_hiphop"
-            listOf("weeknd", "billie eilish", "taylor swift", "ed sheeran", "justin", "lana del rey", "arctic monkeys", "imagine dragons", "libianca", "coldplay", "eminem", "jvke", "d4vd").any { it in text } -> "english_pop"
-            listOf("kumar sanu", "udit narayan", "kishore", "lata", "rafi", "sonu nigam", "kk", "mohit chauhan", "90s", "retro").any { it in text } -> "retro_classic"
-            listOf("sad", "bewafa", "dard", "tanhai", "yaad", "judai", "majboor", "broken", "heartbreak", "b praak", "darshan raval", "vishal mishra").any { it in text } -> "sad_emotional"
+            listOf("lofi", "lo-fi", "slowed", "reverb", "chill", "study", "rain", "ambient").any { it in text } -> "lofi_chill"
+            listOf("ap dhillon", "diljit", "karan aujla", "sidhu", "shubh", "talwiinder", "guru randhawa", "badshah", "honey singh", "punjabi", "parmish", "amrit maan").any { it in text } -> "punjabi_vibe"
+            listOf("anuv jain", "prateek kuhad", "mitraz", "zaeden", "when chai", "aditya rikhari", "kaavish", "bayaan", "coke studio", "bargad", "husn", "dream note", "oatmeal", "suzoon").any { it in text } -> "indie_acoustic"
+            listOf("phonk", "brazilian", "montagem", "gym", "hardstyle", "sigma", "drill", "rap", "krsna", "seedhe maut", "divine", "emiway", "raftaar", "mc stan").any { it in text } -> "energetic_hiphop"
+            listOf("weeknd", "billie eilish", "taylor swift", "ed sheeran", "justin", "lana del rey", "arctic monkeys", "imagine dragons", "libianca", "coldplay", "eminem", "jvke", "d4vd", "bruno mars", "adele", "cigarettes after sex").any { it in text } -> "english_pop"
+            listOf("kumar sanu", "udit narayan", "kishore", "lata", "rafi", "sonu nigam", "kk", "mohit chauhan", "90s", "retro", "alka yagnik", "shaan", "javed ali").any { it in text } -> "retro_classic"
+            listOf("sad", "bewafa", "dard", "tanhai", "yaad", "judai", "majboor", "broken", "heartbreak", "b praak", "darshan raval", "vishal mishra", "jubin").any { it in text } -> "sad_emotional"
             else -> "romantic_hindi"
         }
     }
 
     private fun vibeBucketToDiscoveryQueries(bucket: String): List<String> = when (bucket) {
-        "lofi_chill" -> listOf("hindi lofi chill songs", "late night lofi bollywood", "indian chill study beats")
-        "punjabi_vibe" -> listOf("punjabi chill hits", "karan aujla shubh hits", "ap dhillon diljit songs")
-        "indie_acoustic" -> listOf("indian indie acoustic hits", "anuv jain aditya rikhari", "mitraz prateek kuhad songs")
-        "energetic_hiphop" -> listOf("indian hip hop hits", "krsna seedhe maut divine", "trending rap bass hits")
-        "english_pop" -> listOf("trending english pop chill", "the weeknd lana del rey", "global viral night vibes")
-        "retro_classic" -> listOf("kk mohit chauhan evergreen", "90s bollywood romantic hits", "atf aslam sonu nigam classics")
-        "sad_emotional" -> listOf("hindi emotional soulful hits", "vishal mishra darshan raval", "arijit singh emotional songs")
-        else -> listOf("bollywood romantic hits 2025", "arijit singh jubinnautiyal hits", "hindi soulful love songs")
+        "lofi_chill" -> listOf("hindi lofi chill songs", "late night lofi bollywood", "indian chill study beats", "bollywood acoustic lofi")
+        "punjabi_vibe" -> listOf("punjabi chill hits", "karan aujla shubh hits", "ap dhillon diljit songs", "talwiinder punjabi vibes")
+        "indie_acoustic" -> listOf("indian indie acoustic hits", "anuv jain aditya rikhari", "mitraz prateek kuhad songs", "indie hindi chill songs")
+        "energetic_hiphop" -> listOf("indian hip hop hits", "krsna seedhe maut divine", "trending rap bass hits", "desi hip hop bangers")
+        "english_pop" -> listOf("trending english pop chill", "the weeknd lana del rey", "global viral night vibes", "english acoustic chill hits")
+        "retro_classic" -> listOf("kk mohit chauhan evergreen", "90s bollywood romantic hits", "atif aslam sonu nigam classics", "2000s bollywood golden hits")
+        "sad_emotional" -> listOf("hindi emotional soulful hits", "vishal mishra darshan raval", "arijit singh emotional songs", "heartfelt hindi ballads")
+        else -> listOf("bollywood romantic hits 2025", "arijit singh jubin nautiyal hits", "hindi soulful love songs", "pritam amitabh bhattacharya hits")
     }
 
-    private fun adjustTasteSignal(appCtx: Context, track: NovaTrack, artistDelta: Int, vibeDelta: Int) {
+    private fun adjustTasteSignal(
+        appCtx: Context,
+        track: NovaTrack,
+        artistDelta: Int,
+        vibeDelta: Int,
+        isExplicitDislike: Boolean = false
+    ) {
         if (track.isLocal) return
         val artists = extractAllArtists(track.artist)
         val vibe = detectTrackVibeBucket(track)
+        val slotKey = currentTimeSlotKey()
         synchronized(tasteLock) {
             try {
                 val p = tastePrefs(appCtx)
+                val editor = p.edit()
+
+                // 1. Gentle periodic time-decay (once every 3 days) so old habits fade and fresh taste dominates!
+                val nowMs = System.currentTimeMillis()
+                val lastDecay = p.getLong("last_decay_ms", 0L)
+                val shouldDecay = lastDecay > 0L && (nowMs - lastDecay) > (3L * 24L * 3_600_000L)
+
                 val aJson = JSONObject(p.getString("artist_scores", "{}") ?: "{}")
-                for (a in artists.take(2)) {
-                    val key = a.lowercase(Locale.ENGLISH)
-                    val cur = aJson.optInt(key, 0)
-                    val next = (cur + artistDelta).coerceIn(-12, 60)
-                    aJson.put(key, next)
-                    // Also save display casing
-                    p.edit().putString("aname_$key", a).apply()
-                }
-                // Keep top 45 artists cleanly bounded
-                if (aJson.length() > 50) {
+                if (shouldDecay) {
                     val keys = aJson.keys().asSequence().toList()
-                        .sortedByDescending { aJson.optInt(it, 0) }
-                        .take(40)
-                    val trimmed = JSONObject()
-                    for (k in keys) trimmed.put(k, aJson.optInt(k, 0))
-                    p.edit().putString("artist_scores", trimmed.toString()).apply()
-                } else {
-                    p.edit().putString("artist_scores", aJson.toString()).apply()
+                    for (k in keys) {
+                        val v = (aJson.optInt(k, 0) * 0.85).toInt()
+                        if (v == 0) aJson.remove(k) else aJson.put(k, v)
+                    }
+                    editor.putLong("last_decay_ms", nowMs)
+                } else if (lastDecay == 0L) {
+                    editor.putLong("last_decay_ms", nowMs)
                 }
 
+                // Primary artist gets full delta; featured co-artist gets 65% delta
+                artists.take(3).forEachIndexed { idx, a ->
+                    val key = a.lowercase(Locale.ENGLISH)
+                    val cur = aJson.optInt(key, 0)
+                    val weight = if (idx == 0) artistDelta else ((artistDelta * 2) / 3)
+                    val next = (cur + weight).coerceIn(-18, 80)
+                    aJson.put(key, next)
+                    editor.putString("aname_$key", a)
+                }
+
+                // Co-Artist Relationship Graph: connect collaborating singers on positive engagement!
+                if (artistDelta > 0 && artists.size >= 2) {
+                    val coJson = JSONObject(p.getString("co_artists", "{}") ?: "{}")
+                    val primary = artists[0].lowercase(Locale.ENGLISH)
+                    val partner = artists[1].lowercase(Locale.ENGLISH)
+                    if (primary != partner) {
+                        val arr = coJson.optJSONArray(primary) ?: JSONArray()
+                        var exists = false
+                        for (i in 0 until arr.length()) {
+                            if (arr.optString(i) == partner) { exists = true; break }
+                        }
+                        if (!exists) {
+                            arr.put(partner)
+                            while (arr.length() > 6) arr.remove(0)
+                            coJson.put(primary, arr)
+                        }
+                        editor.putString("co_artists", coJson.toString())
+                    }
+                }
+
+                if (aJson.length() > 55) {
+                    val keys = aJson.keys().asSequence().toList()
+                        .sortedByDescending { kotlin.math.abs(aJson.optInt(it, 0)) }
+                        .take(45)
+                    val trimmed = JSONObject()
+                    for (k in keys) trimmed.put(k, aJson.optInt(k, 0))
+                    editor.putString("artist_scores", trimmed.toString())
+                } else {
+                    editor.putString("artist_scores", aJson.toString())
+                }
+
+                // 2. Global Vibe Score + Time-of-Day Contextual Vibe Score!
                 val vJson = JSONObject(p.getString("vibe_scores", "{}") ?: "{}")
-                val curV = vJson.optInt(vibe, 0)
-                vJson.put(vibe, (curV + vibeDelta).coerceIn(-10, 80))
-                p.edit().putString("vibe_scores", vJson.toString()).apply()
+                vJson.put(vibe, (vJson.optInt(vibe, 0) + vibeDelta).coerceIn(-12, 100))
+                editor.putString("vibe_scores", vJson.toString())
+
+                val slotVJson = JSONObject(p.getString("slot_vibe_$slotKey", "{}") ?: "{}")
+                slotVJson.put(vibe, (slotVJson.optInt(vibe, 0) + vibeDelta).coerceIn(-10, 60))
+                editor.putString("slot_vibe_$slotKey", slotVJson.toString())
+
+                // 3. Dislike / Skip Cooldown Registry (prevents disliked songs from returning!)
+                if (isExplicitDislike || artistDelta <= -3) {
+                    val disJson = JSONObject(p.getString("disliked_tracks", "{}") ?: "{}")
+                    val normKey = normalizeTitleKey(track.title)
+                    disJson.put(track.id, nowMs)
+                    if (normKey.length >= 3) disJson.put("t_$normKey", nowMs)
+                    if (disJson.length() > 80) {
+                        val oldestKeys = disJson.keys().asSequence().toList()
+                            .sortedBy { disJson.optLong(it, 0L) }
+                            .take(disJson.length() - 60)
+                        for (ok in oldestKeys) disJson.remove(ok)
+                    }
+                    editor.putString("disliked_tracks", disJson.toString())
+                }
+
+                editor.apply()
             } catch (_: Throwable) {
             }
         }
@@ -715,7 +809,35 @@ object NovaMusicEngine {
     fun recordLikeSignal(context: Context, track: NovaTrack, liked: Boolean) {
         val appCtx = context.applicationContext
         radioExecutor.execute {
-            adjustTasteSignal(appCtx, track, artistDelta = if (liked) 8 else -4, vibeDelta = if (liked) 5 else -2)
+            adjustTasteSignal(appCtx, track, artistDelta = if (liked) 9 else -4, vibeDelta = if (liked) 6 else -2)
+        }
+    }
+
+    /**
+     * Explicit "Not Interested / Less Like This" signal:
+     * Immediately penalizes this track/artist/vibe, puts the song on cooldown, and skips cleanly!
+     */
+    fun recordDislikeAndSkip(context: Context) {
+        val appCtx = context.applicationContext
+        val cur = currentTrack ?: return
+        if (!cur.isLocal) {
+            radioExecutor.execute {
+                adjustTasteSignal(appCtx, cur, artistDelta = -7, vibeDelta = -4, isExplicitDislike = true)
+            }
+        }
+        playNext(context)
+    }
+
+    fun getTasteSummaryLabel(context: Context): String {
+        val appCtx = context.applicationContext
+        val topVibes = getTopPreferredVibes(appCtx)
+        val slotVibes = readSlotVibeAffinityMap(appCtx, currentTimeSlotKey())
+            .entries.filter { it.value >= 2 }.sortedByDescending { it.value }.map { it.key }
+        val merged = (slotVibes + topVibes).distinct().take(2)
+        return if (merged.isEmpty()) {
+            "Smart Taste Learning..."
+        } else {
+            "Your Vibe: " + merged.joinToString(" • ") { vibeDisplayName(it) }
         }
     }
 
@@ -728,6 +850,46 @@ object NovaMusicEngine {
                 while (it.hasNext()) {
                     val k = it.next()
                     out[k] = aJson.optInt(k, 0)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return out
+    }
+
+    private fun readCoArtistPartners(appCtx: Context, artistKeyLower: String): List<String> {
+        val out = mutableListOf<String>()
+        synchronized(tasteLock) {
+            try {
+                val p = tastePrefs(appCtx)
+                val coJson = JSONObject(p.getString("co_artists", "{}") ?: "{}")
+                val arr = coJson.optJSONArray(artistKeyLower) ?: return emptyList()
+                for (i in 0 until arr.length()) {
+                    val partnerKey = arr.optString(i)
+                    if (partnerKey.isNotBlank()) {
+                        out.add(p.getString("aname_$partnerKey", partnerKey) ?: partnerKey)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return out
+    }
+
+    private fun readDislikedKeys(appCtx: Context): Set<String> {
+        val out = HashSet<String>()
+        val nowMs = System.currentTimeMillis()
+        synchronized(tasteLock) {
+            try {
+                val disJson = JSONObject(tastePrefs(appCtx).getString("disliked_tracks", "{}") ?: "{}")
+                val it = disJson.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val ts = disJson.optLong(k, 0L)
+                    // 14-day cooldown for disliked/skipped songs
+                    if (nowMs - ts < 14L * 24L * 3_600_000L) {
+                        out.add(k)
+                    }
                 }
             } catch (_: Throwable) {
             }
@@ -751,10 +913,30 @@ object NovaMusicEngine {
         return out
     }
 
+    private fun readSlotVibeAffinityMap(appCtx: Context, slotKey: String): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        synchronized(tasteLock) {
+            try {
+                val vJson = JSONObject(tastePrefs(appCtx).getString("slot_vibe_$slotKey", "{}") ?: "{}")
+                val it = vJson.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    out[k] = vJson.optInt(k, 0)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return out
+    }
+
     private fun getTopPreferredVibes(appCtx: Context): List<String> {
-        val map = readVibeAffinityMap(appCtx)
-        return map.entries
-            .filter { it.value > 0 }
+        val global = readVibeAffinityMap(appCtx)
+        val slot = readSlotVibeAffinityMap(appCtx, currentTimeSlotKey())
+        val combined = HashMap<String, Double>()
+        for ((k, v) in global) combined[k] = v.toDouble()
+        for ((k, v) in slot) combined[k] = (combined[k] ?: 0.0) + (v * 1.45)
+        return combined.entries
+            .filter { it.value > 0.0 }
             .sortedByDescending { it.value }
             .map { it.key }
     }
@@ -764,9 +946,16 @@ object NovaMusicEngine {
         artistAffinity: Map<String, Int>,
         vibeAffinity: Map<String, Int>,
         anchorVibe: String?,
-        directSuggestionBonus: Boolean
+        directSuggestionBonus: Boolean,
+        slotVibeAffinity: Map<String, Int> = emptyMap(),
+        dislikedKeys: Set<String> = emptySet()
     ): Double {
-        var score = if (directSuggestionBonus) 14.0 else 4.0
+        val normTitle = normalizeTitleKey(candidate.title)
+        if (dislikedKeys.contains(candidate.id) || (normTitle.length >= 3 && dislikedKeys.contains("t_$normTitle"))) {
+            return -100.0
+        }
+
+        var score = if (directSuggestionBonus) 15.0 else 4.0
         val artists = extractAllArtists(candidate.artist)
         var bestArtistScore = 0
         for (a in artists) {
@@ -775,31 +964,39 @@ object NovaMusicEngine {
                 bestArtistScore = s
             }
         }
-        score += (bestArtistScore.coerceIn(-10, 35) * 0.55)
+        score += (bestArtistScore.coerceIn(-16, 45) * 0.60)
+
+        // Penalize recently played artists slightly so radio never becomes monotonous!
+        val primaryLower = extractPrimaryArtist(candidate.artist).lowercase(Locale.ENGLISH)
+        val recentCount = synchronized(queueLock) { recentArtists.count { it == primaryLower } }
+        if (recentCount >= 2) score -= 7.5
+        else if (recentCount == 1) score -= 2.5
 
         val candVibe = detectTrackVibeBucket(candidate)
         val vScore = vibeAffinity[candVibe] ?: 0
-        score += (vScore.coerceIn(-8, 40) * 0.32)
+        score += (vScore.coerceIn(-10, 50) * 0.30)
+
+        // Time-of-Day Contextual Taste boost (learns Morning vs Night taste automatically!)
+        val slotScore = slotVibeAffinity[candVibe] ?: 0
+        score += (slotScore.coerceIn(-8, 35) * 0.45)
 
         if (anchorVibe != null && candVibe == anchorVibe) {
             score += 6.5
         }
 
-        // Gentle time-of-day vibe alignment (late night -> chill/lofi/romantic/indie boost)
         val hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         if ((hr >= 22 || hr <= 4) && candVibe in setOf("lofi_chill", "romantic_hindi", "indie_acoustic", "sad_emotional")) {
             score += 3.5
         }
 
-        // Slight penalty for noisy remix/slowed/karaoke uploads unless user specifically loves lofi_chill
         val titleLower = candidate.title.lowercase(Locale.ENGLISH)
         val userLovesLofi = (vibeAffinity["lofi_chill"] ?: 0) >= 6
         if (!userLovesLofi && listOf("slowed", "reverb", "8d", "karaoke", "ringtone", "mashup", "sped up").any { it in titleLower }) {
-            score -= 9.0
+            score -= 10.5
         }
 
-        // Controlled discovery randomness so feed feels alive & fresh every time
-        score += (Math.random() * 7.5)
+        // 25% controlled serendipity so discovery always stays fresh
+        score += (Math.random() * 7.2)
         return score
     }
 
@@ -1299,13 +1496,17 @@ object NovaMusicEngine {
             }
 
             // Step 3: Score every track against user's taste profile + strict variant/remix deduplication + max 2/artist
+            val slotVibeAff = readSlotVibeAffinityMap(appCtx, currentTimeSlotKey())
+            val dislikedNow = readDislikedKeys(appCtx)
             val rankedPool = pool.sortedByDescending { t ->
                 scoreCandidateForUser(
                     candidate = t,
                     artistAffinity = artistAffinity,
                     vibeAffinity = vibeAffinity,
                     anchorVibe = topVibes.firstOrNull(),
-                    directSuggestionBonus = directSugIds.contains(t.id)
+                    directSuggestionBonus = directSugIds.contains(t.id),
+                    slotVibeAffinity = slotVibeAff,
+                    dislikedKeys = dislikedNow
                 )
             }
             val artistCounts = HashMap<String, Int>()
@@ -1497,7 +1698,10 @@ object NovaMusicEngine {
             val queries = mutableListOf<String>()
             val vibeQs = vibeBucketToDiscoveryQueries(seedVibe)
             queries.add(vibeQs[(vibeSeedCursor++) % vibeQs.size])
-            if (tasteArtists.isNotEmpty()) {
+            val coPartners = readCoArtistPartners(context, extractPrimaryArtist(seedTrack.artist).lowercase(Locale.ENGLISH))
+            if (coPartners.isNotEmpty()) {
+                queries.add("${coPartners.random()} best songs")
+            } else if (tasteArtists.isNotEmpty()) {
                 val pickArtist = tasteArtists.take(6).random()
                 queries.add("$pickArtist best songs")
             } else {
@@ -1536,13 +1740,17 @@ object NovaMusicEngine {
             fresh.add(item)
         }
 
+        val slotVibeAff = readSlotVibeAffinityMap(context, currentTimeSlotKey())
+        val dislikedNow = readDislikedKeys(context)
         val scored = fresh.sortedByDescending { item ->
             scoreCandidateForUser(
                 candidate = item,
                 artistAffinity = artistAffinity,
                 vibeAffinity = vibeAffinity,
                 anchorVibe = seedVibe,
-                directSuggestionBonus = directSuggestionIds.contains(item.id)
+                directSuggestionBonus = directSuggestionIds.contains(item.id),
+                slotVibeAffinity = slotVibeAff,
+                dislikedKeys = dislikedNow
             )
         }
 
@@ -2197,15 +2405,22 @@ object NovaMusicEngine {
         val prefs = PrefsManager(appContext)
         val autoNextOn = forceAutoNext || prefs.musicAutoNextSimilar
 
-        // Learn from user's listening engagement: completed or long listens boost artist & mood affinity!
+        // Advanced Listen-Ratio Engagement Learning (Completion >=75% = +5, Partial >=35% = +2)
         if (!finishedTrack.isLocal) {
             val playedMs = lastKnownPlayPosMs
             val durMs = lastKnownDurationMs
             val completedNaturally = !forceAutoNext
-            val longListen = playedMs >= 42_000 || (durMs > 20_000 && playedMs >= (durMs * 0.45f).toInt())
-            if (completedNaturally || longListen) {
+            val ratio = if (durMs > 15_000) playedMs.toFloat() / durMs.toFloat() else 0f
+            val strongListen = completedNaturally || ratio >= 0.75f || playedMs >= 95_000
+            val moderateListen = !strongListen && (ratio >= 0.35f || playedMs >= 40_000)
+            if (strongListen || moderateListen) {
                 radioExecutor.execute {
-                    adjustTasteSignal(appContext, finishedTrack, artistDelta = if (completedNaturally) 4 else 2, vibeDelta = if (completedNaturally) 3 else 1)
+                    adjustTasteSignal(
+                        appContext,
+                        finishedTrack,
+                        artistDelta = if (strongListen) 5 else 2,
+                        vibeDelta = if (strongListen) 4 else 1
+                    )
                 }
             }
         }
@@ -2413,9 +2628,9 @@ object NovaMusicEngine {
         val cur = currentTrack
         if (cur != null) {
             val posNow = getCurrentPositionMs()
-            if (!cur.isLocal && currentTrackStartedPlaying && posNow in 1000..15_000) {
+            if (!cur.isLocal && currentTrackStartedPlaying && posNow in 800..18_000) {
                 radioExecutor.execute {
-                    adjustTasteSignal(appCtx, cur, artistDelta = -2, vibeDelta = -1)
+                    adjustTasteSignal(appCtx, cur, artistDelta = -3, vibeDelta = -2, isExplicitDislike = false)
                 }
             }
             cancelPrepareTimeout()

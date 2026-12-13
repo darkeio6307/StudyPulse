@@ -98,6 +98,10 @@ object NovaPyqHub {
 
     private var onDataChanged: (() -> Unit)? = null
 
+    private const val SHARE_WEB_BASE_URL = "https://darkeio6307.github.io/StudyPulse/"
+
+    private var activeOpenDocFn: ((PyqPdfDoc) -> Unit)? = null
+
     private fun pyqPrefs(context: Context) =
         context.applicationContext.getSharedPreferences("novapulse_pyq_pdf_v8", Context.MODE_PRIVATE)
 
@@ -610,6 +614,203 @@ object NovaPyqHub {
         }
     }
 
+    // ================= PYQ PDF SHARE LINK & DIRECT DEEP-LINK OPENER =================
+
+    fun buildShareUrl(doc: PyqPdfDoc): String {
+        val sb = StringBuilder(SHARE_WEB_BASE_URL)
+        sb.append("?pyq=").append(Uri.encode(doc.id))
+        sb.append("&title=").append(Uri.encode(doc.title))
+        sb.append("&sub=").append(Uri.encode(doc.subject))
+        if (doc.kind == "pyq" && doc.year.isNotBlank()) {
+            sb.append("&yr=").append(Uri.encode(doc.year))
+        }
+        if (doc.setCode.isNotBlank()) {
+            sb.append("&set=").append(Uri.encode(doc.setCode))
+        }
+        sb.append("&kind=").append(Uri.encode(doc.kind))
+        return sb.toString()
+    }
+
+    fun sharePyqDoc(activity: Activity, doc: PyqPdfDoc) {
+        try {
+            val link = buildShareUrl(doc)
+            val meta = buildString {
+                append(doc.subject)
+                if (doc.kind == "pyq" && doc.year.isNotBlank()) append(" • ${doc.year}")
+                if (doc.setCode.isNotBlank()) append(" • Set ${doc.setCode}")
+            }
+            val shareText = buildString {
+                append("📄 ").append(doc.title).append("\n")
+                if (meta.isNotBlank()) append("📚 ").append(meta).append("\n\n")
+                append("Open directly in NovaPulse App (or download NovaPulse APK from this link):\n")
+                append(link)
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, doc.title)
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+            activity.startActivity(Intent.createChooser(sendIntent, "Share PYQ PDF Link"))
+        } catch (t: Throwable) {
+            Toast.makeText(activity, "Could not open share menu: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * Parses any NovaPulse PYQ share link:
+     * - https://darkeio6307.github.io/StudyPulse/?pyq=<id>&title=...
+     * - novapulse://pyq/<id>?title=...
+     * - https://novapulse.app/pyq/<id>?title=...
+     * Returns Pair(docId, titleHint) or null if not a PYQ link.
+     */
+    fun extractPyqIdFromUri(uri: Uri?): Pair<String, String>? {
+        if (uri == null) return null
+        val scheme = uri.scheme?.lowercase(Locale.ENGLISH) ?: ""
+        val host = uri.host?.lowercase(Locale.ENGLISH) ?: ""
+        val path = uri.path ?: ""
+        val titleHint = uri.getQueryParameter("title")?.trim().orEmpty()
+
+        val qPyq = uri.getQueryParameter("pyq")?.trim().orEmpty()
+        if (qPyq.isNotBlank()) {
+            return qPyq to titleHint
+        }
+
+        if (scheme == "novapulse" && host == "pyq") {
+            val seg = path.trim('/').substringBefore('/').trim()
+            if (seg.isNotBlank()) return seg to titleHint
+        }
+
+        if (host == "novapulse.app" && path.startsWith("/pyq/")) {
+            val seg = path.removePrefix("/pyq/").trim('/').substringBefore('/').trim()
+            if (seg.isNotBlank()) return seg to titleHint
+        }
+
+        return null
+    }
+
+    private fun parseDocSnapshot(child: DataSnapshot): PyqPdfDoc? {
+        val id = child.key ?: return null
+        val title = child.child("title").getValue(String::class.java)?.trim() ?: return null
+        if (title.isEmpty()) return null
+        val kind = child.child("kind").getValue(String::class.java)?.trim()?.lowercase(Locale.ENGLISH) ?: "pyq"
+        val rawSub = child.child("subject").getValue(String::class.java)?.trim() ?: "Physics"
+        val year = child.child("year").getValue(String::class.java)?.trim()?.ifBlank { "2026" } ?: "2026"
+        val setCode = child.child("setCode").getValue(String::class.java)?.trim() ?: ""
+        val sizeBytes = child.child("sizeBytes").getValue(Long::class.java) ?: 0L
+        val storageType = child.child("storageType").getValue(String::class.java)?.trim() ?: "rtdb"
+        val chunkCount = (child.child("chunkCount").getValue(Long::class.java) ?: 0L).toInt()
+        val pdfUrl = child.child("pdfUrl").getValue(String::class.java)?.trim() ?: ""
+        val createdAtMs = child.child("createdAtMs").getValue(Long::class.java) ?: 0L
+        val subject = if (kind == "important") normalizeCategoryKey(rawSub, title) else normalizeSubjectKey(rawSub, title)
+        return PyqPdfDoc(
+            id = id,
+            kind = if (kind == "important") "important" else "pyq",
+            subject = subject,
+            year = year,
+            setCode = setCode,
+            title = title,
+            sizeBytes = sizeBytes,
+            storageType = storageType,
+            chunkCount = chunkCount,
+            pdfUrl = pdfUrl,
+            createdAtMs = createdAtMs
+        )
+    }
+
+    /**
+     * Opens a shared PYQ/Important PDF directly by its docId:
+     * 1) Instant open if already cached offline on device
+     * 2) Instant download + open via PYQ tab progress overlay if present in docsList
+     * 3) Live Firebase single-doc fetch on cold-start so shared links ALWAYS land on the exact PDF!
+     */
+    fun openSharedPdfById(activity: Activity, rawDocId: String, titleHint: String = "") {
+        val docId = rawDocId.trim()
+        if (docId.isEmpty()) return
+
+        val openResolvedDoc: (PyqPdfDoc) -> Unit = { doc ->
+            val uiOpener = activeOpenDocFn
+            if (uiOpener != null) {
+                uiOpener.invoke(doc)
+            } else {
+                val cached = getLocalCachedPdfFile(activity, doc.id)
+                if (cached.exists() && cached.length() > 256L) {
+                    saveTitleMapping(activity, doc.id, doc.title)
+                    val i = Intent(activity, PdfReaderActivity::class.java).apply {
+                        putExtra(PdfReaderActivity.EXTRA_PDF_URI, Uri.fromFile(cached).toString())
+                        putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, doc.title)
+                    }
+                    activity.startActivity(i)
+                } else {
+                    Toast.makeText(activity, "Downloading ${doc.title}...", Toast.LENGTH_SHORT).show()
+                    downloadPdfToLocalCache(
+                        context = activity,
+                        doc = doc,
+                        cancelled = AtomicBoolean(false),
+                        onProgress = { _, _ -> },
+                        onDone = { file, err ->
+                            if (file != null && !activity.isFinishing && !activity.isDestroyed) {
+                                saveTitleMapping(activity, doc.id, doc.title)
+                                val i = Intent(activity, PdfReaderActivity::class.java).apply {
+                                    putExtra(PdfReaderActivity.EXTRA_PDF_URI, Uri.fromFile(file).toString())
+                                    putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, doc.title)
+                                }
+                                activity.startActivity(i)
+                            } else if (err != null) {
+                                Toast.makeText(activity, err, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // Fast path 1: Already synced in memory
+        val existing = docsList.firstOrNull { it.id == docId }
+        if (existing != null) {
+            openResolvedDoc(existing)
+            return
+        }
+
+        // Fast path 2: Already downloaded offline on phone storage
+        val localFile = getLocalCachedPdfFile(activity, docId)
+        if (localFile.exists() && localFile.length() > 256L) {
+            val resolvedTitle = titleHint.ifBlank { resolveDisplayTitleForUri(activity, Uri.fromFile(localFile).toString(), "Shared PYQ PDF") }
+            saveTitleMapping(activity, docId, resolvedTitle)
+            try {
+                val i = Intent(activity, PdfReaderActivity::class.java).apply {
+                    putExtra(PdfReaderActivity.EXTRA_PDF_URI, Uri.fromFile(localFile).toString())
+                    putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, resolvedTitle)
+                }
+                activity.startActivity(i)
+                return
+            } catch (_: Throwable) {
+            }
+        }
+
+        // Cold-start path 3: Fetch exact document metadata straight from Firebase RTDB
+        val waitLabel = if (titleHint.isNotBlank()) "Opening $titleHint..." else "Opening shared PDF..."
+        Toast.makeText(activity, waitLabel, Toast.LENGTH_SHORT).show()
+        try {
+            FirebaseDatabase.getInstance().getReference("pyq_pdfs").child(docId).get()
+                .addOnSuccessListener { snap ->
+                    if (activity.isFinishing || activity.isDestroyed) return@addOnSuccessListener
+                    val fetched = parseDocSnapshot(snap)
+                    if (fetched != null) {
+                        openResolvedDoc(fetched)
+                    } else {
+                        Toast.makeText(activity, "This shared PDF was removed or not found.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .addOnFailureListener { e ->
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        Toast.makeText(activity, "Could not load shared PDF: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+        } catch (t: Throwable) {
+            Toast.makeText(activity, "Could not open shared PDF: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // ================= DOWNLOAD & OPEN IN NATIVE PDF READER + SAVE TO DOWNLOADS =================
 
     private fun downloadPdfToLocalCache(
@@ -897,6 +1098,13 @@ object NovaPyqHub {
                         lineTo(18.8f, 17.6f)
                     }
                     canvas.drawPath(t, sp)
+                }
+                "share" -> {
+                    canvas.drawLine(8.2f, 10.9f, 15.6f, 6.7f, sp)
+                    canvas.drawLine(8.2f, 13.1f, 15.6f, 17.3f, sp)
+                    canvas.drawCircle(17.5f, 5.6f, 2.5f, fp)
+                    canvas.drawCircle(6.3f, 12f, 2.5f, fp)
+                    canvas.drawCircle(17.5f, 18.4f, 2.5f, fp)
                 }
                 "back" -> {
                     val p = Path().apply {
@@ -1232,6 +1440,9 @@ object NovaPyqHub {
             )
         }
 
+        // Register live opener so shared PYQ deep-links open straight into this progress overlay & PDF Reader!
+        activeOpenDocFn = { targetDoc -> openOrDownloadPdf(targetDoc, saveToDownloadsToo = false) }
+
         // Hardware Back inside a Year folder returns cleanly to Years list
         val handleYearFolderBack: () -> Boolean = {
             if (activeSubTab == 0 && selectedYearFolder != null) {
@@ -1465,6 +1676,21 @@ object NovaPyqHub {
                 textSize = 11f
             })
 
+            // Share PYQ Link button (opens exact PDF in NovaPulse App or shows informative APK download page!)
+            val btnShareDoc = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(6) }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#24FDE047"))
+                    setStroke(dp(1), Color.parseColor("#55FDE047"))
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                    setImageDrawable(PyqGlyphDrawable("share", Color.parseColor("#FDE047"), 2.0f))
+                })
+                setOnClickListener { sharePyqDoc(activity, doc) }
+            }
+
             // Save to Phone Downloads button
             val btnSaveCopy = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(4) }
@@ -1486,6 +1712,7 @@ object NovaPyqHub {
 
             row.addView(iconBox)
             row.addView(col)
+            row.addView(btnShareDoc)
             row.addView(btnSaveCopy)
             row.addView(arrow)
             contentList.addView(row)

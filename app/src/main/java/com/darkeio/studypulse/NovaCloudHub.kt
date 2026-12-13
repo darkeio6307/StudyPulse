@@ -5104,7 +5104,7 @@ object NovaCloudHub {
 
             // Refresh Registered Users list with Live App Version Tracking!
             val allUsers = getRegisteredUsers()
-            val latestRefVer = latestPublishedUpdate?.versionName?.takeIf { it.isNotBlank() }
+            val latestRefVer = latestAppUpdate?.versionName?.takeIf { it.isNotBlank() }
                 ?: getInstalledVersionName(activity)
 
             fun isUserLatest(u: CloudUser): Boolean {
@@ -5143,8 +5143,7 @@ object NovaCloudHub {
             tvUsersVersionSummary.text = if (allUsers.isEmpty()) {
                 "Waiting for users to sync..."
             } else {
-                "Latest: $latestCnt  |  Outdated: $outdatedCnt  |  Older: $legacyCnt
-Breakdown: $verCountsText"
+                "Latest: $latestCnt  |  Outdated: $outdatedCnt  |  Older: $legacyCnt\nBreakdown: $verCountsText"
             }
 
             fun renderFilteredUsersList() {

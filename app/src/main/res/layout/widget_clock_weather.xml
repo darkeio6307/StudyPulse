@@ -1,167 +1,188 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="horizontal"
-    android:gravity="center_vertical"
     android:padding="4dp">
 
-    <!-- Left: Circular Liquid-Glass Clock Dial (Direct Phone Clock Tap) -->
-    <FrameLayout
-        android:id="@+id/widgetClockClickArea"
-        android:layout_width="118dp"
-        android:layout_height="118dp"
-        android:clickable="true"
-        android:focusable="true">
+    <RelativeLayout
+        android:layout_width="match_parent"
+        android:layout_height="126dp"
+        android:layout_gravity="center_vertical">
 
-        <ImageView
-            android:id="@+id/ivClockRingBg"
+        <!-- Right: Original Glowing Vertical Star Pill -->
+        <FrameLayout
+            android:id="@+id/widgetStarPillArea"
+            android:layout_width="32dp"
+            android:layout_height="100dp"
+            android:layout_alignParentEnd="true"
+            android:layout_centerVertical="true"
+            android:clickable="true"
+            android:focusable="true">
+
+            <ImageView
+                android:id="@+id/ivStarPillBg"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitXY"
+                android:contentDescription="NovaPulse Home Shortcut" />
+
+        </FrameLayout>
+
+        <!-- Middle: Connected Weather Panel tucked seamlessly under right edge of Circular Clock -->
+        <FrameLayout
+            android:id="@+id/widgetWeatherClickArea"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:scaleType="fitXY"
-            android:contentDescription="NovaPulse Clock Dial" />
+            android:layout_height="112dp"
+            android:layout_centerVertical="true"
+            android:layout_marginStart="60dp"
+            android:layout_toStartOf="@id/widgetStarPillArea"
+            android:layout_marginEnd="6dp"
+            android:clickable="true"
+            android:focusable="true">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:gravity="center">
-
-            <TextClock
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:format12Hour="h:mm"
-                android:format24Hour="HH:mm"
-                android:textColor="#FFFFFF"
-                android:textSize="30sp"
-                android:textStyle="bold"
-                android:fontFamily="sans-serif-condensed" />
-
-            <TextClock
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:format12Hour="a"
-                android:format24Hour=""
-                android:textAllCaps="true"
-                android:textColor="#7DD3FC"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.10" />
-
-        </LinearLayout>
-
-    </FrameLayout>
-
-    <!-- Middle: Clean Frosted Date & Weather Card (Direct Phone Weather Tap, ZERO dark box!) -->
-    <FrameLayout
-        android:id="@+id/widgetWeatherClickArea"
-        android:layout_width="0dp"
-        android:layout_height="110dp"
-        android:layout_weight="1"
-        android:layout_marginStart="6dp"
-        android:clickable="true"
-        android:focusable="true">
-
-        <ImageView
-            android:id="@+id/ivWeatherPanelBg"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:scaleType="fitXY"
-            android:contentDescription="Weather Panel" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="10dp">
-
-            <TextClock
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:format12Hour="EEE, d MMM"
-                android:format24Hour="EEE, d MMM"
-                android:textColor="#FFFFFF"
-                android:textSize="14.5sp"
-                android:textStyle="bold" />
-
-            <TextClock
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:format12Hour="EEEE"
-                android:format24Hour="EEEE"
-                android:textColor="#94A3B8"
-                android:textSize="11sp" />
+            <ImageView
+                android:id="@+id/ivWeatherPanelBg"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitXY"
+                android:contentDescription="Weather Panel" />
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
                 android:gravity="center_vertical"
-                android:layout_marginTop="8dp">
+                android:paddingStart="72dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp">
 
+                <TextClock
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:format12Hour="EEE, d MMM"
+                    android:format24Hour="EEE, d MMM"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold"
+                    android:maxLines="1" />
+
+                <TextClock
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:format12Hour="EEEE"
+                    android:format24Hour="EEEE"
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp"
+                    android:maxLines="1" />
+
+                <!-- RemoteViews-safe horizontal hairline divider -->
                 <ImageView
-                    android:id="@+id/ivWidgetWeatherIcon"
-                    android:layout_width="42dp"
-                    android:layout_height="42dp"
-                    android:scaleType="fitCenter"
-                    android:background="@android:color/transparent"
-                    android:contentDescription="Live Weather Icon" />
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginBottom="6dp"
+                    android:background="#30FFFFFF"
+                    android:contentDescription="" />
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="8dp"
-                    android:orientation="vertical">
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
 
-                    <TextView
-                        android:id="@+id/tvWidgetTemp"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="--°C"
-                        android:textColor="#FFFFFF"
-                        android:textSize="20sp"
-                        android:textStyle="bold"
-                        android:fontFamily="sans-serif-condensed" />
+                    <ImageView
+                        android:id="@+id/ivWidgetWeatherIcon"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:scaleType="fitCenter"
+                        android:background="@android:color/transparent"
+                        android:contentDescription="Live Weather Icon" />
 
-                    <TextView
-                        android:id="@+id/tvWidgetCity"
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:text="Syncing..."
-                        android:textColor="#CBD5E1"
-                        android:textSize="10.5sp"
-                        android:maxLines="1"
-                        android:ellipsize="end" />
+                        android:layout_weight="1"
+                        android:layout_marginStart="8dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvWidgetTemp"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="--°C"
+                            android:textColor="#FFFFFF"
+                            android:textSize="19sp"
+                            android:textStyle="bold"
+                            android:fontFamily="sans-serif-condensed"
+                            android:maxLines="1" />
+
+                        <TextView
+                            android:id="@+id/tvWidgetCity"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Syncing..."
+                            android:textColor="#CBD5E1"
+                            android:textSize="10.5sp"
+                            android:maxLines="1"
+                            android:ellipsize="end" />
+
+                    </LinearLayout>
 
                 </LinearLayout>
 
             </LinearLayout>
 
-        </LinearLayout>
+        </FrameLayout>
 
-    </FrameLayout>
+        <!-- Left: Circular Liquid-Glass Clock Dial layered cleanly ON TOP of Weather Panel -->
+        <FrameLayout
+            android:id="@+id/widgetClockClickArea"
+            android:layout_width="124dp"
+            android:layout_height="124dp"
+            android:layout_alignParentStart="true"
+            android:layout_centerVertical="true"
+            android:clickable="true"
+            android:focusable="true">
 
-    <!-- Right: Matching Sleek Liquid-Glass Vertical Star Pill -->
-    <FrameLayout
-        android:id="@+id/widgetStarPillArea"
-        android:layout_width="32dp"
-        android:layout_height="102dp"
-        android:layout_marginStart="6dp"
-        android:clickable="true"
-        android:focusable="true">
+            <ImageView
+                android:id="@+id/ivClockRingBg"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitXY"
+                android:contentDescription="NovaPulse Clock Dial" />
 
-        <ImageView
-            android:id="@+id/ivStarPillBg"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:scaleType="fitXY"
-            android:contentDescription="NovaPulse Home Shortcut" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:gravity="center">
 
-    </FrameLayout>
+                <TextClock
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:format12Hour="h:mm"
+                    android:format24Hour="HH:mm"
+                    android:textColor="#FFFFFF"
+                    android:textSize="31sp"
+                    android:textStyle="bold"
+                    android:fontFamily="sans-serif-condensed" />
 
-</LinearLayout>
+                <TextClock
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:format12Hour="a"
+                    android:format24Hour=""
+                    android:textAllCaps="true"
+                    android:textColor="#7DD3FC"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="0.10" />
+
+            </LinearLayout>
+
+        </FrameLayout>
+
+    </RelativeLayout>
+
+</FrameLayout>

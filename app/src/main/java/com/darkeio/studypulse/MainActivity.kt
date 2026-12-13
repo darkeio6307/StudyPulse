@@ -250,6 +250,7 @@ class MainActivity : AppCompatActivity() {
     private var refreshSettingsFormulaCountsFn: (() -> Unit)? = null
     private var tvFullTastePill: TextView? = null
     private var pendingFormulaSubject: String = "Physics"
+    private var pendingSharedPyqDeepLink: Pair<String, String>? = null
 
     private var liveRoomsOverlay: FrameLayout? = null
     private var tabPyq: ScrollView? = null
@@ -603,6 +604,11 @@ class MainActivity : AppCompatActivity() {
                 syncCloudAuthUiState()
                 renderDeveloperProfile()
                 refreshWidgetsAsync(force = true)
+                pendingSharedPyqDeepLink?.let { (docId, titleHint) ->
+                    pendingSharedPyqDeepLink = null
+                    switchTab(1)
+                    NovaPyqHub.openSharedPdfById(this, docId, titleHint)
+                }
             }
         }
     }
@@ -9244,9 +9250,26 @@ class MainActivity : AppCompatActivity() {
             val scheme = incomingData.scheme?.lowercase(Locale.ENGLISH) ?: ""
             val host = incomingData.host?.lowercase(Locale.ENGLISH) ?: ""
             val path = incomingData.path ?: ""
+
+            // 1. Direct Shared PYQ / Important PDF Deep-Link -> opens that exact PDF inside NovaPulse!
+            val sharedPyq = NovaPyqHub.extractPyqIdFromUri(incomingData)
+            if (sharedPyq != null) {
+                intent.data = null
+                if (!NovaCloudHub.isSignedIn()) {
+                    pendingSharedPyqDeepLink = sharedPyq
+                    Toast.makeText(this, "Sign in with Google to open the shared PDF!", Toast.LENGTH_LONG).show()
+                } else {
+                    switchTab(1)
+                    NovaPyqHub.openSharedPdfById(this, sharedPyq.first, sharedPyq.second)
+                }
+                return
+            }
+
+            // 2. Live Music Room Invite Link (strictly requires room scheme/path/query so PYQ links never collide!)
+            val hasRoomQuery = !incomingData.getQueryParameter("room").isNullOrBlank()
             val isRoomLink = (scheme == "novapulse" && host == "room") ||
                 (host == "novapulse.app" && path.startsWith("/room/")) ||
-                (host == "darkeio6307.github.io" && (path.contains("/StudyPulse", ignoreCase = true) || incomingData.getQueryParameter("room") != null))
+                (host == "darkeio6307.github.io" && hasRoomQuery)
             if (isRoomLink) {
                 intent.data = null
                 val rawLink = incomingData.toString()

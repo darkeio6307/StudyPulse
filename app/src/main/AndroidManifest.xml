@@ -34,6 +34,19 @@
         <package android:name="com.google.ar.lens" />
         <package android:name="com.google.android.deskclock" />
         <package android:name="com.android.deskclock" />
+        <package android:name="com.transsion.deskclock" />
+        <package android:name="com.sec.android.app.clockpackage" />
+        <package android:name="com.coloros.alarmclock" />
+        <package android:name="com.oneplus.deskclock" />
+        <package android:name="com.transsion.weatherservice" />
+        <package android:name="com.transsion.weather" />
+        <package android:name="com.rlk.weathers" />
+        <package android:name="com.google.android.apps.weather" />
+        <package android:name="com.miui.weather2" />
+        <package android:name="com.sec.android.daemonapp" />
+        <package android:name="com.coloros.weather2" />
+        <package android:name="com.coloros.weather.service" />
+        <package android:name="com.vivo.weather" />
         <intent>
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="image/*" />
@@ -358,6 +371,21 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
+        <receiver
+            android:name=".SquareWatchWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Square Watch (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_square_watch_info" />
         </receiver>
 
         <provider

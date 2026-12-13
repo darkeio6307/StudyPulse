@@ -6,73 +6,171 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Deep Cyber Dark Base -->
-    <path android:pathData="M24,8 L84,8 L100,24 L100,84 L84,100 L24,100 L8,84 L8,24 Z">
+    <!-- 1. Full-Bleed Deep Obsidian Liquid-Glass Background -->
+    <path android:pathData="M0,0 H108 V108 H0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endX="100"
-                android:endY="100"
-                android:startX="8"
-                android:startY="8"
-                android:type="linear">
-                <item android:color="#07162E" android:offset="0.0" />
-                <item android:color="#050C1A" android:offset="0.55" />
-                <item android:color="#1A140C" android:offset="1.0" />
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108">
+                <item android:offset="0.0" android:color="#FF0D2144" />
+                <item android:offset="0.5" android:color="#FF050C1C" />
+                <item android:offset="1.0" android:color="#FF0B1530" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Sharp-Cut Dual-Tone Neon Chamfered Frame -->
+    <!-- 2. Ambient Cyan Upper-Left Aurora Halo -->
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="32"
+                android:centerY="30"
+                android:gradientRadius="56">
+                <item android:offset="0.0" android:color="#6638BDF8" />
+                <item android:offset="0.6" android:color="#1A6366F1" />
+                <item android:offset="1.0" android:color="#00050C1C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 3. Ambient Warm Gold Lower-Right Halo -->
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="78"
+                android:centerY="78"
+                android:gradientRadius="50">
+                <item android:offset="0.0" android:color="#52FDE047" />
+                <item android:offset="0.65" android:color="#14F59E0B" />
+                <item android:offset="1.0" android:color="#00050C1C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 4. Frosted Inner Obsidian Medallion (Safe-Zone 22..86 -> 64dp diameter) -->
+    <path android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="26"
+                android:startY="24"
+                android:endX="82"
+                android:endY="84">
+                <item android:offset="0.0" android:color="#FF122B54" />
+                <item android:offset="0.55" android:color="#FF071124" />
+                <item android:offset="1.0" android:color="#FF0E1D3B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 5. Top Specular Liquid-Glass Highlight Arc inside Medallion -->
     <path
-        android:fillColor="#00000000"
-        android:pathData="M26,12 L82,12 L96,26 L96,82 L82,96 L26,96 L12,82 L12,26 Z"
-        android:strokeWidth="3.5"
-        android:strokeLineJoin="miter">
+        android:pathData="M28,48 C30,32 42,24 54,24 C66,24 78,32 80,48 C70,41 38,41 28,48 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="24"
+                android:endX="54"
+                android:endY="48">
+                <item android:offset="0.0" android:color="#30FFFFFF" />
+                <item android:offset="1.0" android:color="#00FFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 6. Luminous Outer Dual-Gradient Ring (Cyan -> Pearl -> Gold) -->
+    <path
+        android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z"
+        android:strokeWidth="2.8"
+        android:fillColor="#00000000">
         <aapt:attr name="android:strokeColor">
             <gradient
-                android:endX="96"
-                android:endY="96"
-                android:startX="12"
-                android:startY="12"
-                android:type="linear">
-                <item android:color="#0EA5E9" android:offset="0.0" />
-                <item android:color="#38BDF8" android:offset="0.4" />
-                <item android:color="#FBBF24" android:offset="0.82" />
-                <item android:color="#FDE047" android:offset="1.0" />
+                android:type="linear"
+                android:startX="23"
+                android:startY="23"
+                android:endX="85"
+                android:endY="85">
+                <item android:offset="0.0" android:color="#FF38BDF8" />
+                <item android:offset="0.48" android:color="#FFE0F2FE" />
+                <item android:offset="1.0" android:color="#FFFDE047" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Inner Orbit Ring -->
+    <!-- 7. Subtle Inner Precision Orbital Ring -->
     <path
-        android:fillColor="#00000000"
-        android:pathData="M54,23 A31,31 0 1,1 53.9,23 Z"
-        android:strokeWidth="2.2"
-        android:strokeColor="#4038BDF8" />
+        android:pathData="M54,28.5 A25.5,25.5 0 1,1 53.99,28.5 Z"
+        android:strokeWidth="0.9"
+        android:strokeColor="#38FFFFFF"
+        android:fillColor="#00000000" />
 
-    <!-- NovaPulse Geometric N + Pulse Wave -->
+    <!-- 8. Soft Neon Under-Glow Behind the NovaPulse Heartbeat Wave -->
     <path
-        android:fillColor="#00000000"
-        android:pathData="M24,58 L36,58 L44,36 L55,72 L64,46 L72,58 L84,58"
-        android:strokeWidth="5.2"
+        android:pathData="M31.5,56.5 L40.5,56.5 L46.2,41.5 L54.2,69.5 L61.5,47.5 L66.5,56.5 L76.5,56.5"
+        android:strokeWidth="7.2"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round">
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000">
         <aapt:attr name="android:strokeColor">
             <gradient
-                android:endX="84"
-                android:endY="58"
-                android:startX="24"
-                android:startY="58"
-                android:type="linear">
-                <item android:color="#38BDF8" android:offset="0.0" />
-                <item android:color="#60A5FA" android:offset="0.5" />
-                <item android:color="#FBBF24" android:offset="1.0" />
+                android:type="linear"
+                android:startX="31"
+                android:startY="54"
+                android:endX="77"
+                android:endY="54">
+                <item android:offset="0.0" android:color="#4438BDF8" />
+                <item android:offset="0.5" android:color="#44818CF8" />
+                <item android:offset="1.0" android:color="#44FDE047" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Top Golden Star Spark -->
+    <!-- 9. Razor-Sharp Luminous NovaPulse Wave Core (Signature Emblem) -->
     <path
-        android:fillColor="#FDE047"
-        android:pathData="M54,19 L56.2,24.8 L62,27 L56.2,29.2 L54,35 L51.8,29.2 L46,27 L51.8,24.8 Z" />
+        android:pathData="M31.5,56.5 L40.5,56.5 L46.2,41.5 L54.2,69.5 L61.5,47.5 L66.5,56.5 L76.5,56.5"
+        android:strokeWidth="3.9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="31"
+                android:startY="42"
+                android:endX="77"
+                android:endY="68">
+                <item android:offset="0.0" android:color="#FF7DD3FC" />
+                <item android:offset="0.45" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFFDE047" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 10. Signature 4-Point Nova Spark Star Above Peak -->
+    <path android:pathData="M61.5,31.2 Q62.4,37.8 68.8,38.7 Q62.4,39.6 61.5,46.2 Q60.6,39.6 54.2,38.7 Q60.6,37.8 61.5,31.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="31"
+                android:endX="69"
+                android:endY="46">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="0.55" android:color="#FFFEF08A" />
+                <item android:offset="1.0" android:color="#FFF59E0B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 11. Tiny Secondary Star Accent on Bottom-Left -->
+    <path
+        android:pathData="M40.5,67.5 Q41.0,70.2 43.7,70.7 Q41.0,71.2 40.5,73.9 Q40.0,71.2 37.3,70.7 Q40.0,70.2 40.5,67.5 Z"
+        android:fillColor="#CC7DD3FC" />
+
 </vector>

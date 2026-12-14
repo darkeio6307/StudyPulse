@@ -131,7 +131,7 @@ object NovaLiveHub {
     )
 
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    private const val WEB_BRIDGE_BASE = "https://darkeio6307.github.io/StudyPulse/"
+    private const val WEB_BRIDGE_BASE = "https://getnovapulse.vercel.app/"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val radioLock = Any()
@@ -244,7 +244,11 @@ object NovaLiveHub {
 
     fun buildInviteLink(room: MusicRoom): String {
         val code = room.roomCode.ifBlank { room.id }
-        return "$WEB_BRIDGE_BASE?room=$code"
+        val activeBase = NovaPyqHub.getActiveShareBaseUrl()
+            .trim()
+            .ifBlank { WEB_BRIDGE_BASE }
+            .let { if (it.endsWith("/")) it else "$it/" }
+        return "${activeBase}?room=${Uri.encode(code)}"
     }
 
     fun extractInviteToken(raw: String?): String {
@@ -280,14 +284,12 @@ object NovaLiveHub {
     fun shareRoomInvite(activity: Activity, room: MusicRoom) {
         val bridgeLink = buildInviteLink(room)
         val code = room.roomCode.ifBlank { room.id }
-        val deepLink = "novapulse://room/$code"
         val lockText = if (room.locked) "Host Only" else "Open (Anyone can play songs)"
         val text = buildString {
-            append("Join my NovaPulse Music Room: ").append(room.name).append("\n")
-            append("Mode: ").append(lockText).append("\n\n")
-            append("Tap to Join: ").append(bridgeLink).append("\n")
-            append("Direct App Link: ").append(deepLink).append("\n")
-            append("Room Code: ").append(code)
+            append("🎵 Join my NovaPulse Music Room: ").append(room.name).append("\n")
+            append("Mode: ").append(lockText).append(" • Code: ").append(code).append("\n\n")
+            append("Tap to Join (or download NovaPulse App):\n")
+            append(bridgeLink)
         }
         try {
             val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1999,7 +2001,7 @@ object NovaLiveHub {
             // 1. DIFFED ACTIVE ROOM STAGE
             val joined = activeRoomData
             val activeSig = if (joined == null) "NONE" else {
-                "${joined.id}|${joined.locked}|${joined.trackId}|${joined.trackTitle}|${joined.isPlaying}|${joined.memberCount}|${joined.memberNames.joinToString(",")}|$isAdminNow"
+                "${joined.id}|${joined.locked}|${joined.trackId}|${joined.trackTitle}|${joined.isPlaying}|${joined.memberCount}|${joined.memberNames.joinToString(",")}|$isAdminNow|${NovaPyqHub.getActiveShareBaseUrl()}"
             }
             if (activeSig != lastActiveSig) {
                 lastActiveSig = activeSig
@@ -2266,7 +2268,7 @@ object NovaLiveHub {
                         setTypeface(null, Typeface.BOLD)
                     })
                     invCol.addView(TextView(activity).apply {
-                        text = "darkeio6307.github.io/StudyPulse/?room=${joined.roomCode}"
+                        text = buildInviteLink(joined).removePrefix("https://").removePrefix("http://")
                         setTextColor(Color.parseColor("#94A3B8"))
                         textSize = 9.8f
                         maxLines = 1

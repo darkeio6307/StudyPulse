@@ -9353,7 +9353,7 @@ class MainActivity : AppCompatActivity() {
             val hasRoomQuery = !incomingData.getQueryParameter("room").isNullOrBlank()
             val isRoomLink = (scheme == "novapulse" && host == "room") ||
                 (host == "novapulse.app" && path.startsWith("/room/")) ||
-                (host == "darkeio6307.github.io" && hasRoomQuery)
+                ((host == "getnovapulse.vercel.app" || host == "darkeio6307.github.io") && hasRoomQuery)
             if (isRoomLink) {
                 intent.data = null
                 val rawLink = incomingData.toString()

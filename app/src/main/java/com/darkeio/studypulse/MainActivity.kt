@@ -430,6 +430,64 @@ class MainActivity : AppCompatActivity() {
         pendingAdminPdfCallback = null
     }
 
+    private val newsSlotRefreshers = mutableListOf<() -> Unit>()
+    private var pendingAdminNewsPhotoCallback: ((Uri) -> Unit)? = null
+
+    private val adminNewsPhotoPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null && uiInitialized) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            pendingAdminNewsPhotoCallback?.invoke(uri)
+        }
+        pendingAdminNewsPhotoCallback = null
+    }
+
+    private fun refreshAllNewsSlots() {
+        for (fn in newsSlotRefreshers) {
+            try {
+                fn.invoke()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun openNewsAdLink(rawUrl: String) {
+        val clean = rawUrl.trim()
+        if (clean.isBlank()) return
+        try {
+            val uri = Uri.parse(clean)
+            val sharedPyq = NovaPyqHub.extractPyqIdFromUri(uri)
+            if (sharedPyq != null) {
+                switchTab(1)
+                NovaPyqHub.openSharedPdfById(this, sharedPyq.first, sharedPyq.second)
+                return
+            }
+            val isRoom = (uri.scheme.equals("novapulse", true) && uri.host.equals("room", true)) ||
+                !uri.getQueryParameter("room").isNullOrBlank()
+            if (isRoom) {
+                openLiveRoomsAndRadio(0)
+                NovaLiveHub.joinRoomByInviteInput(this, clean) { _, msg ->
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+                return
+            }
+            val finalUrl = if (clean.startsWith("http://") || clean.startsWith("https://")) clean else "https://$clean"
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (t: Throwable) {
+            Toast.makeText(this, "Could not open link: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun maybeShowStartupPopupNews() {
+        if (!uiInitialized || isFinishing || isDestroyed) return
+        if (!prefs.termsAccepted || !NovaCloudHub.isSignedIn()) return
+        NovaCloudHub.showStartupPopupNewsIfAvailable(this) { url -> openNewsAdLink(url) }
+    }
+
     private val formulaPdfPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null && uiInitialized) {
             try {
@@ -736,6 +794,8 @@ class MainActivity : AppCompatActivity() {
                 if (uiInitialized && !isFinishing && !isDestroyed) {
                     syncCloudAuthUiState()
                     renderHomeExamSheetList(force = true)
+                    refreshAllNewsSlots()
+                    maybeShowStartupPopupNews()
                     if (inboxOverlay?.visibility == View.VISIBLE) refreshInboxFn?.invoke()
                     if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
                 }
@@ -766,6 +826,11 @@ class MainActivity : AppCompatActivity() {
 
         safeRun("widgetIntent") { handleWidgetLaunchIntent(intent) }
         safeRun("weather") { fetchAndDisplayWeather() }
+        mainHandler.postDelayed({
+            if (uiInitialized && !isFinishing && !isDestroyed) {
+                maybeShowStartupPopupNews()
+            }
+        }, 900L)
         mainHandler.postDelayed({
             if (uiInitialized && !isFinishing && !isDestroyed) {
                 NovaCloudHub.checkForAppUpdate(this, silentOnLatest = true)
@@ -3036,6 +3101,9 @@ class MainActivity : AppCompatActivity() {
         }
         mixScroll.addView(musicRecentCarousel)
         musicRootLinear.addView(mixScroll)
+        val (musicNewsView, musicNewsRefresh) = NovaCloudHub.buildInlineNewsSlotView(this, "MUSIC") { url -> openNewsAdLink(url) }
+        newsSlotRefreshers.add(musicNewsRefresh)
+        musicRootLinear.addView(musicNewsView)
 
         // 5. IMMEDIATELY VISIBLE Endless Music Feed (5-6 songs visible on first screen!)
         val songsHeader = makeSectionHeader("Endless Music Feed", "See All") {
@@ -4166,7 +4234,11 @@ class MainActivity : AppCompatActivity() {
         card.addView(listBox)
         homeExamSheetContainer = listBox
 
-        homeInner.addView(card, insertIdx.coerceIn(0, homeInner.childCount))
+        val safeIdx = insertIdx.coerceIn(0, homeInner.childCount)
+        val (homeNewsView, homeNewsRefresh) = NovaCloudHub.buildInlineNewsSlotView(this, "HOME") { url -> openNewsAdLink(url) }
+        newsSlotRefreshers.add(homeNewsRefresh)
+        homeInner.addView(homeNewsView, safeIdx)
+        homeInner.addView(card, (safeIdx + 1).coerceIn(0, homeInner.childCount))
         attachPhotoBackdropToCard(card, "img_datesheet_card_bg", cornerDp = 20)
         renderHomeExamSheetList(force = true)
     }
@@ -5523,6 +5595,11 @@ class MainActivity : AppCompatActivity() {
                 pendingAdminPdfCallback = onPicked
                 adminPyqPdfPicker.launch(arrayOf("application/pdf"))
             },
+            onPickNewsPhoto = { onPicked ->
+                pendingAdminNewsPhotoCallback = onPicked
+                adminNewsPhotoPicker.launch(arrayOf("image/*"))
+            },
+            onOpenNewsLink = { url -> openNewsAdLink(url) },
             onClose = { closeAdminPanel() }
         )
         adminOverlay = ov
@@ -6797,6 +6874,13 @@ class MainActivity : AppCompatActivity() {
         tabPyq = pyqScroll
         pyqReaderOverlay = readerOv
         refreshPyqFn = refreshFn
+        (pyqScroll.getChildAt(0) as? LinearLayout)?.let { pyqInner ->
+            if (pyqInner.findViewWithTag<View>("news_slot_PYQ") == null) {
+                val (pyqNewsView, pyqNewsRefresh) = NovaCloudHub.buildInlineNewsSlotView(this, "PYQ") { url -> openNewsAdLink(url) }
+                newsSlotRefreshers.add(pyqNewsRefresh)
+                pyqInner.addView(pyqNewsView, minOf(2, pyqInner.childCount))
+            }
+        }
         if (pyqScroll.parent == null) {
             tabContainer.addView(
                 pyqScroll,

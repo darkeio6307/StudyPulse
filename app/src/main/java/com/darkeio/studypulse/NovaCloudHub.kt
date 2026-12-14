@@ -5866,6 +5866,80 @@ object NovaCloudHub {
         apiBox.addView(etApiUrl)
         apiBox.addView(btnSyncApi)
         apiBox.addView(btnResetApi)
+
+        // --- LIVE SHARE LINK DOMAIN SWITCH (PRIMARY VERCEL <-> FALLBACK GITHUB PAGES) ---
+        apiBox.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1)
+            ).apply { topMargin = dp(16); bottomMargin = dp(12) }
+            setBackgroundColor(Color.parseColor("#3338BDF8"))
+        })
+        apiBox.addView(TextView(activity).apply {
+            text = "Share Website Link (Primary + Fallback)"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        val tvCurrentShareDomain = TextView(activity).apply {
+            text = "Active Share URL: ${NovaPyqHub.getActiveShareBaseUrl()}"
+            setTextColor(Color.parseColor("#4ADE80"))
+            textSize = 11f
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        val shareSwitchRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val btnUseVercel = TextView(activity).apply {
+            text = "Vercel (Primary)"
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply { cornerRadius = dp(13).toFloat() }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener {
+                NovaPyqHub.syncGlobalShareBaseUrl(NovaPyqHub.PRIMARY_SHARE_BASE_URL) { _, msg ->
+                    tvCurrentShareDomain.text = "Active Share URL: ${NovaPyqHub.getActiveShareBaseUrl()}"
+                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val btnUseGithubFallback = TextView(activity).apply {
+            text = "GitHub (Fallback)"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(13).toFloat()
+                setColor(Color.parseColor("#24FBBF24"))
+                setStroke(dp(1), Color.parseColor("#77FBBF24"))
+            }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                NovaPyqHub.syncGlobalShareBaseUrl(NovaPyqHub.FALLBACK_SHARE_BASE_URL) { _, msg ->
+                    tvCurrentShareDomain.text = "Active Share URL: ${NovaPyqHub.getActiveShareBaseUrl()}"
+                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        shareSwitchRow.addView(btnUseVercel)
+        shareSwitchRow.addView(btnUseGithubFallback)
+        apiBox.addView(tvCurrentShareDomain)
+        apiBox.addView(shareSwitchRow)
+
         tabContainers.add(apiBox)
         inner.addView(apiBox)
 
@@ -6055,6 +6129,7 @@ object NovaCloudHub {
             }
             val apiNow = getSyncedApiUrl()
             tvCurrentApi.text = if (apiNow.isBlank()) "Active Global API: Built-in Mirrors" else "Active Global API: $apiNow"
+            tvCurrentShareDomain.text = "Active Share URL: ${NovaPyqHub.getActiveShareBaseUrl()}"
 
             // Refresh Published News / Ad Slots inside Admin Panel
             adminNewsListContainer.removeAllViews()

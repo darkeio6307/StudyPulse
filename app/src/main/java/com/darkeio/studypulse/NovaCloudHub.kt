@@ -25,6 +25,7 @@ import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -49,10 +50,12 @@ import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import androidx.appcompat.app.AlertDialog
+import android.util.Base64
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
@@ -90,6 +93,7 @@ import com.onesignal.debug.LogLevel
 import org.json.JSONArray
 import org.json.JSONObject
 import androidx.core.content.FileProvider
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
@@ -204,6 +208,28 @@ object NovaCloudHub {
         val updatedAtMs: Long = 0L
     )
 
+    data class CloudNewsAd(
+        val id: String,
+        val title: String,
+        val subtitle: String = "",
+        val badge: String = "NEWS",
+        val slot: String = "POPUP", // POPUP, HOME, PYQ, MUSIC, ALL_BANNERS
+        val imageBase64: String = "",
+        val imageUrl: String = "",
+        val linkUrl: String = "",
+        val active: Boolean = true,
+        val createdAtMs: Long = 0L
+    )
+
+    val NEWS_AD_SLOTS = listOf(
+        "POPUP" to "Popup (App Open)",
+        "HOME" to "Home Banner",
+        "PYQ" to "PYQ Banner",
+        "MUSIC" to "Music Banner",
+        "ALL_BANNERS" to "All Inline Slots"
+    )
+    val NEWS_AD_BADGES = listOf("NEWS", "UPDATE", "EXAM", "NOTICE", "PROMO")
+
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -227,6 +253,14 @@ object NovaCloudHub {
 
     @Volatile
     private var latestAppUpdate: AppUpdateInfo? = null
+
+    @Volatile
+    private var newsAdsList: List<CloudNewsAd> = emptyList()
+
+    @Volatile
+    private var startupPopupShownThisSession: Boolean = false
+
+    private val newsBitmapCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
 
     private val appStartMs: Long = System.currentTimeMillis()
     private val alreadyNotifiedIds = HashSet<String>()
@@ -393,6 +427,7 @@ object NovaCloudHub {
             } catch (_: Throwable) {
             }
             loadCachedNotifications(ctx)
+            loadCachedNewsAds(ctx)
         }
         scheduleBackgroundDbSync(ctx)
         if (getCurrentUser() != null) {
@@ -768,6 +803,34 @@ object NovaCloudHub {
                             users.add(CloudUser(uid, name, email, photo, lastSeen, adminFlag, appVer, devModel))
                         }
                         usersList = users.sortedByDescending { it.lastSeenMs }
+                        notifyUiChanged()
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+
+            // 5. Live News / Spotlight Ad Slots Listener (Popup + Inline Banners, zero empty slots!)
+            db.getReference("app_news_ads").limitToLast(40)
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val ads = mutableListOf<CloudNewsAd>()
+                        for (child in snapshot.children) {
+                            val id = child.key ?: continue
+                            val title = child.child("title").getValue(String::class.java)?.trim() ?: continue
+                            if (title.isEmpty()) continue
+                            val sub = child.child("subtitle").getValue(String::class.java)?.trim() ?: ""
+                            val badge = child.child("badge").getValue(String::class.java)?.trim()?.ifBlank { "NEWS" } ?: "NEWS"
+                            val slot = child.child("slot").getValue(String::class.java)?.trim()?.ifBlank { "POPUP" } ?: "POPUP"
+                            val imgB64 = child.child("imageBase64").getValue(String::class.java)?.trim() ?: ""
+                            val imgUrl = child.child("imageUrl").getValue(String::class.java)?.trim() ?: ""
+                            val link = child.child("linkUrl").getValue(String::class.java)?.trim() ?: ""
+                            val active = child.child("active").getValue(Boolean::class.java) ?: true
+                            val created = child.child("createdAtMs").getValue(Long::class.java) ?: 0L
+                            ads.add(CloudNewsAd(id, title, sub, badge, slot, imgB64, imgUrl, link, active, created))
+                        }
+                        val sorted = ads.sortedByDescending { it.createdAtMs }
+                        newsAdsList = sorted
+                        saveCachedNewsAds(appCtx, sorted)
                         notifyUiChanged()
                     }
 
@@ -2550,6 +2613,635 @@ object NovaCloudHub {
         }
     }
 
+    // ================= ADMIN-CONTROLLED NEWS / SPOTLIGHT AD SLOTS ENGINE =================
+
+    fun getAllNewsAds(): List<CloudNewsAd> = newsAdsList
+
+    fun getActivePopupNewsAd(): CloudNewsAd? {
+        return newsAdsList.firstOrNull { it.active && it.slot.equals("POPUP", ignoreCase = true) }
+    }
+
+    fun getActiveBannerForSlot(slotKey: String): CloudNewsAd? {
+        val exact = newsAdsList.firstOrNull { it.active && it.slot.equals(slotKey, ignoreCase = true) }
+        if (exact != null) return exact
+        return newsAdsList.firstOrNull { it.active && it.slot.equals("ALL_BANNERS", ignoreCase = true) }
+    }
+
+    private fun saveCachedNewsAds(appCtx: Context, list: List<CloudNewsAd>) {
+        try {
+            val arr = JSONArray()
+            for (ad in list.take(25)) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", ad.id)
+                        put("title", ad.title)
+                        put("subtitle", ad.subtitle)
+                        put("badge", ad.badge)
+                        put("slot", ad.slot)
+                        put("imageBase64", ad.imageBase64)
+                        put("imageUrl", ad.imageUrl)
+                        put("linkUrl", ad.linkUrl)
+                        put("active", ad.active)
+                        put("createdAtMs", ad.createdAtMs)
+                    }
+                )
+            }
+            val file = File(appCtx.filesDir, "novapulse_news_ads_cache.json")
+            file.writeText(arr.toString(), Charsets.UTF_8)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun loadCachedNewsAds(appCtx: Context) {
+        try {
+            val file = File(appCtx.filesDir, "novapulse_news_ads_cache.json")
+            if (!file.exists()) return
+            val arr = JSONArray(file.readText(Charsets.UTF_8))
+            val out = mutableListOf<CloudNewsAd>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val title = o.optString("title")
+                if (id.isBlank() || title.isBlank()) continue
+                out.add(
+                    CloudNewsAd(
+                        id = id,
+                        title = title,
+                        subtitle = o.optString("subtitle", ""),
+                        badge = o.optString("badge", "NEWS"),
+                        slot = o.optString("slot", "POPUP"),
+                        imageBase64 = o.optString("imageBase64", ""),
+                        imageUrl = o.optString("imageUrl", ""),
+                        linkUrl = o.optString("linkUrl", ""),
+                        active = o.optBoolean("active", true),
+                        createdAtMs = o.optLong("createdAtMs", 0L)
+                    )
+                )
+            }
+            if (out.isNotEmpty() && newsAdsList.isEmpty()) {
+                newsAdsList = out.sortedByDescending { it.createdAtMs }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun compressPickedPhotoToBase64(context: Context, uri: Uri): String? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            val maxSide = 820
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= maxSide || bounds.outHeight / (sample * 2) >= maxSide) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val raw = context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            } ?: return null
+
+            val scale = minOf(
+                maxSide.toFloat() / raw.width.coerceAtLeast(1).toFloat(),
+                maxSide.toFloat() / raw.height.coerceAtLeast(1).toFloat(),
+                1f
+            )
+            val scaled = if (scale < 0.98f) {
+                val nw = (raw.width * scale).toInt().coerceAtLeast(120)
+                val nh = (raw.height * scale).toInt().coerceAtLeast(80)
+                val sBmp = Bitmap.createScaledBitmap(raw, nw, nh, true)
+                raw.recycle()
+                sBmp
+            } else raw
+
+            val baos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 76, baos)
+            scaled.recycle()
+            val bytes = baos.toByteArray()
+            if (bytes.size > 480 * 1024) return null
+            Base64.encodeToString(bytes, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun decodeNewsAdBitmap(ad: CloudNewsAd): Bitmap? {
+        if (ad.imageBase64.isBlank()) return null
+        newsBitmapCache[ad.id]?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+        return try {
+            val raw = Base64.decode(ad.imageBase64, Base64.NO_WRAP)
+            val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size)
+            if (bmp != null) {
+                if (newsBitmapCache.size > 16) newsBitmapCache.clear()
+                newsBitmapCache[ad.id] = bmp
+            }
+            bmp
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun publishNewsAdFromDevice(
+        context: Context,
+        title: String,
+        subtitle: String,
+        badge: String,
+        slot: String,
+        pickedPhotoUri: Uri?,
+        imageUrl: String,
+        linkUrl: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (!isCurrentUserAdmin()) {
+            onResult(false, "Admin access required")
+            return
+        }
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) {
+            onResult(false, "Enter a News / Headline Title first")
+            return
+        }
+        val appCtx = context.applicationContext
+        bgExecutor.execute {
+            try {
+                var encodedImg = ""
+                if (pickedPhotoUri != null) {
+                    val b64 = compressPickedPhotoToBase64(appCtx, pickedPhotoUri)
+                    if (b64.isNullOrBlank()) {
+                        mainHandler.post { onResult(false, "Could not compress selected photo — try another image") }
+                        return@execute
+                    }
+                    encodedImg = b64
+                }
+                val cleanLink = linkUrl.trim().let {
+                    if (it.isBlank()) ""
+                    else if (it.startsWith("http://") || it.startsWith("https://") || it.startsWith("novapulse://")) it
+                    else "https://$it"
+                }
+                val payload = hashMapOf<String, Any>(
+                    "title" to cleanTitle,
+                    "subtitle" to subtitle.trim(),
+                    "badge" to badge.trim().uppercase(Locale.ENGLISH).ifBlank { "NEWS" },
+                    "slot" to slot.trim().uppercase(Locale.ENGLISH).ifBlank { "POPUP" },
+                    "imageBase64" to encodedImg,
+                    "imageUrl" to imageUrl.trim(),
+                    "linkUrl" to cleanLink,
+                    "active" to true,
+                    "createdAtMs" to System.currentTimeMillis()
+                )
+                FirebaseDatabase.getInstance().getReference("app_news_ads").push()
+                    .setValue(payload)
+                    .addOnSuccessListener {
+                        mainHandler.post { onResult(true, "Published live to '$slot'!") }
+                    }
+                    .addOnFailureListener { e ->
+                        mainHandler.post { onResult(false, "Publish failed: ${e.message}") }
+                    }
+            } catch (t: Throwable) {
+                mainHandler.post { onResult(false, "Error: ${t.message}") }
+            }
+        }
+    }
+
+    fun toggleNewsAdActive(adId: String, active: Boolean, onDone: (Boolean, String) -> Unit) {
+        if (!isCurrentUserAdmin()) {
+            onDone(false, "Admin access required")
+            return
+        }
+        try {
+            FirebaseDatabase.getInstance().getReference("app_news_ads").child(adId).child("active")
+                .setValue(active)
+                .addOnSuccessListener { onDone(true, if (active) "News/Ad Activated" else "News/Ad Paused") }
+                .addOnFailureListener { e -> onDone(false, "Failed: ${e.message}") }
+        } catch (t: Throwable) {
+            onDone(false, "Error: ${t.message}")
+        }
+    }
+
+    fun deleteNewsAd(adId: String, onDone: (Boolean, String) -> Unit) {
+        if (!isCurrentUserAdmin()) {
+            onDone(false, "Admin access required")
+            return
+        }
+        try {
+            newsBitmapCache.remove(adId)
+            FirebaseDatabase.getInstance().getReference("app_news_ads").child(adId)
+                .removeValue()
+                .addOnSuccessListener { onDone(true, "Deleted live for all users") }
+                .addOnFailureListener { e -> onDone(false, "Delete failed: ${e.message}") }
+        } catch (t: Throwable) {
+            onDone(false, "Error: ${t.message}")
+        }
+    }
+
+    private fun resolveNewsBadgeColors(badge: String): Pair<Int, Int> {
+        return when (badge.uppercase(Locale.ENGLISH)) {
+            "EXAM" -> Color.parseColor("#F97316") to Color.parseColor("#EF4444")
+            "UPDATE" -> Color.parseColor("#38BDF8") to Color.parseColor("#6366F1")
+            "NOTICE" -> Color.parseColor("#FDE047") to Color.parseColor("#F59E0B")
+            "PROMO" -> Color.parseColor("#EC4899") to Color.parseColor("#A855F7")
+            else -> Color.parseColor("#38BDF8") to Color.parseColor("#22C55E")
+        }
+    }
+
+    /**
+     * Triggers the Startup News / Spotlight Popup once per app open — ONLY if an active POPUP exists!
+     * Clicking ANYWHERE on the popup opens its link (if link is provided).
+     */
+    fun showStartupPopupNewsIfAvailable(
+        activity: Activity,
+        onOpenLink: (String) -> Unit
+    ) {
+        if (startupPopupShownThisSession) return
+        if (activity.isFinishing || activity.isDestroyed) return
+        val popupAd = getActivePopupNewsAd() ?: return
+        startupPopupShownThisSession = true
+        showNewsAdPopupDialog(activity, popupAd, onOpenLink)
+    }
+
+    fun showNewsAdPopupDialog(
+        activity: Activity,
+        ad: CloudNewsAd,
+        onOpenLink: (String) -> Unit
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+        val (c1, c2) = resolveNewsBadgeColors(ad.badge)
+        val hasLink = ad.linkUrl.isNotBlank()
+
+        val outerCard = FrameLayout(activity).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FC0D2247"), Color.parseColor("#FC050D1E"))
+            ).apply {
+                cornerRadius = dp(26).toFloat()
+                setStroke(dp(1), c1)
+            }
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(26).toFloat())
+                }
+            }
+            clipToOutline = true
+        }
+
+        val contentCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val hasPhoto = ad.imageBase64.isNotBlank() || ad.imageUrl.isNotBlank()
+        if (hasPhoto) {
+            val photoFrame = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(215))
+            }
+            val ivPhoto = ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            val decoded = decodeNewsAdBitmap(ad)
+            if (decoded != null) {
+                ivPhoto.setImageBitmap(decoded)
+            } else if (ad.imageUrl.startsWith("http")) {
+                try {
+                    Glide.with(activity).load(ad.imageUrl).centerCrop().into(ivPhoto)
+                } catch (_: Throwable) {
+                }
+            }
+            val bottomFade = View(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    dp(72),
+                    Gravity.BOTTOM
+                )
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.TRANSPARENT, Color.parseColor("#F5050D1E"))
+                )
+            }
+            photoFrame.addView(ivPhoto)
+            photoFrame.addView(bottomFade)
+            contentCol.addView(photoFrame)
+        }
+
+        val bodyCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), if (hasPhoto) dp(12) else dp(24), dp(18), dp(18))
+        }
+
+        val badgePill = TextView(activity).apply {
+            text = "● ${ad.badge.uppercase(Locale.ENGLISH)}"
+            setTextColor(if (ad.badge.equals("NOTICE", ignoreCase = true)) Color.parseColor("#030917") else Color.WHITE)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(c1, c2)
+            ).apply { cornerRadius = dp(12).toFloat() }
+            setPadding(dp(11), dp(4), dp(11), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        bodyCol.addView(badgePill)
+
+        bodyCol.addView(TextView(activity).apply {
+            text = ad.title
+            setTextColor(Color.WHITE)
+            textSize = 19f
+            setTypeface(null, Typeface.BOLD)
+            setLineSpacing(dp(2).toFloat(), 1.06f)
+            setPadding(0, dp(10), 0, 0)
+        })
+
+        if (ad.subtitle.isNotBlank()) {
+            bodyCol.addView(TextView(activity).apply {
+                text = ad.subtitle
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 13f
+                setLineSpacing(dp(2).toFloat(), 1.1f)
+                setPadding(0, dp(6), 0, 0)
+            })
+        }
+
+        val actionPill = TextView(activity).apply {
+            text = if (hasLink) "Tap anywhere to open ↗" else "Close"
+            setTextColor(if (hasLink) Color.WHITE else Color.parseColor("#CBD5E1"))
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = if (hasLink) {
+                GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(c1, c2)
+                ).apply { cornerRadius = dp(18).toFloat() }
+            } else {
+                GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#CC0A1C3A"))
+                    setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                }
+            }
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(15) }
+        }
+        bodyCol.addView(actionPill)
+        contentCol.addView(bodyCol)
+        outerCard.addView(contentCol)
+
+        // Floating top-right Close '✕' button (always closes cleanly without opening link!)
+        val btnCloseX = TextView(activity).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#CC030917"))
+                setStroke(dp(1), Color.parseColor("#88FFFFFF"))
+            }
+            layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(12)
+                marginEnd = dp(12)
+            }
+        }
+        outerCard.addView(btnCloseX)
+
+        val dlg = AlertDialog.Builder(activity)
+            .setView(outerCard)
+            .setCancelable(true)
+            .create()
+
+        btnCloseX.setOnClickListener { dlg.dismiss() }
+
+        if (hasLink) {
+            outerCard.setOnClickListener {
+                dlg.dismiss()
+                onOpenLink(ad.linkUrl)
+            }
+        } else {
+            actionPill.setOnClickListener { dlg.dismiss() }
+        }
+
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.76f)
+        }
+        dlg.show()
+    }
+
+    /**
+     * Builds a ZERO-FOOTPRINT inline News / Spotlight Banner slot for Home, PYQ or Music tabs:
+     * - If NO active news/ad exists for this slot -> View.GONE (0dp height, ZERO empty box!)
+     * - If active -> sleek obsidian liquid-glass card with photo + title; clicking ANYWHERE opens link if set!
+     */
+    fun buildInlineNewsSlotView(
+        activity: Activity,
+        slotKey: String,
+        onOpenLink: (String) -> Unit
+    ): Pair<FrameLayout, () -> Unit> {
+        val density = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val container = FrameLayout(activity).apply {
+            tag = "news_slot_$slotKey"
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+                bottomMargin = dp(4)
+            }
+        }
+
+        var lastRenderedSig = ""
+
+        val refreshSlot: () -> Unit = {
+            val ad = getActiveBannerForSlot(slotKey)
+            if (ad == null) {
+                if (lastRenderedSig != "EMPTY") {
+                    lastRenderedSig = "EMPTY"
+                    container.removeAllViews()
+                    container.visibility = View.GONE
+                }
+            } else {
+                val sig = "${ad.id}|${ad.title}|${ad.subtitle}|${ad.badge}|${ad.linkUrl}|${ad.imageBase64.length}|${ad.imageUrl}"
+                if (sig != lastRenderedSig || container.childCount == 0) {
+                    lastRenderedSig = sig
+                    container.removeAllViews()
+                    container.visibility = View.VISIBLE
+
+                    val (c1, c2) = resolveNewsBadgeColors(ad.badge)
+                    val hasLink = ad.linkUrl.isNotBlank()
+                    val hasPhoto = ad.imageBase64.isNotBlank() || ad.imageUrl.isNotBlank()
+
+                    val card = FrameLayout(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(Color.parseColor("#E60B1F40"), Color.parseColor("#EC050D1E"))
+                        ).apply {
+                            cornerRadius = dp(22).toFloat()
+                            setStroke(dp(1), Color.argb(150, Color.red(c1), Color.green(c1), Color.blue(c1)))
+                        }
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                                outline.setRoundRect(0, 0, view.width, view.height, dp(22).toFloat())
+                            }
+                        }
+                        clipToOutline = true
+                        if (hasLink) {
+                            setOnClickListener { onOpenLink(ad.linkUrl) }
+                        }
+                    }
+
+                    val col = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                    }
+
+                    if (hasPhoto) {
+                        val photoBox = FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                dp(148)
+                            )
+                        }
+                        val iv = ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                        }
+                        val bmp = decodeNewsAdBitmap(ad)
+                        if (bmp != null) {
+                            iv.setImageBitmap(bmp)
+                        } else if (ad.imageUrl.startsWith("http")) {
+                            try {
+                                Glide.with(activity).load(ad.imageUrl).centerCrop().into(iv)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        val scrim = View(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                dp(54),
+                                Gravity.BOTTOM
+                            )
+                            background = GradientDrawable(
+                                GradientDrawable.Orientation.TOP_BOTTOM,
+                                intArrayOf(Color.TRANSPARENT, Color.parseColor("#EB061124"))
+                            )
+                        }
+                        photoBox.addView(iv)
+                        photoBox.addView(scrim)
+                        col.addView(photoBox)
+                    }
+
+                    val infoRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(14), dp(11), dp(14), dp(12))
+                    }
+                    val textCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            marginEnd = if (hasLink) dp(8) else 0
+                        }
+                    }
+
+                    val badgeChip = TextView(activity).apply {
+                        text = "● ${ad.badge.uppercase(Locale.ENGLISH)}"
+                        setTextColor(if (ad.badge.equals("NOTICE", ignoreCase = true)) Color.parseColor("#030917") else Color.WHITE)
+                        textSize = 9f
+                        setTypeface(null, Typeface.BOLD)
+                        letterSpacing = 0.08f
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(c1, c2)
+                        ).apply { cornerRadius = dp(10).toFloat() }
+                        setPadding(dp(8), dp(2), dp(8), dp(2))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                    }
+                    textCol.addView(badgeChip)
+                    textCol.addView(TextView(activity).apply {
+                        text = ad.title
+                        setTextColor(Color.WHITE)
+                        textSize = 14.5f
+                        setTypeface(null, Typeface.BOLD)
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, dp(5), 0, 0)
+                    })
+                    if (ad.subtitle.isNotBlank()) {
+                        textCol.addView(TextView(activity).apply {
+                            text = ad.subtitle
+                            setTextColor(Color.parseColor("#CBD5E1"))
+                            textSize = 11.5f
+                            maxLines = 2
+                            ellipsize = TextUtils.TruncateAt.END
+                            setPadding(0, dp(2), 0, 0)
+                        })
+                    }
+                    infoRow.addView(textCol)
+
+                    if (hasLink) {
+                        infoRow.addView(TextView(activity).apply {
+                            text = "Open ↗"
+                            setTextColor(Color.WHITE)
+                            textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
+                            setSingleLine(true)
+                            background = GradientDrawable(
+                                GradientDrawable.Orientation.LEFT_RIGHT,
+                                intArrayOf(c1, c2)
+                            ).apply { cornerRadius = dp(14).toFloat() }
+                            setPadding(dp(11), dp(6), dp(11), dp(6))
+                        })
+                    }
+
+                    col.addView(infoRow)
+                    card.addView(col)
+                    container.addView(card)
+                }
+            }
+        }
+
+        refreshSlot()
+        return Pair(container, refreshSlot)
+    }
+
     // ================= LOCAL OFFLINE INBOX CACHE =================
 
     private fun saveCachedNotifications(appCtx: Context, list: List<CloudNotification>) {
@@ -3820,6 +4512,8 @@ object NovaCloudHub {
         makeBackBtn: (() -> Unit) -> View,
         onTestApiUrl: (String, (Boolean, String) -> Unit) -> Unit,
         onPickPdfFile: ((Uri) -> Unit) -> Unit = {},
+        onPickNewsPhoto: ((Uri) -> Unit) -> Unit = {},
+        onOpenNewsLink: (String) -> Unit = {},
         onClose: () -> Unit
     ): Pair<FrameLayout, () -> Unit> {
         val density = activity.resources.displayMetrics.density
@@ -3892,7 +4586,7 @@ object NovaCloudHub {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val tabTitles = listOf("Notify", "PYQ", "Date-Sheet", "API Sync", "Users", "Update")
+        val tabTitles = listOf("Notify", "News / Ads", "PYQ", "Date-Sheet", "API Sync", "Users", "Update")
 
         fun selectAdminTab(idx: Int) {
             activeAdminTab = idx
@@ -4140,7 +4834,385 @@ object NovaCloudHub {
         tabContainers.add(notifyBox)
         inner.addView(notifyBox)
 
-        // --- TAB 1: DIRECT PYQ & IMPORTANT PDF UPLOADER (LIVE SYNC TO ALL USERS) ---
+        // --- TAB 1: NEWS / AD SLOTS MANAGER (POPUP + INLINE BANNERS) ---
+        val newsAdminBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#CC071326"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        newsAdminBox.addView(TextView(activity).apply {
+            text = "News & Spotlight Ad Slots"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        })
+        newsAdminBox.addView(TextView(activity).apply {
+            text = "Publish a Popup (on app open) or Inline News Banner. When paused/deleted, ZERO empty slot shows!"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 11f
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        var selectedNewsSlot = "POPUP"
+        var selectedNewsBadge = "NEWS"
+        var selectedNewsPhotoUri: Uri? = null
+        var isPublishingNews = false
+
+        newsAdminBox.addView(TextView(activity).apply {
+            text = "SELECT PLACEMENT SLOT"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+            setPadding(dp(2), 0, 0, dp(5))
+        })
+        val newsSlotScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        val newsSlotRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val newsSlotChips = LinkedHashMap<String, TextView>()
+        fun styleNewsSlotChips() {
+            for ((sk, tv) in newsSlotChips) {
+                val sel = sk == selectedNewsSlot
+                tv.setTextColor(if (sel) Color.parseColor("#030917") else Color.parseColor("#CBD5E1"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    if (sel) setColor(Color.parseColor("#38BDF8"))
+                    else {
+                        setColor(Color.parseColor("#99040C1C"))
+                        setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                    }
+                }
+            }
+        }
+        for ((sk, sl) in NEWS_AD_SLOTS) {
+            val chip = TextView(activity).apply {
+                text = sl
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setSingleLine(true)
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    selectedNewsSlot = sk
+                    styleNewsSlotChips()
+                }
+            }
+            newsSlotChips[sk] = chip
+            newsSlotRow.addView(chip)
+        }
+        styleNewsSlotChips()
+        newsSlotScroll.addView(newsSlotRow)
+        newsAdminBox.addView(newsSlotScroll)
+
+        // Badge Chips
+        val newsBadgeScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        val newsBadgeRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val newsBadgeChips = LinkedHashMap<String, TextView>()
+        fun styleNewsBadgeChips() {
+            for ((bk, tv) in newsBadgeChips) {
+                val sel = bk == selectedNewsBadge
+                val (c1, _) = resolveNewsBadgeColors(bk)
+                tv.setTextColor(if (sel) Color.parseColor("#030917") else Color.parseColor("#E2E8F0"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    if (sel) setColor(c1)
+                    else {
+                        setColor(Color.parseColor("#99040C1C"))
+                        setStroke(dp(1), c1)
+                    }
+                }
+            }
+        }
+        for (bk in NEWS_AD_BADGES) {
+            val chip = TextView(activity).apply {
+                text = "● $bk"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setSingleLine(true)
+                setPadding(dp(11), dp(6), dp(11), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    selectedNewsBadge = bk
+                    styleNewsBadgeChips()
+                }
+            }
+            newsBadgeChips[bk] = chip
+            newsBadgeRow.addView(chip)
+        }
+        styleNewsBadgeChips()
+        newsBadgeScroll.addView(newsBadgeRow)
+        newsAdminBox.addView(newsBadgeScroll)
+
+        val etNewsTitle = EditText(activity).apply {
+            hint = "News / Spotlight Title (required)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val etNewsSub = EditText(activity).apply {
+            hint = "Short Description / Details (optional)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            minLines = 2
+            gravity = Gravity.TOP or Gravity.START
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val etNewsLink = EditText(activity).apply {
+            hint = "Click Link URL (optional — tap anywhere on card opens it)"
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 12f
+            setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#99040C1C"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+
+        // Photo Picker Preview Row
+        val newsPhotoPreviewRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#2422C55E"))
+                setStroke(dp(1), Color.parseColor("#7722C55E"))
+            }
+            setPadding(dp(8), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val ivPickedNewsThumb = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(36)).apply { marginEnd = dp(10) }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        val tvPickedNewsInfo = TextView(activity).apply {
+            text = "Photo attached"
+            setTextColor(Color.parseColor("#86EFAC"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnClearNewsPhoto = TextView(activity).apply {
+            text = "Remove"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(4), dp(4), dp(4))
+            setOnClickListener {
+                selectedNewsPhotoUri = null
+                newsPhotoPreviewRow.visibility = View.GONE
+            }
+        }
+        newsPhotoPreviewRow.addView(ivPickedNewsThumb)
+        newsPhotoPreviewRow.addView(tvPickedNewsInfo)
+        newsPhotoPreviewRow.addView(btnClearNewsPhoto)
+
+        val btnPickNewsPhoto = TextView(activity).apply {
+            text = "+ Choose Photo from Phone Gallery"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+            ).apply { cornerRadius = dp(13).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                onPickNewsPhoto { uri ->
+                    selectedNewsPhotoUri = uri
+                    newsPhotoPreviewRow.visibility = View.VISIBLE
+                    tvPickedNewsInfo.text = "Gallery photo ready to upload"
+                    try {
+                        Glide.with(activity).load(uri).centerCrop().into(ivPickedNewsThumb)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+
+        val etNewsImageUrl = EditText(activity).apply {
+            hint = "Or paste Image URL (optional if photo picked)"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 11.5f
+            setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#80040C1C"))
+                setStroke(dp(1), Color.parseColor("#3338BDF8"))
+            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+
+        val newsActionRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val btnTestNewsPopup = TextView(activity).apply {
+            text = "Preview Popup"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#33FBBF24"))
+                setStroke(dp(1), Color.parseColor("#BBFBBF24"))
+            }
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f).apply { marginEnd = dp(7) }
+            setOnClickListener {
+                val activePop = getActivePopupNewsAd()
+                val preview = if (etNewsTitle.text.toString().isNotBlank()) {
+                    CloudNewsAd(
+                        id = "preview_temp",
+                        title = etNewsTitle.text.toString().trim(),
+                        subtitle = etNewsSub.text.toString().trim(),
+                        badge = selectedNewsBadge,
+                        slot = selectedNewsSlot,
+                        imageUrl = etNewsImageUrl.text.toString().trim(),
+                        linkUrl = etNewsLink.text.toString().trim()
+                    )
+                } else activePop
+                if (preview != null) {
+                    showNewsAdPopupDialog(activity, preview, onOpenNewsLink)
+                } else {
+                    Toast.makeText(activity, "Type a title or publish a Popup first", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val btnPublishNews = TextView(activity).apply {
+            text = "Publish Live"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f)
+            setOnClickListener {
+                if (isPublishingNews) return@setOnClickListener
+                isPublishingNews = true
+                alpha = 0.6f
+                text = "Publishing..."
+                publishNewsAdFromDevice(
+                    context = activity,
+                    title = etNewsTitle.text.toString(),
+                    subtitle = etNewsSub.text.toString(),
+                    badge = selectedNewsBadge,
+                    slot = selectedNewsSlot,
+                    pickedPhotoUri = selectedNewsPhotoUri,
+                    imageUrl = etNewsImageUrl.text.toString(),
+                    linkUrl = etNewsLink.text.toString()
+                ) { ok, msg ->
+                    isPublishingNews = false
+                    alpha = 1f
+                    text = "Publish Live"
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        etNewsTitle.setText("")
+                        etNewsSub.setText("")
+                        etNewsLink.setText("")
+                        etNewsImageUrl.setText("")
+                        selectedNewsPhotoUri = null
+                        newsPhotoPreviewRow.visibility = View.GONE
+                    }
+                }
+            }
+        }
+        newsActionRow.addView(btnTestNewsPopup)
+        newsActionRow.addView(btnPublishNews)
+
+        val adminNewsListContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        }
+
+        newsAdminBox.addView(etNewsTitle)
+        newsAdminBox.addView(etNewsSub)
+        newsAdminBox.addView(etNewsLink)
+        newsAdminBox.addView(btnPickNewsPhoto)
+        newsAdminBox.addView(newsPhotoPreviewRow)
+        newsAdminBox.addView(etNewsImageUrl)
+        newsAdminBox.addView(newsActionRow)
+        newsAdminBox.addView(adminNewsListContainer)
+        tabContainers.add(newsAdminBox)
+        inner.addView(newsAdminBox)
+
+        // --- TAB 2: DIRECT PYQ & IMPORTANT PDF UPLOADER (LIVE SYNC TO ALL USERS) ---
         val pyqAdminBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -4984,6 +6056,102 @@ object NovaCloudHub {
             val apiNow = getSyncedApiUrl()
             tvCurrentApi.text = if (apiNow.isBlank()) "Active Global API: Built-in Mirrors" else "Active Global API: $apiNow"
 
+            // Refresh Published News / Ad Slots inside Admin Panel
+            adminNewsListContainer.removeAllViews()
+            val allAds = getAllNewsAds()
+            adminNewsListContainer.addView(TextView(activity).apply {
+                text = "Published News & Ad Slots (${allAds.size})"
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 11f
+                setPadding(0, 0, 0, dp(4))
+            })
+            if (allAds.isEmpty()) {
+                adminNewsListContainer.addView(TextView(activity).apply {
+                    text = "No active news or ads — app shows zero empty slots."
+                    setTextColor(Color.parseColor("#64748B"))
+                    textSize = 11.5f
+                    setPadding(dp(2), dp(4), dp(2), dp(4))
+                })
+            } else {
+                for (ad in allAds) {
+                    val adRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(13).toFloat()
+                            setColor(Color.parseColor("#99040C1C"))
+                            setStroke(dp(1), Color.parseColor(if (ad.active) "#6638BDF8" else "#3364748B"))
+                        }
+                        setPadding(dp(10), dp(9), dp(10), dp(9))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(7) }
+                    }
+                    val adCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                    }
+                    adCol.addView(TextView(activity).apply {
+                        text = "[${ad.slot}] ${ad.title}"
+                        setTextColor(if (ad.active) Color.WHITE else Color.parseColor("#94A3B8"))
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    val statusMeta = buildString {
+                        append(if (ad.active) "LIVE" else "PAUSED")
+                        append(" • ${ad.badge}")
+                        if (ad.linkUrl.isNotBlank()) append(" • Has Link")
+                        if (ad.imageBase64.isNotBlank() || ad.imageUrl.isNotBlank()) append(" • Photo")
+                    }
+                    adCol.addView(TextView(activity).apply {
+                        text = statusMeta
+                        setTextColor(Color.parseColor(if (ad.active) "#4ADE80" else "#FBBF24"))
+                        textSize = 10f
+                    })
+                    val btnToggle = TextView(activity).apply {
+                        text = if (ad.active) "Pause" else "Live"
+                        setTextColor(Color.parseColor(if (ad.active) "#FDE047" else "#4ADE80"))
+                        textSize = 10.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setSingleLine(true)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(Color.parseColor("#2238BDF8"))
+                        }
+                        setPadding(dp(9), dp(5), dp(9), dp(5))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = dp(6) }
+                        setOnClickListener {
+                            toggleNewsAdActive(ad.id, !ad.active) { _, m ->
+                                Toast.makeText(activity, m, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    val btnDelAd = TextView(activity).apply {
+                        text = "Del"
+                        setTextColor(Color.parseColor("#F87171"))
+                        textSize = 10.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setSingleLine(true)
+                        setPadding(dp(6), dp(5), dp(4), dp(5))
+                        setOnClickListener {
+                            deleteNewsAd(ad.id) { _, m ->
+                                Toast.makeText(activity, m, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    adRow.addView(adCol)
+                    adRow.addView(btnToggle)
+                    adRow.addView(btnDelAd)
+                    adminNewsListContainer.addView(adRow)
+                }
+            }
+
             // Refresh Published PYQ & Important PDFs inside Admin Panel
             adminPyqListContainer.removeAllViews()
             val liveDocs = NovaPyqHub.getAllDocs()
@@ -5264,32 +6432,43 @@ object NovaCloudHub {
                     val rightBadges = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         gravity = Gravity.END
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
                     }
 
-                    val verText = when {
-                        u.appVersion.isBlank() -> "Old Build"
-                        onLatest -> "v${u.appVersion} ✓"
-                        else -> "v${u.appVersion} ↑"
-                    }
+                    val cleanVerStr = u.appVersion.trim().removePrefix("v").removePrefix("V")
+                    val verText = if (cleanVerStr.isBlank()) "Old" else "v$cleanVerStr"
                     val verBadge = TextView(activity).apply {
                         text = verText
-                        textSize = 9.5f
+                        textSize = 10.5f
                         setTypeface(null, Typeface.BOLD)
+                        setSingleLine(true)
+                        maxLines = 1
+                        ellipsize = null
+                        includeFontPadding = false
+                        gravity = Gravity.CENTER
+                        minWidth = dp(56)
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
                         setTextColor(
                             Color.parseColor(
                                 when {
-                                    u.appVersion.isBlank() -> "#94A3B8"
+                                    cleanVerStr.isBlank() -> "#94A3B8"
                                     onLatest -> "#4ADE80"
                                     else -> "#FBBF24"
                                 }
                             )
                         )
                         background = GradientDrawable().apply {
-                            cornerRadius = dp(10).toFloat()
+                            cornerRadius = dp(11).toFloat()
                             setColor(
                                 Color.parseColor(
                                     when {
-                                        u.appVersion.isBlank() -> "#22475569"
+                                        cleanVerStr.isBlank() -> "#22475569"
                                         onLatest -> "#2222C55E"
                                         else -> "#28F59E0B"
                                     }
@@ -5299,25 +6478,29 @@ object NovaCloudHub {
                                 dp(1),
                                 Color.parseColor(
                                     when {
-                                        u.appVersion.isBlank() -> "#4464748B"
+                                        cleanVerStr.isBlank() -> "#4464748B"
                                         onLatest -> "#7722C55E"
                                         else -> "#77F59E0B"
                                     }
                                 )
                             )
                         }
-                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                        setPadding(dp(10), dp(4), dp(10), dp(4))
                     }
                     val roleBadge = TextView(activity).apply {
                         text = if (u.isAdmin) "ADMIN" else "USER"
                         setTextColor(Color.parseColor(if (u.isAdmin) "#FDE047" else "#7DD3FC"))
                         textSize = 8.5f
                         setTypeface(null, Typeface.BOLD)
+                        setSingleLine(true)
+                        maxLines = 1
+                        gravity = Gravity.CENTER
+                        minWidth = dp(56)
                         background = GradientDrawable().apply {
                             cornerRadius = dp(8).toFloat()
                             setColor(Color.parseColor(if (u.isAdmin) "#33FBBF24" else "#152B49"))
                         }
-                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        setPadding(dp(8), dp(2), dp(8), dp(2))
                         layoutParams = LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT

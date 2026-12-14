@@ -617,18 +617,7 @@ object NovaPyqHub {
     // ================= PYQ PDF SHARE LINK & DIRECT DEEP-LINK OPENER =================
 
     fun buildShareUrl(doc: PyqPdfDoc): String {
-        val sb = StringBuilder(SHARE_WEB_BASE_URL)
-        sb.append("?pyq=").append(Uri.encode(doc.id))
-        sb.append("&title=").append(Uri.encode(doc.title))
-        sb.append("&sub=").append(Uri.encode(doc.subject))
-        if (doc.kind == "pyq" && doc.year.isNotBlank()) {
-            sb.append("&yr=").append(Uri.encode(doc.year))
-        }
-        if (doc.setCode.isNotBlank()) {
-            sb.append("&set=").append(Uri.encode(doc.setCode))
-        }
-        sb.append("&kind=").append(Uri.encode(doc.kind))
-        return sb.toString()
+        return "${SHARE_WEB_BASE_URL}?p=${Uri.encode(doc.id)}"
     }
 
     fun sharePyqDoc(activity: Activity, doc: PyqPdfDoc) {
@@ -670,6 +659,10 @@ object NovaPyqHub {
         val path = uri.path ?: ""
         val titleHint = uri.getQueryParameter("title")?.trim().orEmpty()
 
+        val qShort = uri.getQueryParameter("p")?.trim().orEmpty()
+        if (qShort.isNotBlank()) {
+            return qShort to titleHint
+        }
         val qPyq = uri.getQueryParameter("pyq")?.trim().orEmpty()
         if (qPyq.isNotBlank()) {
             return qPyq to titleHint

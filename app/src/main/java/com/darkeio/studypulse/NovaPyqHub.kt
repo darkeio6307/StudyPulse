@@ -98,7 +98,42 @@ object NovaPyqHub {
 
     private var onDataChanged: (() -> Unit)? = null
 
-    private const val SHARE_WEB_BASE_URL = "https://darkeio6307.github.io/StudyPulse/"
+    const val PRIMARY_SHARE_BASE_URL = "https://getnovapulse.vercel.app/"
+    const val FALLBACK_SHARE_BASE_URL = "https://darkeio6307.github.io/StudyPulse/"
+
+    @Volatile
+    private var activeShareBaseUrl: String = PRIMARY_SHARE_BASE_URL
+
+    fun getActiveShareBaseUrl(): String = activeShareBaseUrl
+
+    private fun normalizeBaseShareUrl(raw: String?): String {
+        val clean = raw?.trim().orEmpty()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) return PRIMARY_SHARE_BASE_URL
+        return if (clean.endsWith("/")) clean else "$clean/"
+    }
+
+    fun syncGlobalShareBaseUrl(url: String, onResult: (Boolean, String) -> Unit) {
+        if (!NovaCloudHub.isCurrentUserAdmin()) {
+            onResult(false, "Admin access required")
+            return
+        }
+        val normalized = normalizeBaseShareUrl(url)
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("app_config")
+                .child("share_base_url")
+                .setValue(normalized)
+                .addOnSuccessListener {
+                    activeShareBaseUrl = normalized
+                    onResult(true, "Share domain synced live: $normalized")
+                }
+                .addOnFailureListener { e ->
+                    onResult(false, "Sync failed: ${e.message}")
+                }
+        } catch (t: Throwable) {
+            onResult(false, "Error: ${t.message}")
+        }
+    }
 
     private var activeOpenDocFn: ((PyqPdfDoc) -> Unit)? = null
 
@@ -114,6 +149,10 @@ object NovaPyqHub {
     fun initAndSync(context: Context, onChanged: () -> Unit) {
         val appCtx = context.applicationContext
         onDataChanged = onChanged
+        val savedShareUrl = pyqPrefs(appCtx).getString("cached_share_base_url", null)
+        if (!savedShareUrl.isNullOrBlank()) {
+            activeShareBaseUrl = normalizeBaseShareUrl(savedShareUrl)
+        }
         loadLocalCache(appCtx)
         attachFirebaseListeners(appCtx)
     }
@@ -303,6 +342,20 @@ object NovaPyqHub {
                         val sorted = out.sortedByDescending { it.createdAtMs }
                         docsList = sorted
                         saveLocalCache(appCtx, sorted)
+                        notifyChanged()
+                    }
+
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+
+            // Live Remote Share Domain Switch (Primary: Vercel, Instant Fallback: GitHub Pages)
+            FirebaseDatabase.getInstance().getReference("app_config").child("share_base_url")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val remoteUrl = snapshot.getValue(String::class.java)?.trim()
+                        val resolved = if (remoteUrl.isNullOrBlank()) PRIMARY_SHARE_BASE_URL else normalizeBaseShareUrl(remoteUrl)
+                        activeShareBaseUrl = resolved
+                        pyqPrefs(appCtx).edit().putString("cached_share_base_url", resolved).apply()
                         notifyChanged()
                     }
 
@@ -617,7 +670,8 @@ object NovaPyqHub {
     // ================= PYQ PDF SHARE LINK & DIRECT DEEP-LINK OPENER =================
 
     fun buildShareUrl(doc: PyqPdfDoc): String {
-        return "${SHARE_WEB_BASE_URL}?p=${Uri.encode(doc.id)}"
+        val base = normalizeBaseShareUrl(activeShareBaseUrl)
+        return "${base}?p=${Uri.encode(doc.id)}"
     }
 
     fun sharePyqDoc(activity: Activity, doc: PyqPdfDoc) {

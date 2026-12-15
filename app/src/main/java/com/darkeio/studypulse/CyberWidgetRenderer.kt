@@ -1216,36 +1216,47 @@ object CyberWidgetRenderer {
         val w = r - l
         val h = b - t
         if (w <= 20f || h <= 20f) return
-        val frostH = (h * 0.24f).coerceIn(26f, 88f)
+        val extra = LiquidGlassWidgetPainter.activeExtraSnowy
+        val frostH = (h * (if (extra) 0.30f else 0.24f)).coerceIn(26f, 110f)
         canvas.drawRect(
             l, t, r, t + frostH,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     0f, t, 0f, t + frostH,
-                    intArrayOf(Color.argb(66, 224, 242, 254), Color.argb(22, 125, 211, 252), Color.TRANSPARENT),
+                    intArrayOf(Color.argb(if (extra) 115 else 66, 240, 249, 255), Color.argb(if (extra) 44 else 22, 186, 230, 253), Color.TRANSPARENT),
                     floatArrayOf(0f, 0.55f, 1f),
                     Shader.TileMode.CLAMP
                 )
             }
         )
-        val capD = (h * 0.052f).coerceIn(7f, 19f)
+        val capD = (h * (if (extra) 0.078f else 0.052f)).coerceIn(7f, if (extra) 28f else 19f)
         val snowCap = Path().apply {
-            moveTo(l, t); lineTo(r, t); lineTo(r, t + capD * 0.8f)
-            cubicTo(l + w * 0.72f, t + capD * 1.45f, l + w * 0.44f, t + capD * 0.45f, l + w * 0.18f, t + capD * 1.25f)
-            lineTo(l, t + capD * 0.9f)
+            moveTo(l, t); lineTo(r, t); lineTo(r, t + capD * 0.85f)
+            cubicTo(l + w * 0.72f, t + capD * 1.55f, l + w * 0.44f, t + capD * 0.45f, l + w * 0.18f, t + capD * 1.35f)
+            lineTo(l, t + capD * 0.95f)
             close()
         }
         canvas.drawPath(snowCap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, t, 0f, t + capD * 1.5f,
-                Color.argb(145, 240, 249, 255),
-                Color.argb(38, 186, 230, 253),
+                0f, t, 0f, t + capD * 1.6f,
+                Color.argb(if (extra) 235 else 145, 255, 255, 255),
+                Color.argb(if (extra) 92 else 38, 186, 230, 253),
                 Shader.TileMode.CLAMP
             )
         })
-        val fr = (minOf(w, h) * 0.052f).coerceIn(9f, 18f)
-        drawCrystalSnowflake(canvas, r - fr * 2.5f, t + fr * 2.2f, fr, 150)
-        drawCrystalSnowflake(canvas, l + fr * 2.6f, t + fr * 2.3f, fr * 0.78f, 125)
+        if (extra) {
+            val icP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(185, 224, 242, 254) }
+            for (frac in floatArrayOf(0.18f, 0.46f, 0.76f)) {
+                val ix = l + w * frac
+                val ic = Path().apply {
+                    moveTo(ix - 5f, t + capD * 0.8f); lineTo(ix + 5f, t + capD * 0.8f); lineTo(ix, t + capD * 1.95f); close()
+                }
+                canvas.drawPath(ic, icP)
+            }
+        }
+        val fr = (minOf(w, h) * (if (extra) 0.064f else 0.052f)).coerceIn(9f, 22f)
+        drawCrystalSnowflake(canvas, r - fr * 2.5f, t + fr * 2.2f, fr, if (extra) 190 else 150)
+        drawCrystalSnowflake(canvas, l + fr * 2.6f, t + fr * 2.3f, fr * 0.78f, if (extra) 165 else 125)
     }
 
     private fun drawFourPointStar(

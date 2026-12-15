@@ -83,6 +83,7 @@ object WidgetRefreshHelper {
     fun refreshAllWidgets(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
         val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
 
         val clockIds = manager.getAppWidgetIds(ComponentName(context, ClockWeatherWidgetProvider::class.java))
         if (clockIds.isNotEmpty()) {
@@ -455,6 +456,16 @@ internal object LiquidGlassWidgetPainter {
         val bgRight: Int
     )
 
+    @Volatile
+    var activeExtraSnowy: Boolean = false
+    @Volatile
+    var activeSnowWhite: Boolean = false
+
+    fun syncWinterFlags(context: Context) {
+        activeExtraSnowy = try { NovaSystemEngine.isExtraSnowyEnabled(context) } catch (_: Throwable) { false }
+        activeSnowWhite = try { NovaSystemEngine.isSnowWhiteThemeEnabled(context) } catch (_: Throwable) { false }
+    }
+
     fun palette(themeStyle: String): GlassPalette = when (themeStyle) {
         PrefsManager.THEME_EMERALD_CYAN -> GlassPalette(
             accent1 = Color.parseColor("#34D399"),
@@ -515,17 +526,18 @@ internal object LiquidGlassWidgetPainter {
         val h = rect.height()
         if (w <= 20f || h <= 20f) return
         val isSlimPill = h < 230f
+        val extra = activeExtraSnowy
 
         // 1. Icy Top Frost Mist Wash
-        val mistH = (h * (if (isSlimPill) 0.34f else 0.24f)).coerceIn(32f, 118f)
+        val mistH = (h * (if (isSlimPill) 0.36f else if (extra) 0.30f else 0.24f)).coerceIn(32f, 145f)
         c.drawRect(
             RectF(rect.left, rect.top, rect.right, rect.top + mistH),
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     0f, rect.top, 0f, rect.top + mistH,
                     intArrayOf(
-                        Color.argb(if (isSlimPill) 54 else 68, 224, 242, 254),
-                        Color.argb(24, 125, 211, 252),
+                        Color.argb(if (extra) 115 else if (isSlimPill) 54 else 68, 240, 249, 255),
+                        Color.argb(if (extra) 46 else 24, 186, 230, 253),
                         Color.TRANSPARENT
                     ),
                     floatArrayOf(0f, 0.55f, 1f),
@@ -534,55 +546,83 @@ internal object LiquidGlassWidgetPainter {
             }
         )
 
-        // 2. Soft Sculpted Snowdrift Cap along top glass edge (keeps all text 100% clear!)
-        val capDepth = (h * (if (isSlimPill) 0.065f else 0.048f)).coerceIn(7f, 22f)
+        // 2. Sculpted White Snowdrift Cap along top glass edge (Fluffier in Extra Snowy Pack!)
+        val capDepth = (h * (if (isSlimPill) (if (extra) 0.095f else 0.065f) else (if (extra) 0.072f else 0.048f))).coerceIn(7f, if (extra) 32f else 22f)
         val snowPath = Path().apply {
             moveTo(rect.left, rect.top)
             lineTo(rect.right, rect.top)
-            lineTo(rect.right, rect.top + capDepth * 0.85f)
+            lineTo(rect.right, rect.top + capDepth * 0.90f)
             cubicTo(
-                rect.left + w * 0.78f, rect.top + capDepth * 1.45f,
-                rect.left + w * 0.58f, rect.top + capDepth * 0.45f,
-                rect.left + w * 0.38f, rect.top + capDepth * 1.30f
+                rect.left + w * 0.78f, rect.top + capDepth * 1.55f,
+                rect.left + w * 0.58f, rect.top + capDepth * 0.48f,
+                rect.left + w * 0.38f, rect.top + capDepth * 1.40f
             )
             cubicTo(
-                rect.left + w * 0.22f, rect.top + capDepth * 1.70f,
+                rect.left + w * 0.22f, rect.top + capDepth * 1.80f,
                 rect.left + w * 0.10f, rect.top + capDepth * 0.65f,
-                rect.left, rect.top + capDepth * 1.05f
+                rect.left, rect.top + capDepth * 1.12f
             )
             close()
         }
         c.drawPath(snowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, rect.top, 0f, rect.top + capDepth * 1.6f,
-                Color.argb(145, 240, 249, 255),
-                Color.argb(42, 186, 230, 253),
+                0f, rect.top, 0f, rect.top + capDepth * 1.8f,
+                Color.argb(if (extra) 235 else 145, 255, 255, 255),
+                Color.argb(if (extra) 95 else 42, 186, 230, 253),
                 Shader.TileMode.CLAMP
             )
         })
 
-        // 3. Crisp Crystalline 6-Point Snowflakes in upper corners & ambient winter dust
-        val flakeR = (minOf(w, h) * (if (isSlimPill) 0.085f else 0.045f)).coerceIn(9f, 22f)
-        drawCrystalSnowflake(c, rect.right - flakeR * 2.4f, rect.top + flakeR * 2.1f, flakeR, if (isSlimPill) 115 else 150)
-        if (!isSlimPill) {
-            drawCrystalSnowflake(c, rect.left + flakeR * 2.5f, rect.top + flakeR * 2.3f, flakeR * 0.78f, 125)
-            drawCrystalSnowflake(c, rect.right - w * 0.26f, rect.bottom - flakeR * 2.1f, flakeR * 0.68f, 95)
+        // 2b. Extra Snowy Pack Exclusive: Hanging Crystal Icicles along top snow rim!
+        if (extra) {
+            val icPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, rect.top, 0f, rect.top + capDepth * 2.4f, Color.argb(215, 240, 249, 255), Color.argb(95, 125, 211, 252), Shader.TileMode.CLAMP)
+            }
+            val xs = if (isSlimPill) floatArrayOf(0.18f, 0.42f, 0.66f, 0.85f) else floatArrayOf(0.14f, 0.31f, 0.52f, 0.74f, 0.88f)
+            xs.forEachIndexed { idx, frac ->
+                val ix = rect.left + w * frac
+                val iw = (capDepth * 0.28f).coerceIn(3.5f, 8f)
+                val ih = capDepth * (if (idx % 2 == 0) 1.35f else 0.95f)
+                val ic = Path().apply {
+                    moveTo(ix - iw, rect.top + capDepth * 0.75f)
+                    lineTo(ix + iw, rect.top + capDepth * 0.75f)
+                    lineTo(ix, rect.top + capDepth * 0.75f + ih)
+                    close()
+                }
+                c.drawPath(ic, icPaint)
+            }
         }
 
-        // Subtle falling snow bokeh dots
+        // 3. Crisp Crystalline 6-Point Snowflakes (denser in Extra Snowy Pack!)
+        val flakeR = (minOf(w, h) * (if (isSlimPill) 0.085f else if (extra) 0.056f else 0.045f)).coerceIn(9f, 26f)
+        drawCrystalSnowflake(c, rect.right - flakeR * 2.3f, rect.top + flakeR * 2.1f, flakeR, if (extra) 195 else if (isSlimPill) 115 else 150)
+        if (!isSlimPill) {
+            drawCrystalSnowflake(c, rect.left + flakeR * 2.4f, rect.top + flakeR * 2.3f, flakeR * 0.82f, if (extra) 175 else 125)
+            drawCrystalSnowflake(c, rect.right - w * 0.26f, rect.bottom - flakeR * 2.1f, flakeR * 0.72f, if (extra) 150 else 95)
+            if (extra) {
+                drawCrystalSnowflake(c, rect.left + w * 0.48f, rect.top + flakeR * 1.9f, flakeR * 0.66f, 145)
+                drawCrystalSnowflake(c, rect.left + flakeR * 2.6f, rect.bottom - flakeR * 2.2f, flakeR * 0.70f, 140)
+            }
+        }
+
         val dotP = Paint(Paint.ANTI_ALIAS_FLAG)
         val specks = arrayOf(
-            floatArrayOf(0.14f, 0.18f, 3.0f, 125f),
-            floatArrayOf(0.32f, 0.12f, 2.2f, 110f),
-            floatArrayOf(0.54f, 0.16f, 2.8f, 120f),
-            floatArrayOf(0.73f, 0.13f, 2.4f, 115f),
-            floatArrayOf(0.88f, 0.34f, 2.5f, 95f),
-            floatArrayOf(0.08f, 0.62f, 2.2f, 85f),
-            floatArrayOf(0.64f, 0.84f, 2.6f, 90f)
+            floatArrayOf(0.14f, 0.18f, 3.2f, 150f),
+            floatArrayOf(0.32f, 0.12f, 2.5f, 130f),
+            floatArrayOf(0.54f, 0.16f, 3.0f, 145f),
+            floatArrayOf(0.73f, 0.13f, 2.6f, 135f),
+            floatArrayOf(0.88f, 0.34f, 2.8f, 120f),
+            floatArrayOf(0.08f, 0.62f, 2.5f, 110f),
+            floatArrayOf(0.64f, 0.84f, 3.0f, 120f),
+            floatArrayOf(0.24f, 0.78f, 2.4f, 115f),
+            floatArrayOf(0.45f, 0.48f, 2.2f, 95f)
         )
-        for (sp in specks) {
-            dotP.color = Color.argb(sp[3].toInt(), 224, 242, 254)
-            c.drawCircle(rect.left + w * sp[0], rect.top + h * sp[1], sp[2], dotP)
+        val speckCount = if (extra) specks.size else 7
+        for (idx in 0 until speckCount) {
+            val sp = specks[idx]
+            val al = (if (extra) (sp[3].toInt() + 50).coerceAtMost(240) else sp[3].toInt())
+            dotP.color = Color.argb(al, 240, 249, 255)
+            c.drawCircle(rect.left + w * sp[0], rect.top + h * sp[1], if (extra) sp[2] * 1.2f else sp[2], dotP)
         }
     }
 
@@ -593,17 +633,36 @@ internal object LiquidGlassWidgetPainter {
         pal: GlassPalette,
         strokeW: Float,
         glow1Alpha: Int = 46,
-        glow2Alpha: Int = 36
+        glow2Alpha: Int = 36,
+        allowLightSurface: Boolean = false
     ) {
         val path = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+        val useSnowWhite = activeSnowWhite && allowLightSurface
 
         c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                rect.left, rect.top, rect.right, rect.bottom,
-                intArrayOf(pal.bgLeft, pal.bgMid, pal.bgRight),
-                floatArrayOf(0f, 0.5f, 1f),
-                Shader.TileMode.CLAMP
-            )
+            shader = if (useSnowWhite) {
+                LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    intArrayOf(Color.parseColor("#EEF8FCFF"), Color.parseColor("#E8E6F4FF"), Color.parseColor("#EED9EEFF")),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else if (activeSnowWhite) {
+                // High-contrast Frosted Ice-Slate for XML white-text widgets (snowy vibe + 100% readable white text!)
+                LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    intArrayOf(Color.parseColor("#E01A365D"), Color.parseColor("#E613294B"), Color.parseColor("#E01E3A5F")),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    intArrayOf(pal.bgLeft, pal.bgMid, pal.bgRight),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
         })
 
         c.save()
@@ -1027,7 +1086,8 @@ internal object LiquidGlassWidgetPainter {
         val pad = 8f * sc
         val cardRect = RectF(pad, pad, w - pad, h - pad)
         val cardRadius = 48f * sc
-        drawObsidianCard(c, cardRect, cardRadius, pal, strokeW = 3.0f * sc, glow1Alpha = 50, glow2Alpha = 42)
+        val swWhite = activeSnowWhite
+        drawObsidianCard(c, cardRect, cardRadius, pal, strokeW = 3.0f * sc, glow1Alpha = 50, glow2Alpha = 42, allowLightSurface = true)
 
         val ringR = (h * 0.34f).coerceAtMost(112f * sc)
         val ringCx = w - pad - ringR - 36f * sc
@@ -1113,7 +1173,7 @@ internal object LiquidGlassWidgetPainter {
         )
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = if (swWhite) Color.parseColor("#0B1E3D") else Color.WHITE
             textSize = 46f * sc
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
@@ -1123,7 +1183,7 @@ internal object LiquidGlassWidgetPainter {
         c.drawText(ellipsizeText(title, titlePaint, maxLeftW), leftX, pad + 138f * sc, titlePaint)
 
         val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
+            color = if (swWhite) Color.parseColor("#334155") else Color.parseColor("#CBD5E1")
             textSize = 27f * sc
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
@@ -1614,6 +1674,7 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
         val cached = prefs.getCachedWeather()
         for (id in appWidgetIds) updateSingle(context, appWidgetManager, id, cached)
 
@@ -1645,6 +1706,7 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
     companion object {
         fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int, weather: WeatherData?) {
             val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
             views.setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
@@ -1732,6 +1794,7 @@ class SquareWatchWidgetProvider : AppWidgetProvider() {
         ) {
             try {
                 val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
                 val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
                 val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160).coerceIn(110, 380)
                 val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160).coerceIn(110, 380)
@@ -1812,6 +1875,7 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
             overrideOpts: Bundle? = null
         ) {
             val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_board_countdown)
 
             val daysLeft = prefs.getDaysUntilExam()
@@ -1865,6 +1929,7 @@ class StudyFocusWidgetProvider : AppWidgetProvider() {
         when (intent.action) {
             WidgetRefreshHelper.ACTION_TOGGLE_OVERLAY -> {
                 val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
                 if (OverlayService.isRunning) {
                     prefs.overlayWasRunning = false
                     context.stopService(Intent(context, OverlayService::class.java))
@@ -1901,6 +1966,7 @@ class StudyFocusWidgetProvider : AppWidgetProvider() {
     companion object {
         fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
             val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_study_focus)
 
@@ -1963,6 +2029,7 @@ class SignatureNameWidgetProvider : AppWidgetProvider() {
     companion object {
         fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
             val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_signature_name)
 
             val fullBmp = LiquidGlassWidgetPainter.renderLiquidSignatureBanner(
@@ -2079,6 +2146,7 @@ class MusicBarWidgetProvider : AppWidgetProvider() {
             overrideOpts: Bundle? = null
         ) {
             val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
             val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(240, 440)
             val views = RemoteViews(context.packageName, R.layout.widget_music_bar)
@@ -2170,6 +2238,7 @@ class SocialVibesWidgetProvider : AppWidgetProvider() {
     companion object {
         fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
             val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_social_vibes)
 
@@ -2222,6 +2291,7 @@ class QuickNotesWidgetProvider : AppWidgetProvider() {
     companion object {
         fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
             val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_quick_notes)
 
             val bgBmp = LiquidGlassWidgetPainter.renderLiquidNotesBg(prefs.themeStyle)
@@ -2270,6 +2340,7 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
             overrideOpts: Bundle? = null
         ) {
             val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_photo_frame)
 
             val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
@@ -2356,6 +2427,7 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
         ) {
             try {
                 val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
                 val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
                 val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160).coerceIn(110, 400)
                 val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160).coerceIn(110, 400)
@@ -2500,7 +2572,8 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
             val pad = 10f * sc
             val rect = RectF(pad, pad, w - pad, h - pad)
             val radius = 64f * sc
-            LiquidGlassWidgetPainter.drawObsidianCard(c, rect, radius, pal, strokeW = 3.2f * sc, glow1Alpha = 58, glow2Alpha = 42)
+            val grWhite = LiquidGlassWidgetPainter.activeSnowWhite
+            LiquidGlassWidgetPainter.drawObsidianCard(c, rect, radius, pal, strokeW = 3.2f * sc, glow1Alpha = 58, glow2Alpha = 42, allowLightSurface = true)
 
             val topPad = pad + 38f * sc
             val sidePad = pad + 38f * sc
@@ -2542,7 +2615,7 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
 
             val textMaxW = (w - sidePad * 2f).coerceAtLeast(200f)
             val greetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
+                color = if (grWhite) Color.parseColor("#0B1E3D") else Color.WHITE
                 textSize = 52f * sc
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             }
@@ -2573,7 +2646,7 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
 
             val msg = slot.messages[(quoteIdx + cal.get(Calendar.DAY_OF_YEAR)) % slot.messages.size]
             val msgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#E2E8F0")
+                color = if (grWhite) Color.parseColor("#1E293B") else Color.parseColor("#E2E8F0")
                 textSize = 33f * sc
                 typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             }
@@ -2805,6 +2878,7 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
         ) {
             try {
                 val prefs = PrefsManager(context)
+        LiquidGlassWidgetPainter.syncWinterFlags(context)
                 val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
                 val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(220, 440)
                 val promptText = buildFriendlySearchPrompt(context, prefs)
@@ -2842,7 +2916,8 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             val pad = 7f * sc
             val pillRect = RectF(pad, pad, w - pad, h - pad)
             val radius = pillRect.height() / 2f
-            LiquidGlassWidgetPainter.drawObsidianCard(c, pillRect, radius, pal, strokeW = 2.8f * sc, glow1Alpha = 44, glow2Alpha = 34)
+            val gsWhite = LiquidGlassWidgetPainter.activeSnowWhite
+            LiquidGlassWidgetPainter.drawObsidianCard(c, pillRect, radius, pal, strokeW = 2.8f * sc, glow1Alpha = 44, glow2Alpha = 34, allowLightSurface = true)
 
             val gCx = pad + radius
             val gCy = h / 2f
@@ -2892,7 +2967,7 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             val textLeft = gCx + gDiscR + 28f * sc
             val maxTextW = (capsuleLeft - textLeft - 20f * sc).coerceAtLeast(120f)
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#E6EEF8")
+                color = if (gsWhite) Color.parseColor("#0F172A") else Color.parseColor("#E6EEF8")
                 textSize = 40f * sc
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 letterSpacing = 0.01f

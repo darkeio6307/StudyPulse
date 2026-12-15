@@ -7794,6 +7794,12 @@ class MainActivity : AppCompatActivity() {
                 if (changed) {
                     NovaSystemEngine.playSystemSound(this, NovaSystemEngine.SoundKind.OPEN)
                 }
+                NovaSystemEngine.syncQuizResultFromFirebase(applicationContext) { ok, msg ->
+                    if (ok && uiInitialized && !isFinishing && !isDestroyed) {
+                        NovaSystemUi.showFloatingSystemAlert(this, "DAILY QUIZ SYNCED!", msg, isWarning = false)
+                        refreshSystemFn?.invoke()
+                    }
+                }
                 bgUiExecutor.execute {
                     NovaSystemEngine.syncRealTimeMetrics(applicationContext)
                     runOnUiThread {
@@ -9458,6 +9464,23 @@ class MainActivity : AppCompatActivity() {
                     switchTab(1)
                     NovaPyqHub.openSharedPdfById(this, sharedPyq.first, sharedPyq.second)
                 }
+                return
+            }
+
+            // 1b. Daily Quiz Portal Result Sync Deep-Link (?quiz_sync=1&score=...&total=...&subject=...)
+            if (incomingData.getQueryParameter("quiz_sync") == "1") {
+                intent.data = null
+                val score = incomingData.getQueryParameter("score")?.toIntOrNull() ?: 0
+                val total = incomingData.getQueryParameter("total")?.toIntOrNull() ?: 10
+                val sub = incomingData.getQueryParameter("subject") ?: "Daily Mix"
+                val dt = incomingData.getQueryParameter("date") ?: NovaSystemEngine.todayKey()
+                val qUid = incomingData.getQueryParameter("uid") ?: ""
+                val qId = incomingData.getQueryParameter("qid") ?: ""
+                val (ok, msg) = NovaSystemEngine.recordDailyQuizResult(this, sub, score, total, dt, qUid, qId)
+                switchTab(6)
+                selectSystemSubTabFn?.invoke(1)
+                NovaSystemUi.showFloatingSystemAlert(this, if (ok) "DAILY QUIZ CLEARED!" else "QUIZ RESULT", msg, isWarning = !ok)
+                refreshSystemFn?.invoke()
                 return
             }
 

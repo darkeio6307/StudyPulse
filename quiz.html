@@ -1266,22 +1266,9 @@ async function finishQuiz() {
     syncEl.textContent = "Practice completed! Tap RETURN TO NOVAPULSE APP anytime.";
   }
 
-  if (passed) {
-    showSlNotif(
-      pct >= 80 ? "[ ! SYSTEM NOTIFICATION • S-CLEAR ]" : "[ ! SYSTEM NOTIFICATION ]",
-      FROM_QUEST ? "QUEST CLEARED!" : "PRACTICE GATE CLEARED!",
-      `${runningModeLabel}: ${score}/${total} (${pct}%)${syncedOk ? " • Auto-Synced to NovaPulse!" : ""}`,
-      pct >= 80 ? "gold" : "cyan",
-      6200
-    );
-  } else {
-    showSlNotif(
-      "[ ! SYSTEM WARNING ]",
-      "QUEST FAILED — RETRY GATE",
-      `${runningModeLabel}: ${score}/${total} (${pct}%). Need ${runningPassPct}%+ to claim XP!`,
-      "warn",
-      5500
-    );
+  // Notification is delivered in the NovaPulse app on auto-sync (no site overlay popup)
+  if (syncedOk) {
+    syncEl.textContent = `AUTO-SYNCED TO NOVAPULSE APP (${uidShort})! Check your System notification in the app.`;
   }
 
   // Detailed Solution Review

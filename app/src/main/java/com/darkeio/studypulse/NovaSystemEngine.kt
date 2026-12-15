@@ -288,12 +288,12 @@ object NovaSystemEngine {
     )
 
     private val RANKS = listOf(
-        RankInfo("E", "E-RANK", "Awakened Student", 0, 500, "#38BDF8", "#0EA5E9"),
-        RankInfo("D", "D-RANK", "Consistent Learner", 500, 1300, "#22D3EE", "#06B6D4"),
-        RankInfo("C", "C-RANK", "Deep Focus Hunter", 1300, 2400, "#34D399", "#10B981"),
-        RankInfo("B", "B-RANK", "Board Challenger", 2400, 3600, "#818CF8", "#6366F1"),
-        RankInfo("A", "A-RANK", "Topper Contender", 3600, 5000, "#F59E0B", "#D97706"),
-        RankInfo("S", "S-RANK", "Shadow Monarch", 5000, 6500, "#FDE047", "#F59E0B")
+        RankInfo("E", "E-RANK", "Awakened Student", 0, 900, "#38BDF8", "#0EA5E9"),
+        RankInfo("D", "D-RANK", "Consistent Learner", 900, 2200, "#22D3EE", "#06B6D4"),
+        RankInfo("C", "C-RANK", "Deep Focus Hunter", 2200, 4000, "#34D399", "#10B981"),
+        RankInfo("B", "B-RANK", "Board Challenger", 4000, 6500, "#818CF8", "#6366F1"),
+        RankInfo("A", "A-RANK", "Topper Contender", 6500, 9500, "#F59E0B", "#D97706"),
+        RankInfo("S", "S-RANK", "Shadow Monarch", 9500, 13000, "#FDE047", "#F59E0B")
     )
 
     val SKINS = listOf(
@@ -437,7 +437,13 @@ object NovaSystemEngine {
         ShopItem("glow_crimson", "Name Glow: Crimson Flame", "Fiery Crimson-Gold name glow on Leaderboard & Status!", 80, "NAME_GLOW", true, RarityTier.LEGENDARY),
         ShopItem("skin_ice", "Ice Monarch Skin", "Unlocks Winter Frost crystal hologram theme", 90, "SKIN", true, RarityTier.EPIC),
         ShopItem("pfp_halo_monarch", "PFP Anim: Monarch Fire", "Spinning Gold-Red fire ring animation around your Leaderboard avatar!", 110, "PFP_ANIM", true, RarityTier.LEGENDARY),
-        ShopItem("skin_redgate", "Red Gate Crimson Skin", "Unlocks elite Red Gate glowing crimson theme", 120, "SKIN", true, RarityTier.LEGENDARY)
+        ShopItem("skin_redgate", "Red Gate Crimson Skin", "Unlocks elite Red Gate glowing crimson theme", 120, "SKIN", true, RarityTier.LEGENDARY),
+        ShopItem("eff_cyber_grid", "Effect: Cyber Grid Scan", "Precision cyber-scanlines & electric cyan corner pulses on widget", 35, "ITEM", true, RarityTier.RARE),
+        ShopItem("eff_aurora_wave", "Effect: Aurora Neon Wave", "Northern-light cyan & violet glow wave across widget", 45, "ITEM", true, RarityTier.RARE),
+        ShopItem("eff_frost_shard", "Effect: Frost Shard Aura", "Sharp crystalline ice shards & frosted rim accents", 55, "ITEM", true, RarityTier.EPIC),
+        ShopItem("eff_monarch_spark", "Effect: Monarch Ember Sparks", "Golden & crimson floating spark particles on widget", 65, "ITEM", true, RarityTier.EPIC),
+        ShopItem("eff_shadow_mist", "Effect: Shadow Mist Veil", "Deep shadow-monarch violet mist & glowing rim", 75, "ITEM", true, RarityTier.EPIC),
+        ShopItem("eff_crimson_pulse", "Effect: Crimson Gate Pulse", "High-energy crimson-gold pulse aura on widget", 80, "ITEM", true, RarityTier.LEGENDARY)
     )
 
     private val SOCIAL_PACKAGES = setOf(
@@ -878,8 +884,17 @@ object NovaSystemEngine {
         return SKINS.firstOrNull { it.id == id } ?: SKINS.first()
     }
 
+    fun isFreeForDevItem(item: ShopItem): Boolean {
+        if (!isDeveloperAccount()) return false
+        return item.tag == "SKIN" || item.id.startsWith("eff_") || item.id == "extra_snowy_pack"
+    }
+
     fun getOwnedItems(ctx: Context): Set<String> {
-        return prefs(ctx).getStringSet("owned_cosmetics", setOf("skin_blue")) ?: setOf("skin_blue")
+        val base = (prefs(ctx).getStringSet("owned_cosmetics", setOf("skin_blue")) ?: setOf("skin_blue")).toMutableSet()
+        if (isDeveloperAccount()) {
+            SHOP_ITEMS.filter { isFreeForDevItem(it) }.forEach { base.add(it.id) }
+        }
+        return base
     }
 
     // ================= TITLES, ACHIEVEMENTS & BUFF ENGINE =================
@@ -936,7 +951,7 @@ object NovaSystemEngine {
                 "title_quiz_hunter" -> quiz80.coerceAtMost(10) to 10
                 "title_iron_monk" -> streak.coerceAtMost(14) to 14
                 "title_dungeon_sovereign" -> dunMin.coerceAtMost(1800) to 1800
-                "title_ascended_monarch" -> totalXp.coerceAtMost(5000) to 5000
+                "title_ascended_monarch" -> totalXp.coerceAtMost(9500) to 9500
                 else -> (if (isOwned) 1 else 0) to 1
             }
             TitleProgress(
@@ -990,7 +1005,7 @@ object NovaSystemEngine {
         tryUnlock("title_quiz_hunter", quiz80 >= 10)
         tryUnlock("title_iron_monk", streak >= 14 && penalties == 0)
         tryUnlock("title_dungeon_sovereign", dunMin >= 1800)
-        tryUnlock("title_ascended_monarch", totalXp >= 5000)
+        tryUnlock("title_ascended_monarch", totalXp >= 9500)
 
         if (newlyUnlocked.isNotEmpty()) {
             p.edit().putStringSet("owned_cosmetics", owned).apply()
@@ -1189,12 +1204,30 @@ object NovaSystemEngine {
         val new80 = if (pct >= 80) prev80 + 1 else prev80
         val new85 = if (pct >= 85) prev85 + 1 else prev85
 
-        val xpAdded = if (p.getBoolean("penalty_active", false)) 0 else addXpInternal(ctx, quest.xpReward, respectWeeklyCap = true)
-        val coinsAdded = if (pct >= 80) {
-            val boostedCoins = kotlin.math.round(quest.coinBonus80 * 1.15f).toInt().coerceAtLeast(quest.coinBonus80 + 1)
-            addCoinsInternal(ctx, boostedCoins)
-            boostedCoins
-        } else 0
+        // Balanced Quiz XP: rewards effort + accuracy (e.g., 12-32 XP depending on score & quest tier)
+        val baseQuizXp = quest.xpReward + ((safeScore * 8) / safeTotal) + (if (pct >= 85) 6 else 0)
+        val xpAdded = if (p.getBoolean("penalty_active", false)) 0 else addXpInternal(ctx, baseQuizXp, respectWeeklyCap = true)
+
+        // Coin Drop Rule: 25:2 ratio (2 coins per 25 correct answers), daily cap 6 coins, weekly cap 40 coins!
+        val curDay = todayKey()
+        val curWeek = weekKey()
+        val dayCoinKey = "quiz_coins_day_$curDay"
+        val weekCoinKey = "quiz_coins_week_$curWeek"
+        val dayCoinsUsed = p.getInt(dayCoinKey, 0)
+        val weekCoinsUsed = p.getInt(weekCoinKey, 0)
+        val rawRatioCoins = kotlin.math.floor((safeScore * 2.0) / 25.0).toInt()
+        val milestoneCoin = if (pct >= 80 && rawRatioCoins == 0 && safeScore >= 8) 1 else 0
+        val desiredCoins = (rawRatioCoins + milestoneCoin).coerceAtLeast(0)
+        val remDayCap = (6 - dayCoinsUsed).coerceAtLeast(0)
+        val remWeekCap = (40 - weekCoinsUsed).coerceAtLeast(0)
+        val coinsAdded = desiredCoins.coerceAtMost(remDayCap).coerceAtMost(remWeekCap)
+        if (coinsAdded > 0) {
+            addCoinsInternal(ctx, coinsAdded)
+            p.edit()
+                .putInt(dayCoinKey, dayCoinsUsed + coinsAdded)
+                .putInt(weekCoinKey, weekCoinsUsed + coinsAdded)
+                .apply()
+        }
         incrementStat(ctx, "stat_int", 2)
 
         p.edit()
@@ -2291,6 +2324,18 @@ object NovaSystemEngine {
                     .putString("equipped_pfp_anim", item.id)
                     .apply()
                 "Unlocked & Equipped ${item.name} on your Avatar!"
+            }
+            item.id.startsWith("eff_") -> {
+                val ownedEffs = getOwnedEffectIds(ctx).toMutableSet().apply { add(item.id) }
+                p.edit()
+                    .putStringSet("owned_cosmetics", owned)
+                    .putStringSet("owned_widget_effects", ownedEffs)
+                    .putString("widget_effect_id", item.id)
+                    .putBoolean("extra_snowy_enabled", false)
+                    .putBoolean("snow_white_theme_enabled", false)
+                    .apply()
+                try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
+                "Unlocked & Equipped ${item.name}!"
             }
             else -> {
                 owned.add(item.id)

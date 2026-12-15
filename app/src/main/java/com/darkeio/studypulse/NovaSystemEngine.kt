@@ -25,6 +25,7 @@ import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -43,25 +44,21 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * NovaSystemEngine v1.0 — THE SYSTEM: BOARD ASCENSION (Solo Leveling Edition)
+ * NovaSystemEngine v2.0 — THE SYSTEM: BOARD ASCENSION (Solo Leveling Edition)
  *
- * Core Rules (Board Target: 5 Feb 2027):
- * - Daily Study: School/Normal Day = 4h (80% = 3h 12m pass, 100% = +15 XP + 5 Coins)
- *                Sunday/Holiday    = 6h (70% = 4h 12m pass, 100% = +20 XP + 10 Coins)
- * - Weekly Offline Study Quota: 30% of weekly total target (requires topic note; locks at cap)
- * - Enter Dungeon: 5 XP/hour, MAX 15 XP/day hard cap (anti-cheat!), Parent Pause, Safe Apps Whitelist,
- *                  40-min Awake Check (auto-pauses during Parent Pause!)
- * - Wake-Up Quest: School = 5:30 AM, Sunday/Holiday = 7:00 AM, Early Bird window from 4:00 AM
- * - Weekly Game Limit: 9h/week (All installed games default; Monday-locked Ignored Games for shared phones)
- * - Daily Social Media Limit: School = 1.5h, Holiday = 3h (IG, Snapchat, FB, X; excludes YouTube & WhatsApp)
- *   -> <=20% used = +5 XP | <=10% used (Monk Mode) = +10 XP + 2 Coins
- * - Strict XP Ladder: S-Rank = 5000 XP with 780 XP/week cap -> unlocks 2-6 days before 5 Feb 2027!
- * - Pure Study Stats: INT, FOC, DIS, CON (zero workout!)
- * - Pure Native PCM Sci-Fi Sound Synthesizer + 4x2 Winter Frost Solo Leveling Home Screen Widget
+ * Upgraded Features:
+ * - Strict Wake-Up Window: ONLY active between 3:50 AM and 7:00 AM (locked rest of day!)
+ * - Daily Quiz Quest: Multi-file JSON Quiz on getnovapulse.vercel.app/quiz.html + Firebase & Deep-Link live sync
+ * - Extra Snowy + Snow White Frost Pack: 30 Coins in Shop (Auto-Unlocked FREE for Developer/Admin account!)
+ * - 5 Rarity Tiers (Common Grey, Rare Blue, Epic Yellow, Legendary Red, Mythic Yellow+Red Gradient)
+ * - Dedicated Titles & Achievements System with 24h Unlock Buffs + Permanent Low Buffs (>60C Paid & Ultra-Rare Free)
+ * - Grand Mythic Reward: Ascended Monarch (S-Rank + 85%+ Board / Mastery)
+ * - Polished 4x2 Solo Leveling [SYSTEM] Widget: Exact centered Rank Hexagon, zero snowflake overlap, crisp spacing
  */
 object NovaSystemEngine {
 
@@ -74,12 +71,27 @@ object NovaSystemEngine {
     private const val WAKE_CHANNEL_ID = "novapulse_system_wake_v1"
     private const val WEEKLY_XP_CAP = 780
     private const val DUNGEON_XP_PER_HOUR = 5
-    private const val DUNGEON_MAX_XP_PER_DAY = 15
+    private const val BASE_DUNGEON_MAX_XP_PER_DAY = 15
     private const val BASE_WEEKLY_GAME_LIMIT_MIN = 540 // 9 hours
-    private const val AWAKE_CHECK_INTERVAL_MS = 40L * 60L * 1000L // 40 minutes
-    private const val AWAKE_CHECK_WINDOW_MS = 2L * 60L * 1000L // 2 minutes confirm window
+    private const val AWAKE_CHECK_INTERVAL_MS = 40L * 60L * 1000L
+    private const val AWAKE_CHECK_WINDOW_MS = 2L * 60L * 1000L
+    private const val MAX_PERM_XP_BUFF_PCT = 15
+    private const val WAKE_OPEN_MIN_OF_DAY = 3 * 60 + 50 // 3:50 AM
+    private const val WAKE_CLOSE_MIN_OF_DAY = 7 * 60     // 7:00 AM
 
     enum class SoundKind { OPEN, NOTIFY, CLEAR, RANK_UP, WARNING }
+
+    enum class RarityTier(
+        val label: String,
+        val primaryHex: String,
+        val secondaryHex: String
+    ) {
+        COMMON("COMMON", "#94A3B8", "#64748B"),
+        RARE("RARE", "#38BDF8", "#0284C7"),
+        EPIC("EPIC", "#FDE047", "#F59E0B"),
+        LEGENDARY("LEGENDARY", "#EF4444", "#B91C1C"),
+        MYTHIC("MYTHIC", "#FDE047", "#EF4444")
+    }
 
     data class RankInfo(
         val code: String,
@@ -106,7 +118,29 @@ object NovaSystemEngine {
         val desc: String,
         val cost: Int,
         val tag: String,
-        val isCosmetic: Boolean = false
+        val isCosmetic: Boolean = false,
+        val rarity: RarityTier = RarityTier.RARE
+    )
+
+    data class TitleAchievementDef(
+        val id: String,
+        val name: String,
+        val rarity: RarityTier,
+        val iconKind: String,
+        val unlockHint: String,
+        val isPaid: Boolean,
+        val costCoins: Int,
+        val tempBuffPct: Int,
+        val permXpBonusPct: Int,
+        val permExtraNote: String
+    )
+
+    data class TitleProgress(
+        val def: TitleAchievementDef,
+        val owned: Boolean,
+        val equipped: Boolean,
+        val currentVal: Int,
+        val targetVal: Int
     )
 
     data class OfflineLogEntry(
@@ -128,7 +162,8 @@ object NovaSystemEngine {
         val elapsedMs: Long,
         val awakeCheckPending: Boolean,
         val awakeDeadlineMs: Long,
-        val dungeonXpToday: Int
+        val dungeonXpToday: Int,
+        val dungeonMaxXpToday: Int
     )
 
     data class SystemSnapshot(
@@ -145,13 +180,17 @@ object NovaSystemEngine {
         val statDis: Int,
         val statCon: Int,
         val rank: RankInfo,
+        val equippedTitleId: String,
         val equippedTitle: String,
+        val equippedTitleRarity: RarityTier,
+        val equippedTitleIcon: String,
         val equippedSkin: HologramSkin,
         val isHolidayToday: Boolean,
         val isSundayAuto: Boolean,
         val wakeTargetLabel: String,
         val wakeDoneToday: Boolean,
-        val earlyBirdEligible: Boolean,
+        val wakeWindowOpenNow: Boolean,
+        val wakeWindowHint: String,
         val todayAppStudyMin: Int,
         val todayDungeonMin: Int,
         val todayOfflineMin: Int,
@@ -174,7 +213,23 @@ object NovaSystemEngine {
         val soundEnabled: Boolean,
         val ignoredGamesCount: Int,
         val canEditIgnoredGamesNow: Boolean,
-        val daysToBoard: Int
+        val daysToBoard: Int,
+        // v2.0 New Fields: Quiz, Buffs, Winter Snow Pack, Achievements
+        val todayQuizDone: Boolean,
+        val todayQuizScore: Int,
+        val todayQuizTotal: Int,
+        val todayQuizSubject: String,
+        val totalQuiz80Passes: Int,
+        val totalQuiz85Mastery: Int,
+        val snowPackOwned: Boolean,
+        val extraSnowyActive: Boolean,
+        val snowWhiteThemeActive: Boolean,
+        val permXpBuffPct: Int,
+        val tempBuffPct: Int,
+        val tempBuffRemainingMs: Long,
+        val tempBuffLabel: String,
+        val ownedTitlesCount: Int,
+        val totalTitlesCount: Int
     )
 
     data class WeeklyReport(
@@ -207,18 +262,132 @@ object NovaSystemEngine {
         HologramSkin("skin_redgate", "Red Gate", "#FB7185", "#F97316", "#2A0B18", "#0D040A")
     )
 
-    val SHOP_ITEMS = listOf(
-        ShopItem("offline_boost", "Offline Quota +1h", "Adds +60 min to this week's 30% offline quota (max 1/week)", 45, "WEEKLY"),
-        ShopItem("game_pass", "+1h Game Quota Pass", "Adds +60 min legal BGMI/game time this week (max 1/week)", 65, "WEEKLY"),
-        ShopItem("streak_shield", "Streak Shield", "Auto-protects streak & blocks 1 Penalty Zone (max 1 in bag)", 85, "DEFENSE"),
-        ShopItem("skin_shadow", "Shadow Violet Skin", "Unlocks Arise Shadow Monarch purple hologram theme", 70, "SKIN", true),
-        ShopItem("skin_ice", "Ice Monarch Skin", "Unlocks Winter Frost crystal hologram theme", 90, "SKIN", true),
-        ShopItem("title_monarch", "Title: Board Monarch", "Equips rare [Board Monarch] title on Status & Widget", 100, "TITLE", true),
-        ShopItem("skin_redgate", "Red Gate Crimson Skin", "Unlocks elite Red Gate glowing crimson theme", 120, "SKIN", true),
-        ShopItem("mercy_scroll", "Penalty Mercy Scroll", "Instantly clears active Penalty Zone (max 1/month)", 130, "RARE")
+    val TITLES = listOf(
+        TitleAchievementDef(
+            id = "title_early_riser",
+            name = "Early Riser",
+            rarity = RarityTier.COMMON,
+            iconKind = "sunrise",
+            unlockHint = "Complete 7 Wake-Up Quests between 3:50 AM – 5:30 AM",
+            isPaid = false,
+            costCoins = 0,
+            tempBuffPct = 5,
+            permXpBonusPct = 0,
+            permExtraNote = "24h +5% XP Buff on unlock"
+        ),
+        TitleAchievementDef(
+            id = "title_quiz_hunter",
+            name = "Quiz Hunter",
+            rarity = RarityTier.RARE,
+            iconKind = "bolt_book",
+            unlockHint = "Pass 10 Daily Quizzes with 80%+ accuracy",
+            isPaid = false,
+            costCoins = 0,
+            tempBuffPct = 8,
+            permXpBonusPct = 0,
+            permExtraNote = "24h +8% XP Buff on unlock"
+        ),
+        TitleAchievementDef(
+            id = "title_winter_grinder",
+            name = "Winter Grinder",
+            rarity = RarityTier.RARE,
+            iconKind = "snowflake",
+            unlockHint = "Unlock in System Shop for 40 Coins",
+            isPaid = true,
+            costCoins = 40,
+            tempBuffPct = 8,
+            permXpBonusPct = 0,
+            permExtraNote = "24h +8% XP Buff on unlock"
+        ),
+        TitleAchievementDef(
+            id = "title_frost_sovereign",
+            name = "Frost Sovereign",
+            rarity = RarityTier.EPIC,
+            iconKind = "ice_crown",
+            unlockHint = "Unlock in System Shop for 65 Coins (>60C Permanent Buff)",
+            isPaid = true,
+            costCoins = 65,
+            tempBuffPct = 10,
+            permXpBonusPct = 3,
+            permExtraNote = "PERM +3% Study XP + 24h +10% Buff"
+        ),
+        TitleAchievementDef(
+            id = "title_monarch",
+            name = "Board Monarch",
+            rarity = RarityTier.EPIC,
+            iconKind = "dragon",
+            unlockHint = "Unlock in System Shop for 100 Coins (>60C Permanent Buff)",
+            isPaid = true,
+            costCoins = 100,
+            tempBuffPct = 10,
+            permXpBonusPct = 4,
+            permExtraNote = "PERM +4% XP & +15m Weekly Offline Quota"
+        ),
+        TitleAchievementDef(
+            id = "title_shadow_strategist",
+            name = "Shadow Strategist",
+            rarity = RarityTier.EPIC,
+            iconKind = "shadow_eye",
+            unlockHint = "Unlock in System Shop for 120 Coins (>60C Permanent Buff)",
+            isPaid = true,
+            costCoins = 120,
+            tempBuffPct = 12,
+            permXpBonusPct = 5,
+            permExtraNote = "PERM +5% XP & +1 Coin on Weekly Boss"
+        ),
+        TitleAchievementDef(
+            id = "title_iron_monk",
+            name = "Iron Monk",
+            rarity = RarityTier.LEGENDARY,
+            iconKind = "lotus_shield",
+            unlockHint = "Ultra-Rare Free: Hit 14-day study streak with 0 penalties",
+            isPaid = false,
+            costCoins = 0,
+            tempBuffPct = 12,
+            permXpBonusPct = 4,
+            permExtraNote = "PERM +4% XP & +2 Sunday Clean Coins"
+        ),
+        TitleAchievementDef(
+            id = "title_dungeon_sovereign",
+            name = "Dungeon Sovereign",
+            rarity = RarityTier.LEGENDARY,
+            iconKind = "gate_sword",
+            unlockHint = "Ultra-Rare Free: Complete 30 hours (1800m) verified Dungeon study",
+            isPaid = false,
+            costCoins = 0,
+            tempBuffPct = 12,
+            permXpBonusPct = 4,
+            permExtraNote = "PERM +4% XP & Dungeon Cap 15 -> 18 XP/day"
+        ),
+        TitleAchievementDef(
+            id = "title_ascended_monarch",
+            name = "Ascended Monarch",
+            rarity = RarityTier.MYTHIC,
+            iconKind = "mythic_crown",
+            unlockHint = "MYTHIC GRAND REWARD: Reach S-Rank (5000 XP) + 85%+ Board Result (or 5 Quiz 85%+ Mastery)",
+            isPaid = false,
+            costCoins = 0,
+            tempBuffPct = 15,
+            permXpBonusPct = 6,
+            permExtraNote = "MYTHIC PERM +6% XP + Fire-Gold Widget Aura"
+        )
     )
 
-    // Social Media packages (Explicitly EXCLUDES YouTube & WhatsApp!)
+    val SHOP_ITEMS = listOf(
+        ShopItem("extra_snowy_pack", "Extra Snowy + White Frost", "Unlocks Fluffy Snowdrift, Icicles & Snow-White Glass Theme on ALL widgets! (Free on Dev account)", 30, "WINTER", true, RarityTier.RARE),
+        ShopItem("title_winter_grinder", "Title: Winter Grinder", "Rare Winter badge with 24h +8% XP unlock buff", 40, "TITLE", true, RarityTier.RARE),
+        ShopItem("offline_boost", "Offline Quota +1h", "Adds +60 min to this week's 30% offline quota (max 1/week)", 45, "WEEKLY", false, RarityTier.RARE),
+        ShopItem("game_pass", "+1h Game Quota Pass", "Adds +60 min legal BGMI/game time this week (max 1/week)", 65, "WEEKLY", false, RarityTier.RARE),
+        ShopItem("title_frost_sovereign", "Title: Frost Sovereign", "Epic Title (>60C) with PERM +3% Study XP buff + 24h boost", 65, "TITLE", true, RarityTier.EPIC),
+        ShopItem("skin_shadow", "Shadow Violet Skin", "Unlocks Arise Shadow Monarch purple hologram theme", 70, "SKIN", true, RarityTier.EPIC),
+        ShopItem("streak_shield", "Streak Shield", "Auto-protects streak & blocks 1 Penalty Zone (max 1 in bag)", 85, "DEFENSE", false, RarityTier.EPIC),
+        ShopItem("skin_ice", "Ice Monarch Skin", "Unlocks Winter Frost crystal hologram theme", 90, "SKIN", true, RarityTier.EPIC),
+        ShopItem("title_monarch", "Title: Board Monarch", "Epic Title (>60C): PERM +4% Study XP + 15m extra weekly offline quota", 100, "TITLE", true, RarityTier.EPIC),
+        ShopItem("title_shadow_strategist", "Title: Shadow Strategist", "Epic Title (>60C): PERM +5% Study XP + 1 extra Boss Raid Coin", 120, "TITLE", true, RarityTier.EPIC),
+        ShopItem("skin_redgate", "Red Gate Crimson Skin", "Unlocks elite Red Gate glowing crimson theme", 120, "SKIN", true, RarityTier.LEGENDARY),
+        ShopItem("mercy_scroll", "Penalty Mercy Scroll", "Instantly clears active Penalty Zone (max 1/month)", 130, "RARE", false, RarityTier.LEGENDARY)
+    )
+
     private val SOCIAL_PACKAGES = setOf(
         "com.instagram.android",
         "com.instagram.lite",
@@ -226,14 +395,13 @@ object NovaSystemEngine {
         "com.facebook.katana",
         "com.facebook.lite",
         "com.twitter.android",
-        "com.instagram.barcelona", // Threads
-        "in.mohalla.video", // Moj
-        "com.eterno.shortvideos", // Josh
+        "com.instagram.barcelona",
+        "in.mohalla.video",
+        "com.eterno.shortvideos",
         "in.mohalla.sharechat",
         "com.zhiliaoapp.musically"
     )
 
-    // Safe apps that PAUSE Dungeon instead of failing it (Mummy/Papa phone safety!)
     private val SAFE_DUNGEON_PACKAGES = setOf(
         "com.darkeio.studypulse",
         "com.whatsapp",
@@ -248,7 +416,7 @@ object NovaSystemEngine {
         "com.android.camera",
         "com.android.camera2",
         "com.transsion.camera",
-        "com.google.android.apps.nbu.paisa.user", // GPay
+        "com.google.android.apps.nbu.paisa.user",
         "com.phonepe.app",
         "net.one97.paytm",
         "in.org.npci.upiapp",
@@ -257,13 +425,12 @@ object NovaSystemEngine {
         "com.android.systemui"
     )
 
-    // Known mobile game package keywords for Android devices where CATEGORY_GAME may be unset
     private val KNOWN_GAME_HINTS = listOf(
-        "com.pubg.imobile", // BGMI
+        "com.pubg.imobile",
         "com.tencent.ig",
-        "com.dts.freefireth", // Free Fire
-        "com.dts.freefiremax", // Free Fire MAX
-        "com.mojang.minecraftpe", // Minecraft
+        "com.dts.freefireth",
+        "com.dts.freefiremax",
+        "com.mojang.minecraftpe",
         "com.activision.callofduty.shooter",
         "com.supercell.",
         "com.garena.",
@@ -276,17 +443,9 @@ object NovaSystemEngine {
         "com.gameloft."
     )
 
-    // Developer/Admin strict filters: ONLY BGMI tracked in games, Facebook excluded from social!
-    private val BGMI_ONLY_PACKAGES = setOf(
-        "com.pubg.imobile",
-        "com.tencent.ig"
-    )
-    private val FACEBOOK_PACKAGES = setOf(
-        "com.facebook.katana",
-        "com.facebook.lite"
-    )
+    private val BGMI_ONLY_PACKAGES = setOf("com.pubg.imobile", "com.tencent.ig")
+    private val FACEBOOK_PACKAGES = setOf("com.facebook.katana", "com.facebook.lite")
 
-    // Clean display names so Android 11+ package visibility never shows raw package IDs
     private val FRIENDLY_APP_NAMES = mapOf(
         "com.pubg.imobile" to "BGMI",
         "com.tencent.ig" to "PUBG Mobile",
@@ -349,6 +508,47 @@ object NovaSystemEngine {
             SystemStatusWidgetProvider.updateAll(ctx.applicationContext)
         } catch (_: Throwable) {
         }
+    }
+
+    // ================= EXTRA SNOWY + SNOW WHITE FROST THEME (30 COINS / FREE ON DEV) =================
+
+    fun isSnowPackOwned(ctx: Context): Boolean {
+        if (isDeveloperAccount()) return true
+        return getOwnedItems(ctx).contains("extra_snowy_pack")
+    }
+
+    fun isExtraSnowyEnabled(ctx: Context): Boolean {
+        if (!isSnowPackOwned(ctx)) return false
+        return prefs(ctx).getBoolean("extra_snowy_enabled", true)
+    }
+
+    fun isSnowWhiteThemeEnabled(ctx: Context): Boolean {
+        if (!isSnowPackOwned(ctx)) return false
+        return prefs(ctx).getBoolean("snow_white_theme_enabled", false)
+    }
+
+    fun toggleExtraSnowy(ctx: Context): Pair<Boolean, String> {
+        if (!isSnowPackOwned(ctx)) {
+            return false to "Unlock 'Extra Snowy + White Frost' in Shop for just 30 Coins!"
+        }
+        val next = !prefs(ctx).getBoolean("extra_snowy_enabled", true)
+        prefs(ctx).edit().putBoolean("extra_snowy_enabled", next).apply()
+        playSystemSound(ctx, SoundKind.NOTIFY)
+        try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
+        notifyStateChanged(ctx)
+        return true to if (next) "Extra Snowy Mode ON (Fluffy snow + icicles on all widgets!)" else "Extra Snowy Mode OFF (Standard Winter Frost)"
+    }
+
+    fun toggleSnowWhiteTheme(ctx: Context): Pair<Boolean, String> {
+        if (!isSnowPackOwned(ctx)) {
+            return false to "Unlock 'Extra Snowy + White Frost' in Shop for just 30 Coins!"
+        }
+        val next = !prefs(ctx).getBoolean("snow_white_theme_enabled", false)
+        prefs(ctx).edit().putBoolean("snow_white_theme_enabled", next).apply()
+        playSystemSound(ctx, SoundKind.OPEN)
+        try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
+        notifyStateChanged(ctx)
+        return true to if (next) "Snow-White Frost Theme ON across all widgets!" else "Switched back to Dark Obsidian Frost Theme"
     }
 
     // ================= PURE NATIVE SOLO LEVELING SOUND SYNTHESIZER =================
@@ -527,12 +727,13 @@ object NovaSystemEngine {
         val p = prefs(ctx)
         val wKey = weekKey()
         val extraHolidays = (p.getStringSet("holiday_dates_$wKey", emptySet()) ?: emptySet()).size
-        val holidayDays = (1 + extraHolidays).coerceAtMost(7) // 1 Sunday + any manual holidays
+        val holidayDays = (1 + extraHolidays).coerceAtMost(7)
         val normalDays = (7 - holidayDays).coerceAtLeast(0)
         val totalWeeklyMin = normalDays * 240 + holidayDays * 360
         val baseOfflineQuota = ((totalWeeklyMin * 30) / 100)
         val boostMin = if (p.getString("offline_boost_week", "") == wKey) 60 else 0
-        return totalWeeklyMin to (baseOfflineQuota + boostMin)
+        val monarchBonusMin = if (getOwnedItems(ctx).contains("title_monarch")) 15 else 0
+        return totalWeeklyMin to (baseOfflineQuota + boostMin + monarchBonusMin)
     }
 
     fun getRankForXp(xp: Int): RankInfo {
@@ -551,6 +752,284 @@ object NovaSystemEngine {
     fun getOwnedItems(ctx: Context): Set<String> {
         return prefs(ctx).getStringSet("owned_cosmetics", setOf("skin_blue")) ?: setOf("skin_blue")
     }
+
+    // ================= TITLES, ACHIEVEMENTS & BUFF ENGINE =================
+
+    fun getPermanentXpBuffPct(ctx: Context): Int {
+        val owned = getOwnedItems(ctx)
+        val sum = TITLES.filter { owned.contains(it.id) }.sumOf { it.permXpBonusPct }
+        return sum.coerceIn(0, MAX_PERM_XP_BUFF_PCT)
+    }
+
+    fun getActiveTempBuff(ctx: Context): Triple<Int, Long, String> {
+        val p = prefs(ctx)
+        val until = p.getLong("temp_buff_until_ms", 0L)
+        val rem = (until - System.currentTimeMillis()).coerceAtLeast(0L)
+        if (rem <= 0L) return Triple(0, 0L, "")
+        val pct = p.getInt("temp_buff_pct", 0)
+        val label = p.getString("temp_buff_label", "Title Boost") ?: "Title Boost"
+        return Triple(pct, rem, label)
+    }
+
+    private fun activateTempBuff(ctx: Context, pct: Int, durationHours: Int, label: String) {
+        if (pct <= 0) return
+        val p = prefs(ctx)
+        val curPct = if (p.getLong("temp_buff_until_ms", 0L) > System.currentTimeMillis()) p.getInt("temp_buff_pct", 0) else 0
+        val finalPct = maxOf(curPct, pct)
+        val untilMs = System.currentTimeMillis() + durationHours * 3_600_000L
+        p.edit()
+            .putInt("temp_buff_pct", finalPct)
+            .putLong("temp_buff_until_ms", untilMs)
+            .putString("temp_buff_label", label)
+            .apply()
+    }
+
+    fun getDungeonDailyXpCap(ctx: Context): Int {
+        return if (getOwnedItems(ctx).contains("title_dungeon_sovereign")) 18 else BASE_DUNGEON_MAX_XP_PER_DAY
+    }
+
+    fun getAllTitleProgressList(ctx: Context): List<TitleProgress> {
+        val p = prefs(ctx)
+        val owned = getOwnedItems(ctx)
+        val eqId = p.getString("equipped_title_id", "") ?: ""
+        val totalXp = p.getInt("total_xp", 0)
+        val earlyWakes = p.getInt("total_early_wakes", 0)
+        val quiz80 = p.getInt("total_quiz_80_passes", 0)
+        val quiz85 = p.getInt("total_quiz_85_mastery", 0)
+        val streak = p.getInt("streak_days", 0)
+        val dunMin = p.getInt("total_lifetime_dungeon_min", 0)
+        val board85 = p.getBoolean("board_85_verified", false)
+
+        return TITLES.map { def ->
+            val isOwned = owned.contains(def.id)
+            val (cur, tgt) = when (def.id) {
+                "title_early_riser" -> earlyWakes.coerceAtMost(7) to 7
+                "title_quiz_hunter" -> quiz80.coerceAtMost(10) to 10
+                "title_iron_monk" -> streak.coerceAtMost(14) to 14
+                "title_dungeon_sovereign" -> dunMin.coerceAtMost(1800) to 1800
+                "title_ascended_monarch" -> {
+                    val sDone = if (totalXp >= 5000) 1 else 0
+                    val bDone = if (board85 || quiz85 >= 5) 1 else 0
+                    (sDone + bDone) to 2
+                }
+                else -> (if (isOwned) 1 else 0) to 1
+            }
+            TitleProgress(
+                def = def,
+                owned = isOwned,
+                equipped = isOwned && eqId == def.id,
+                currentVal = cur,
+                targetVal = tgt
+            )
+        }
+    }
+
+    fun equipTitle(ctx: Context, titleId: String): Pair<Boolean, String> {
+        val def = TITLES.firstOrNull { it.id == titleId } ?: return false to "Title not found"
+        if (!getOwnedItems(ctx).contains(titleId)) {
+            return false to "Locked! ${def.unlockHint}"
+        }
+        prefs(ctx).edit()
+            .putString("equipped_title_id", def.id)
+            .putString("equipped_title", def.name)
+            .apply()
+        playSystemSound(ctx, SoundKind.OPEN)
+        notifyStateChanged(ctx)
+        return true to "Equipped [${def.name}] (${def.rarity.label})!"
+    }
+
+    fun checkAndUnlockAutoAchievements(ctx: Context): List<TitleAchievementDef> {
+        val p = prefs(ctx)
+        val owned = getOwnedItems(ctx).toMutableSet()
+        val newlyUnlocked = mutableListOf<TitleAchievementDef>()
+
+        val totalXp = p.getInt("total_xp", 0)
+        val earlyWakes = p.getInt("total_early_wakes", 0)
+        val quiz80 = p.getInt("total_quiz_80_passes", 0)
+        val quiz85 = p.getInt("total_quiz_85_mastery", 0)
+        val streak = p.getInt("streak_days", 0)
+        val penalties = p.getInt("weekly_penalty_count", 0)
+        val dunMin = p.getInt("total_lifetime_dungeon_min", 0)
+        val board85 = p.getBoolean("board_85_verified", false)
+
+        fun tryUnlock(id: String, condition: Boolean) {
+            if (condition && !owned.contains(id)) {
+                val def = TITLES.firstOrNull { it.id == id } ?: return
+                owned.add(id)
+                newlyUnlocked.add(def)
+                activateTempBuff(ctx, def.tempBuffPct, 24, "${def.name} Unlock Boost")
+            }
+        }
+
+        tryUnlock("title_early_riser", earlyWakes >= 7)
+        tryUnlock("title_quiz_hunter", quiz80 >= 10)
+        tryUnlock("title_iron_monk", streak >= 14 && penalties == 0)
+        tryUnlock("title_dungeon_sovereign", dunMin >= 1800)
+        tryUnlock("title_ascended_monarch", totalXp >= 5000 && (board85 || quiz85 >= 5))
+
+        if (newlyUnlocked.isNotEmpty()) {
+            p.edit().putStringSet("owned_cosmetics", owned).apply()
+            // Bonus 7-day Collector Buff if all non-Mythic titles unlocked!
+            val allBasicOwned = TITLES.filter { it.rarity != RarityTier.MYTHIC }.all { owned.contains(it.id) }
+            if (allBasicOwned && !p.getBoolean("collector_7d_claimed", false)) {
+                p.edit().putBoolean("collector_7d_claimed", true).apply()
+                activateTempBuff(ctx, 12, 24 * 7, "7-Day Collector Mastery Buff")
+            }
+            playSystemSound(ctx, SoundKind.RANK_UP)
+            backupToFirebaseQuietly(ctx)
+            notifyStateChanged(ctx)
+        }
+        return newlyUnlocked
+    }
+
+    fun claimMythicBoardResult(ctx: Context, boardPct: Float, rollOrNote: String): Pair<Boolean, String> {
+        ensureDayAndWeekRollover(ctx)
+        val p = prefs(ctx)
+        val totalXp = p.getInt("total_xp", 0)
+        if (boardPct < 85f || boardPct > 100f) {
+            return false to "Minimum 85.0% Board score is required to unlock Ascended Monarch!"
+        }
+        p.edit()
+            .putBoolean("board_85_verified", true)
+            .putFloat("board_verified_pct", boardPct)
+            .putString("board_verified_note", rollOrNote.trim())
+            .apply()
+
+        if (totalXp < 5000 && !isDeveloperAccount()) {
+            notifyStateChanged(ctx)
+            return true to "Board ${String.format(Locale.ENGLISH, "%.1f", boardPct)}% saved! Reach S-Rank (5000 XP) to claim [Ascended Monarch]!"
+        }
+
+        val owned = getOwnedItems(ctx).toMutableSet()
+        val def = TITLES.first { it.id == "title_ascended_monarch" }
+        owned.add(def.id)
+        p.edit()
+            .putStringSet("owned_cosmetics", owned)
+            .putString("equipped_title_id", def.id)
+            .putString("equipped_title", def.name)
+            .apply()
+        activateTempBuff(ctx, def.tempBuffPct, 48, "MYTHIC ASCENSION BUFF")
+        playSystemSound(ctx, SoundKind.RANK_UP)
+        backupToFirebaseQuietly(ctx)
+        notifyStateChanged(ctx)
+        return true to "MYTHIC GRAND REWARD UNLOCKED! [Ascended Monarch] equipped (+6% PERM XP + Fire-Gold Aura)!"
+    }
+
+    // ================= DAILY QUIZ QUEST (SITE + MULTI-FILE JSON + FIREBASE SYNC) =================
+
+    fun buildQuizLaunchUrl(ctx: Context): String {
+        val user = NovaCloudHub.getCurrentUser()
+        val uid = user?.uid ?: "guest_${prefs(ctx).getLong("first_init_ms", 1001L)}"
+        val snap = getSnapshot(ctx)
+        val dbUrl = try {
+            FirebaseDatabase.getInstance().reference.toString().trimEnd('/')
+        } catch (_: Throwable) {
+            ""
+        }
+        return Uri.parse("https://getnovapulse.vercel.app/quiz.html").buildUpon()
+            .appendQueryParameter("uid", uid)
+            .appendQueryParameter("name", snap.playerName)
+            .appendQueryParameter("date", todayKey())
+            .apply { if (dbUrl.isNotBlank()) appendQueryParameter("db", dbUrl) }
+            .build()
+            .toString()
+    }
+
+    fun recordDailyQuizResult(
+        ctx: Context,
+        subject: String,
+        score: Int,
+        total: Int,
+        dateKey: String = todayKey()
+    ): Pair<Boolean, String> {
+        ensureDayAndWeekRollover(ctx)
+        val safeTotal = total.coerceAtLeast(1)
+        val safeScore = score.coerceIn(0, safeTotal)
+        val pct = (safeScore * 100) / safeTotal
+        val p = prefs(ctx)
+        val cleanSub = subject.trim().ifBlank { "Random Mix" }
+
+        if (dateKey != todayKey()) {
+            return false to "Quiz result is from $dateKey (only today's quiz counts for Daily Quest)."
+        }
+        if (p.getBoolean("today_quiz_done", false)) {
+            val prevS = p.getInt("today_quiz_score", 0)
+            val prevT = p.getInt("today_quiz_total", 10)
+            return false to "Today's Daily Quiz already synced ($prevS/$prevT). Play again tomorrow!"
+        }
+
+        if (pct < 70) {
+            p.edit()
+                .putInt("today_quiz_score", safeScore)
+                .putInt("today_quiz_total", safeTotal)
+                .putString("today_quiz_subject", cleanSub)
+                .apply()
+            notifyStateChanged(ctx)
+            return false to "Scored $safeScore/$safeTotal ($pct%) in $cleanSub. Need 70%+ to clear Daily Quiz Quest — retry on site!"
+        }
+
+        val prev80 = p.getInt("total_quiz_80_passes", 0)
+        val prev85 = p.getInt("total_quiz_85_mastery", 0)
+        val new80 = if (pct >= 80) prev80 + 1 else prev80
+        val new85 = if (pct >= 85) prev85 + 1 else prev85
+
+        val xpAdded = if (p.getBoolean("penalty_active", false)) 0 else addXpInternal(ctx, 20, respectWeeklyCap = true)
+        val coinsAdded = if (pct >= 80) {
+            addCoinsInternal(ctx, 2)
+            2
+        } else 0
+        incrementStat(ctx, "stat_int", 2)
+
+        p.edit()
+            .putBoolean("today_quiz_done", true)
+            .putInt("today_quiz_score", safeScore)
+            .putInt("today_quiz_total", safeTotal)
+            .putString("today_quiz_subject", cleanSub)
+            .putInt("total_quiz_80_passes", new80)
+            .putInt("total_quiz_85_mastery", new85)
+            .apply()
+
+        checkAndUnlockAutoAchievements(ctx)
+        playSystemSound(ctx, SoundKind.CLEAR)
+        backupToFirebaseQuietly(ctx)
+        notifyStateChanged(ctx)
+        val coinNote = if (coinsAdded > 0) " • +$coinsAdded Coins" else ""
+        return true to "DAILY QUIZ CLEARED ($cleanSub: $safeScore/$safeTotal • $pct%)! +$xpAdded XP$coinNote"
+    }
+
+    fun syncQuizResultFromFirebase(ctx: Context, onResult: ((Boolean, String) -> Unit)? = null) {
+        val uid = NovaCloudHub.getCurrentUser()?.uid
+        if (uid.isNullOrBlank()) {
+            onResult?.invoke(false, "Sign in with Google to auto-sync Quiz from Firebase.")
+            return
+        }
+        val tKey = todayKey()
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("system_quiz_results")
+                .child(uid)
+                .child(tKey)
+                .get()
+                .addOnSuccessListener { snap ->
+                    if (!snap.exists()) {
+                        onResult?.invoke(false, "No submitted quiz found for today yet.")
+                        return@addOnSuccessListener
+                    }
+                    val score = (snap.child("score").getValue(Long::class.java) ?: 0L).toInt()
+                    val total = (snap.child("total").getValue(Long::class.java) ?: 10L).toInt()
+                    val subject = snap.child("subject").getValue(String::class.java) ?: "Random Mix"
+                    val (ok, msg) = recordDailyQuizResult(ctx, subject, score, total, tKey)
+                    onResult?.invoke(ok, msg)
+                }
+                .addOnFailureListener {
+                    onResult?.invoke(false, "Could not reach Firebase right now.")
+                }
+        } catch (_: Throwable) {
+            onResult?.invoke(false, "Firebase quiz sync unavailable.")
+        }
+    }
+
+    // ================= DAY / WEEK ROLLOVER & XP WITH BUFF MULTIPLIER =================
 
     private fun ensureDayAndWeekRollover(ctx: Context) {
         val p = prefs(ctx)
@@ -575,6 +1054,10 @@ object NovaSystemEngine {
                 .putBoolean("today_100_claimed", false)
                 .putBoolean("today_pass_xp_claimed", false)
                 .putInt("today_social_penalty_buckets", 0)
+                .putBoolean("today_quiz_done", false)
+                .putInt("today_quiz_score", 0)
+                .putInt("today_quiz_total", 10)
+                .putString("today_quiz_subject", "")
                 .apply()
             scheduleMorningWakeAlarm(ctx)
         } else if (lastDay.isEmpty()) {
@@ -603,11 +1086,10 @@ object NovaSystemEngine {
             p.getInt("today_dungeon_min", 0) +
             p.getInt("today_offline_min", 0)
         val wasHoliday = p.getBoolean("day_was_holiday_$finishedDayKey", false)
-        val passReqMin = if (wasHoliday) 252 else 192 // 70% of 6h = 252m, 80% of 4h = 192m
+        val passReqMin = if (wasHoliday) 252 else 192
         val socialMin = p.getInt("today_social_cached_min", 0)
         val socialLimit = if (wasHoliday) 180 else 90
 
-        // Social media self-control rewards for completed day
         if (socialMin <= socialLimit && studiedMin >= 30) {
             val pct = (socialMin * 100) / socialLimit.coerceAtLeast(1)
             addXpInternal(ctx, 15, respectWeeklyCap = true)
@@ -625,6 +1107,7 @@ object NovaSystemEngine {
             val nextStreak = p.getInt("streak_days", 0) + 1
             p.edit().putInt("streak_days", nextStreak).apply()
             incrementStat(ctx, "stat_con", 1)
+            checkAndUnlockAutoAchievements(ctx)
         } else {
             val shields = p.getInt("streak_shields", 0)
             if (shields > 0) {
@@ -652,7 +1135,8 @@ object NovaSystemEngine {
         val totalStudied = p.getInt("weekly_total_study_min", 0)
         if (penalties == 0 && gameMin <= gameLimit && totalStudied >= 900) {
             addXpInternal(ctx, 40, respectWeeklyCap = false)
-            addCoinsInternal(ctx, 10)
+            val monkBonus = if (getOwnedItems(ctx).contains("title_iron_monk")) 2 else 0
+            addCoinsInternal(ctx, 10 + monkBonus)
             incrementStat(ctx, "stat_dis", 2)
         }
     }
@@ -663,9 +1147,18 @@ object NovaSystemEngine {
         val oldXp = p.getInt("total_xp", 0)
         val oldRank = getRankForXp(oldXp).code
         val weekEarned = p.getInt("weekly_xp_earned", 0)
-        val allowedDelta = if (delta > 0 && respectWeeklyCap) {
-            (WEEKLY_XP_CAP - weekEarned).coerceAtLeast(0).let { delta.coerceAtMost(it) }
+
+        // Apply active permanent + temporary title buffs on positive XP gains (still strictly under 780 XP/week cap!)
+        val boostedDelta = if (delta > 0) {
+            val permPct = getPermanentXpBuffPct(ctx)
+            val (tempPct, _, _) = getActiveTempBuff(ctx)
+            val totalBonusPct = (permPct + tempPct).coerceAtMost(25)
+            delta + ((delta * totalBonusPct) / 100)
         } else delta
+
+        val allowedDelta = if (boostedDelta > 0 && respectWeeklyCap) {
+            (WEEKLY_XP_CAP - weekEarned).coerceAtLeast(0).let { boostedDelta.coerceAtMost(it) }
+        } else boostedDelta
 
         val newXp = (oldXp + allowedDelta).coerceAtLeast(0)
         val newWeekEarned = if (allowedDelta > 0) weekEarned + allowedDelta else weekEarned
@@ -703,7 +1196,6 @@ object NovaSystemEngine {
         val holiday = isHolidayToday(ctx)
         p.edit().putBoolean("day_was_holiday_$tKey", holiday).apply()
 
-        // 1. Sync in-app PDF + tracked study apps minutes
         val studySec = appStudySecondsToday ?: try {
             UsageTrackerManager.getTodayStats(ctx).totalStudySeconds
         } catch (_: Throwable) {
@@ -721,7 +1213,6 @@ object NovaSystemEngine {
             applyStudyProgressToPenaltyAndStats(ctx, deltaMin)
         }
 
-        // 2. Real-Time Social Media (Daily) & Games (Weekly 9h) via UsageStatsManager
         if (UsageTrackerManager.hasUsageAccessPermission(ctx)) {
             val socialMin = queryTodaySocialMinutes(ctx)
             val gameMin = queryWeeklyGameMinutes(ctx)
@@ -730,7 +1221,6 @@ object NovaSystemEngine {
                 .putInt("weekly_game_cached_min", gameMin)
                 .apply()
 
-            // Deduct over-limit social XP (per extra 15 min bucket)
             val socialLimit = if (holiday) 180 else 90
             if (socialMin > socialLimit) {
                 val buckets = (socialMin - socialLimit) / 15
@@ -742,7 +1232,6 @@ object NovaSystemEngine {
                 }
             }
 
-            // Deduct over-limit weekly game XP (per extra 15 min bucket)
             val gameLimit = getWeeklyGameLimitMinutes(ctx)
             if (gameMin > gameLimit) {
                 val buckets = (gameMin - gameLimit) / 15
@@ -755,11 +1244,9 @@ object NovaSystemEngine {
             }
         }
 
-        // 3. Check Today's Study Pass (80%/70%) & 100% Coin Reward
         checkDailyStudyMilestones(ctx)
-
-        // 4. Update active Dungeon heartbeat (Awake check + Safe App / Distraction check)
         tickDungeonWatchdog(ctx)
+        checkAndUnlockAutoAchievements(ctx)
 
         return getSnapshot(ctx)
     }
@@ -787,7 +1274,7 @@ object NovaSystemEngine {
 
     private fun checkDailyStudyMilestones(ctx: Context) {
         val p = prefs(ctx)
-        if (p.getBoolean("penalty_active", false)) return // No new XP until Penalty cleared!
+        if (p.getBoolean("penalty_active", false)) return
         val holiday = isHolidayToday(ctx)
         val targetMin = if (holiday) 360 else 240
         val passMin = if (holiday) 252 else 192
@@ -812,13 +1299,25 @@ object NovaSystemEngine {
         }
     }
 
-    // ================= WAKE-UP QUEST (EARLY BIRD FROM 4:00 AM) =================
+    // ================= STRICT WAKE-UP QUEST (3:50 AM – 7:00 AM ONLY!) =================
 
-    fun isEarlyBirdWindowNow(ctx: Context): Boolean {
+    fun isWakeWindowOpenNow(): Boolean {
         val cal = Calendar.getInstance()
         val minsOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val targetMins = if (isHolidayToday(ctx)) (7 * 60) else (5 * 60 + 30)
-        return minsOfDay in (4 * 60)..(targetMins + 20)
+        return minsOfDay in WAKE_OPEN_MIN_OF_DAY..WAKE_CLOSE_MIN_OF_DAY
+    }
+
+    fun getWakeWindowHint(ctx: Context): String {
+        val holiday = isHolidayToday(ctx)
+        val cal = Calendar.getInstance()
+        val mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return when {
+            mins < WAKE_OPEN_MIN_OF_DAY -> "LOCKED — Opens strictly at 3:50 AM (till 7:00 AM)"
+            mins > WAKE_CLOSE_MIN_OF_DAY -> "WINDOW CLOSED (7:00 AM passed) — Opens tomorrow at 3:50 AM"
+            holiday -> "OPEN NOW (3:50 AM – 7:00 AM) • Holiday full reward active!"
+            mins <= (5 * 60 + 30) -> "OPEN NOW (3:50 AM – 5:30 AM) • Full XP + Early Bird active!"
+            else -> "OPEN NOW (Late Window till 7:00 AM) • +5 XP check-in"
+        }
     }
 
     fun generateWakeChallenge(): Triple<String, Int, String> {
@@ -854,17 +1353,19 @@ object NovaSystemEngine {
         }
         val cal = Calendar.getInstance()
         val minsOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val holiday = isHolidayToday(ctx)
-        val targetMins = if (holiday) (7 * 60) else (5 * 60 + 30)
-
-        if (minsOfDay < 4 * 60) {
-            return false to "Early Bird Wake-Up opens at 4:00 AM!"
+        if (minsOfDay < WAKE_OPEN_MIN_OF_DAY || minsOfDay > WAKE_CLOSE_MIN_OF_DAY) {
+            return false to "Wake-Up Quest ONLY works between 3:50 AM and 7:00 AM!"
         }
 
+        val holiday = isHolidayToday(ctx)
+        val targetMins = if (holiday) (7 * 60) else (5 * 60 + 30)
         val isEarly = minsOfDay <= (targetMins - 15)
-        val onTime = minsOfDay <= (targetMins + 15)
+        val onTime = minsOfDay <= targetMins
 
         p.edit().putBoolean("today_wake_done", true).apply()
+        if (onTime) {
+            p.edit().putInt("total_early_wakes", p.getInt("total_early_wakes", 0) + 1).apply()
+        }
         cancelTodayWakeAlarm(ctx)
 
         val msg = when {
@@ -883,9 +1384,10 @@ object NovaSystemEngine {
             else -> {
                 val xp = addXpInternal(ctx, 5, respectWeeklyCap = true)
                 playSystemSound(ctx, SoundKind.NOTIFY)
-                "Late Check-in logged (+$xp XP). Aim before ${if (holiday) "7:00 AM" else "5:30 AM"} tomorrow!"
+                "Late Check-in logged (+$xp XP). Aim before 5:30 AM tomorrow!"
             }
         }
+        checkAndUnlockAutoAchievements(ctx)
         notifyStateChanged(ctx)
         return true to msg
     }
@@ -1014,7 +1516,7 @@ object NovaSystemEngine {
         return true to "Logged +$accepted min offline study ($cleanTopic). Remaining weekly quota: ${weeklyQuota - newUsed} min"
     }
 
-    // ================= ENTER DUNGEON (5 XP/HOUR, MAX 15 XP/DAY + PARENT PAUSE + AWAKE CHECK) =================
+    // ================= ENTER DUNGEON (5 XP/HOUR, MAX 15/18 XP/DAY + PARENT PAUSE + AWAKE CHECK) =================
 
     fun getDungeonState(ctx: Context): DungeonState {
         val p = prefs(ctx)
@@ -1030,7 +1532,7 @@ object NovaSystemEngine {
         val pending = p.getBoolean("dungeon_awake_pending", false)
         val deadline = p.getLong("dungeon_awake_deadline_ms", 0L)
         val xpToday = p.getInt("today_dungeon_xp", 0)
-        return DungeonState(active, paused, pauseReason, liveElapsed, pending, deadline, xpToday)
+        return DungeonState(active, paused, pauseReason, liveElapsed, pending, deadline, xpToday, getDungeonDailyXpCap(ctx))
     }
 
     fun startDungeon(ctx: Context): Pair<Boolean, String> {
@@ -1052,7 +1554,7 @@ object NovaSystemEngine {
             .apply()
         playSystemSound(ctx, SoundKind.OPEN)
         notifyStateChanged(ctx)
-        return true to "DUNGEON ENTERED! Lock phone & study. Rate: 5 XP/hr (max 15 XP/day)."
+        return true to "DUNGEON ENTERED! Lock phone & study. Rate: 5 XP/hr (max ${getDungeonDailyXpCap(ctx)} XP/day)."
     }
 
     fun pauseDungeon(ctx: Context, reason: String = "Parent / Safe Pause"): Pair<Boolean, String> {
@@ -1137,20 +1639,22 @@ object NovaSystemEngine {
             return false to "Session under 10 min ($totalMin min) — not counted."
         }
 
-        // Strict anti-cheat Dungeon XP: 5 XP/hour, MAX 15 XP/day cap!
+        val maxCap = getDungeonDailyXpCap(ctx)
         val rawXp = ((totalMin * DUNGEON_XP_PER_HOUR) / 60).coerceAtLeast(if (totalMin >= 15) 1 else 0)
         val xpAlreadyToday = p.getInt("today_dungeon_xp", 0)
-        val remainingCap = (DUNGEON_MAX_XP_PER_DAY - xpAlreadyToday).coerceAtLeast(0)
+        val remainingCap = (maxCap - xpAlreadyToday).coerceAtLeast(0)
         val grantedDungeonXp = if (p.getBoolean("penalty_active", false)) 0 else rawXp.coerceAtMost(remainingCap)
 
         val actualAddedXp = if (grantedDungeonXp > 0) addXpInternal(ctx, grantedDungeonXp, respectWeeklyCap = true) else 0
         val newTodayDungeonMin = p.getInt("today_dungeon_min", 0) + totalMin
         val newWeekStudy = p.getInt("weekly_total_study_min", 0) + totalMin
+        val newLifetimeDun = p.getInt("total_lifetime_dungeon_min", 0) + totalMin
 
         p.edit()
             .putInt("today_dungeon_min", newTodayDungeonMin)
             .putInt("today_dungeon_xp", xpAlreadyToday + actualAddedXp)
             .putInt("weekly_total_study_min", newWeekStudy)
+            .putInt("total_lifetime_dungeon_min", newLifetimeDun)
             .apply()
 
         if (totalMin >= 45) {
@@ -1158,10 +1662,11 @@ object NovaSystemEngine {
         }
         applyStudyProgressToPenaltyAndStats(ctx, totalMin)
         checkDailyStudyMilestones(ctx)
+        checkAndUnlockAutoAchievements(ctx)
         playSystemSound(ctx, SoundKind.CLEAR)
         notifyStateChanged(ctx)
 
-        val capNote = if (xpAlreadyToday + actualAddedXp >= DUNGEON_MAX_XP_PER_DAY) " (15 XP/day Dungeon cap hit)" else ""
+        val capNote = if (xpAlreadyToday + actualAddedXp >= maxCap) " ($maxCap XP/day Dungeon cap hit)" else ""
         return true to "DUNGEON CLEARED! +$totalMin min study • +$actualAddedXp XP$capNote"
     }
 
@@ -1175,7 +1680,6 @@ object NovaSystemEngine {
         val runDelta = (now - startMs).coerceAtLeast(0L)
         val awakeTotal = p.getLong("dungeon_awake_accum_ms", 0L) + runDelta
 
-        // 1. Check if user opened a Distraction app (BGMI/IG/Snapchat/Games) > 20s during active Dungeon
         if (UsageTrackerManager.hasUsageAccessPermission(ctx)) {
             val badApp = detectRecentDistractionInWindow(ctx, (now - 90_000L).coerceAtLeast(startMs), now)
             if (badApp != null) {
@@ -1192,7 +1696,6 @@ object NovaSystemEngine {
             }
         }
 
-        // 2. 40-minute Awake Check (ONLY while active & NOT paused!)
         val pending = p.getBoolean("dungeon_awake_pending", false)
         if (!pending && awakeTotal >= AWAKE_CHECK_INTERVAL_MS) {
             p.edit()
@@ -1236,7 +1739,9 @@ object NovaSystemEngine {
         }
         val clean = raidTitle.trim().ifEmpty { "3-Hour Full PYQ Paper Raid" }
         val xp = addXpInternal(ctx, 40, respectWeeklyCap = true)
-        addCoinsInternal(ctx, 10)
+        val extraBossCoin = if (getOwnedItems(ctx).contains("title_shadow_strategist")) 1 else 0
+        val totalCoins = 10 + extraBossCoin
+        addCoinsInternal(ctx, totalCoins)
         incrementStat(ctx, "stat_int", 2)
         incrementStat(ctx, "stat_foc", 2)
         p.edit()
@@ -1245,7 +1750,7 @@ object NovaSystemEngine {
             .apply()
         playSystemSound(ctx, SoundKind.RANK_UP)
         notifyStateChanged(ctx)
-        return true to "BOSS RAID CONQUERED ($clean)! +$xp XP & +10 Coins"
+        return true to "BOSS RAID CONQUERED ($clean)! +$xp XP & +$totalCoins Coins"
     }
 
     fun getWeeklyReport(ctx: Context): WeeklyReport {
@@ -1282,6 +1787,7 @@ object NovaSystemEngine {
         val wKey = weekKey()
         val owned = getOwnedItems(ctx)
         return when (itemId) {
+            "extra_snowy_pack" -> if (isSnowPackOwned(ctx)) 1 else 0
             "offline_boost" -> if (p.getString("offline_boost_week", "") == wKey) 1 else 0
             "game_pass" -> if (p.getString("game_pass_week", "") == wKey) 1 else 0
             "streak_shield" -> p.getInt("streak_shields", 0).coerceAtLeast(0)
@@ -1292,7 +1798,7 @@ object NovaSystemEngine {
 
     fun getOwnedCosmeticCount(ctx: Context): Int {
         val owned = getOwnedItems(ctx)
-        return SHOP_ITEMS.count { it.isCosmetic && owned.contains(it.id) }
+        return SHOP_ITEMS.count { it.isCosmetic && (owned.contains(it.id) || (it.id == "extra_snowy_pack" && isSnowPackOwned(ctx))) }
     }
 
     fun buyOrEquipShopItem(ctx: Context, itemId: String): Pair<Boolean, String> {
@@ -1304,7 +1810,12 @@ object NovaSystemEngine {
         val wKey = weekKey()
         val mKey = monthKey()
 
-        // Cosmetic already owned -> equip directly!
+        // Extra Snowy Pack already unlocked (or Dev account!) -> toggle Snow White Frost Theme
+        if (item.id == "extra_snowy_pack" && isSnowPackOwned(ctx)) {
+            return toggleSnowWhiteTheme(ctx)
+        }
+
+        // Cosmetic Skin / Title already owned -> equip directly!
         if (item.isCosmetic && owned.contains(item.id)) {
             if (item.tag == "SKIN") {
                 p.edit().putString("equipped_skin", item.id).apply()
@@ -1312,14 +1823,10 @@ object NovaSystemEngine {
                 notifyStateChanged(ctx)
                 return true to "Equipped ${item.name}!"
             } else if (item.tag == "TITLE") {
-                p.edit().putString("equipped_title", "Board Monarch").apply()
-                playSystemSound(ctx, SoundKind.OPEN)
-                notifyStateChanged(ctx)
-                return true to "Equipped [Board Monarch] title!"
+                return equipTitle(ctx, item.id)
             }
         }
 
-        // If user already owns a stored Mercy Scroll & penalty is active -> activate it free!
         if (item.id == "mercy_scroll" && p.getInt("mercy_scrolls", 0) > 0 && p.getBoolean("penalty_active", false)) {
             p.edit()
                 .putInt("mercy_scrolls", (p.getInt("mercy_scrolls", 1) - 1).coerceAtLeast(0))
@@ -1331,30 +1838,13 @@ object NovaSystemEngine {
             return true to "Used stored Mercy Scroll! Penalty Zone cleared."
         }
 
-        // Strict cooldown & inventory checks
         when (item.id) {
-            "offline_boost" -> {
-                if (p.getString("offline_boost_week", "") == wKey) {
-                    return false to "Already active this week (Owned: 1). Resets Monday."
-                }
-            }
-            "game_pass" -> {
-                if (p.getString("game_pass_week", "") == wKey) {
-                    return false to "Already active this week (Owned: 1). Max 1/week!"
-                }
-            }
-            "streak_shield" -> {
-                if (p.getInt("streak_shields", 0) >= 1) {
-                    return false to "Max 1 Streak Shield allowed in bag at a time!"
-                }
-            }
+            "offline_boost" -> if (p.getString("offline_boost_week", "") == wKey) return false to "Already active this week (Owned: 1). Resets Monday."
+            "game_pass" -> if (p.getString("game_pass_week", "") == wKey) return false to "Already active this week (Owned: 1). Max 1/week!"
+            "streak_shield" -> if (p.getInt("streak_shields", 0) >= 1) return false to "Max 1 Streak Shield allowed in bag at a time!"
             "mercy_scroll" -> {
-                if (p.getInt("mercy_scrolls", 0) >= 1) {
-                    return false to "You already hold 1 Mercy Scroll in bag!"
-                }
-                if (p.getString("mercy_scroll_month", "") == mKey) {
-                    return false to "Penalty Mercy Scroll can only be bought once per month!"
-                }
+                if (p.getInt("mercy_scrolls", 0) >= 1) return false to "You already hold 1 Mercy Scroll in bag!"
+                if (p.getString("mercy_scroll_month", "") == mKey) return false to "Penalty Mercy Scroll can only be bought once per month!"
             }
         }
 
@@ -1364,20 +1854,30 @@ object NovaSystemEngine {
 
         p.edit().putInt("coins", coins - item.cost).apply()
 
-        val msg = when (item.id) {
-            "offline_boost" -> {
+        val msg = when {
+            item.id == "extra_snowy_pack" -> {
+                owned.add("extra_snowy_pack")
+                p.edit()
+                    .putStringSet("owned_cosmetics", owned)
+                    .putBoolean("extra_snowy_enabled", true)
+                    .putBoolean("snow_white_theme_enabled", true)
+                    .apply()
+                try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
+                "Extra Snowy + Snow-White Frost Pack UNLOCKED & Activated on all widgets!"
+            }
+            item.id == "offline_boost" -> {
                 p.edit().putString("offline_boost_week", wKey).apply()
                 "Activated +1h Offline Study Quota for this week!"
             }
-            "game_pass" -> {
+            item.id == "game_pass" -> {
                 p.edit().putString("game_pass_week", wKey).apply()
                 "Activated +1h Legal Game Quota (Now 10h this week)!"
             }
-            "streak_shield" -> {
+            item.id == "streak_shield" -> {
                 p.edit().putInt("streak_shields", 1).apply()
                 "Streak Shield stored! Will auto-protect your streak once."
             }
-            "mercy_scroll" -> {
+            item.id == "mercy_scroll" -> {
                 if (p.getBoolean("penalty_active", false)) {
                     p.edit()
                         .putBoolean("penalty_active", false)
@@ -1393,13 +1893,18 @@ object NovaSystemEngine {
                     "Mercy Scroll stored in bag (Owned: 1)! Tap again if Penalty activates."
                 }
             }
-            "title_monarch" -> {
+            item.tag == "TITLE" -> {
+                val tDef = TITLES.firstOrNull { it.id == item.id }
                 owned.add(item.id)
                 p.edit()
                     .putStringSet("owned_cosmetics", owned)
-                    .putString("equipped_title", "Board Monarch")
+                    .putString("equipped_title_id", item.id)
+                    .putString("equipped_title", tDef?.name ?: item.name)
                     .apply()
-                "Unlocked & Equipped [Board Monarch] title!"
+                if (tDef != null) {
+                    activateTempBuff(ctx, tDef.tempBuffPct, 24, "${tDef.name} Unlock Boost")
+                }
+                "Unlocked & Equipped [${tDef?.name ?: item.name}]! ${tDef?.permExtraNote ?: ""}"
             }
             else -> {
                 owned.add(item.id)
@@ -1470,7 +1975,6 @@ object NovaSystemEngine {
             }
         } catch (_: Throwable) {
         }
-        // Merge games detected in recent usage events (covers Android 11+ package visibility)
         try {
             val existingPkgs = out.map { it.first }.toMutableSet()
             val now = System.currentTimeMillis()
@@ -1499,9 +2003,7 @@ object NovaSystemEngine {
                 val pkg = ev.packageName ?: continue
                 when (ev.eventType) {
                     UsageEvents.Event.MOVE_TO_FOREGROUND,
-                    UsageEvents.Event.ACTIVITY_RESUMED -> {
-                        activeStarts[pkg] = ev.timeStamp
-                    }
+                    UsageEvents.Event.ACTIVITY_RESUMED -> activeStarts[pkg] = ev.timeStamp
                     UsageEvents.Event.MOVE_TO_BACKGROUND,
                     UsageEvents.Event.ACTIVITY_PAUSED -> {
                         val st = activeStarts.remove(pkg)
@@ -1519,17 +2021,14 @@ object NovaSystemEngine {
 
     private fun isTrackedSocialPackage(pkg: String): Boolean {
         if (!SOCIAL_PACKAGES.contains(pkg)) return false
-        // Developer/Admin excludes Facebook automatically; all other users track Facebook too!
         if (isDeveloperAccount() && FACEBOOK_PACKAGES.contains(pkg)) return false
         return true
     }
 
     private fun isTrackedGamePackage(pkg: String, installedGamePkgs: Set<String>, ignored: Set<String>): Boolean {
-        // Developer/Admin: strictly track ONLY BGMI (Free Fire & brother's other games auto-excluded!)
         if (isDeveloperAccount()) {
             return BGMI_ONLY_PACKAGES.contains(pkg)
         }
-        // All other users: track BGMI, Free Fire, Free Fire MAX & all installed games (minus Ignored list)
         if (ignored.contains(pkg)) return false
         return installedGamePkgs.contains(pkg) || KNOWN_GAME_HINTS.any { pkg.startsWith(it, true) }
     }
@@ -1541,9 +2040,7 @@ object NovaSystemEngine {
         for ((pkg, ms) in usage) {
             if (ms < 20_000L) continue
             if (SAFE_DUNGEON_PACKAGES.contains(pkg)) continue
-            val isSocial = isTrackedSocialPackage(pkg)
-            val isTrackedGame = isTrackedGamePackage(pkg, installedGames, ignored)
-            if (isSocial || isTrackedGame) {
+            if (isTrackedSocialPackage(pkg) || isTrackedGamePackage(pkg, installedGames, ignored)) {
                 return resolveAppLabel(ctx, pkg)
             }
         }
@@ -1607,13 +2104,21 @@ object NovaSystemEngine {
         val targetMin = if (holiday) 360 else 240
         val passMin = if (holiday) 252 else 192
         val passPct = if (holiday) 70 else 80
-        val equippedTitle = p.getString("equipped_title", "")?.takeIf { it.isNotBlank() } ?: rank.title
+
+        val eqTitleId = p.getString("equipped_title_id", "") ?: ""
+        val eqTitleDef = TITLES.firstOrNull { it.id == eqTitleId && getOwnedItems(ctx).contains(it.id) }
+        val equippedTitle = eqTitleDef?.name ?: p.getString("equipped_title", "")?.takeIf { it.isNotBlank() } ?: rank.title
+        val equippedTitleRarity = eqTitleDef?.rarity ?: RarityTier.COMMON
+        val equippedTitleIcon = eqTitleDef?.iconKind ?: "sunrise"
 
         val user = NovaCloudHub.getCurrentUser()
         val playerName = WidgetRefreshHelper.getCustomDisplayName(ctx).ifBlank {
             user?.displayName ?: PrefsManager(ctx).devName.ifBlank { "Player" }
         }
         val daysToBoard = try { PrefsManager(ctx).getDaysUntilExam() } catch (_: Throwable) { 52 }
+        val (tempPct, tempRem, tempLbl) = getActiveTempBuff(ctx)
+        val ownedSet = getOwnedItems(ctx)
+        val ownedTitlesCnt = TITLES.count { ownedSet.contains(it.id) }
 
         return SystemSnapshot(
             playerName = playerName,
@@ -1629,13 +2134,17 @@ object NovaSystemEngine {
             statDis = p.getInt("stat_dis", 10),
             statCon = p.getInt("stat_con", 10),
             rank = rank,
+            equippedTitleId = eqTitleDef?.id ?: "",
             equippedTitle = equippedTitle,
+            equippedTitleRarity = equippedTitleRarity,
+            equippedTitleIcon = equippedTitleIcon,
             equippedSkin = getEquippedSkin(ctx),
             isHolidayToday = holiday,
             isSundayAuto = isTodaySunday(),
             wakeTargetLabel = if (holiday) "7:00 AM" else "5:30 AM",
             wakeDoneToday = p.getBoolean("today_wake_done", false),
-            earlyBirdEligible = isEarlyBirdWindowNow(ctx),
+            wakeWindowOpenNow = isWakeWindowOpenNow(),
+            wakeWindowHint = getWakeWindowHint(ctx),
             todayAppStudyMin = appMin,
             todayDungeonMin = dunMin,
             todayOfflineMin = offMin,
@@ -1658,7 +2167,22 @@ object NovaSystemEngine {
             soundEnabled = isSoundEnabled(ctx),
             ignoredGamesCount = getIgnoredGamePackages(ctx).size,
             canEditIgnoredGamesNow = canEditIgnoredGamesNow(ctx),
-            daysToBoard = daysToBoard
+            daysToBoard = daysToBoard,
+            todayQuizDone = p.getBoolean("today_quiz_done", false),
+            todayQuizScore = p.getInt("today_quiz_score", 0),
+            todayQuizTotal = p.getInt("today_quiz_total", 10),
+            todayQuizSubject = p.getString("today_quiz_subject", "") ?: "",
+            totalQuiz80Passes = p.getInt("total_quiz_80_passes", 0),
+            totalQuiz85Mastery = p.getInt("total_quiz_85_mastery", 0),
+            snowPackOwned = isSnowPackOwned(ctx),
+            extraSnowyActive = isExtraSnowyEnabled(ctx),
+            snowWhiteThemeActive = isSnowWhiteThemeEnabled(ctx),
+            permXpBuffPct = getPermanentXpBuffPct(ctx),
+            tempBuffPct = tempPct,
+            tempBuffRemainingMs = tempRem,
+            tempBuffLabel = tempLbl,
+            ownedTitlesCount = ownedTitlesCnt,
+            totalTitlesCount = TITLES.size
         )
     }
 
@@ -1667,6 +2191,13 @@ object NovaSystemEngine {
         val h = m / 60
         val rem = m % 60
         return if (h > 0) "${h}h ${rem}m" else "${rem}m"
+    }
+
+    fun formatHoursRemaining(ms: Long): String {
+        val totalMin = (ms / 60_000L).toInt().coerceAtLeast(0)
+        val h = totalMin / 60
+        val m = totalMin % 60
+        return if (h > 0) "${h}h ${m}m" else "${m}m"
     }
 
     fun backupToFirebaseQuietly(ctx: Context) {
@@ -1685,6 +2216,8 @@ object NovaSystemEngine {
                     "statCon" to p.getInt("stat_con", 10),
                     "equippedSkin" to (p.getString("equipped_skin", "skin_blue") ?: "skin_blue"),
                     "equippedTitle" to (p.getString("equipped_title", "") ?: ""),
+                    "equippedTitleId" to (p.getString("equipped_title_id", "") ?: ""),
+                    "ownedCsv" to getOwnedItems(ctx).joinToString(","),
                     "updatedAtMs" to System.currentTimeMillis()
                 )
                 FirebaseDatabase.getInstance().getReference("system_profiles").child(uid).updateChildren(map)
@@ -1704,6 +2237,8 @@ object NovaSystemEngine {
                     val xp = (snap.child("totalXp").getValue(Long::class.java) ?: 0L).toInt()
                     val coins = (snap.child("coins").getValue(Long::class.java) ?: 0L).toInt()
                     if (xp > 0 || coins > 0) {
+                        val ownedCsv = snap.child("ownedCsv").getValue(String::class.java) ?: ""
+                        val restoredOwned = ownedCsv.split(",").filter { it.isNotBlank() }.toMutableSet().apply { add("skin_blue") }
                         p.edit()
                             .putInt("total_xp", xp)
                             .putInt("coins", coins)
@@ -1715,6 +2250,8 @@ object NovaSystemEngine {
                             .putInt("stat_con", (snap.child("statCon").getValue(Long::class.java) ?: 10L).toInt())
                             .putString("equipped_skin", snap.child("equippedSkin").getValue(String::class.java) ?: "skin_blue")
                             .putString("equipped_title", snap.child("equippedTitle").getValue(String::class.java) ?: "")
+                            .putString("equipped_title_id", snap.child("equippedTitleId").getValue(String::class.java) ?: "")
+                            .putStringSet("owned_cosmetics", restoredOwned)
                             .apply()
                         notifyStateChanged(ctx)
                     }
@@ -1755,8 +2292,8 @@ object NovaSystemEngine {
             val n = NotificationCompat.Builder(appCtx, WAKE_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_clock)
                 .setColor(Color.parseColor("#00E5FF"))
-                .setContentTitle("[SYSTEM] WAKE-UP QUEST ACTIVE ($targetStr)")
-                .setContentText("Tap now & solve 2 quick checks to claim +15 XP & protect your Discipline!")
+                .setContentTitle("[SYSTEM] WAKE-UP QUEST OPEN ($targetStr)")
+                .setContentText("Window open 3:50 AM – 7:00 AM! Tap now & verify to claim +15 XP.")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
@@ -1768,22 +2305,22 @@ object NovaSystemEngine {
         }
     }
 
-    // ================= 4x2 FLAGSHIP SOLO LEVELING WINTER FROST WIDGET RENDERER =================
+    // ================= 4x2 POLISHED SOLO LEVELING WIDGET (EXACT CENTERED 'E', ZERO OVERLAP, SNOW WHITE & EXTRA SNOWY!) =================
 
     private fun drawCrystalSnowflake(c: Canvas, cx: Float, cy: Float, radius: Float, paint: Paint) {
         for (i in 0 until 6) {
-            val ang = (PI / 3.0) * i
-            val ex = cx + (radius * kotlin.math.cos(ang)).toFloat()
+            val ang = (PI / 3.0) * i - PI / 2.0
+            val ex = cx + (radius * cos(ang)).toFloat()
             val ey = cy + (radius * sin(ang)).toFloat()
             c.drawLine(cx, cy, ex, ey, paint)
-            val midX = cx + (radius * 0.60f * kotlin.math.cos(ang)).toFloat()
+            val midX = cx + (radius * 0.60f * cos(ang)).toFloat()
             val midY = cy + (radius * 0.60f * sin(ang)).toFloat()
             val brLen = radius * 0.34f
             for (side in intArrayOf(-1, 1)) {
                 val bAng = ang + side * (PI / 4.2)
                 c.drawLine(
                     midX, midY,
-                    midX + (brLen * kotlin.math.cos(bAng)).toFloat(),
+                    midX + (brLen * cos(bAng)).toFloat(),
                     midY + (brLen * sin(bAng)).toFloat(),
                     paint
                 )
@@ -1812,298 +2349,348 @@ object NovaSystemEngine {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
 
-        val accentHex = if (snap.penaltyActive) "#EF4444" else snap.equippedSkin.primaryHex
-        val secHex = if (snap.penaltyActive) "#FB7185" else snap.equippedSkin.secondaryHex
-        val bgTopHex = if (snap.penaltyActive) "#2B0814" else snap.equippedSkin.bgTopHex
-        val bgBotHex = if (snap.penaltyActive) "#0C0207" else snap.equippedSkin.bgBotHex
+        val isWhite = snap.snowWhiteThemeActive && !snap.penaltyActive
+        val isExtraSnow = snap.extraSnowyActive
+        val isMythicEquipped = snap.equippedTitleRarity == RarityTier.MYTHIC && !snap.penaltyActive
+
+        val accentHex = when {
+            snap.penaltyActive -> "#EF4444"
+            isMythicEquipped -> "#FDE047"
+            isWhite -> "#0284C7"
+            else -> snap.equippedSkin.primaryHex
+        }
+        val secHex = when {
+            snap.penaltyActive -> "#FB7185"
+            isMythicEquipped -> "#EF4444"
+            isWhite -> "#38BDF8"
+            else -> snap.equippedSkin.secondaryHex
+        }
         val accent = Color.parseColor(accentHex)
         val sec = Color.parseColor(secHex)
-        val gold = Color.parseColor("#FDE047")
+        val gold = Color.parseColor(if (isWhite) "#B45309" else "#FDE047")
+        val textPrimary = if (isWhite) Color.parseColor("#0B1E3D") else Color.WHITE
+        val textSub = if (isWhite) Color.parseColor("#334155") else Color.parseColor("#CBD5E1")
+        val textMuted = if (isWhite) Color.parseColor("#475569") else Color.parseColor("#94A3B8")
 
         val outerRect = RectF(10f, 10f, w - 10f, h - 10f)
         val cardPath = buildChamferPath(outerRect, 30f)
 
-        // 1. Deep Obsidian + Midnight Frost Backdrop
+        // 1. Backdrop Gradient (Snow-White Translucent Frost OR Obsidian Hologram)
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f, 0f, w.toFloat(), h.toFloat(),
-                intArrayOf(Color.parseColor(bgTopHex), Color.parseColor("#040D1E"), Color.parseColor(bgBotHex)),
-                floatArrayOf(0f, 0.52f, 1f),
-                Shader.TileMode.CLAMP
-            )
+            shader = if (isWhite) {
+                LinearGradient(
+                    0f, 0f, w.toFloat(), h.toFloat(),
+                    intArrayOf(Color.parseColor("#EEF8FCFF"), Color.parseColor("#E6E6F4FF"), Color.parseColor("#ECDBEFFE")),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                val bgTopHex = if (snap.penaltyActive) "#2B0814" else snap.equippedSkin.bgTopHex
+                val bgBotHex = if (snap.penaltyActive) "#0C0207" else snap.equippedSkin.bgBotHex
+                LinearGradient(
+                    0f, 0f, w.toFloat(), h.toFloat(),
+                    intArrayOf(Color.parseColor(bgTopHex), Color.parseColor("#040D1E"), Color.parseColor(bgBotHex)),
+                    floatArrayOf(0f, 0.52f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
         })
 
         c.save()
         c.clipPath(cardPath)
 
-        // 2. Dual Hologram Aurora Glows (Left Rank Aura + Top-Right Frost Glow)
-        c.drawCircle(130f, 155f, 195f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 2. Ambient Rank Aura (left) + Winter Frost Top Cap (strictly background — ZERO text overlap!)
+        c.drawCircle(124f, 148f, 185f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                130f, 155f, 195f,
-                Color.argb(92, Color.red(accent), Color.green(accent), Color.blue(accent)),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
-        })
-        c.drawCircle(w - 110f, 55f, 250f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                w - 110f, 55f, 250f,
-                Color.argb(66, 186, 230, 253),
+                124f, 148f, 185f,
+                Color.argb(if (isWhite) 52 else 85, Color.red(accent), Color.green(accent), Color.blue(accent)),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
         })
 
-        // 3. Winter Frost Top Ice Rim + Crisp 6-Point Crystalline Snowflakes
-        c.drawRect(RectF(10f, 10f, w - 10f, 64f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Top Frost Mist
+        c.drawRect(RectF(10f, 10f, w - 10f, if (isExtraSnow) 72f else 54f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, 10f, 0f, 64f,
-                Color.argb(58, 224, 242, 254),
+                0f, 10f, 0f, if (isExtraSnow) 72f else 54f,
+                Color.argb(if (isExtraSnow) 95 else 48, 224, 242, 254),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
         })
+
+        // Extra Snowy Fluffy Snowdrift + Hanging Icicles along top rim!
+        if (isExtraSnow) {
+            val snowCap = Path().apply {
+                moveTo(10f, 10f); lineTo(w - 10f, 10f); lineTo(w - 10f, 24f)
+                cubicTo(w * 0.78f, 34f, w * 0.60f, 18f, w * 0.42f, 30f)
+                cubicTo(w * 0.25f, 38f, w * 0.12f, 20f, 10f, 28f)
+                close()
+            }
+            c.drawPath(snowCap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, 10f, 0f, 36f, Color.argb(230, 255, 255, 255), Color.argb(90, 186, 230, 253), Shader.TileMode.CLAMP)
+            })
+            val icicleP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(175, 224, 242, 254) }
+            val icicleXs = floatArrayOf(46f, 206f, 456f, 668f, 842f)
+            for (ix in icicleXs) {
+                val ic = Path().apply {
+                    moveTo(ix - 6f, 22f); lineTo(ix + 6f, 22f); lineTo(ix, 40f); close()
+                }
+                c.drawPath(ic, icicleP)
+            }
+        }
+
+        // Snowflakes placed ONLY in clean empty zones (never behind pills or text!)
         val crystalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2.0f
             strokeCap = Paint.Cap.ROUND
-            color = Color.argb(115, 224, 242, 254)
+            color = if (isWhite) Color.argb(120, 2, 132, 199) else Color.argb(if (isExtraSnow) 140 else 95, 224, 242, 254)
         }
-        drawCrystalSnowflake(c, 810f, 54f, 18f, crystalPaint)
-        drawCrystalSnowflake(c, 642f, 44f, 12f, crystalPaint)
-        drawCrystalSnowflake(c, 224f, 42f, 10f, crystalPaint)
-        drawCrystalSnowflake(c, 774f, 255f, 14f, crystalPaint)
+        drawCrystalSnowflake(c, 456f, 52f, 11f, crystalPaint)
+        drawCrystalSnowflake(c, 818f, 136f, 15f, crystalPaint)
+        drawCrystalSnowflake(c, 58f, 212f, 11f, crystalPaint)
+        if (isExtraSnow) {
+            drawCrystalSnowflake(c, 742f, 166f, 10f, crystalPaint)
+            drawCrystalSnowflake(c, 558f, 344f, 11f, crystalPaint)
+        }
 
-        val dotSnow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(130, 224, 242, 254) }
-        val microFlakes = arrayOf(
-            floatArrayOf(92f, 42f, 3.0f), floatArrayOf(342f, 34f, 2.5f), floatArrayOf(498f, 48f, 2.8f),
-            floatArrayOf(712f, 88f, 2.4f), floatArrayOf(835f, 122f, 3.2f), floatArrayOf(560f, 126f, 2.2f),
-            floatArrayOf(70f, 272f, 2.5f), floatArrayOf(612f, 286f, 2.3f)
-        )
-        for (f in microFlakes) c.drawCircle(f[0], f[1], f[2], dotSnow)
-
-        // Subtle Cyber Scanlines + Vertical Grid Accents
-        val scanPaint = Paint().apply { color = Color.argb(16, 125, 211, 252); strokeWidth = 1.4f }
-        var sy = 24f
+        val scanPaint = Paint().apply {
+            color = if (isWhite) Color.argb(14, 2, 132, 199) else Color.argb(14, 125, 211, 252)
+            strokeWidth = 1.4f
+        }
+        var sy = 26f
         while (sy < h - 18f) {
             c.drawLine(16f, sy, w - 16f, sy, scanPaint)
-            sy += 13f
+            sy += 14f
         }
         c.restore()
 
-        // 4. Double Chamfered Hologram Frame + Luminous Corner Tech Brackets
+        // 3. Double Chamfered Border (Mythic gets Yellow+Red fire border!)
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4.2f
+            strokeWidth = 4.4f
             shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), accent, sec, Shader.TileMode.CLAMP)
         })
-        val innerPath = buildChamferPath(RectF(21f, 21f, w - 21f, h - 21f), 24f)
-        c.drawPath(innerPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawPath(buildChamferPath(RectF(21f, 21f, w - 21f, h - 21f), 24f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.5f
             color = Color.argb(95, Color.red(accent), Color.green(accent), Color.blue(accent))
         })
 
-        // Glowing top & bottom center energy bars on border
-        val barGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E0F2FE")
-            strokeWidth = 5f
-            strokeCap = Paint.Cap.ROUND
-        }
-        c.drawLine(w / 2f - 68f, 11f, w / 2f + 68f, 11f, barGlow)
-        c.drawLine(w / 2f - 54f, h - 11f, w / 2f + 54f, h - 11f, barGlow)
-
-        // 5. Left 3D-Layered Rank Crest + Circular XP Arc Ring
+        // 4. LEFT RANK CREST — EXACT CENTERED 'E' + CLEAN 'RANK' SUBLABEL (ZERO COLLISION!)
         val rx = 122f
-        val ry = 152f
+        val ry = 148f
         val xpSpan = (snap.rank.nextXp - snap.rank.minXp).coerceAtLeast(1)
         val xpFrac = ((snap.totalXp - snap.rank.minXp).toFloat() / xpSpan.toFloat()).coerceIn(0f, 1f)
 
-        // Outer XP Ring Track + Active Arc
-        val ringRect = RectF(rx - 82f, ry - 82f, rx + 82f, ry + 82f)
+        val ringRect = RectF(rx - 84f, ry - 84f, rx + 84f, ry + 84f)
         c.drawArc(ringRect, 0f, 360f, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 7f
-            color = Color.argb(55, 148, 163, 184)
+            color = if (isWhite) Color.argb(45, 15, 23, 42) else Color.argb(55, 148, 163, 184)
         })
-        c.drawArc(ringRect, -90f, (360f * xpFrac).coerceAtLeast(14f), false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawArc(ringRect, -90f, (360f * xpFrac).coerceAtLeast(16f), false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 7f
+            strokeWidth = 7.5f
             strokeCap = Paint.Cap.ROUND
-            shader = LinearGradient(ringRect.left, ringRect.top, ringRect.right, ringRect.bottom, accent, gold, Shader.TileMode.CLAMP)
+            shader = LinearGradient(ringRect.left, ringRect.top, ringRect.right, ringRect.bottom, accent, sec, Shader.TileMode.CLAMP)
         })
 
-        // Inner Glowing Hexagon Emblem
-        val rr = 64f
+        val rr = 66f
         val hexPath = Path()
         for (i in 0..5) {
             val ang = (PI / 3.0) * i - (PI / 2.0)
-            val px = rx + (rr * kotlin.math.cos(ang)).toFloat()
+            val px = rx + (rr * cos(ang)).toFloat()
             val py = ry + (rr * sin(ang)).toFloat()
             if (i == 0) hexPath.moveTo(px, py) else hexPath.lineTo(px, py)
         }
         hexPath.close()
         c.drawPath(hexPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(rx, ry - rr, rx, ry + rr, Color.argb(120, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.parseColor("#CC051329"), Shader.TileMode.CLAMP)
+            shader = if (isWhite) {
+                LinearGradient(rx, ry - rr, rx, ry + rr, Color.parseColor("#FF0B2545"), Color.parseColor("#FF164E63"), Shader.TileMode.CLAMP)
+            } else {
+                LinearGradient(rx, ry - rr, rx, ry + rr, Color.argb(128, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.parseColor("#E6041024"), Shader.TileMode.CLAMP)
+            }
         })
         c.drawPath(hexPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3.8f
+            strokeWidth = 3.6f
             color = Color.parseColor("#E0F2FE")
         })
-        c.drawText(snap.rank.code, rx, ry + 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+
+        // Exact FontMetrics-centered Rank Letter slightly above center, leaving clean room for RANK below
+        val rankLetterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 72f
+            textSize = 62f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
-            setShadowLayer(14f, 0f, 0f, accent)
-        })
-        c.drawText("RANK", rx, ry + 48f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = gold
-            textSize = 15f
+            setShadowLayer(10f, 0f, 0f, accent)
+        }
+        val fmL = rankLetterPaint.fontMetrics
+        val letterCenterY = ry - 8f
+        val letterBaseline = letterCenterY - (fmL.ascent + fmL.descent) / 2f
+        c.drawText(snap.rank.code, rx, letterBaseline, rankLetterPaint)
+
+        val rankSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FDE047")
+            textSize = 15.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
             letterSpacing = 0.16f
-        })
+        }
+        val fmS = rankSubPaint.fontMetrics
+        val subCenterY = ry + 33f
+        c.drawText("RANK", rx, subCenterY - (fmS.ascent + fmS.descent) / 2f, rankSubPaint)
 
-        // 6. Top HUD Header Row: [THE SYSTEM] + Board Days Pill + Golden Coins Pill
+        // 5. TOP HUD ROW: [THE SYSTEM] + CLEAN 52D PILL + CLEAN COINS PILL
         val headerTag = if (snap.penaltyActive) "[ ! PENALTY ZONE ]" else "[ THE SYSTEM ]"
-        c.drawText(headerTag, 230f, 64f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawText(headerTag, 228f, 64f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accent
             textSize = 21f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            letterSpacing = 0.10f
+            letterSpacing = 0.08f
         })
 
-        // Board Days Pill
-        val daysPill = RectF(500f, 38f, 668f, 74f)
-        c.drawRoundRect(daysPill, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(55, 56, 189, 248)
+        val daysPill = RectF(492f, 37f, 666f, 75f)
+        c.drawRoundRect(daysPill, 19f, 19f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isWhite) Color.parseColor("#DBEAFE") else Color.argb(65, 56, 189, 248)
         })
-        c.drawRoundRect(daysPill, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawRoundRect(daysPill, 19f, 19f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 1.8f; color = accent
         })
-        c.drawText("${snap.daysToBoard}D TO BOARD", daysPill.centerX(), daysPill.centerY() + 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E0F2FE")
-            textSize = 16.5f
+        val daysTextP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isWhite) Color.parseColor("#0C4A6E") else Color.parseColor("#E0F2FE")
+            textSize = 17f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
-        })
+        }
+        val fmD = daysTextP.fontMetrics
+        c.drawText("${snap.daysToBoard}D TO BOARD", daysPill.centerX(), daysPill.centerY() - (fmD.ascent + fmD.descent) / 2f, daysTextP)
 
-        // Golden Coins Pill
-        val coinPill = RectF(682f, 38f, w - 38f, 74f)
-        c.drawRoundRect(coinPill, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#44F59E0B")
+        val coinPill = RectF(680f, 37f, w - 38f, 75f)
+        c.drawRoundRect(coinPill, 19f, 19f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isWhite) Color.parseColor("#FEF3C7") else Color.parseColor("#4DF59E0B")
         })
-        c.drawRoundRect(coinPill, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 2f; color = gold
+        c.drawRoundRect(coinPill, 19f, 19f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2f; color = Color.parseColor("#F59E0B")
         })
-        // Mini golden coin circle
-        c.drawCircle(coinPill.left + 22f, coinPill.centerY(), 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = gold })
-        c.drawText("C", coinPill.left + 22f, coinPill.centerY() + 5.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawCircle(coinPill.left + 22f, coinPill.centerY(), 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FDE047") })
+        val cDotP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#78350F"); textSize = 14f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
-        })
-        c.drawText("${snap.coins} C", coinPill.centerX() + 12f, coinPill.centerY() + 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = gold; textSize = 18f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
-        })
+        }
+        val fmC = cDotP.fontMetrics
+        c.drawText("C", coinPill.left + 22f, coinPill.centerY() - (fmC.ascent + fmC.descent) / 2f, cDotP)
+        val cValP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold; textSize = 18.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+        }
+        val fmCv = cValP.fontMetrics
+        c.drawText("${snap.coins} C", coinPill.centerX() + 12f, coinPill.centerY() - (fmCv.ascent + fmCv.descent) / 2f, cValP)
 
-        // Player Name + Equipped Title
-        c.drawText(snap.playerName, 230f, 114f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+        // 6. Player Name + Equipped Title (tinted in its Rarity color!) + XP Bar
+        c.drawText(snap.playerName, 228f, 114f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textPrimary
             textSize = 33f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         })
-        c.drawText("${snap.equippedTitle}  •  STREAK ${snap.streakDays}d", 230f, 146f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#7DD3FC")
-            textSize = 19.5f
+
+        val titleCol = if (isWhite && snap.equippedTitleRarity == RarityTier.EPIC) Color.parseColor("#B45309")
+        else Color.parseColor(snap.equippedTitleRarity.primaryHex)
+        val buffSuffix = if (snap.permXpBuffPct + snap.tempBuffPct > 0) "  •  +${snap.permXpBuffPct + snap.tempBuffPct}% XP" else ""
+        c.drawText("[${snap.equippedTitle}]  •  STREAK ${snap.streakDays}d$buffSuffix", 228f, 146f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = titleCol
+            textSize = 18.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         })
 
-        // XP Line + Bar
-        c.drawText("XP  ${snap.totalXp} / ${snap.rank.nextXp}   (WEEK ${snap.weeklyXpEarned}/780)", 230f, 182f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CBD5E1")
+        c.drawText("XP ${snap.totalXp} / ${snap.rank.nextXp}   (WEEK ${snap.weeklyXpEarned}/780)", 228f, 182f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textSub
             textSize = 17.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         })
-        val xpBarL = 230f
+        val xpBarL = 228f
         val xpBarR = w - 40f
         val xpBarY = 196f
         c.drawRoundRect(RectF(xpBarL, xpBarY, xpBarR, xpBarY + 13f), 6.5f, 6.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(65, 148, 163, 184)
+            color = if (isWhite) Color.argb(42, 15, 23, 42) else Color.argb(65, 148, 163, 184)
         })
         c.drawRoundRect(RectF(xpBarL, xpBarY, xpBarL + (xpBarR - xpBarL) * xpFrac.coerceAtLeast(0.03f), xpBarY + 13f), 6.5f, 6.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(xpBarL, xpBarY, xpBarR, xpBarY, accent, gold, Shader.TileMode.CLAMP)
+            shader = LinearGradient(xpBarL, xpBarY, xpBarR, xpBarY, accent, sec, Shader.TileMode.CLAMP)
         })
 
-        // 7. Divider + Study Progress Bar
+        // 7. Study Progress Strip
         val studyPct = ((snap.todayTotalStudyMin * 100) / snap.todayTargetStudyMin.coerceAtLeast(1)).coerceIn(0, 100)
         val modeTxt = if (snap.isHolidayToday) "HOLIDAY 6H" else "SCHOOL 4H"
         c.drawText(
             "STUDY ($modeTxt): ${formatMinShort(snap.todayTotalStudyMin)} / ${formatMinShort(snap.todayTargetStudyMin)}",
-            44f, 266f,
+            44f, 260f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#E0F2FE")
-                textSize = 21f
+                color = textPrimary
+                textSize = 21.5f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             }
         )
         c.drawText(
             "$studyPct%",
-            w - 42f, 266f,
+            w - 42f, 260f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#34D399")
-                textSize = 22f
+                color = if (isWhite) Color.parseColor("#059669") else Color.parseColor("#34D399")
+                textSize = 22.5f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textAlign = Paint.Align.RIGHT
             }
         )
 
-        val stY = 280f
+        val stY = 274f
         c.drawRoundRect(RectF(44f, stY, w - 40f, stY + 16f), 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(60, 148, 163, 184)
+            color = if (isWhite) Color.argb(38, 15, 23, 42) else Color.argb(60, 148, 163, 184)
         })
         val stFillR = 44f + (w - 84f) * (studyPct / 100f).coerceAtLeast(0.025f)
         c.drawRoundRect(RectF(44f, stY, stFillR, stY + 16f), 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(44f, stY, w - 40f, stY, Color.parseColor("#38BDF8"), Color.parseColor("#34D399"), Shader.TileMode.CLAMP)
+            shader = LinearGradient(44f, stY, w - 40f, stY, Color.parseColor("#0EA5E9"), Color.parseColor("#10B981"), Shader.TileMode.CLAMP)
         })
 
-        // 8. Bottom Left: 4 Neon Attribute Pills + Limits Line
+        // 8. Bottom Left: 4 Clean Attribute Pills + Larger Crisp Limits Row
         val statItems = listOf(
-            Triple("INT", snap.statInt, "#38BDF8"),
-            Triple("FOC", snap.statFoc, "#C084FC"),
-            Triple("DIS", snap.statDis, "#FDE047"),
-            Triple("CON", snap.statCon, "#34D399")
+            Triple("INT", snap.statInt, if (isWhite) "#0284C7" else "#38BDF8"),
+            Triple("FOC", snap.statFoc, if (isWhite) "#7C3AED" else "#C084FC"),
+            Triple("DIS", snap.statDis, if (isWhite) "#B45309" else "#FDE047"),
+            Triple("CON", snap.statCon, if (isWhite) "#059669" else "#34D399")
         )
         var sx = 44f
         for ((lbl, v, colHex) in statItems) {
-            val pill = RectF(sx, 318f, sx + 122f, 360f)
+            val pill = RectF(sx, 310f, sx + 122f, 352f)
             val colInt = Color.parseColor(colHex)
-            c.drawRoundRect(pill, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#AA06142A") })
             c.drawRoundRect(pill, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.6f; color = Color.argb(120, Color.red(colInt), Color.green(colInt), Color.blue(colInt))
+                color = if (isWhite) Color.parseColor("#D9FFFFFF") else Color.parseColor("#B506142A")
             })
-            c.drawText("$lbl $v", pill.centerX(), pill.centerY() + 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = colInt; textSize = 18.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+            c.drawRoundRect(pill, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.8f; color = Color.argb(140, Color.red(colInt), Color.green(colInt), Color.blue(colInt))
             })
+            val stP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = colInt; textSize = 19f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+            }
+            val fmSt = stP.fontMetrics
+            c.drawText("$lbl $v", pill.centerX(), pill.centerY() - (fmSt.ascent + fmSt.descent) / 2f, stP)
             sx += 132f
         }
 
         val gameTag = if (snap.isDeveloperMode) "BGMI" else "GAME"
-        val limitsLine = "$gameTag: ${formatMinShort(snap.weeklyGameMin)}/${snap.weeklyGameLimitMin / 60}h  •  SOCIAL: ${formatMinShort(snap.todaySocialMin)}/${formatMinShort(snap.todaySocialLimitMin)}"
+        val limitsLine = "$gameTag: ${formatMinShort(snap.weeklyGameMin)}/${snap.weeklyGameLimitMin / 60}h   •   SOCIAL: ${formatMinShort(snap.todaySocialMin)}/${formatMinShort(snap.todaySocialLimitMin)}"
         c.drawText(limitsLine, 44f, 396f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#94A3B8")
-            textSize = 18f
+            color = textMuted
+            textSize = 20f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         })
 
         // 9. Bottom-Right: Chamfered High-Impact ENTER DUNGEON CTA Button
-        val btnRect = RectF(w - 278f, 322f, w - 38f, 398f)
+        val btnRect = RectF(w - 278f, 314f, w - 38f, 396f)
         val btnPath = buildChamferPath(btnRect, 16f)
         c.drawPath(btnPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 btnRect.left, btnRect.top, btnRect.right, btnRect.bottom,
                 if (snap.dungeon.active) intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#047857"))
-                else intArrayOf(accent, Color.parseColor("#1D4ED8")),
+                else intArrayOf(Color.parseColor("#0EA5E9"), Color.parseColor("#1D4ED8")),
                 null,
                 Shader.TileMode.CLAMP
             )
@@ -2114,13 +2701,15 @@ object NovaSystemEngine {
             color = Color.parseColor("#E0F2FE")
         })
         val btnLabel = if (snap.dungeon.active) "DUNGEON LIVE" else "ENTER DUNGEON"
-        c.drawText(btnLabel, btnRect.centerX(), btnRect.centerY() + 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val btnP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 21f
+            textSize = 21.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
             setShadowLayer(8f, 0f, 2f, Color.parseColor("#99000000"))
-        })
+        }
+        val fmB = btnP.fontMetrics
+        c.drawText(btnLabel, btnRect.centerX(), btnRect.centerY() - (fmB.ascent + fmB.descent) / 2f, btnP)
 
         return bmp
     }

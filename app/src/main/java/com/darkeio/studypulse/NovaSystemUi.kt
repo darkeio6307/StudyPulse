@@ -11,6 +11,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -221,6 +222,429 @@ object NovaSystemUi {
             strokePaint.colorFilter = cf
         }
 
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private class HoloButtonDrawable(
+        private val cStart: Int,
+        private val cEnd: Int,
+        private val strokeColor: Int,
+        private val density: Float,
+        private val cutDp: Float = 10f
+    ) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * density
+            color = strokeColor
+        }
+        private val path = Path()
+        private var lastW = -1
+        private var lastH = -1
+
+        private fun rebuild(b: Rect) {
+            lastW = b.width(); lastH = b.height()
+            if (lastW <= 0 || lastH <= 0) return
+            val pad = 1.2f * density
+            val l = b.left + pad; val t = b.top + pad; val r = b.right - pad; val bot = b.bottom - pad
+            val cut = (cutDp * density).coerceAtMost(minOf(r - l, bot - t) * 0.36f)
+            path.reset()
+            path.moveTo(l + cut, t)
+            path.lineTo(r - cut, t)
+            path.lineTo(r, t + cut)
+            path.lineTo(r, bot - cut)
+            path.lineTo(r - cut, bot)
+            path.lineTo(l + cut, bot)
+            path.lineTo(l, bot - cut)
+            path.lineTo(l, t + cut)
+            path.close()
+
+            fillPaint.shader = LinearGradient(l, t, r, bot, cStart, cEnd, Shader.TileMode.CLAMP)
+            glossPaint.shader = LinearGradient(
+                0f, t, 0f, t + (bot - t) * 0.52f,
+                Color.argb(54, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+        }
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            rebuild(bounds)
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (bounds.width() != lastW || bounds.height() != lastH) rebuild(bounds)
+            if (lastW <= 0 || lastH <= 0) return
+            canvas.drawPath(path, fillPaint)
+            canvas.save()
+            canvas.clipPath(path)
+            canvas.drawRect(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.top + lastH * 0.52f, glossPaint)
+            canvas.restore()
+            canvas.drawPath(path, borderPaint)
+        }
+
+        override fun setAlpha(alpha: Int) { fillPaint.alpha = alpha; borderPaint.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { fillPaint.colorFilter = cf }
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private class ShopCardFrameDrawable(
+        private val accentColor: Int,
+        private val glowColor: Int,
+        private val density: Float
+    ) : Drawable() {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f * density
+        }
+        private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f * density
+            color = Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+        }
+        private val capPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.6f * density
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#E0F2FE")
+        }
+        private val outerPath = Path()
+        private val innerPath = Path()
+        private var lastW = -1
+        private var lastH = -1
+
+        private fun buildCut(l: Float, t: Float, r: Float, bot: Float, cut: Float, target: Path) {
+            target.reset()
+            target.moveTo(l + cut, t)
+            target.lineTo(r - cut, t)
+            target.lineTo(r, t + cut)
+            target.lineTo(r, bot - cut)
+            target.lineTo(r - cut, bot)
+            target.lineTo(l + cut, bot)
+            target.lineTo(l, bot - cut)
+            target.lineTo(l, t + cut)
+            target.close()
+        }
+
+        private fun rebuild(b: Rect) {
+            lastW = b.width(); lastH = b.height()
+            if (lastW <= 0 || lastH <= 0) return
+            val pad = 1.6f * density
+            val l = b.left + pad; val t = b.top + pad; val r = b.right - pad; val bot = b.bottom - pad
+            val cut = 14f * density
+            buildCut(l, t, r, bot, cut, outerPath)
+            buildCut(l + 4.5f * density, t + 4.5f * density, r - 4.5f * density, bot - 4.5f * density, 10f * density, innerPath)
+
+            bgPaint.shader = LinearGradient(
+                l, t, r, bot,
+                intArrayOf(Color.parseColor("#F0091B3A"), Color.parseColor("#F5040D1E"), Color.parseColor("#F006152D")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            borderPaint.shader = LinearGradient(l, t, r, bot, accentColor, glowColor, Shader.TileMode.CLAMP)
+            auraPaint.shader = RadialGradient(
+                b.exactCenterX(), t + lastH * 0.36f, lastW * 0.62f,
+                Color.argb(66, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor)),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        }
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            rebuild(bounds)
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (bounds.width() != lastW || bounds.height() != lastH) rebuild(bounds)
+            if (lastW <= 0 || lastH <= 0) return
+            canvas.drawPath(outerPath, bgPaint)
+            canvas.save()
+            canvas.clipPath(outerPath)
+            canvas.drawRect(bounds, auraPaint)
+            canvas.restore()
+            canvas.drawPath(outerPath, borderPaint)
+            canvas.drawPath(innerPath, innerPaint)
+            // Top & Bottom luminous center accents
+            val cx = bounds.exactCenterX()
+            val halfW = (lastW * 0.16f).coerceAtLeast(14f * density)
+            canvas.drawLine(cx - halfW, bounds.top + 1.8f * density, cx + halfW, bounds.top + 1.8f * density, capPaint)
+            canvas.drawLine(cx - halfW * 0.7f, bounds.bottom - 1.8f * density, cx + halfW * 0.7f, bounds.bottom - 1.8f * density, capPaint)
+        }
+
+        override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha; borderPaint.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { bgPaint.colorFilter = cf }
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private class ShopItemArtDrawable(
+        private val itemId: String,
+        private val density: Float
+    ) : Drawable() {
+
+        private fun drawSparkle(c: Canvas, x: Float, y: Float, r: Float, col: Int) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col }
+            val path = Path().apply {
+                moveTo(x, y - r); lineTo(x + r * 0.28f, y - r * 0.28f)
+                lineTo(x + r, y); lineTo(x + r * 0.28f, y + r * 0.28f)
+                lineTo(x, y + r); lineTo(x - r * 0.28f, y + r * 0.28f)
+                lineTo(x - r, y); lineTo(x - r * 0.28f, y - r * 0.28f)
+                close()
+            }
+            c.drawPath(path, p)
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val side = minOf(b.width(), b.height()).toFloat()
+            val scale = side / 100f
+            val dx = b.left + (b.width() - side) / 2f
+            val dy = b.top + (b.height() - side) / 2f
+
+            canvas.save()
+            canvas.translate(dx, dy)
+            canvas.scale(scale, scale)
+
+            when (itemId) {
+                "offline_boost" -> {
+                    // Glowing Golden Stacked Coins (like reference top-left!)
+                    canvas.drawCircle(50f, 52f, 44f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 52f, 44f, Color.argb(110, 250, 204, 21), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    fun drawCoinStack(cx: Float, baseY: Float, count: Int, rx: Float) {
+                        val sidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = LinearGradient(cx - rx, 0f, cx + rx, 0f, Color.parseColor("#B45309"), Color.parseColor("#F59E0B"), Shader.TileMode.CLAMP)
+                        }
+                        val topPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = LinearGradient(cx - rx, baseY - 30f, cx + rx, baseY, Color.parseColor("#FEF08A"), Color.parseColor("#D97706"), Shader.TileMode.CLAMP)
+                        }
+                        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = Color.parseColor("#FEF9C3")
+                        }
+                        for (i in 0 until count) {
+                            val cy = baseY - i * 10.5f
+                            canvas.drawOval(RectF(cx - rx, cy - 6f, cx + rx, cy + 9f), sidePaint)
+                            canvas.drawOval(RectF(cx - rx, cy - 10f, cx + rx, cy + 5f), topPaint)
+                            canvas.drawOval(RectF(cx - rx, cy - 10f, cx + rx, cy + 5f), rimPaint)
+                        }
+                    }
+                    drawCoinStack(36f, 74f, 4, 21f)
+                    drawCoinStack(63f, 78f, 3, 20f)
+                    drawCoinStack(52f, 44f, 1, 22f)
+                    drawSparkle(canvas, 22f, 26f, 8f, Color.parseColor("#FEF08A"))
+                    drawSparkle(canvas, 82f, 32f, 6.5f, Color.parseColor("#38BDF8"))
+                }
+                "game_pass" -> {
+                    // Holographic Electric-Blue Pass Card
+                    canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 45f, Color.argb(120, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    canvas.save()
+                    canvas.rotate(-12f, 50f, 50f)
+                    val cardR = RectF(14f, 26f, 86f, 74f)
+                    canvas.drawRoundRect(cardR, 9f, 9f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(14f, 26f, 86f, 74f, Color.parseColor("#38BDF8"), Color.parseColor("#1D4ED8"), Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawRoundRect(cardR, 9f, 9f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.parseColor("#BAE6FD")
+                    })
+                    // Gloss stripe
+                    val gloss = Path().apply { moveTo(24f, 26f); lineTo(44f, 26f); lineTo(28f, 74f); lineTo(14f, 74f); close() }
+                    canvas.drawPath(gloss, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(65, 255, 255, 255) })
+                    // Center user badge circle
+                    canvas.drawCircle(50f, 50f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 2.6f; color = Color.parseColor("#E0F2FE")
+                    })
+                    canvas.drawCircle(50f, 45f, 5.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E0F2FE") })
+                    canvas.drawArc(RectF(39f, 52f, 61f, 68f), 180f, 180f, true, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E0F2FE") })
+                    canvas.restore()
+                    drawSparkle(canvas, 80f, 22f, 7f, Color.parseColor("#E0F2FE"))
+                }
+                "streak_shield" -> {
+                    // Glowing Blue Armored Shield + Lightning Bolt
+                    canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 45f, Color.argb(125, 0, 229, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    val shield = Path().apply {
+                        moveTo(50f, 12f)
+                        lineTo(82f, 24f)
+                        lineTo(78f, 56f)
+                        cubicTo(76f, 72f, 63f, 82f, 50f, 89f)
+                        cubicTo(37f, 82f, 24f, 72f, 22f, 56f)
+                        lineTo(18f, 24f)
+                        close()
+                    }
+                    canvas.drawPath(shield, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(20f, 12f, 80f, 89f, Color.parseColor("#0EA5E9"), Color.parseColor("#1E3A8A"), Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawPath(shield, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 3.8f; color = Color.parseColor("#BAE6FD")
+                    })
+                    // Lightning bolt
+                    val bolt = Path().apply {
+                        moveTo(54f, 26f); lineTo(37f, 53f); lineTo(50f, 53f)
+                        lineTo(44f, 75f); lineTo(64f, 46f); lineTo(51f, 46f); close()
+                    }
+                    canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(40f, 26f, 60f, 75f, Color.WHITE, Color.parseColor("#7DD3FC"), Shader.TileMode.CLAMP)
+                    })
+                    drawSparkle(canvas, 84f, 36f, 6f, Color.parseColor("#7DD3FC"))
+                }
+                "skin_shadow" -> {
+                    // Hooded Shadow Monarch Silhouette + Piercing Glowing Cyan Eyes
+                    canvas.drawCircle(50f, 52f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 52f, 46f, Color.argb(130, 139, 92, 246), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    val hood = Path().apply {
+                        moveTo(50f, 11f)
+                        cubicTo(74f, 16f, 84f, 42f, 86f, 86f)
+                        lineTo(14f, 86f)
+                        cubicTo(16f, 42f, 26f, 16f, 50f, 11f)
+                        close()
+                    }
+                    canvas.drawPath(hood, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(50f, 12f, 50f, 86f, Color.parseColor("#4C1D95"), Color.parseColor("#0F0720"), Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawPath(hood, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 2.8f; color = Color.parseColor("#C084FC")
+                    })
+                    // Deep shadow face void
+                    val face = Path().apply {
+                        moveTo(50f, 24f)
+                        cubicTo(64f, 30f, 67f, 52f, 50f, 68f)
+                        cubicTo(33f, 52f, 36f, 30f, 50f, 24f)
+                        close()
+                    }
+                    canvas.drawPath(face, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#05030D") })
+                    // Piercing glowing eyes
+                    val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#00E5FF") }
+                    val leftEye = Path().apply { moveTo(38f, 45f); lineTo(47f, 48f); lineTo(40f, 51f); close() }
+                    val rightEye = Path().apply { moveTo(62f, 45f); lineTo(53f, 48f); lineTo(60f, 51f); close() }
+                    canvas.drawPath(leftEye, eyePaint)
+                    canvas.drawPath(rightEye, eyePaint)
+                }
+                "skin_ice" -> {
+                    // Crystalline 6-Branch Ice Monarch Snowflake
+                    canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 45f, Color.argb(125, 125, 211, 252), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    val mainP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 4.2f; strokeCap = Paint.Cap.ROUND
+                        color = Color.parseColor("#E0F2FE")
+                    }
+                    val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 2.8f; strokeCap = Paint.Cap.ROUND
+                        color = Color.parseColor("#38BDF8")
+                    }
+                    for (i in 0 until 6) {
+                        val ang = (PI / 3.0) * i - PI / 2.0
+                        val ex = 50f + (37f * cos(ang)).toFloat()
+                        val ey = 50f + (37f * sin(ang)).toFloat()
+                        canvas.drawLine(50f, 50f, ex, ey, mainP)
+                        for (frac in floatArrayOf(0.45f, 0.72f)) {
+                            val mx = 50f + (37f * frac * cos(ang)).toFloat()
+                            val my = 50f + (37f * frac * sin(ang)).toFloat()
+                            val br = if (frac < 0.6f) 11f else 8.5f
+                            for (sideDir in intArrayOf(-1, 1)) {
+                                val ba = ang + sideDir * (PI / 3.8)
+                                canvas.drawLine(mx, my, mx + (br * cos(ba)).toFloat(), my + (br * sin(ba)).toFloat(), subP)
+                            }
+                        }
+                    }
+                    canvas.drawCircle(50f, 50f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                }
+                "title_monarch" -> {
+                    // Fierce Crimson-Ruby Winged Dragon Monarch Crest
+                    canvas.drawCircle(50f, 52f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 52f, 45f, Color.argb(115, 244, 63, 94), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    val wings = Path().apply {
+                        moveTo(50f, 78f)
+                        lineTo(14f, 44f); lineTo(24f, 24f); lineTo(42f, 42f)
+                        lineTo(50f, 18f)
+                        lineTo(58f, 42f); lineTo(76f, 24f); lineTo(86f, 44f)
+                        close()
+                    }
+                    canvas.drawPath(wings, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(14f, 18f, 86f, 78f, Color.parseColor("#FB7185"), Color.parseColor("#881337"), Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawPath(wings, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 2.6f; color = Color.parseColor("#FECDD3")
+                    })
+                    // Center diamond core
+                    val core = Path().apply { moveTo(50f, 34f); lineTo(60f, 54f); lineTo(50f, 70f); lineTo(40f, 54f); close() }
+                    canvas.drawPath(core, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FDE047") })
+                }
+                "skin_redgate" -> {
+                    // Golden Monarch Crown + Crimson Red Gate Emblem
+                    canvas.drawCircle(50f, 50f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 46f, Color.argb(120, 239, 68, 68), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    // Lower Crimson Crest
+                    val crest = Path().apply {
+                        moveTo(18f, 52f); lineTo(38f, 64f); lineTo(50f, 50f); lineTo(62f, 64f); lineTo(82f, 52f)
+                        lineTo(74f, 78f); lineTo(50f, 88f); lineTo(26f, 78f); close()
+                    }
+                    canvas.drawPath(crest, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(20f, 50f, 80f, 88f, Color.parseColor("#EF4444"), Color.parseColor("#7F1D1D"), Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawPath(crest, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 2.2f; color = Color.parseColor("#FCA5A5")
+                    })
+                    // Golden Crown floating on top
+                    val crown = Path().apply {
+                        moveTo(26f, 46f); lineTo(22f, 22f); lineTo(39f, 34f)
+                        lineTo(50f, 15f); lineTo(61f, 34f); lineTo(78f, 22f)
+                        lineTo(74f, 46f); close()
+                    }
+                    canvas.drawPath(crown, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(22f, 15f, 78f, 46f, Color.parseColor("#FEF08A"), Color.parseColor("#D97706"), Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawPath(crown, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 2.2f; color = Color.parseColor("#FEF9C3")
+                    })
+                }
+                else -> {
+                    // Penalty Mercy Scroll + Deep-Blue Feather Quill
+                    canvas.drawCircle(50f, 52f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 52f, 45f, Color.argb(115, 251, 191, 36), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    val scrollRect = RectF(22f, 24f, 68f, 78f)
+                    canvas.drawRoundRect(scrollRect, 7f, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(22f, 24f, 68f, 78f, Color.parseColor("#FEF3C7"), Color.parseColor("#B45309"), Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawRoundRect(RectF(17f, 18f, 73f, 28f), 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D97706") })
+                    canvas.drawRoundRect(RectF(17f, 74f, 73f, 84f), 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#92400E") })
+                    val lineP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#78350F"); strokeWidth = 2.6f; strokeCap = Paint.Cap.ROUND }
+                    canvas.drawLine(31f, 40f, 57f, 40f, lineP)
+                    canvas.drawLine(31f, 51f, 54f, 51f, lineP)
+                    canvas.drawLine(31f, 62f, 49f, 62f, lineP)
+                    // Diagonal Feather Quill
+                    val quill = Path().apply {
+                        moveTo(86f, 16f)
+                        cubicTo(84f, 42f, 72f, 60f, 54f, 74f)
+                        cubicTo(60f, 52f, 68f, 32f, 86f, 16f)
+                        close()
+                    }
+                    canvas.drawPath(quill, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(54f, 74f, 86f, 16f, Color.parseColor("#38BDF8"), Color.parseColor("#1E3A8A"), Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawLine(82f, 20f, 51f, 78f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E0F2FE"); strokeWidth = 2.2f })
+                    drawSparkle(canvas, 22f, 70f, 6.5f, Color.parseColor("#FEF08A"))
+                }
+            }
+
+            canvas.restore()
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: ColorFilter?) {}
         @Suppress("OVERRIDE_DEPRECATION")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
@@ -563,21 +987,23 @@ object NovaSystemUi {
             val tv = TextView(activity).apply {
                 text = label
                 setTextColor(txtColor)
-                textSize = 12f
+                textSize = 11.8f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                letterSpacing = 0.04f
                 gravity = Gravity.CENTER
+                elevation = dp(4).toFloat()
                 background = RippleDrawable(
-                    ColorStateList.valueOf(Color.parseColor("#55FFFFFF")),
-                    GradientDrawable(
-                        GradientDrawable.Orientation.LEFT_RIGHT,
-                        intArrayOf(Color.parseColor(c1), Color.parseColor(c2))
-                    ).apply {
-                        cornerRadius = dp(14).toFloat()
-                        setStroke(dp(1), Color.parseColor("#99E0F2FE"))
-                    },
+                    ColorStateList.valueOf(Color.parseColor("#66FFFFFF")),
+                    HoloButtonDrawable(
+                        Color.parseColor(c1),
+                        Color.parseColor(c2),
+                        Color.parseColor("#BBE0F2FE"),
+                        d,
+                        cutDp = 10f
+                    ),
                     null
                 )
-                setPadding(dp(12), dp(11), dp(12), dp(11))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
                 setOnClickListener { onClick() }
             }
             applySpring(tv)
@@ -1404,15 +1830,16 @@ object NovaSystemUi {
                         else -> "#38BDF8"
                     }
                     socCard.addView(TextView(activity).apply {
-                        text = "[ DAILY SOCIAL SHIELD — IG, SNAPCHAT, FB, X ]"
+                        text = if (snap.isDeveloperMode) "[ DAILY SOCIAL SHIELD — IG, SNAPCHAT, X ]" else "[ DAILY SOCIAL SHIELD — IG, SNAPCHAT, FB, X ]"
                         setTextColor(accent)
                         textSize = 10.5f
                         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     })
                     socCard.addView(TextView(activity).apply {
-                        text = "${NovaSystemEngine.formatMinShort(snap.todaySocialMin)} / ${NovaSystemEngine.formatMinShort(snap.todaySocialLimitMin)}  (YouTube & WhatsApp Excluded)"
+                        val exNote = if (snap.isDeveloperMode) "(YouTube, WhatsApp & Facebook Excluded)" else "(YouTube & WhatsApp Excluded)"
+                        text = "${NovaSystemEngine.formatMinShort(snap.todaySocialMin)} / ${NovaSystemEngine.formatMinShort(snap.todaySocialLimitMin)}  $exNote"
                         setTextColor(Color.WHITE)
-                        textSize = 14.5f
+                        textSize = 13.8f
                         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                         setPadding(0, dp(5), 0, dp(2))
                     })
@@ -1462,7 +1889,11 @@ object NovaSystemUi {
                         else -> "#34D399"
                     }
                     gameCard.addView(TextView(activity).apply {
-                        text = "[ WEEKLY GAMES TANK — ${snap.weeklyGameLimitMin / 60}H LIMIT ]"
+                        text = if (snap.isDeveloperMode) {
+                            "[ WEEKLY GAMES TANK — BGMI ONLY • ${snap.weeklyGameLimitMin / 60}H ]"
+                        } else {
+                            "[ WEEKLY GAMES TANK — ${snap.weeklyGameLimitMin / 60}H LIMIT ]"
+                        }
                         setTextColor(accent)
                         textSize = 10.5f
                         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -1507,33 +1938,56 @@ object NovaSystemUi {
                         }
                     }
 
-                    val lockLabel = if (snap.canEditIgnoredGamesNow) {
-                        "IGNORED GAMES (${snap.ignoredGamesCount}) — EDITABLE NOW"
+                    if (snap.isDeveloperMode) {
+                        gameCard.addView(TextView(activity).apply {
+                            text = "DEV FILTER ACTIVE: Only BGMI is tracked for your account (Free Fire, Free Fire MAX & other games are auto-excluded; normal users track all games)."
+                            setTextColor(Color.parseColor("#7DD3FC"))
+                            textSize = 10.5f
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(12).toFloat()
+                                setColor(Color.parseColor("#2238BDF8"))
+                                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                            }
+                            setPadding(dp(11), dp(9), dp(11), dp(9))
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply { topMargin = dp(10) }
+                        })
                     } else {
-                        "IGNORED GAMES (${snap.ignoredGamesCount}) — LOCKED UNTIL MONDAY"
+                        val lockLabel = if (snap.canEditIgnoredGamesNow) {
+                            "IGNORED GAMES (${snap.ignoredGamesCount}) — EDITABLE NOW"
+                        } else {
+                            "IGNORED GAMES (${snap.ignoredGamesCount}) — LOCKED UNTIL MONDAY"
+                        }
+                        gameCard.addView(makeHoloActionBtn(lockLabel, "#0D2442", "#07152B", Color.parseColor("#7DD3FC")) {
+                            showIgnoredGamesPickerDialog()
+                        }.apply {
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply { topMargin = dp(12) }
+                        })
+                        gameCard.addView(TextView(activity).apply {
+                            text = "Tracks BGMI, Free Fire & all installed games. Use Ignored Games on shared phones (editable on Mondays)."
+                            setTextColor(Color.parseColor("#64748B"))
+                            textSize = 10f
+                            setPadding(dp(2), dp(6), dp(2), 0)
+                        })
                     }
-                    gameCard.addView(makeHoloActionBtn(lockLabel, "#0D2442", "#07152B", Color.parseColor("#7DD3FC")) {
-                        showIgnoredGamesPickerDialog()
-                    }.apply {
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(12) }
-                    })
-                    gameCard.addView(TextView(activity).apply {
-                        text = "Default tracks all installed games. Use Ignored Games on shared phones to exclude Free Fire / brother's games (only editable on Mondays)."
-                        setTextColor(Color.parseColor("#64748B"))
-                        textSize = 10f
-                        setPadding(dp(2), dp(6), dp(2), 0)
-                    })
                     bodyContainer.addView(gameCard)
                 }
 
-                // ==================== SUB-TAB 3: [SYSTEM SHOP] ====================
+                // ==================== SUB-TAB 3: [FLAGSHIP 2-COL SOLO LEVELING SHOP] ====================
                 3 -> {
+                    val ownedCosmCount = NovaSystemEngine.getOwnedCosmeticCount(activity)
+                    val totalCosmCount = NovaSystemEngine.SHOP_ITEMS.count { it.isCosmetic }
+                    val offOwned = NovaSystemEngine.getShopItemOwnedCount(activity, "offline_boost")
+                    val gpOwned = NovaSystemEngine.getShopItemOwnedCount(activity, "game_pass")
+
                     val vaultCard = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
-                        background = holoBg(18)
+                        background = holoBg(20)
                         setPadding(dp(16), dp(14), dp(16), dp(14))
                     }
                     val vaultRow = LinearLayout(activity).apply {
@@ -1547,13 +2001,14 @@ object NovaSystemUi {
                     vCol.addView(TextView(activity).apply {
                         text = "[ SYSTEM COIN VAULT ]"
                         setTextColor(accent)
-                        textSize = 10.5f
+                        textSize = 10f
                         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        letterSpacing = 0.12f
                     })
                     vCol.addView(TextView(activity).apply {
                         text = "${snap.coins} COINS"
                         setTextColor(Color.parseColor("#FDE047"))
-                        textSize = 23f
+                        textSize = 24f
                         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     })
                     vaultRow.addView(vCol)
@@ -1562,70 +2017,260 @@ object NovaSystemUi {
                         renderSystemUi()
                     })
                     vaultCard.addView(vaultRow)
+
+                    // Owned Inventory Summary Chips
+                    val invRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(10) }
+                    }
+                    fun makeInvPill(txt: String, colHex: String): TextView {
+                        return TextView(activity).apply {
+                            text = txt
+                            setTextColor(Color.parseColor(colHex))
+                            textSize = 9.5f
+                            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                            gravity = Gravity.CENTER
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(10).toFloat()
+                                setColor(Color.parseColor("#AA040C1C"))
+                                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                            }
+                            setPadding(dp(6), dp(6), dp(6), dp(6))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                    }
+                    invRow.addView(makeInvPill("SKINS $ownedCosmCount/$totalCosmCount", "#C084FC").apply {
+                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
+                    })
+                    invRow.addView(makeInvPill("SHIELD x${snap.streakShields}", "#38BDF8").apply {
+                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
+                    })
+                    invRow.addView(makeInvPill("SCROLL x${snap.mercyScrolls}", "#FDE047").apply {
+                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
+                    })
+                    invRow.addView(makeInvPill("PASS ${offOwned + gpOwned}/2", "#34D399"))
+                    vaultCard.addView(invRow)
+
                     vaultCard.addView(TextView(activity).apply {
-                        text = "Strict Earning: +5 (School 100%) • +10 (Holiday 100%) • +2 (Monk Social <=10%) • +10 (Weekly Boss) • +10 (Clean Week)"
+                        text = "Earn Coins: +5 (School 100%) • +10 (Holiday 100%) • +2 (Social <=10%) • +10 (Boss/Clean Week)"
                         setTextColor(Color.parseColor("#94A3B8"))
-                        textSize = 10f
-                        setPadding(0, dp(6), 0, 0)
+                        textSize = 9.8f
+                        setPadding(0, dp(8), 0, 0)
                     })
                     bodyContainer.addView(vaultCard)
 
-                    val owned = NovaSystemEngine.getOwnedItems(activity)
-                    for (item in NovaSystemEngine.SHOP_ITEMS) {
-                        val isOwned = item.isCosmetic && owned.contains(item.id)
-                        val isEquipped = (item.tag == "SKIN" && snap.equippedSkin.id == item.id) ||
-                            (item.tag == "TITLE" && snap.equippedTitle == "Board Monarch")
-
-                        val row = LinearLayout(activity).apply {
+                    // 2-Column Solo Leveling Chamfered Shop Grid!
+                    val ownedSet = NovaSystemEngine.getOwnedItems(activity)
+                    val items = NovaSystemEngine.SHOP_ITEMS
+                    var idxItem = 0
+                    while (idxItem < items.size) {
+                        val gridRow = LinearLayout(activity).apply {
                             orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            background = holoBg(16)
-                            setPadding(dp(14), dp(12), dp(12), dp(12))
                             layoutParams = LinearLayout.LayoutParams(
                                 LinearLayout.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { topMargin = dp(9) }
+                            ).apply { topMargin = dp(10) }
                         }
-                        val col = LinearLayout(activity).apply {
-                            orientation = LinearLayout.VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
-                        }
-                        col.addView(TextView(activity).apply {
-                            text = "[${item.tag}] ${item.name}"
-                            setTextColor(Color.WHITE)
-                            textSize = 13f
-                            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                        })
-                        col.addView(TextView(activity).apply {
-                            text = item.desc
-                            setTextColor(Color.parseColor("#94A3B8"))
-                            textSize = 10.5f
-                            setPadding(0, dp(3), 0, 0)
-                        })
 
-                        val btnText = when {
-                            isEquipped -> "ACTIVE"
-                            isOwned -> "EQUIP"
-                            else -> "${item.cost} C"
-                        }
-                        val btnBuy = makeHoloActionBtn(
-                            btnText,
-                            if (isEquipped) "#143B2E" else if (isOwned) "#0284C7" else "#F59E0B",
-                            if (isEquipped) "#0F2E24" else if (isOwned) "#2563EB" else "#D97706",
-                            if (isEquipped) Color.parseColor("#4ADE80") else if (isOwned) Color.WHITE else Color.parseColor("#030917")
-                        ) {
-                            if (isEquipped) return@makeHoloActionBtn
-                            val (ok, msg) = NovaSystemEngine.buyOrEquipShopItem(activity, item.id)
-                            if (ok) {
-                                showFloatingSystemAlert(activity, "SYSTEM SHOP", msg, isWarning = false)
-                            } else {
-                                Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                        for (colSlot in 0 until 2) {
+                            val itemIdx = idxItem + colSlot
+                            if (itemIdx >= items.size) {
+                                gridRow.addView(View(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(0, dp(10), 1f)
+                                })
+                                continue
                             }
-                            renderSystemUi()
+                            val item = items[itemIdx]
+                            val ownedQty = NovaSystemEngine.getShopItemOwnedCount(activity, item.id)
+                            val isOwnedCosmetic = item.isCosmetic && ownedSet.contains(item.id)
+                            val isEquipped = (item.tag == "SKIN" && snap.equippedSkin.id == item.id) ||
+                                (item.tag == "TITLE" && snap.equippedTitle == "Board Monarch")
+
+                            val cardAccent = when (item.id) {
+                                "offline_boost", "mercy_scroll" -> Color.parseColor("#F59E0B")
+                                "skin_shadow" -> Color.parseColor("#C084FC")
+                                "title_monarch", "skin_redgate" -> Color.parseColor("#FB7185")
+                                "skin_ice" -> Color.parseColor("#BAE6FD")
+                                else -> accent
+                            }
+
+                            val card = LinearLayout(activity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                gravity = Gravity.CENTER_HORIZONTAL
+                                background = ShopCardFrameDrawable(accent, cardAccent, d)
+                                setPadding(dp(10), dp(10), dp(10), dp(11))
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                    if (colSlot == 0) marginEnd = dp(5) else marginStart = dp(5)
+                                }
+                                setOnClickListener {
+                                    showFloatingSystemAlert(
+                                        activity,
+                                        "[${item.tag}] ${item.name}",
+                                        "${item.desc}\n\nOwned: $ownedQty  •  Price: ${item.cost} Coins",
+                                        isWarning = false,
+                                        autoDismissMs = 5200L
+                                    )
+                                }
+                            }
+                            applySpring(card)
+
+                            // Top Row: Category Tag + OWNED Count Badge!
+                            val badgeRow = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT
+                                )
+                            }
+                            badgeRow.addView(TextView(activity).apply {
+                                text = item.tag
+                                setTextColor(Color.parseColor("#7DD3FC"))
+                                textSize = 8.5f
+                                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                            })
+                            val ownedText = when {
+                                isEquipped -> "EQUIPPED"
+                                ownedQty > 0 -> "OWNED: $ownedQty"
+                                else -> "OWNED: 0"
+                            }
+                            val ownedCol = when {
+                                isEquipped -> "#4ADE80"
+                                ownedQty > 0 -> "#FDE047"
+                                else -> "#94A3B8"
+                            }
+                            badgeRow.addView(TextView(activity).apply {
+                                text = ownedText
+                                setTextColor(Color.parseColor(ownedCol))
+                                textSize = 8.5f
+                                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                background = GradientDrawable().apply {
+                                    cornerRadius = dp(8).toFloat()
+                                    setColor(Color.parseColor(if (ownedQty > 0 || isEquipped) "#33143B2E" else "#66040C1C"))
+                                    setStroke(dp(1), Color.parseColor(ownedCol))
+                                }
+                                setPadding(dp(6), dp(2), dp(6), dp(2))
+                            })
+                            card.addView(badgeRow)
+
+                            // Center Hand-Crafted Glowing Vector Artwork (76dp x 76dp)
+                            val artView = ImageView(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(78), dp(78)).apply {
+                                    topMargin = dp(6)
+                                    bottomMargin = dp(4)
+                                }
+                                setImageDrawable(ShopItemArtDrawable(item.id, d))
+                            }
+                            card.addView(artView)
+
+                            // Item Name (2 lines max, crisp centered white)
+                            card.addView(TextView(activity).apply {
+                                text = item.name
+                                setTextColor(Color.WHITE)
+                                textSize = 12.5f
+                                setTypeface(null, Typeface.BOLD)
+                                gravity = Gravity.CENTER
+                                minLines = 2
+                                maxLines = 2
+                                ellipsize = TextUtils.TruncateAt.END
+                                setPadding(dp(2), dp(2), dp(2), dp(8))
+                            })
+
+                            // Bottom Premium Golden Coin Pill / Equip / Active Button!
+                            val canUseMercyNow = item.id == "mercy_scroll" && ownedQty > 0 && snap.penaltyActive
+                            val btnPill = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER
+                                layoutParams = LinearLayout.LayoutParams(
+                                    LinearLayout.LayoutParams.MATCH_PARENT,
+                                    dp(36)
+                                )
+                                background = RippleDrawable(
+                                    ColorStateList.valueOf(Color.parseColor("#55FFFFFF")),
+                                    GradientDrawable(
+                                        GradientDrawable.Orientation.LEFT_RIGHT,
+                                        when {
+                                            isEquipped -> intArrayOf(Color.parseColor("#143B2E"), Color.parseColor("#0D2820"))
+                                            canUseMercyNow -> intArrayOf(Color.parseColor("#EF4444"), Color.parseColor("#B91C1C"))
+                                            isOwnedCosmetic -> intArrayOf(Color.parseColor("#0284C7"), Color.parseColor("#2563EB"))
+                                            else -> intArrayOf(Color.parseColor("#2B1E08"), Color.parseColor("#181004"))
+                                        }
+                                    ).apply {
+                                        cornerRadius = dp(18).toFloat()
+                                        setStroke(
+                                            dp(1),
+                                            Color.parseColor(
+                                                when {
+                                                    isEquipped -> "#4ADE80"
+                                                    canUseMercyNow -> "#FCA5A5"
+                                                    isOwnedCosmetic -> "#7DD3FC"
+                                                    else -> "#F59E0B"
+                                                }
+                                            )
+                                        )
+                                    },
+                                    null
+                                )
+                                setOnClickListener {
+                                    if (isEquipped) return@setOnClickListener
+                                    val (ok, msg) = NovaSystemEngine.buyOrEquipShopItem(activity, item.id)
+                                    if (ok) {
+                                        showFloatingSystemAlert(activity, "SYSTEM SHOP", msg, isWarning = false)
+                                    } else {
+                                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                    renderSystemUi()
+                                }
+                            }
+                            applySpring(btnPill)
+
+                            if (!isEquipped && !isOwnedCosmetic && !canUseMercyNow) {
+                                // Golden Circular Coin Emblem inside Button
+                                val coinDot = TextView(activity).apply {
+                                    text = "C"
+                                    setTextColor(Color.parseColor("#78350F"))
+                                    textSize = 9.5f
+                                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                    gravity = Gravity.CENTER
+                                    background = GradientDrawable(
+                                        GradientDrawable.Orientation.TL_BR,
+                                        intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#D97706"))
+                                    ).apply { shape = GradientDrawable.OVAL }
+                                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(6) }
+                                }
+                                btnPill.addView(coinDot)
+                            }
+
+                            val pillLabel = when {
+                                isEquipped -> "ACTIVE"
+                                canUseMercyNow -> "USE SCROLL"
+                                isOwnedCosmetic -> "EQUIP"
+                                else -> "${item.cost} C"
+                            }
+                            btnPill.addView(TextView(activity).apply {
+                                text = pillLabel
+                                setTextColor(
+                                    Color.parseColor(
+                                        when {
+                                            isEquipped -> "#4ADE80"
+                                            isOwnedCosmetic || canUseMercyNow -> "#FFFFFF"
+                                            else -> "#FDE047"
+                                        }
+                                    )
+                                )
+                                textSize = 12f
+                                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                            })
+                            card.addView(btnPill)
+                            gridRow.addView(card)
                         }
-                        row.addView(col)
-                        row.addView(btnBuy)
-                        bodyContainer.addView(row)
+
+                        bodyContainer.addView(gridRow)
+                        idxItem += 2
                     }
                 }
             }

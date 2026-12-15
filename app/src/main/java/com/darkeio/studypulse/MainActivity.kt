@@ -825,6 +825,7 @@ class MainActivity : AppCompatActivity() {
         safeRun("soloSystemInit") {
             NovaSystemEngine.scheduleMorningWakeAlarm(this)
             NovaSystemEngine.restoreFromFirebaseIfEmpty(this)
+            NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
         }
         safeRun("musicEngine") { NovaMusicEngine.addListener(novaMusicListener) }
 
@@ -868,7 +869,16 @@ class MainActivity : AppCompatActivity() {
         if (currentTab == 3 && studyPdfUiBuilt) {
             safeRun("rescanPdfs") { scanDevicePdfsAsync(forceRefresh = false) }
         }
-        safeRun("cloudSyncResume") { syncCloudAuthUiState() }
+        safeRun("cloudSyncResume") {
+            syncCloudAuthUiState()
+            NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
+            NovaSystemEngine.syncQuizResultFromFirebase(applicationContext) { ok, msg ->
+                if (ok && uiInitialized && !isFinishing && !isDestroyed) {
+                    NovaSystemUi.showFloatingSystemAlert(this, "QUEST CLEARED!", msg, isWarning = false, autoDismissMs = 6000L)
+                    refreshSystemFn?.invoke()
+                }
+            }
+        }
         safeRun("syncUiState") { syncUiState() }
         refreshWidgetsAsync(force = false)
         if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
@@ -887,6 +897,7 @@ class MainActivity : AppCompatActivity() {
         if (uiInitialized) {
             NovaMusicEngine.removeListener(novaMusicListener)
             NovaLiveHub.shutdown()
+            NovaSystemEngine.stopListeningForTodayQuizSync()
         }
         mainHandler.removeCallbacksAndMessages(null)
         if (::weatherManager.isInitialized) {

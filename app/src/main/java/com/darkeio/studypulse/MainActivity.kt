@@ -256,6 +256,10 @@ class MainActivity : AppCompatActivity() {
     private var tabPyq: ScrollView? = null
     private var pyqReaderOverlay: FrameLayout? = null
     private var refreshPyqFn: (() -> Unit)? = null
+    private var tabSystem: ScrollView? = null
+    private var refreshSystemFn: (() -> Unit)? = null
+    private var selectSystemSubTabFn: ((Int) -> Unit)? = null
+    private var systemTabBuilt = false
     private var prismTransitionView: NovaPulsePrismOverlay? = null
     private var vinylPulseAnimator: ObjectAnimator? = null
     private var selectLiveHubSectionFn: ((Int) -> Unit)? = null
@@ -818,6 +822,10 @@ class MainActivity : AppCompatActivity() {
         safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
         safeRun("widgetSchedule") { schedulePeriodicWidgetRefresh() }
         safeRun("examAlerts") { ExamReminderManager.rescheduleAll(this) }
+        safeRun("soloSystemInit") {
+            NovaSystemEngine.scheduleMorningWakeAlarm(this)
+            NovaSystemEngine.restoreFromFirebaseIfEmpty(this)
+        }
         safeRun("musicEngine") { NovaMusicEngine.addListener(novaMusicListener) }
 
         if (!prefs.termsAccepted) {
@@ -901,6 +909,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 WidgetRefreshHelper.refreshAllWidgets(appCtx)
                 GoogleSearchWidgetProvider.updateAll(appCtx)
+                SystemStatusWidgetProvider.updateAll(appCtx)
             } catch (_: Throwable) {
             }
         }
@@ -1269,6 +1278,36 @@ class MainActivity : AppCompatActivity() {
                     }
                     canvas.drawPath(bellPath, strokePaint)
                     canvas.drawLine(10f, 19.5f, 14f, 19.5f, strokePaint)
+                }
+                "system_bolt" -> {
+                    val hex = Path().apply {
+                        moveTo(12f, 2.5f)
+                        lineTo(20f, 7.2f)
+                        lineTo(20f, 16.8f)
+                        lineTo(12f, 21.5f)
+                        lineTo(4f, 16.8f)
+                        lineTo(4f, 7.2f)
+                        close()
+                    }
+                    canvas.drawPath(hex, strokePaint)
+                    val bolt = Path().apply {
+                        moveTo(13.2f, 6.8f)
+                        lineTo(8.8f, 12.6f)
+                        lineTo(12.2f, 12.6f)
+                        lineTo(10.8f, 17.2f)
+                        lineTo(15.2f, 11.4f)
+                        lineTo(11.8f, 11.4f)
+                        close()
+                    }
+                    canvas.drawPath(bolt, fillPaint)
+                }
+                "settings_gear" -> {
+                    canvas.drawCircle(12f, 12f, 3.2f, strokePaint)
+                    canvas.drawCircle(12f, 12f, 7.2f, strokePaint)
+                    canvas.drawLine(12f, 2.5f, 12f, 4.8f, strokePaint)
+                    canvas.drawLine(12f, 19.2f, 12f, 21.5f, strokePaint)
+                    canvas.drawLine(2.5f, 12f, 4.8f, 12f, strokePaint)
+                    canvas.drawLine(19.2f, 12f, 21.5f, 12f, strokePaint)
                 }
             }
             canvas.restore()
@@ -1863,9 +1902,11 @@ class MainActivity : AppCompatActivity() {
         val navStudy = findViewById<View>(R.id.navStudy)
         val navSettings = findViewById<View>(R.id.navSettings)
 
-        // Repurpose slot #1 cleanly from "Widgets" -> "PYQ"
+        // Repurpose slot #1 cleanly from "Widgets" -> "PYQ" & slot #4 from "Settings" -> "System"
         tvNavWidgets.text = "PYQ"
         ivNavWidgets.setImageDrawable(VectorGlyphDrawable("pyq_book", Color.parseColor("#94A3B8"), 2.1f))
+        tvNavSettings.text = "System"
+        ivNavSettings.setImageDrawable(VectorGlyphDrawable("system_bolt", Color.parseColor("#00E5FF"), 2.1f))
 
         // Style the outer footer dock as a sleek floating luminous glass capsule
         val dockRow = navHome?.parent as? ViewGroup
@@ -5247,7 +5288,13 @@ class MainActivity : AppCompatActivity() {
         applyTactileSpring(btnSideSwitchMode, 0.96f)
         content.addView(btnSideSwitchMode)
 
-        content.addView(makeSideRow("Widgets & Style Studio", "10 Cyber-HUD widgets, themes & pill", "grid", "#FDE047") {
+        content.addView(makeSideRow("THE SYSTEM (Board Ascension)", "Rank E->S, Dungeon, Limits & Coin Shop", "system_bolt", "#00E5FF") {
+            switchTab(6)
+        })
+        content.addView(makeSideRow("App Settings & Permissions", "Profile, Formula PDFs, Weather & Anti-Kill", "settings_gear", "#7DD3FC") {
+            switchTab(4)
+        })
+        content.addView(makeSideRow("Widgets & Style Studio", "13 Cyber-HUD widgets, themes & pill", "grid", "#FDE047") {
             switchTab(5)
         })
         content.addView(makeSideRow("Live Music Rooms & Radio", "Listen together in real-time sync", "music", "#38BDF8") {
@@ -5418,8 +5465,23 @@ class MainActivity : AppCompatActivity() {
             btnTopBell = bellWrap
             tvBellUnreadBadge = unreadDot
 
+            val settingsGearBtn = FrameLayout(this).apply {
+                tag = "top_settings_gear_btn"
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(6) }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#CC08152C"))
+                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                    setImageDrawable(VectorGlyphDrawable("settings_gear", Color.parseColor("#CBD5E1"), 2.0f))
+                })
+                setOnClickListener { switchTab(4) }
+            }
             topBarGroup.addView(adminPill, statusIdx)
             topBarGroup.addView(bellWrap, statusIdx + 1)
+            topBarGroup.addView(settingsGearBtn, statusIdx + 2)
         }
 
         // 2. Settings Account card is built lazily on first Settings tab open
@@ -6703,6 +6765,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildWidgetGallery() {
         widgetGalleryContainer.removeAllViews()
         val entries = listOf(
+            WidgetEntry("Solo Leveling [SYSTEM] Status", "4×2", "Winter Frost hologram rank, XP bar, study progress & 1-tap Dungeon", SystemStatusWidgetProvider::class.java),
             WidgetEntry("3D Cyber HUD Clock & Weather", "4×2", "60-tick luxury ring clock, textured weather & star pill", ClockWeatherWidgetProvider::class.java),
             WidgetEntry("Royal Signature Name Banner", "4×1", "Golden crown + stylish cursive name banner", SignatureNameWidgetProvider::class.java),
             WidgetEntry("Neon Analog Watch", "2×2", "Zero-lag live analog dial with glowing hands", AnalogWatchWidgetProvider::class.java),
@@ -6795,7 +6858,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.navWidgets)?.setOnClickListener { switchTab(1) }
         findViewById<View>(R.id.navMusic)?.setOnClickListener { switchTab(2) }
         findViewById<View>(R.id.navStudy)?.setOnClickListener { switchTab(3) }
-        findViewById<View>(R.id.navSettings)?.setOnClickListener { switchTab(4) }
+        findViewById<View>(R.id.navSettings)?.setOnClickListener { switchTab(6) }
 
         findViewById<View>(R.id.btnOpenSidebar)?.setOnClickListener { openSidebar() }
         sidebarBackdrop.setOnClickListener { closeSidebar() }
@@ -7588,6 +7651,28 @@ class MainActivity : AppCompatActivity() {
         syncCloudAuthUiState()
     }
 
+    private fun ensureSystemTabBuilt() {
+        if (systemTabBuilt) return
+        val tabContainer = tabWidgets.parent as? ViewGroup ?: return
+        systemTabBuilt = true
+        val (sysScroll, refreshFn, selectSubFn) = NovaSystemUi.buildSystemTab(
+            activity = this,
+            onPinSystemWidget = {
+                pinWidgetToHomeScreen(SystemStatusWidgetProvider::class.java, "Solo Leveling [SYSTEM] Status")
+            },
+            onOpenUsageSettings = { openUsageAccessSettings() }
+        )
+        tabSystem = sysScroll
+        refreshSystemFn = refreshFn
+        selectSystemSubTabFn = selectSubFn
+        if (sysScroll.parent == null) {
+            tabContainer.addView(
+                sysScroll,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            )
+        }
+    }
+
     private fun switchTab(index: Int) {
         val changed = (currentTab != index)
         currentTab = index
@@ -7599,12 +7684,21 @@ class MainActivity : AppCompatActivity() {
         tabStudy.visibility = if (index == 3) View.VISIBLE else View.GONE
         tabSettings.visibility = if (index == 4) View.VISIBLE else View.GONE
         tabWidgets.visibility = if (index == 5) View.VISIBLE else View.GONE
+        tabSystem?.visibility = if (index == 6) View.VISIBLE else View.GONE
 
         val activeColor = Color.parseColor("#38BDF8")
+        val systemBlue = Color.parseColor("#00E5FF")
         val goldColor = Color.parseColor("#FDE047")
         val idleColor = Color.parseColor("#94A3B8")
 
-        fun styleFooterSlot(viewId: Int, iv: ImageView, tv: TextView, selected: Boolean, isPyqBook: Boolean = false) {
+        fun styleFooterSlot(
+            viewId: Int,
+            iv: ImageView,
+            tv: TextView,
+            selected: Boolean,
+            customGlyph: String? = null,
+            selectedAccent: Int = activeColor
+        ) {
             val slot = findViewById<View>(viewId)
             slot?.background = if (selected) {
                 GradientDrawable().apply {
@@ -7613,21 +7707,22 @@ class MainActivity : AppCompatActivity() {
                     setStroke(dp(1), Color.parseColor("#6638BDF8"))
                 }
             } else null
-            if (isPyqBook) {
-                iv.setImageDrawable(VectorGlyphDrawable("pyq_book", if (selected) goldColor else idleColor, 2.2f))
-                tv.setTextColor(if (selected) goldColor else idleColor)
+            if (customGlyph != null) {
+                iv.clearColorFilter()
+                iv.setImageDrawable(VectorGlyphDrawable(customGlyph, if (selected) selectedAccent else idleColor, 2.2f))
+                tv.setTextColor(if (selected) selectedAccent else idleColor)
             } else {
-                iv.setColorFilter(if (selected) activeColor else idleColor)
-                tv.setTextColor(if (selected) activeColor else idleColor)
+                iv.setColorFilter(if (selected) selectedAccent else idleColor)
+                tv.setTextColor(if (selected) selectedAccent else idleColor)
             }
             iv.animate().translationY(if (selected) -dp(2).toFloat() else 0f).setDuration(170L).start()
         }
 
         styleFooterSlot(R.id.navHome, ivNavHome, tvNavHome, index == 0)
-        styleFooterSlot(R.id.navWidgets, ivNavWidgets, tvNavWidgets, index == 1, isPyqBook = true)
+        styleFooterSlot(R.id.navWidgets, ivNavWidgets, tvNavWidgets, index == 1, customGlyph = "pyq_book", selectedAccent = goldColor)
         ivNavMusic.setImageDrawable(VectorGlyphDrawable("music", if (index == 2) goldColor else activeColor, 2.3f))
         styleFooterSlot(R.id.navStudy, ivNavStudy, tvNavStudy, index == 3)
-        styleFooterSlot(R.id.navSettings, ivNavSettings, tvNavSettings, index == 4)
+        styleFooterSlot(R.id.navSettings, ivNavSettings, tvNavSettings, index == 6, customGlyph = "system_bolt", selectedAccent = systemBlue)
 
         tvTopTitle.text = when (index) {
             0 -> "NovaPulse"
@@ -7635,6 +7730,7 @@ class MainActivity : AppCompatActivity() {
             3 -> "PDF Reader"
             4 -> "Settings"
             5 -> "Widgets & Style"
+            6 -> "THE SYSTEM"
             else -> "NovaMusic"
         }
 
@@ -7647,6 +7743,7 @@ class MainActivity : AppCompatActivity() {
                 3 -> tabStudy
                 4 -> tabSettings
                 5 -> tabWidgets
+                6 -> tabSystem
                 else -> null
             }
             activeView?.let { v ->
@@ -7690,6 +7787,21 @@ class MainActivity : AppCompatActivity() {
             }
             5 -> {
                 ensureWidgetGalleryBuilt()
+            }
+            6 -> {
+                ensureSystemTabBuilt()
+                tabSystem?.visibility = View.VISIBLE
+                if (changed) {
+                    NovaSystemEngine.playSystemSound(this, NovaSystemEngine.SoundKind.OPEN)
+                }
+                bgUiExecutor.execute {
+                    NovaSystemEngine.syncRealTimeMetrics(applicationContext)
+                    runOnUiThread {
+                        if (uiInitialized && !isFinishing && !isDestroyed) {
+                            refreshSystemFn?.invoke()
+                        }
+                    }
+                }
             }
         }
         updateMiniPlayerVisibility()
@@ -9403,6 +9515,11 @@ class MainActivity : AppCompatActivity() {
             WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH -> openGoogleAction("search")
             WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE -> openGoogleAction("voice")
             WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS -> openGoogleAction("lens")
+            NovaSystemEngine.ACTION_OPEN_SYSTEM -> switchTab(6)
+            NovaSystemEngine.ACTION_OPEN_DUNGEON -> {
+                switchTab(6)
+                selectSystemSubTabFn?.invoke(1)
+            }
         }
     }
 
@@ -9850,7 +9967,9 @@ class MainActivity : AppCompatActivity() {
             bgUiExecutor.execute {
                 val stats = if (needStats) {
                     try {
-                        UsageTrackerManager.getTodayStats(appCtx)
+                        val st = UsageTrackerManager.getTodayStats(appCtx)
+                        NovaSystemEngine.syncRealTimeMetrics(appCtx, st.totalStudySeconds)
+                        st
                     } catch (_: Throwable) {
                         null
                     }

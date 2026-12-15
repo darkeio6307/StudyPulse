@@ -261,8 +261,10 @@ object CyberWidgetRenderer {
         }
         canvas.drawCircle(cx, cy, mainR + 1.5f, bezelSpecular)
 
-        // Glowing 4-point star at 12 o'clock inside the dial
+        // Glowing 4-point star + winter crystal flakes at upper dial rim
         drawFourPointStar(canvas, cx, cy - 102f, 20f, 5f, pal.mid)
+        drawCrystalSnowflake(canvas, cx - 78f, cy - 78f, 11f, 135)
+        drawCrystalSnowflake(canvas, cx + 78f, cy - 78f, 11f, 135)
 
         return bmp
     }
@@ -342,9 +344,11 @@ object CyberWidgetRenderer {
         if (tex != null) drawTextureCenterCrop(canvas, tex, rect, alpha = 85)
         val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            shader = LinearGradient(rect.left, rect.top, rect.right, rect.top + 110f, Color.parseColor("#38FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            shader = LinearGradient(rect.left, rect.top, rect.right, rect.top + 125f, Color.argb(85, 224, 242, 254), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         }
-        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + 110f, sheen)
+        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + 125f, sheen)
+        drawCrystalSnowflake(canvas, rect.centerX(), rect.top + 132f, 12f, 140)
+        drawCrystalSnowflake(canvas, rect.centerX() - 18f, rect.bottom - 52f, 8.5f, 110)
         canvas.restore()
 
         val borderShader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, pal.mid, pal.accent, Shader.TileMode.CLAMP)
@@ -539,7 +543,8 @@ object CyberWidgetRenderer {
         }
         canvas.drawRect(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.45f, topSheen)
 
-        // Subtle Star Sparkle on Top-Right
+        // Default Winter Frost sheen + snowflakes
+        drawWinterFrostSheen(canvas, rect.left, rect.top, rect.right, rect.bottom)
         drawFourPointStar(canvas, rect.right - 46f, rect.top + 38f, 14f, 3.6f, pal.flareGold)
 
         canvas.restore()
@@ -714,9 +719,11 @@ object CyberWidgetRenderer {
         canvas.save()
         canvas.clipPath(Path().apply { addCircle(cx, cy, r - 6f, Path.Direction.CW) })
         val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(cx, cy - r, cx, cy + 4f, Color.parseColor("#36FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            shader = LinearGradient(cx, cy - r, cx, cy + 4f, Color.argb(82, 224, 242, 254), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         }
         canvas.drawOval(RectF(cx - r * 0.84f, cy - r * 0.94f, cx + r * 0.84f, cy + 8f), sheen)
+        drawCrystalSnowflake(canvas, cx - r * 0.42f, cy - r * 0.56f, 9f, 130)
+        drawCrystalSnowflake(canvas, cx + r * 0.44f, cy - r * 0.52f, 8f, 120)
         canvas.restore()
 
         // 8. Sharp Metallic Countdown Numerals & Label
@@ -1096,6 +1103,7 @@ object CyberWidgetRenderer {
         canvas.drawCircle(l + wSpan * 0.76f, t + hSpan * 0.28f, 2.4f, starPaint)
         canvas.drawCircle(l + wSpan * 0.84f, t + hSpan * 0.72f, 2.0f, starPaint)
         canvas.drawCircle(l + wSpan * 0.32f, t + hSpan * 0.78f, 1.6f, starPaint)
+        drawWinterFrostSheen(canvas, l, t, r, b)
 
         canvas.restore()
 
@@ -1166,6 +1174,78 @@ object CyberWidgetRenderer {
             }
             canvas.drawPath(tlPath, bracketPaint)
         }
+    }
+
+    private fun drawCrystalSnowflake(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        alpha: Int = 155
+    ) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (radius * 0.14f).coerceIn(1.4f, 3.0f)
+            strokeCap = Paint.Cap.ROUND
+            color = Color.argb(alpha.coerceIn(25, 255), 224, 242, 254)
+        }
+        for (i in 0 until 6) {
+            val ang = (PI / 3.0) * i - PI / 2.0
+            val ex = cx + (radius * cos(ang)).toFloat()
+            val ey = cy + (radius * sin(ang)).toFloat()
+            canvas.drawLine(cx, cy, ex, ey, p)
+            val mx = cx + (radius * 0.62f * cos(ang)).toFloat()
+            val my = cy + (radius * 0.62f * sin(ang)).toFloat()
+            val br = radius * 0.34f
+            for (side in intArrayOf(-1, 1)) {
+                val bAng = ang + side * (PI / 4.2)
+                canvas.drawLine(
+                    mx, my,
+                    mx + (br * cos(bAng)).toFloat(),
+                    my + (br * sin(bAng)).toFloat(),
+                    p
+                )
+            }
+        }
+        canvas.drawCircle(cx, cy, (radius * 0.14f).coerceAtLeast(1.4f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((alpha + 40).coerceAtMost(255), 255, 255, 255)
+        })
+    }
+
+    private fun drawWinterFrostSheen(canvas: Canvas, l: Float, t: Float, r: Float, b: Float) {
+        val w = r - l
+        val h = b - t
+        if (w <= 20f || h <= 20f) return
+        val frostH = (h * 0.24f).coerceIn(26f, 88f)
+        canvas.drawRect(
+            l, t, r, t + frostH,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, t, 0f, t + frostH,
+                    intArrayOf(Color.argb(66, 224, 242, 254), Color.argb(22, 125, 211, 252), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+        )
+        val capD = (h * 0.052f).coerceIn(7f, 19f)
+        val snowCap = Path().apply {
+            moveTo(l, t); lineTo(r, t); lineTo(r, t + capD * 0.8f)
+            cubicTo(l + w * 0.72f, t + capD * 1.45f, l + w * 0.44f, t + capD * 0.45f, l + w * 0.18f, t + capD * 1.25f)
+            lineTo(l, t + capD * 0.9f)
+            close()
+        }
+        canvas.drawPath(snowCap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, t, 0f, t + capD * 1.5f,
+                Color.argb(145, 240, 249, 255),
+                Color.argb(38, 186, 230, 253),
+                Shader.TileMode.CLAMP
+            )
+        })
+        val fr = (minOf(w, h) * 0.052f).coerceIn(9f, 18f)
+        drawCrystalSnowflake(canvas, r - fr * 2.5f, t + fr * 2.2f, fr, 150)
+        drawCrystalSnowflake(canvas, l + fr * 2.6f, t + fr * 2.3f, fr * 0.78f, 125)
     }
 
     private fun drawFourPointStar(

@@ -710,50 +710,65 @@ function renderLatex(el) {
   }
 }
 
-// ================= ZERO-REPEAT SEEN STORAGE =================
-function loadSeenMap() {
+// ================= GLOBAL ZERO-REPEAT ENGINE (ACROSS ALL FILES, MODES & CYCLES!) =================
+const GLOBAL_SEEN_KEY = USER_UID ? `novapulse_global_seen_v3_${USER_UID}` : "novapulse_global_seen_v3";
+const GLOBAL_CYCLE_KEY = USER_UID ? `novapulse_global_cycle_v3_${USER_UID}` : "novapulse_global_cycle_v3";
+const ALL_LOADED_QUESTIONS = new Map(); // canonicalKey -> normalized question object
+
+function canonicalQuestionKey(q) {
+  // Normalize text (strip spaces/punctuation) so even re-indexed questions never repeat!
+  const cleanQ = String(q.q || "").toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, "").slice(0, 120);
+  if (cleanQ.length >= 16) return `q::${cleanQ}`;
+  return String(q.id || "");
+}
+
+function loadGlobalSeenSet() {
   try {
-    const obj = JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY) || "{}");
-    return (obj && typeof obj === "object") ? obj : {};
-  } catch { return {}; }
+    const arr = JSON.parse(localStorage.getItem(GLOBAL_SEEN_KEY) || "[]");
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch { return new Set(); }
 }
-function saveSeenMap(mapObj) {
-  try { localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(mapObj)); } catch {}
+
+function saveGlobalSeenSet(setObj) {
+  try {
+    localStorage.setItem(GLOBAL_SEEN_KEY, JSON.stringify(Array.from(setObj)));
+  } catch {}
 }
-function getSeenSetForSubject(subId) {
-  const mapObj = loadSeenMap();
-  return new Set(Array.isArray(mapObj[subId]) ? mapObj[subId] : []);
-}
+
 function markQuestionsSolved(qs) {
-  const mapObj = loadSeenMap();
+  const seen = loadGlobalSeenSet();
   for (const q of qs) {
-    const sid = q.subId || "misc";
-    const set = new Set(Array.isArray(mapObj[sid]) ? mapObj[sid] : []);
-    set.add(q.id);
-    mapObj[sid] = Array.from(set);
+    if (q.id) seen.add(String(q.id));
+    const ck = canonicalQuestionKey(q);
+    if (ck) seen.add(ck);
   }
-  saveSeenMap(mapObj);
+  saveGlobalSeenSet(seen);
   updateSolvedPill();
 }
-function resetSeenForSubject(subId) {
-  const mapObj = loadSeenMap();
-  mapObj[subId] = [];
-  saveSeenMap(mapObj);
+
+function getCurrentCycleNumber() {
   try {
-    const cyc = JSON.parse(localStorage.getItem(CYCLE_STORAGE_KEY) || "{}");
-    cyc[subId] = (cyc[subId] || 1) + 1;
-    localStorage.setItem(CYCLE_STORAGE_KEY, JSON.stringify(cyc));
-    return cyc[subId];
-  } catch { return 2; }
+    return Math.max(1, parseInt(localStorage.getItem(GLOBAL_CYCLE_KEY) || "1", 10) || 1);
+  } catch { return 1; }
 }
+
+function advanceGlobalCycle() {
+  const nextCyc = getCurrentCycleNumber() + 1;
+  try {
+    localStorage.setItem(GLOBAL_CYCLE_KEY, String(nextCyc));
+    // Keep only the last 3 questions so even when a full cycle finishes, immediate back-to-back repeats are minimized
+    const seen = loadGlobalSeenSet();
+    const keepLast = Array.from(seen).slice(-3);
+    saveGlobalSeenSet(new Set(keepLast));
+  } catch {}
+  updateSolvedPill();
+  return nextCyc;
+}
+
 function getTotalUniqueSolved() {
-  const mapObj = loadSeenMap();
-  let total = 0;
-  for (const k of Object.keys(mapObj)) {
-    if (Array.isArray(mapObj[k])) total += mapObj[k].length;
-  }
-  return total;
+  return loadGlobalSeenSet().size;
 }
+
 function updateSolvedPill() {
   document.getElementById("solvedPill").textContent = `${getTotalUniqueSolved()} SOLVED`;
 }
@@ -793,9 +808,11 @@ async function loadQuestionsFromFile(subObj, path) {
     if (ct.includes("text/html")) return [];
     const data = await res.json();
     const raw = Array.isArray(data.questions) ? data.questions : (Array.isArray(data) ? data : []);
-    const normalized = raw
-      .filter(q => q && q.q && Array.isArray(q.options) && q.options.length >= 2)
-      .map((q, idx) => ({
+    const localSeenKeys = new Set();
+    const normalized = [];
+    raw.forEach((q, idx) => {
+      if (!q || !q.q || !Array.isArray(q.options) || q.options.length < 2) return;
+      const item = {
         id: q.id ? String(q.id) : `${subObj.id}::${path}::${idx}`,
         q: String(q.q),
         options: q.options.map(String),
@@ -803,7 +820,13 @@ async function loadQuestionsFromFile(subObj, path) {
         exp: q.exp ? String(q.exp) : "",
         subId: subObj.id,
         subName: subObj.name
-      }));
+      };
+      const ck = canonicalQuestionKey(item);
+      if (localSeenKeys.has(ck)) return; // Deduplicate inside the same file too!
+      localSeenKeys.add(ck);
+      ALL_LOADED_QUESTIONS.set(ck, item);
+      normalized.push(item);
+    });
     fileJsonCache.set(path, normalized);
     return normalized;
   } catch { return []; }
@@ -856,17 +879,27 @@ async function initManifestAndScan() {
   renderLobby();
 }
 
+function isAlreadySolved(q, seenSet, pickedSet) {
+  const ck = canonicalQuestionKey(q);
+  if (pickedSet && pickedSet.has(ck)) return true;
+  if (seenSet.has(ck)) return true;
+  if (q.id && seenSet.has(String(q.id))) return true;
+  return false;
+}
+
 function renderLobby() {
   const totalFiles = activeSubjects.reduce((acc, s) => acc + s.availableFiles.length, 0);
   document.getElementById("stSubjects").textContent = String(activeSubjects.length);
   document.getElementById("stFiles").textContent = String(totalFiles);
 
+  const globalSeen = loadGlobalSeenSet();
   elSubGrid.innerHTML = "";
   for (const s of activeSubjects) {
-    const solvedCnt = getSeenSetForSubject(s.id).size;
+    const subSolved = Array.from(ALL_LOADED_QUESTIONS.values())
+      .filter(q => q.subId === s.id && isAlreadySolved(q, globalSeen, null)).length;
     const b = document.createElement("button");
     b.className = "sub-btn" + (selectedSpecialSubId === s.id ? " active" : "");
-    b.innerHTML = `${s.name}<span class="sub-meta">${s.availableFiles.length} pack${s.availableFiles.length > 1 ? "s" : ""} • ${solvedCnt} solved</span>`;
+    b.innerHTML = `${s.name}<span class="sub-meta">${s.availableFiles.length} pack${s.availableFiles.length > 1 ? "s" : ""} • ${subSolved} solved</span>`;
     b.onclick = () => {
       playSfx("tap");
       selectedSpecialSubId = s.id;
@@ -883,8 +916,8 @@ function renderLobby() {
     return;
   }
 
-  elBankStats.textContent = `Ready • ${activeSubjects.length} subject(s), ${totalFiles} JSON pack(s) active. Zero repeats enabled.`;
-  elAqScanNote.textContent = `Gate Ready • ${totalFiles} verified JSON pack(s) loaded • Zero-Repeat Engine Active.`;
+  elBankStats.textContent = `Ready • ${activeSubjects.length} subject(s), ${totalFiles} JSON pack(s) active. Global Zero-Repeat ON.`;
+  elAqScanNote.textContent = `Gate Ready • ${totalFiles} JSON pack(s) • Global Zero-Repeat Active.`;
   btnStart.disabled = false;
   btnStartAssigned.disabled = false;
   btnStart.textContent = chosenMode === "daily_mix"
@@ -905,41 +938,36 @@ document.querySelectorAll(".mode-pill").forEach(btn => {
   };
 });
 
-async function collectUnseenForSingleSubject(subObj, neededCount) {
-  const seen = getSeenSetForSubject(subObj.id);
+async function collectUnseenForSingleSubject(subObj, neededCount, seenSet, globalPickedSet) {
   const picked = [];
-  const pickedIds = new Set();
   for (const path of shuffle(subObj.availableFiles)) {
     if (picked.length >= neededCount) break;
     const pool = await loadQuestionsFromFile(subObj, path);
-    for (const q of shuffle(pool.filter(x => !seen.has(x.id) && !pickedIds.has(x.id)))) {
-      picked.push(q);
-      pickedIds.add(q.id);
-      if (picked.length >= neededCount) break;
+    for (const q of shuffle(pool)) {
+      if (!isAlreadySolved(q, seenSet, globalPickedSet)) {
+        globalPickedSet.add(canonicalQuestionKey(q));
+        picked.push(q);
+        if (picked.length >= neededCount) break;
+      }
     }
   }
   return picked;
 }
 
-async function collectUnseenAllSubjectsMix(neededCount) {
+async function collectUnseenAllSubjectsMix(neededCount, seenSet, globalPickedSet) {
   const subs = shuffle(activeSubjects);
-  const perSubQuota = Math.max(2, Math.ceil(neededCount / Math.max(1, subs.length)) + 1);
+  const perSubQuota = Math.max(2, Math.ceil(neededCount / Math.max(1, subs.length)) + 2);
   const buckets = [];
   for (const s of subs) {
-    const unseen = await collectUnseenForSingleSubject(s, perSubQuota);
+    const unseen = await collectUnseenForSingleSubject(s, perSubQuota, seenSet, globalPickedSet);
     if (unseen.length > 0) buckets.push(unseen);
   }
   const mixed = [];
-  const usedIds = new Set();
   let cursor = 0;
   while (mixed.length < neededCount && buckets.some(b => cursor < b.length)) {
     for (const b of buckets) {
       if (cursor < b.length && mixed.length < neededCount) {
-        const q = b[cursor];
-        if (!usedIds.has(q.id)) {
-          usedIds.add(q.id);
-          mixed.push(q);
-        }
+        mixed.push(b[cursor]);
       }
     }
     cursor++;
@@ -956,6 +984,8 @@ async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, lab
   elCycleBanner.textContent = "";
 
   try {
+    let seenSet = loadGlobalSeenSet();
+    const globalPicked = new Set();
     let chosenQs = [];
     let bannerMsg = "";
     let finalLabel = label;
@@ -965,27 +995,28 @@ async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, lab
 
     if (wantsSingleSubject && matchedSub) {
       finalLabel = matchedSub.name;
-      chosenQs = await collectUnseenForSingleSubject(matchedSub, count);
+      chosenQs = await collectUnseenForSingleSubject(matchedSub, count, seenSet, globalPicked);
       if (chosenQs.length === 0) {
-        const cyc = resetSeenForSubject(matchedSub.id);
-        chosenQs = await collectUnseenForSingleSubject(matchedSub, count);
-        bannerMsg = `100% OF ${matchedSub.name.toUpperCase()} MASTERED! Starting Revision Cycle #${cyc}!`;
+        const nextCyc = advanceGlobalCycle();
+        seenSet = loadGlobalSeenSet();
+        chosenQs = await collectUnseenForSingleSubject(matchedSub, count, seenSet, globalPicked);
+        bannerMsg = `ALL QUESTIONS SOLVED! Starting Fresh Cycle #${nextCyc} — Zero Immediate Repeats.`;
       } else if (chosenQs.length < count) {
-        bannerMsg = `FINAL ${chosenQs.length} UNSEEN QUESTIONS IN ${matchedSub.name.toUpperCase()} — ZERO REPEATS!`;
+        bannerMsg = `ONLY ${chosenQs.length} NEW QUESTIONS LEFT IN ${matchedSub.name.toUpperCase()} — NO REPEATS!`;
       }
     } else {
       if (wantsSingleSubject && !matchedSub) {
-        bannerMsg = `${subjectId.toUpperCase()} pack not uploaded yet — auto-switched to All-Subject Daily Mix!`;
+        bannerMsg = `${subjectId.toUpperCase()} pack not uploaded yet — switched to All-Subject Mix.`;
         finalLabel = "All Subjects Mix";
       }
-      chosenQs = await collectUnseenAllSubjectsMix(count);
+      chosenQs = await collectUnseenAllSubjectsMix(count, seenSet, globalPicked);
       if (chosenQs.length === 0) {
-        let cyc = 2;
-        for (const s of activeSubjects) cyc = resetSeenForSubject(s.id);
-        chosenQs = await collectUnseenAllSubjectsMix(count);
-        bannerMsg = `100% OF ALL SUBJECTS MASTERED! Starting Full Revision Cycle #${cyc}!`;
+        const nextCyc = advanceGlobalCycle();
+        seenSet = loadGlobalSeenSet();
+        chosenQs = await collectUnseenAllSubjectsMix(count, seenSet, globalPicked);
+        bannerMsg = `ALL BANK QUESTIONS SOLVED! Starting Fresh Cycle #${nextCyc} — Zero Immediate Repeats.`;
       } else if (chosenQs.length < count && !bannerMsg) {
-        bannerMsg = `FINAL ${chosenQs.length} UNSEEN QUESTIONS ACROSS ALL SUBJECTS — ZERO REPEATS!`;
+        bannerMsg = `ONLY ${chosenQs.length} NEW QUESTIONS LEFT ACROSS BANK — NO REPEATS!`;
       }
     }
 
@@ -1284,8 +1315,8 @@ document.getElementById("btnRetry").onclick = () => {
 
 document.getElementById("btnResetSeen").onclick = () => {
   if (confirm("Reset your solved question history so old questions can appear again?")) {
-    localStorage.removeItem(SEEN_STORAGE_KEY);
-    localStorage.removeItem(CYCLE_STORAGE_KEY);
+    localStorage.removeItem(GLOBAL_SEEN_KEY);
+    localStorage.removeItem(GLOBAL_CYCLE_KEY);
     updateSolvedPill();
     renderLobby();
   }

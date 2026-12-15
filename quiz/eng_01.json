@@ -1,0 +1,1206 @@
+{
+  "subject": "English",
+  "set": "Set 01 — UP Board Class 12",
+  "questions": [
+    {
+      "id": "eng_01_001",
+      "q": "Who is the author of 'The Last Lesson'?",
+      "options": [
+        "Alphonse Daudet",
+        "Anees Jung",
+        "William Douglas",
+        "Selma Lagerlof"
+      ],
+      "ans": 0,
+      "exp": "'The Last Lesson' के लेखक फ्रांसीसी कथाकार अल्फोंस डोडेट (Alphonse Daudet) हैं।"
+    },
+    {
+      "id": "eng_01_002",
+      "q": "Which two French districts passed into Prussian hands in 'The Last Lesson'?",
+      "options": [
+        "Paris and Lyon",
+        "Alsace and Lorraine",
+        "Marseille and Nice",
+        "Bordeaux and Lille"
+      ],
+      "ans": 1,
+      "exp": "फ्रैंको-प्रशियन युद्ध के बाद एल्सैस (Alsace) और लोरेन (Lorraine) प्रुशिया के अधीन हो गए।"
+    },
+    {
+      "id": "eng_01_003",
+      "q": "What was Franz expected to prepare for school that day?",
+      "options": [
+        "Tenses",
+        "Prepositions",
+        "Participles",
+        "Articles"
+      ],
+      "ans": 2,
+      "exp": "एम. हैमेल ने विद्यार्थियों से पार्टिसिपल्स (Participles) पर प्रश्न पूछने को कहा था।"
+    },
+    {
+      "id": "eng_01_004",
+      "q": "Why did Franz think of running away and spending the day out of doors?",
+      "options": [
+        "He was ill",
+        "It was a school holiday",
+        "He had lost his books",
+        "He was late and feared M. Hamel's scolding on participles"
+      ],
+      "ans": 3,
+      "exp": "फ्रांज स्कूल के लिए लेट था और उसे पार्टिसिपल्स याद नहीं थे।"
+    },
+    {
+      "id": "eng_01_005",
+      "q": "Who was reading the bulletin-board when Franz passed the town hall?",
+      "options": [
+        "A crowd of villagers",
+        "M. Hamel",
+        "The Prussian soldiers",
+        "Franz's father"
+      ],
+      "ans": 0,
+      "exp": "टाउन हॉल के बुलेटिन बोर्ड के सामने गाँव के लोगों की भीड़ खड़ी थी।"
+    },
+    {
+      "id": "eng_01_006",
+      "q": "What did the order from Berlin state?",
+      "options": [
+        "Schools would remain closed for a year",
+        "Only German would be taught in schools of Alsace and Lorraine",
+        "French would be taught twice a week",
+        "English would replace French"
+      ],
+      "ans": 1,
+      "exp": "बर्लिन से आदेश आया था कि एल्सैस और लोरेन के स्कूलों में अब केवल जर्मन पढ़ाई जाएगी।"
+    },
+    {
+      "id": "eng_01_007",
+      "q": "For how many years had M. Hamel served the school faithfully?",
+      "options": [
+        "Twenty years",
+        "Thirty years",
+        "Forty years",
+        "Fifty years"
+      ],
+      "ans": 2,
+      "exp": "एम. हैमेल ने उस स्कूल में 40 वर्षों तक निष्ठापूर्वक सेवा की थी।"
+    },
+    {
+      "id": "eng_01_008",
+      "q": "Who sat on the back benches of the classroom during the last lesson?",
+      "options": [
+        "Prussian soldiers",
+        "New German teachers",
+        "School inspectors",
+        "Village elders including old Hauser"
+      ],
+      "ans": 3,
+      "exp": "अंतिम पाठ में पुराने हाउजर और गाँव के बुजुर्ग पीछे की बेंचों पर बैठे थे।"
+    },
+    {
+      "id": "eng_01_009",
+      "q": "According to M. Hamel, which language is the clearest and most logical in the world?",
+      "options": [
+        "French",
+        "German",
+        "English",
+        "Latin"
+      ],
+      "ans": 0,
+      "exp": "एम. हैमेल ने फ्रेंच भाषा को संसार की सबसे सुंदर, स्पष्ट और तार्किक भाषा बताया।"
+    },
+    {
+      "id": "eng_01_010",
+      "q": "What did M. Hamel write on the blackboard at the very end of the lesson?",
+      "options": [
+        "Long Live Berlin!",
+        "Vive La France!",
+        "Goodbye Students!",
+        "Never Give Up!"
+      ],
+      "ans": 1,
+      "exp": "भावुक होकर एम. हैमेल ने ब्लैकबोर्ड पर बड़े अक्षरों में 'Vive La France!' (फ्रांस अमर रहे) लिखा।"
+    },
+    {
+      "id": "eng_01_011",
+      "q": "What special clothes was M. Hamel wearing on the day of the last lesson?",
+      "options": [
+        "A military uniform",
+        "A white robe",
+        "Green coat, frilled shirt, and black silk cap",
+        "A grey woollen suit"
+      ],
+      "ans": 2,
+      "exp": "एम. हैमेल अपने सुंदर हरे कोट, झालरदार शर्ट और काली रेशमी टोपी में थे जिसे वे विशेष अवसरों पर पहनते थे।"
+    },
+    {
+      "id": "eng_01_012",
+      "q": "Who was Wachter in 'The Last Lesson'?",
+      "options": [
+        "The former mayor",
+        "The postmaster",
+        "The school principal",
+        "The blacksmith"
+      ],
+      "ans": 3,
+      "exp": "वाचर (Wachter) गाँव का लोहार था जिसने फ्रांज से कहा कि जल्दी मत करो, स्कूल पहुँचने के लिए पर्याप्त समय है।"
+    },
+    {
+      "id": "eng_01_013",
+      "q": "What did old Hauser bring with him to the classroom?",
+      "options": [
+        "An old primer",
+        "A newspaper",
+        "A French flag",
+        "A gift for M. Hamel"
+      ],
+      "ans": 0,
+      "exp": "बूढ़ा हाउजर अपनी पुरानी प्राइमर (बाल-पोथी) लेकर आया था।"
+    },
+    {
+      "id": "eng_01_014",
+      "q": "What did M. Hamel say language acts as for an enslaved people?",
+      "options": [
+        "A burden to carry",
+        "The key to their prison",
+        "A forgotten dream",
+        "A sign of defeat"
+      ],
+      "ans": 1,
+      "exp": "एम. हैमेल ने कहा कि जब तक गुलाम लोग अपनी भाषा थामे रहते हैं, मानो उनके पास जेल की चाबी होती है।"
+    },
+    {
+      "id": "eng_01_015",
+      "q": "What sound interrupted the silence at twelve o'clock during the last lesson?",
+      "options": [
+        "A loud thunderstorm",
+        "A school bell ringing early",
+        "The church-clock and the trumpets of the Prussians",
+        "Villagers shouting outside"
+      ],
+      "ans": 2,
+      "exp": "बारह बजे चर्च की घंटी बजी और प्रुशियाई सैनिकों के तुरही की आवाज सुनाई दी।"
+    },
+    {
+      "id": "eng_01_016",
+      "q": "Who is the author of 'Lost Spring: Stories of Stolen Childhood'?",
+      "options": [
+        "Alphonse Daudet",
+        "Selma Lagerlof",
+        "Louis Fischer",
+        "Anees Jung"
+      ],
+      "ans": 3,
+      "exp": "'Lost Spring' की लेखिका अनीस जंग (Anees Jung) हैं।"
+    },
+    {
+      "id": "eng_01_017",
+      "q": "What is Saheb-e-Alam's profession in the beginning of the chapter?",
+      "options": [
+        "Ragpicking",
+        "Bangle making",
+        "Working in a factory",
+        "Selling newspapers"
+      ],
+      "ans": 0,
+      "exp": "साहिब-ए-आलम सीमापुरी में कूड़ा बीनने (ragpicking) का काम करता था।"
+    },
+    {
+      "id": "eng_01_018",
+      "q": "What does the name 'Saheb-e-Alam' literally mean?",
+      "options": [
+        "King of Gold",
+        "Lord of the Universe",
+        "Prince of Peace",
+        "Master of Dreams"
+      ],
+      "ans": 1,
+      "exp": "'साहिब-ए-आलम' का शाब्दिक अर्थ 'ब्रह्मांड का स्वामी' (Lord of the Universe) होता है।"
+    },
+    {
+      "id": "eng_01_019",
+      "q": "Where did Saheb's family originally migrate from in 1971?",
+      "options": [
+        "Lahore, Pakistan",
+        "Kathmandu, Nepal",
+        "Dhaka, Bangladesh",
+        "Colombo, Sri Lanka"
+      ],
+      "ans": 2,
+      "exp": "साहिब का परिवार 1971 में ढाका (बांग्लादेश) से तूफानों के कारण उजड़कर सीमापुरी आ बसा था।"
+    },
+    {
+      "id": "eng_01_020",
+      "q": "Where is Seemapuri located?",
+      "options": [
+        "Near Mumbai",
+        "In Firozabad",
+        "In Kolkata",
+        "On the periphery of Delhi"
+      ],
+      "ans": 3,
+      "exp": "सीमापुरी दिल्ली की बाहरी सीमा (periphery) पर स्थित एक बस्ती है।"
+    },
+    {
+      "id": "eng_01_021",
+      "q": "What is 'garbage' compared to for the children of Seemapuri?",
+      "options": [
+        "Wrapped in wonder",
+        "A means of survival only",
+        "A heavy burden",
+        "A useless heap"
+      ],
+      "ans": 0,
+      "exp": "बच्चों के लिए कूड़ा आश्चर्य में लिपटा हुआ (wrapped in wonder) है, जबकि बड़ों के लिए जीविका का साधन।"
+    },
+    {
+      "id": "eng_01_022",
+      "q": "Where does Saheb later start working for 800 rupees and all his meals?",
+      "options": [
+        "At a bangle factory",
+        "At a tea stall",
+        "At a tennis club",
+        "At a grocery shop"
+      ],
+      "ans": 1,
+      "exp": "बाद में साहिब एक चाय की दुकान (tea stall) पर 800 रुपये और भोजन के बदले काम करने लगा।"
+    },
+    {
+      "id": "eng_01_023",
+      "q": "Why does the steel canister seem heavier to Saheb than his plastic bag?",
+      "options": [
+        "Because it is full of iron",
+        "Because it is broken",
+        "Because he is no longer his own master",
+        "Because he has to walk ten miles"
+      ],
+      "ans": 2,
+      "exp": "स्टील का कनस्तर चाय की दुकान के मालिक का था; अब साहिब खुद का मालिक नहीं रहा था।"
+    },
+    {
+      "id": "eng_01_024",
+      "q": "Which city in India is famous for its glass-blowing and bangle-making industry?",
+      "options": [
+        "Agra",
+        "Kanpur",
+        "Jaipur",
+        "Firozabad"
+      ],
+      "ans": 3,
+      "exp": "उत्तर प्रदेश का फिरोजाबाद शहर चूड़ी उद्योग के लिए प्रसिद्ध है।"
+    },
+    {
+      "id": "eng_01_025",
+      "q": "What is Mukesh's dream in 'Lost Spring'?",
+      "options": [
+        "To become a motor mechanic",
+        "To become a doctor",
+        "To own a bangle factory",
+        "To become a pilot"
+      ],
+      "ans": 0,
+      "exp": "मुकेश अपने परिवार की परंपरा तोड़कर मोटर मैकेनिक बनना चाहता था।"
+    },
+    {
+      "id": "eng_01_026",
+      "q": "What health hazard do children working in dark glass furnaces of Firozabad face?",
+      "options": [
+        "Hearing loss",
+        "Loss of eyesight before becoming adults",
+        "Broken bones",
+        "Skin allergies only"
+      ],
+      "ans": 1,
+      "exp": "अंधेरी भट्ठियों और काँच की धूल के कारण बच्चे युवा होने से पहले ही अपनी आँखों की रोशनी खो देते हैं।"
+    },
+    {
+      "id": "eng_01_027",
+      "q": "What do bangles symbolize in Indian society according to the chapter?",
+      "options": [
+        "Wealth and power",
+        "Youth and freedom",
+        "Suhag (auspiciousness in marriage)",
+        "Religious rituals only"
+      ],
+      "ans": 2,
+      "exp": "भारतीय समाज में चूड़ियाँ विवाहित स्त्री के 'सुहाग' का शुभ प्रतीक मानी जाती हैं।"
+    },
+    {
+      "id": "eng_01_028",
+      "q": "Who is Savita in the second part of 'Lost Spring'?",
+      "options": [
+        "Mukesh's mother",
+        "A school teacher",
+        "Saheb's sister",
+        "A young girl soldering pieces of glass"
+      ],
+      "ans": 3,
+      "exp": "सविता एक युवा लड़की है जो यांत्रिक ढंग से काँच के टुकड़े जोड़कर चूड़ियाँ बना रही थी।"
+    },
+    {
+      "id": "eng_01_029",
+      "q": "Why are the bangle makers unable to organize themselves into a cooperative?",
+      "options": [
+        "Because of the vicious circle of sahukars, middlemen, policemen, and politicians",
+        "Because they lack glass",
+        "Because they do not want to earn more",
+        "Because the government banned cooperatives"
+      ],
+      "ans": 0,
+      "exp": "साहूकारों, बिचौलियों, पुलिस और नेताओं के दुष्चक्र के कारण वे सहकारी समिति नहीं बना पाते।"
+    },
+    {
+      "id": "eng_01_030",
+      "q": "What does the title 'Lost Spring' symbolize?",
+      "options": [
+        "A dry summer season",
+        "Lost childhood of poor children",
+        "A forgotten festival",
+        "A broken toy"
+      ],
+      "ans": 1,
+      "exp": "यहाँ 'Spring' (वसंत) बचपन का प्रतीक है जो गरीबी और बाल-श्रम में खो गया है।"
+    },
+    {
+      "id": "eng_01_031",
+      "q": "Who is the author of 'Deep Water'?",
+      "options": [
+        "Louis Fischer",
+        "A.R. Barton",
+        "William O. Douglas",
+        "Asokamitran"
+      ],
+      "ans": 2,
+      "exp": "'Deep Water' के लेखक विलियम ओ. डगलस (William O. Douglas) हैं।"
+    },
+    {
+      "id": "eng_01_032",
+      "q": "Which river did Douglas's mother continually warn him against?",
+      "options": [
+        "The Columbia River",
+        "The Thames River",
+        "The Mississippi River",
+        "The Yakima River"
+      ],
+      "ans": 3,
+      "exp": "डगलस की माँ उन्हें याकिमा नदी (Yakima River) के खतरनाक होने की चेतावनी देती रहती थीं।"
+    },
+    {
+      "id": "eng_01_033",
+      "q": "At what age did Douglas first develop an aversion to water at a California beach?",
+      "options": [
+        "Three or four years old",
+        "Ten or eleven years old",
+        "Sixteen years old",
+        "Eight years old"
+      ],
+      "ans": 0,
+      "exp": "तीन-चार वर्ष की उम्र में कैलिफोर्निया के समुद्र तट पर लहरों से वे पहली बार डरे थे।"
+    },
+    {
+      "id": "eng_01_034",
+      "q": "How deep was the YMCA swimming pool at the deep end?",
+      "options": [
+        "Six feet",
+        "Nine feet",
+        "Twelve feet",
+        "Fifteen feet"
+      ],
+      "ans": 1,
+      "exp": "YMCA स्विमिंग पूल उथले छोर पर 2-3 फीट और गहरे छोर पर 9 फीट गहरा था।"
+    },
+    {
+      "id": "eng_01_035",
+      "q": "How old was the big bruiser of a boy who tossed Douglas into the YMCA pool?",
+      "options": [
+        "Ten years old",
+        "Twelve years old",
+        "About eighteen years old",
+        "Twenty-five years old"
+      ],
+      "ans": 2,
+      "exp": "डगलस को पूल में फेंकने वाला हट्टा-कट्टा लड़का लगभग 18 वर्ष का था।"
+    },
+    {
+      "id": "eng_01_036",
+      "q": "What was Douglas's plan when he hit the bottom of the pool?",
+      "options": [
+        "To shout for help underwater",
+        "To float on his back immediately",
+        "To hold onto a rope",
+        "To make a big jump, come to the surface, and paddle to the edge"
+      ],
+      "ans": 3,
+      "exp": "डगलस ने सोचा कि तल छूते ही वे जोर से उछलकर सतह पर आएँगे और किनारे तैर जाएँगे।"
+    },
+    {
+      "id": "eng_01_037",
+      "q": "How many times did Douglas go down to the bottom of the pool before losing consciousness?",
+      "options": [
+        "Three times",
+        "Two times",
+        "Four times",
+        "Five times"
+      ],
+      "ans": 0,
+      "exp": "डगलस तीन बार पूल के तल तक नीचे गए और तीसरी बार बेहोश हो गए।"
+    },
+    {
+      "id": "eng_01_038",
+      "q": "To Douglas, the nine feet of water seemed more like how many feet?",
+      "options": [
+        "Twenty feet",
+        "Ninety feet",
+        "Fifty feet",
+        "Forty feet"
+      ],
+      "ans": 1,
+      "exp": "डूबते समय 9 फीट गहराई डगलस को 90 फीट जैसी लग रही थी।"
+    },
+    {
+      "id": "eng_01_039",
+      "q": "Which month did Douglas hire an instructor to learn swimming?",
+      "options": [
+        "January",
+        "May",
+        "October",
+        "July"
+      ],
+      "ans": 2,
+      "exp": "अक्टूबर महीने में डगलस ने तैरना सीखने के लिए एक प्रशिक्षक (instructor) रखा।"
+    },
+    {
+      "id": "eng_01_040",
+      "q": "What equipment did the instructor use to train Douglas?",
+      "options": [
+        "A wooden raft",
+        "Plastic water wings",
+        "A motorboat",
+        "A belt, a rope, and an overhead cable with a pulley"
+      ],
+      "ans": 3,
+      "exp": "प्रशिक्षक ने कमर में बेल्ट, रस्सी और ऊपर लगे केबल की पुली की मदद से उन्हें तैरना सिखाया।"
+    },
+    {
+      "id": "eng_01_041",
+      "q": "Which lake did Douglas swim across to test if any vestige of fear remained?",
+      "options": [
+        "Lake Wentworth in New Hampshire",
+        "Lake Superior",
+        "Lake Michigan",
+        "Lake Victoria"
+      ],
+      "ans": 0,
+      "exp": "डर पूरी तरह खत्म हुआ या नहीं, यह जाँचने के लिए वे न्यू हैम्पशायर की लेक वेंटवर्थ में तैरे।"
+    },
+    {
+      "id": "eng_01_042",
+      "q": "Where did Douglas go next to conquer his residual doubt completely?",
+      "options": [
+        "Pacific Ocean",
+        "Warm Lake",
+        "Yakima River",
+        "Niagara Falls"
+      ],
+      "ans": 1,
+      "exp": "अपना बचा हुआ संदेह दूर करने के लिए वे वॉर्म लेक (Warm Lake) के उस पार तक तैरकर गए और लौटे।"
+    },
+    {
+      "id": "eng_01_043",
+      "q": "Who quoted, 'All we have to fear is fear itself'?",
+      "options": [
+        "Abraham Lincoln",
+        "George Washington",
+        "President Franklin D. Roosevelt",
+        "Winston Churchill"
+      ],
+      "ans": 2,
+      "exp": "अमेरिकी राष्ट्रपति रूजवेल्ट का कथन है—'हमें जिस चीज से डरना चाहिए वह स्वयं डर है।'"
+    },
+    {
+      "id": "eng_01_044",
+      "q": "What did Douglas realize about death vs. the fear of death?",
+      "options": [
+        "Death is more painful than fear",
+        "Fear never ends",
+        "Swimming is dangerous",
+        "In death there is peace; terror is only in the fear of death"
+      ],
+      "ans": 3,
+      "exp": "डगलस ने अनुभव किया कि मृत्यु में शांति है, आतंक केवल मृत्यु के भय में है।"
+    },
+    {
+      "id": "eng_01_045",
+      "q": "From which book is 'Deep Water' an excerpt?",
+      "options": [
+        "Of Men and Mountains",
+        "The Old Man and the Sea",
+        "My Experiments with Truth",
+        "Wings of Fire"
+      ],
+      "ans": 0,
+      "exp": "'Deep Water' विलियम डगलस की पुस्तक 'Of Men and Mountains' का अंश है।"
+    },
+    {
+      "id": "eng_01_046",
+      "q": "Who is the author of 'The Rattrap'?",
+      "options": [
+        "Alphonse Daudet",
+        "Selma Lagerlof",
+        "Louis Fischer",
+        "Anees Jung"
+      ],
+      "ans": 1,
+      "exp": "'The Rattrap' की लेखिका स्वीडन की सेल्मा लैगरलोफ (Selma Lagerlof) हैं।"
+    },
+    {
+      "id": "eng_01_047",
+      "q": "According to the peddler, what is the whole world like?",
+      "options": [
+        "A peaceful garden",
+        "A golden palace",
+        "A big rattrap",
+        "A dark prison"
+      ],
+      "ans": 2,
+      "exp": "फेरीवाले (peddler) के अनुसार यह पूरा संसार एक बड़ी चूहेदानी (rattrap) के समान है।"
+    },
+    {
+      "id": "eng_01_048",
+      "q": "What acts as 'baits' in the rattrap of the world according to the peddler?",
+      "options": [
+        "Books and knowledge",
+        "Friends and enemies",
+        "Iron and steel",
+        "Riches, joys, shelter, and food"
+      ],
+      "ans": 3,
+      "exp": "धन, सुख, आश्रय और भोजन संसार रूपी चूहेदानी में चारे (baits) का काम करते हैं।"
+    },
+    {
+      "id": "eng_01_049",
+      "q": "How much money did the peddler steal from the old crofter?",
+      "options": [
+        "Thirty kronor",
+        "Ten kronor",
+        "Fifty kronor",
+        "Hundred kronor"
+      ],
+      "ans": 0,
+      "exp": "फेरीवाले ने बूढ़े किसान (crofter) के चमड़े की थैली से 30 क्रोनर चुराए थे।"
+    },
+    {
+      "id": "eng_01_050",
+      "q": "What game did the old crofter play with the peddler?",
+      "options": [
+        "Chess",
+        "Mjolis",
+        "Bridge",
+        "Poker"
+      ],
+      "ans": 1,
+      "exp": "बूढ़े किसान ने रात के खाने के बाद फेरीवाले के साथ 'Mjolis' नामक ताश का खेल खेला।"
+    },
+    {
+      "id": "eng_01_051",
+      "q": "What was the name of the ironworks where the peddler took shelter?",
+      "options": [
+        "Stockholm Steelworks",
+        "Oslo Ironworks",
+        "Ramsjo Ironworks",
+        "Bergen Mill"
+      ],
+      "ans": 2,
+      "exp": "फेरीवाले ने ठंड से बचने के लिए रामशो आयरनवर्क्स (Ramsjo Ironworks) में शरण ली।"
+    },
+    {
+      "id": "eng_01_052",
+      "q": "Whom did the ironmaster mistake the peddler for?",
+      "options": [
+        "His younger brother",
+        "The local sheriff",
+        "A rich merchant",
+        "His old regimental comrade, Captain von Stahle (Nils Olof)"
+      ],
+      "ans": 3,
+      "exp": "आयरनमास्टर ने अंधेरे में फेरीवाले को अपना पुराना फौजी साथी कैप्टन वॉन स्टाहले समझ लिया।"
+    },
+    {
+      "id": "eng_01_053",
+      "q": "Who finally persuaded the peddler to come to the manor house?",
+      "options": [
+        "Edla Willmansson",
+        "The master blacksmith",
+        "The old crofter",
+        "The valet"
+      ],
+      "ans": 0,
+      "exp": "आयरनमास्टर की बेटी एडला विल्मान्सन के विनम्र और दयालु व्यवहार से फेरीवाला घर चलने को राजी हुआ।"
+    },
+    {
+      "id": "eng_01_054",
+      "q": "On which festival did Edla insist on letting the peddler stay even after learning the truth?",
+      "options": [
+        "New Year's Day",
+        "Christmas Eve",
+        "Easter Sunday",
+        "Thanksgiving"
+      ],
+      "ans": 1,
+      "exp": "सच्चाई जानने के बाद भी एडला ने क्रिसमस ईव पर उसे शांति से एक दिन बिताने के लिए रोका।"
+    },
+    {
+      "id": "eng_01_055",
+      "q": "Where did the ironmaster and Edla learn that the peddler was a thief?",
+      "options": [
+        "At the police station",
+        "At the ironworks",
+        "At the church",
+        "At the market"
+      ],
+      "ans": 2,
+      "exp": "चर्च में उन्हें पता चला कि एक चूहेदानी बेचने वाले ने बूढ़े किसान के 30 क्रोनर चुराए हैं।"
+    },
+    {
+      "id": "eng_01_056",
+      "q": "What gift did the peddler leave behind for Edla?",
+      "options": [
+        "A gold watch",
+        "A silver coin",
+        "A new coat",
+        "A small rattrap with thirty kronor and a letter"
+      ],
+      "ans": 3,
+      "exp": "फेरीवाले ने एडला के लिए एक छोटी चूहेदानी, चुराए हुए 30 क्रोनर और एक पत्र छोड़ा।"
+    },
+    {
+      "id": "eng_01_057",
+      "q": "How did the peddler sign his letter to Edla?",
+      "options": [
+        "Captain von Stahle",
+        "The Poor Vagabond",
+        "Old Crofter",
+        "Nils Olof's Friend"
+      ],
+      "ans": 0,
+      "exp": "एडला द्वारा दिए गए सम्मान से प्रेरित होकर उसने पत्र पर 'Captain von Stahle' के रूप में हस्ताक्षर किए।"
+    },
+    {
+      "id": "eng_01_058",
+      "q": "What transformed the peddler's character in the story?",
+      "options": [
+        "Fear of the sheriff",
+        "Edla's compassion, trust, and kindness",
+        "The ironmaster's anger",
+        "The crofter's hospitality"
+      ],
+      "ans": 1,
+      "exp": "एडला की सच्ची करुणा, विश्वास और सम्मान ने फेरीवाले का हृदय परिवर्तन कर दिया।"
+    },
+    {
+      "id": "eng_01_059",
+      "q": "Why did the peddler turn off the highway into the forest after stealing the money?",
+      "options": [
+        "He wanted to hunt",
+        "He was looking for a shortcut to the city",
+        "He feared being caught on the public highway",
+        "He loved nature"
+      ],
+      "ans": 2,
+      "exp": "पकड़े जाने के डर से वह मुख्य सड़क छोड़कर जंगल के रास्ते में घुस गया और भटक गया।"
+    },
+    {
+      "id": "eng_01_060",
+      "q": "What was the crofter's extraordinary cow famous for?",
+      "options": [
+        "Winning prizes",
+        "Pulling heavy carts",
+        "Living for thirty years",
+        "Giving milk for the creamery every day"
+      ],
+      "ans": 3,
+      "exp": "किसान की गाय रोजाना क्रीमरी के लिए दूध देती थी जिससे उसने 30 क्रोनर कमाए थे।"
+    },
+    {
+      "id": "eng_01_061",
+      "q": "Who is the author of 'Indigo'?",
+      "options": [
+        "Louis Fischer",
+        "William Douglas",
+        "Anees Jung",
+        "Asokamitran"
+      ],
+      "ans": 0,
+      "exp": "'Indigo' पाठ के लेखक लुई फिशर (Louis Fischer) हैं।"
+    },
+    {
+      "id": "eng_01_062",
+      "q": "Who was the resolute peasant who persuaded Gandhi to visit Champaran?",
+      "options": [
+        "Rajendra Prasad",
+        "Rajkumar Shukla",
+        "J.B. Kripalani",
+        "Brij Kishor Babu"
+      ],
+      "ans": 1,
+      "exp": "दृढ़ निश्चयी किसान राजकुमार शुक्ल ने गांधीजी को चंपारण आने के लिए राजी किया।"
+    },
+    {
+      "id": "eng_01_063",
+      "q": "Where did Rajkumar Shukla first meet Mahatma Gandhi?",
+      "options": [
+        "In Champaran",
+        "In Ahmedabad",
+        "At the December 1916 Indian National Congress session in Lucknow",
+        "In Calcutta"
+      ],
+      "ans": 2,
+      "exp": "राजकुमार शुक्ल दिसंबर 1916 में लखनऊ के कांग्रेस अधिवेशन में गांधीजी से मिले थे।"
+    },
+    {
+      "id": "eng_01_064",
+      "q": "What was the ancient sharecropping arrangement in Champaran?",
+      "options": [
+        "Peasants paid 50% of wheat",
+        "Peasants worked without land",
+        "Peasants paid tax in gold",
+        "Peasants had to plant 15% of their holdings with indigo and surrender the entire harvest as rent"
+      ],
+      "ans": 3,
+      "exp": "किसानों को अपनी 15% भूमि पर नील की खेती करनी पड़ती थी और पूरी फसल लगान के रूप में देनी होती थी।"
+    },
+    {
+      "id": "eng_01_065",
+      "q": "Why did the British landlords suddenly want to release peasants from the 15% arrangement for compensation?",
+      "options": [
+        "Because Germany had developed synthetic indigo",
+        "Because indigo soil became barren",
+        "Because the British government ordered it",
+        "Because peasants stopped farming"
+      ],
+      "ans": 0,
+      "exp": "जर्मनी में कृत्रिम नील (synthetic indigo) बन जाने से प्राकृतिक नील की खेती लाभदायक नहीं रही थी।"
+    },
+    {
+      "id": "eng_01_066",
+      "q": "Where did Gandhi go first on his way to Champaran to gather more complete information?",
+      "options": [
+        "Motihari",
+        "Muzzafarpur",
+        "Patna",
+        "Gaya"
+      ],
+      "ans": 1,
+      "exp": "चंपारण जाने से पहले गांधीजी पूरी जानकारी इकट्ठा करने मुजफ्फरपुर गए।"
+    },
+    {
+      "id": "eng_01_067",
+      "q": "Who received Gandhi at the Muzzafarpur railway station with a large body of students?",
+      "options": [
+        "Rajendra Prasad",
+        "Mahadev Desai",
+        "Professor J.B. Kripalani",
+        "Charles Freer Andrews"
+      ],
+      "ans": 2,
+      "exp": "प्रोफेसर जे.बी. कृपलानी छात्रों के साथ मुजफ्फरपुर स्टेशन पर गांधीजी के स्वागत के लिए आए।"
+    },
+    {
+      "id": "eng_01_068",
+      "q": "What was the capital of Champaran where Gandhi set up his headquarters?",
+      "options": [
+        "Patna",
+        "Lucknow",
+        "Kanpur",
+        "Motihari"
+      ],
+      "ans": 3,
+      "exp": "मोतिहारी (Motihari) चंपारण की राजधानी थी जहाँ गांधीजी ने अपना केंद्र बनाया।"
+    },
+    {
+      "id": "eng_01_069",
+      "q": "What percentage of refund did Gandhi finally agree to for the Champaran peasants?",
+      "options": [
+        "25 percent",
+        "50 percent",
+        "100 percent",
+        "75 percent"
+      ],
+      "ans": 0,
+      "exp": "गांधीजी 25% वापसी पर सहमत हुए क्योंकि उनके लिए पैसे से अधिक अंग्रेज जमींदारों का घमंड टूटना महत्वपूर्ण था।"
+    },
+    {
+      "id": "eng_01_070",
+      "q": "Why did Gandhi oppose the lawyers' idea of keeping Charles Freer Andrews in Champaran?",
+      "options": [
+        "Andrews was busy",
+        "He wanted Indians to be self-reliant and not lean on an Englishman",
+        "Andrews was against the peasants",
+        "The British arrested Andrews"
+      ],
+      "ans": 1,
+      "exp": "गांधीजी चाहते थे कि भारतीय आत्मनिर्भर बनें और किसी अंग्रेज का सहारा न लें।"
+    },
+    {
+      "id": "eng_01_071",
+      "q": "Who was the Lieutenant-Governor who ordered the case against Gandhi to be dropped?",
+      "options": [
+        "Lord Mountbatten",
+        "Lord Curzon",
+        "Sir Edward Gait",
+        "Lord Irwin"
+      ],
+      "ans": 2,
+      "exp": "लेफ्टिनेंट-गवर्नर सर एडवर्ड गेट ने गांधीजी के विरुद्ध मुकदमा वापस लेने का आदेश दिया।"
+    },
+    {
+      "id": "eng_01_072",
+      "q": "Which three medicines were available for health improvement in Champaran villages?",
+      "options": [
+        "Penicillin, aspirin, and iodine",
+        "Herbs, honey, and ginger",
+        "Paracetamol, dettol, and zinc",
+        "Castor oil, quinine, and sulphur ointment"
+      ],
+      "ans": 3,
+      "exp": "चंपारण के गाँवों में अरंडी का तेल (castor oil), कुनैन (quinine) और गंधक का मलहम उपलब्ध था।"
+    },
+    {
+      "id": "eng_01_073",
+      "q": "Who taught the ashram rules on personal cleanliness and community sanitation in Champaran?",
+      "options": [
+        "Kasturbai (Gandhi's wife)",
+        "Rajkumar Shukla",
+        "J.B. Kripalani",
+        "Rajendra Prasad"
+      ],
+      "ans": 0,
+      "exp": "कस्तूरबा गांधी ने गाँव की महिलाओं को व्यक्तिगत और सामुदायिक स्वच्छता के नियम सिखाए।"
+    },
+    {
+      "id": "eng_01_074",
+      "q": "What did Gandhi consider the real relief for the Champaran peasants?",
+      "options": [
+        "To receive 25% money",
+        "To be free from fear",
+        "To own British estates",
+        "To leave farming"
+      ],
+      "ans": 1,
+      "exp": "गांधीजी का मानना था कि किसानों के लिए असली राहत 'भय से मुक्ति' (freedom from fear) है।"
+    },
+    {
+      "id": "eng_01_075",
+      "q": "From which biography of Gandhi is the chapter 'Indigo' taken?",
+      "options": [
+        "My Experiments with Truth",
+        "Hind Swaraj",
+        "The Life of Mahatma Gandhi",
+        "Discovery of India"
+      ],
+      "ans": 2,
+      "exp": "'Indigo' लुई फिशर की पुस्तक 'The Life of Mahatma Gandhi' का एक अंश है।"
+    },
+    {
+      "id": "eng_01_076",
+      "q": "Who is the author of 'Poets and Pancakes'?",
+      "options": [
+        "Christopher Silvester",
+        "A.R. Barton",
+        "Louis Fischer",
+        "Asokamitran"
+      ],
+      "ans": 3,
+      "exp": "'Poets and Pancakes' के लेखक तमिल साहित्यकार अशोकमित्रन (Asokamitran) हैं।"
+    },
+    {
+      "id": "eng_01_077",
+      "q": "What was 'Pancake' in the chapter 'Poets and Pancakes'?",
+      "options": [
+        "The brand name of the make-up material used at Gemini Studios",
+        "A breakfast dish",
+        "A film title",
+        "A camera brand"
+      ],
+      "ans": 0,
+      "exp": "'Pancake' उस मेकअप सामग्री का ब्रांड नाम था जिसे जेमिनी स्टूडियो में भारी मात्रा में खरीदा जाता था।"
+    },
+    {
+      "id": "eng_01_078",
+      "q": "Who was the founder of Gemini Studios in Madras?",
+      "options": [
+        "Subbu",
+        "S.S. Vasan",
+        "Asokamitran",
+        "Stephen Spender"
+      ],
+      "ans": 1,
+      "exp": "मद्रास स्थित जेमिनी स्टूडियो के संस्थापक एस.एस. वासन (S.S. Vasan) थे।"
+    },
+    {
+      "id": "eng_01_079",
+      "q": "Who was considered 'No. 2' at Gemini Studios?",
+      "options": [
+        "The office boy",
+        "The legal adviser",
+        "Kothamangalam Subbu",
+        "Robert Clive"
+      ],
+      "ans": 2,
+      "exp": "कोथामंगलम सुब्बू को जेमिनी स्टूडियो में नंबर 2 माना जाता था।"
+    },
+    {
+      "id": "eng_01_080",
+      "q": "What was the narrator Asokamitran's job at Gemini Studios?",
+      "options": [
+        "Directing movies",
+        "Applying make-up",
+        "Writing film scripts",
+        "Cutting out newspaper clippings and storing them in files"
+      ],
+      "ans": 3,
+      "exp": "अशोकमित्रन का काम अखबारों की कतरनें काटकर फाइलों में सुरक्षित रखना था।"
+    },
+    {
+      "id": "eng_01_081",
+      "q": "Who was the mysterious English poet who visited Gemini Studios?",
+      "options": [
+        "Stephen Spender",
+        "John Keats",
+        "Robert Frost",
+        "T.S. Eliot"
+      ],
+      "ans": 0,
+      "exp": "जेमिनी स्टूडियो में आने वाले अंग्रेज कवि स्टीफन स्पेंडर (Stephen Spender) थे।"
+    },
+    {
+      "id": "eng_01_082",
+      "q": "What was the name of the book that finally revealed Stephen Spender's identity to Asokamitran?",
+      "options": [
+        "The Name of the Rose",
+        "The God That Failed",
+        "My Years with Boss",
+        "The Encounter"
+      ],
+      "ans": 1,
+      "exp": "'The God That Failed' नामक पुस्तक से लेखक को स्टीफन स्पेंडर के बारे में स्पष्ट जानकारी मिली।"
+    },
+    {
+      "id": "eng_01_083",
+      "q": "Who is the author of 'The Interview'?",
+      "options": [
+        "Umberto Eco",
+        "Asokamitran",
+        "Christopher Silvester",
+        "A.R. Barton"
+      ],
+      "ans": 2,
+      "exp": "'The Interview' के लेखक क्रिस्टोफर सिल्वेस्टर (Christopher Silvester) हैं।"
+    },
+    {
+      "id": "eng_01_084",
+      "q": "Which famous writer called interviews 'immoral' and 'a crime'?",
+      "options": [
+        "H.G. Wells",
+        "Saul Bellow",
+        "V.S. Naipaul",
+        "Rudyard Kipling"
+      ],
+      "ans": 3,
+      "exp": "रडयार्ड किपलिंग ने साक्षात्कार (interview) को अनैतिक और अपराध बताया था।"
+    },
+    {
+      "id": "eng_01_085",
+      "q": "Who compared interviews to 'thumbprints on his windpipe'?",
+      "options": [
+        "Saul Bellow",
+        "Lewis Carroll",
+        "Rudyard Kipling",
+        "Umberto Eco"
+      ],
+      "ans": 0,
+      "exp": "सॉल बेलो ने इंटरव्यू को अपनी श्वासनली पर अंगूठे के निशान जैसा दमघोंटू बताया।"
+    },
+    {
+      "id": "eng_01_086",
+      "q": "Who interviewed Umberto Eco in Part II of 'The Interview'?",
+      "options": [
+        "Christopher Silvester",
+        "Mukund Padmanabhan",
+        "David Lodge",
+        "Denis Brian"
+      ],
+      "ans": 1,
+      "exp": "'द हिंदू' के मुकुंद पद्मनाभन ने प्रोफेसर अम्बर्टो इको का साक्षात्कार लिया।"
+    },
+    {
+      "id": "eng_01_087",
+      "q": "What term does Umberto Eco use for the empty spaces in our lives?",
+      "options": [
+        "Intervals",
+        "Vacuums",
+        "Interstices",
+        "Pauses"
+      ],
+      "ans": 2,
+      "exp": "अम्बर्टो इको जीवन के खाली छोटे समय-अंतरालों को 'Interstices' कहते हैं।"
+    },
+    {
+      "id": "eng_01_088",
+      "q": "Which bestselling novel by Umberto Eco sold over 10 million copies?",
+      "options": [
+        "Foucault's Pendulum",
+        "The Da Vinci Code",
+        "War and Peace",
+        "The Name of the Rose"
+      ],
+      "ans": 3,
+      "exp": "अम्बर्टो इको का प्रसिद्ध उपन्यास 'The Name of the Rose' है।"
+    },
+    {
+      "id": "eng_01_089",
+      "q": "How does Umberto Eco primarily identify himself?",
+      "options": [
+        "As a university professor who writes novels on Sundays",
+        "As a full-time novelist",
+        "As a journalist",
+        "As a film director"
+      ],
+      "ans": 0,
+      "exp": "अम्बर्टो इको स्वयं को विश्वविद्यालय का प्रोफेसर मानते हैं जो रविवार को उपन्यास लिखते हैं।"
+    },
+    {
+      "id": "eng_01_090",
+      "q": "Who is the author of 'Going Places'?",
+      "options": [
+        "Selma Lagerlof",
+        "A.R. Barton",
+        "Asokamitran",
+        "Christopher Silvester"
+      ],
+      "ans": 1,
+      "exp": "'Going Places' के लेखक ए.आर. बार्टन (A.R. Barton) हैं।"
+    },
+    {
+      "id": "eng_01_091",
+      "q": "Who is the daydreaming teenage protagonist of 'Going Places'?",
+      "options": [
+        "Jansie",
+        "Edla",
+        "Sophie",
+        "Savita"
+      ],
+      "ans": 2,
+      "exp": "सोफी (Sophie) 'Going Places' की मुख्य पात्र है जो बड़े-बड़े दिवास्वप्न देखती है।"
+    },
+    {
+      "id": "eng_01_092",
+      "q": "Who is Sophie's practical and realistic friend?",
+      "options": [
+        "Edla",
+        "Franz",
+        "Derek",
+        "Jansie"
+      ],
+      "ans": 3,
+      "exp": "जैंसी (Jansie) सोफी की यथार्थवादी सहेली है जो जानती है कि वे दोनों बिस्किट फैक्ट्री के लिए बनी हैं।"
+    },
+    {
+      "id": "eng_01_093",
+      "q": "What does Sophie dream of owning after leaving school?",
+      "options": [
+        "A boutique",
+        "A biscuit factory",
+        "A football club",
+        "A restaurant"
+      ],
+      "ans": 0,
+      "exp": "सोफी शहर का सबसे अद्भुत बुटीक (boutique) खोलने का सपना देखती है।"
+    },
+    {
+      "id": "eng_01_094",
+      "q": "Who is Danny Casey in 'Going Places'?",
+      "options": [
+        "Sophie's elder brother",
+        "A young Irish football prodigy",
+        "A film actor",
+        "A boutique owner"
+      ],
+      "ans": 1,
+      "exp": "डैनी केसी आयरलैंड का प्रसिद्ध युवा फुटबॉल खिलाड़ी है जिसकी सोफी बहुत बड़ी प्रशंसक है।"
+    },
+    {
+      "id": "eng_01_095",
+      "q": "Who is Sophie's elder brother whom she confides in and envies for his silence?",
+      "options": [
+        "Derek",
+        "Danny",
+        "Geoff",
+        "Frank"
+      ],
+      "ans": 2,
+      "exp": "ज्योफ (Geoff) सोफी का बड़ा भाई है जो मैकेनिक के रूप में काम करता है।"
+    },
+    {
+      "id": "eng_01_096",
+      "q": "Where did Sophie claim she met Danny Casey?",
+      "options": [
+        "At the football stadium",
+        "At the biscuit factory",
+        "By the canal",
+        "In the arcade, looking at clothes in Royce's window"
+      ],
+      "ans": 3,
+      "exp": "सोफी ने दावा किया कि वह आर्केड में रॉयस की दुकान की खिड़की के पास डैनी केसी से मिली थी।"
+    },
+    {
+      "id": "eng_01_097",
+      "q": "Why couldn't Sophie get Danny Casey's autograph according to her story?",
+      "options": [
+        "Neither of them had a paper or a pen",
+        "Danny refused rudely",
+        "He was surrounded by fans",
+        "She forgot to ask"
+      ],
+      "ans": 0,
+      "exp": "सोफी ने बताया कि न उसके पास और न ही डैनी के पास कागज या पेन था।"
+    },
+    {
+      "id": "eng_01_098",
+      "q": "Where did Sophie go to wait for Danny Casey in the evening?",
+      "options": [
+        "To the stadium",
+        "By the canal",
+        "To Royce's window",
+        "To Jansie's house"
+      ],
+      "ans": 1,
+      "exp": "सोफी शाम को नहर के किनारे (by the canal) डैनी केसी का इंतजार करने गई, पर वह नहीं आया।"
+    },
+    {
+      "id": "eng_01_099",
+      "q": "What is Sophie's younger brother's name?",
+      "options": [
+        "Geoff",
+        "Danny",
+        "Derek",
+        "Tom"
+      ],
+      "ans": 2,
+      "exp": "सोफी के छोटे भाई का नाम डेरेक (Derek) है।"
+    },
+    {
+      "id": "eng_01_100",
+      "q": "What is the central theme of 'Going Places'?",
+      "options": [
+        "War and peace",
+        "Environmental conservation",
+        "Industrial growth",
+        "Adolescent fantasizing and hero-worship"
+      ],
+      "ans": 3,
+      "exp": "'Going Places' का मुख्य विषय किशोर अवस्था के दिवास्वप्न और नायक-पूजा (hero-worship) है।"
+    }
+  ]
+}

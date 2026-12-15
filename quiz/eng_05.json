@@ -1,0 +1,1206 @@
+{
+  "subject": "English",
+  "set": "Set 05 — UP Board Class 12",
+  "questions": [
+    {
+      "id": "eng_05_001",
+      "q": "Choose the correct synonym of 'Bane':",
+      "options": [
+        "Curse",
+        "Boon",
+        "Blessing",
+        "Reward"
+      ],
+      "ans": 0,
+      "exp": "'Bane' का अर्थ अभिशाप (curse) होता है।"
+    },
+    {
+      "id": "eng_05_002",
+      "q": "Choose the correct synonym of 'Diligent':",
+      "options": [
+        "Lazy",
+        "Industrious",
+        "Careless",
+        "Weak"
+      ],
+      "ans": 1,
+      "exp": "'Diligent' का अर्थ परिश्रमी या मेहनती (industrious) होता है।"
+    },
+    {
+      "id": "eng_05_003",
+      "q": "Choose the correct synonym of 'Adept':",
+      "options": [
+        "Clumsy",
+        "Ignorant",
+        "Skilful",
+        "Timid"
+      ],
+      "ans": 2,
+      "exp": "'Adept' का अर्थ निपुण या कुशल (skilful) होता है।"
+    },
+    {
+      "id": "eng_05_004",
+      "q": "Choose the correct synonym of 'Candid':",
+      "options": [
+        "Deceitful",
+        "Shy",
+        "Cruel",
+        "Frank"
+      ],
+      "ans": 3,
+      "exp": "'Candid' का अर्थ स्पष्टवादी या निष्कपट (frank) होता है।"
+    },
+    {
+      "id": "eng_05_005",
+      "q": "Choose the correct synonym of 'Calamity':",
+      "options": [
+        "Disaster",
+        "Fortune",
+        "Victory",
+        "Joy"
+      ],
+      "ans": 0,
+      "exp": "'Calamity' का अर्थ विपत्ति या आपदा (disaster) होता है।"
+    },
+    {
+      "id": "eng_05_006",
+      "q": "Choose the correct synonym of 'Humble':",
+      "options": [
+        "Proud",
+        "Modest",
+        "Arrogant",
+        "Rude"
+      ],
+      "ans": 1,
+      "exp": "'Humble' का अर्थ विनम्र (modest) होता है।"
+    },
+    {
+      "id": "eng_05_007",
+      "q": "Choose the correct synonym of 'Transient':",
+      "options": [
+        "Permanent",
+        "Eternal",
+        "Temporary",
+        "Endless"
+      ],
+      "ans": 2,
+      "exp": "'Transient' का अर्थ क्षणिक या अस्थायी (temporary) होता है।"
+    },
+    {
+      "id": "eng_05_008",
+      "q": "Choose the correct synonym of 'Derogatory':",
+      "options": [
+        "Respectful",
+        "Praising",
+        "Polite",
+        "Insulting"
+      ],
+      "ans": 3,
+      "exp": "'Derogatory' का अर्थ अपमानजनक (insulting) होता है।"
+    },
+    {
+      "id": "eng_05_009",
+      "q": "Choose the correct synonym of 'Abandon':",
+      "options": [
+        "Forsake",
+        "Keep",
+        "Adopt",
+        "Support"
+      ],
+      "ans": 0,
+      "exp": "'Abandon' का अर्थ त्याग देना या छोड़ देना (forsake) होता है।"
+    },
+    {
+      "id": "eng_05_010",
+      "q": "Choose the correct synonym of 'Vague':",
+      "options": [
+        "Definite",
+        "Unclear",
+        "Clear",
+        "Exact"
+      ],
+      "ans": 1,
+      "exp": "'Vague' का अर्थ अस्पष्ट (unclear) होता है।"
+    },
+    {
+      "id": "eng_05_011",
+      "q": "Choose the correct synonym of 'Courageous':",
+      "options": [
+        "Cowardly",
+        "Fearful",
+        "Valiant",
+        "Timid"
+      ],
+      "ans": 2,
+      "exp": "'Courageous' का अर्थ साहसी या वीर (valiant) होता है।"
+    },
+    {
+      "id": "eng_05_012",
+      "q": "Choose the correct synonym of 'Magnificent':",
+      "options": [
+        "Ordinary",
+        "Ugly",
+        "Tiny",
+        "Splendid"
+      ],
+      "ans": 3,
+      "exp": "'Magnificent' का अर्थ भव्य या शानदार (splendid) होता है।"
+    },
+    {
+      "id": "eng_05_013",
+      "q": "Choose the correct synonym of 'Sufficient':",
+      "options": [
+        "Adequate",
+        "Scarce",
+        "Lacking",
+        "Deficient"
+      ],
+      "ans": 0,
+      "exp": "'Sufficient' का अर्थ पर्याप्त (adequate) होता है।"
+    },
+    {
+      "id": "eng_05_014",
+      "q": "Choose the correct synonym of 'Reluctant':",
+      "options": [
+        "Eager",
+        "Unwilling",
+        "Ready",
+        "Enthusiastic"
+      ],
+      "ans": 1,
+      "exp": "'Reluctant' का अर्थ अनिच्छुक (unwilling) होता है।"
+    },
+    {
+      "id": "eng_05_015",
+      "q": "Choose the correct synonym of 'Benevolent':",
+      "options": [
+        "Cruel",
+        "Selfish",
+        "Kind",
+        "Harsh"
+      ],
+      "ans": 2,
+      "exp": "'Benevolent' का अर्थ परोपकारी या दयालु (kind) होता है।"
+    },
+    {
+      "id": "eng_05_016",
+      "q": "Choose the correct synonym of 'Pinnacle':",
+      "options": [
+        "Base",
+        "Bottom",
+        "Valley",
+        "Summit"
+      ],
+      "ans": 3,
+      "exp": "'Pinnacle' का अर्थ शिखर या चोटी (summit) होता है।"
+    },
+    {
+      "id": "eng_05_017",
+      "q": "Choose the correct synonym of 'Obstacle':",
+      "options": [
+        "Hindrance",
+        "Help",
+        "Support",
+        "Benefit"
+      ],
+      "ans": 0,
+      "exp": "'Obstacle' का अर्थ बाधा या रुकावट (hindrance) होता है।"
+    },
+    {
+      "id": "eng_05_018",
+      "q": "Choose the correct synonym of 'Lethal':",
+      "options": [
+        "Harmless",
+        "Deadly",
+        "Safe",
+        "Healthy"
+      ],
+      "ans": 1,
+      "exp": "'Lethal' का अर्थ घातक या जानलेवा (deadly) होता है।"
+    },
+    {
+      "id": "eng_05_019",
+      "q": "Choose the correct synonym of 'Erudite':",
+      "options": [
+        "Illiterate",
+        "Foolish",
+        "Scholarly",
+        "Ignorant"
+      ],
+      "ans": 2,
+      "exp": "'Erudite' का अर्थ विद्वान या ज्ञानी (scholarly) होता है।"
+    },
+    {
+      "id": "eng_05_020",
+      "q": "Choose the correct synonym of 'Diminish':",
+      "options": [
+        "Increase",
+        "Expand",
+        "Grow",
+        "Decrease"
+      ],
+      "ans": 3,
+      "exp": "'Diminish' का अर्थ कम करना या घटना (decrease) होता है।"
+    },
+    {
+      "id": "eng_05_021",
+      "q": "Choose the correct antonym of 'Ancient':",
+      "options": [
+        "Modern",
+        "Old",
+        "Historic",
+        "Antique"
+      ],
+      "ans": 0,
+      "exp": "'Ancient' (प्राचीन) का विलोम 'Modern' (आधुनिक) है।"
+    },
+    {
+      "id": "eng_05_022",
+      "q": "Choose the correct antonym of 'Boon':",
+      "options": [
+        "Blessing",
+        "Bane",
+        "Gift",
+        "Merit"
+      ],
+      "ans": 1,
+      "exp": "'Boon' (वरदान) का विलोम 'Bane' (अभिशाप) होता है।"
+    },
+    {
+      "id": "eng_05_023",
+      "q": "Choose the correct antonym of 'Optimist':",
+      "options": [
+        "Realist",
+        "Idealist",
+        "Pessimist",
+        "Atheist"
+      ],
+      "ans": 2,
+      "exp": "'Optimist' (आशावादी) का विलोम 'Pessimist' (निराशावादी) है।"
+    },
+    {
+      "id": "eng_05_024",
+      "q": "Choose the correct antonym of 'Barren':",
+      "options": [
+        "Dry",
+        "Sterile",
+        "Empty",
+        "Fertile"
+      ],
+      "ans": 3,
+      "exp": "'Barren' (बंजर) का विलोम 'Fertile' (उपजाऊ) होता है।"
+    },
+    {
+      "id": "eng_05_025",
+      "q": "Choose the correct antonym of 'Virtue':",
+      "options": [
+        "Vice",
+        "Goodness",
+        "Honesty",
+        "Truth"
+      ],
+      "ans": 0,
+      "exp": "'Virtue' (सद्गुण) का विलोम 'Vice' (अवगुण/पाप) है।"
+    },
+    {
+      "id": "eng_05_026",
+      "q": "Choose the correct antonym of 'Flexible':",
+      "options": [
+        "Soft",
+        "Rigid",
+        "Elastic",
+        "Smooth"
+      ],
+      "ans": 1,
+      "exp": "'Flexible' (लचीला) का विलोम 'Rigid' (कठोर) होता है।"
+    },
+    {
+      "id": "eng_05_027",
+      "q": "Choose the correct antonym of 'Knowledge':",
+      "options": [
+        "Wisdom",
+        "Learning",
+        "Ignorance",
+        "Skill"
+      ],
+      "ans": 2,
+      "exp": "'Knowledge' (ज्ञान) का विलोम 'Ignorance' (अज्ञान) है।"
+    },
+    {
+      "id": "eng_05_028",
+      "q": "Choose the correct antonym of 'Arrival':",
+      "options": [
+        "Coming",
+        "Entry",
+        "Reach",
+        "Departure"
+      ],
+      "ans": 3,
+      "exp": "'Arrival' (आगमन) का विलोम 'Departure' (प्रस्थान) होता है।"
+    },
+    {
+      "id": "eng_05_029",
+      "q": "Choose the correct antonym of 'Voluntary':",
+      "options": [
+        "Compulsory",
+        "Optional",
+        "Willing",
+        "Free"
+      ],
+      "ans": 0,
+      "exp": "'Voluntary' (ऐच्छिक) का विलोम 'Compulsory' (अनिवार्य) है।"
+    },
+    {
+      "id": "eng_05_030",
+      "q": "Choose the correct antonym of 'Brave':",
+      "options": [
+        "Bold",
+        "Coward",
+        "Fearless",
+        "Heroic"
+      ],
+      "ans": 1,
+      "exp": "'Brave' (बहादुर) का विलोम 'Coward' (कायर) होता है।"
+    },
+    {
+      "id": "eng_05_031",
+      "q": "Choose the correct antonym of 'Expand':",
+      "options": [
+        "Enlarge",
+        "Extend",
+        "Contract",
+        "Spread"
+      ],
+      "ans": 2,
+      "exp": "'Expand' (फैलना) का विलोम 'Contract' (सिकुड़ना) है।"
+    },
+    {
+      "id": "eng_05_032",
+      "q": "Choose the correct antonym of 'Transparent':",
+      "options": [
+        "Clear",
+        "Bright",
+        "Visible",
+        "Opaque"
+      ],
+      "ans": 3,
+      "exp": "'Transparent' (पारदर्शी) का विलोम 'Opaque' (अपारदर्शी) होता है।"
+    },
+    {
+      "id": "eng_05_033",
+      "q": "Choose the correct antonym of 'Guilty':",
+      "options": [
+        "Innocent",
+        "Criminal",
+        "Sinful",
+        "Blamed"
+      ],
+      "ans": 0,
+      "exp": "'Guilty' (दोषी) का विलोम 'Innocent' (निर्दोष) है।"
+    },
+    {
+      "id": "eng_05_034",
+      "q": "Choose the correct antonym of 'Prosperity':",
+      "options": [
+        "Wealth",
+        "Adversity",
+        "Success",
+        "Growth"
+      ],
+      "ans": 1,
+      "exp": "'Prosperity' (समृद्धि) का विलोम 'Adversity' (विपत्ति) होता है।"
+    },
+    {
+      "id": "eng_05_035",
+      "q": "Choose the correct antonym of 'Shallow':",
+      "options": [
+        "Hollow",
+        "Narrow",
+        "Deep",
+        "Low"
+      ],
+      "ans": 2,
+      "exp": "'Shallow' (उथला) का विलोम 'Deep' (गहरा) है।"
+    },
+    {
+      "id": "eng_05_036",
+      "q": "Choose the correct antonym of 'Natural':",
+      "options": [
+        "Real",
+        "Pure",
+        "Organic",
+        "Artificial"
+      ],
+      "ans": 3,
+      "exp": "'Natural' (प्राकृतिक) का विलोम 'Artificial' (कृत्रिम) होता है।"
+    },
+    {
+      "id": "eng_05_037",
+      "q": "Choose the correct antonym of 'Ample':",
+      "options": [
+        "Meagre",
+        "Plentiful",
+        "Abundant",
+        "Large"
+      ],
+      "ans": 0,
+      "exp": "'Ample' (प्रचुर) का विलोम 'Meagre' (अल्प/कम) होता है।"
+    },
+    {
+      "id": "eng_05_038",
+      "q": "Choose the correct antonym of 'Harmony':",
+      "options": [
+        "Peace",
+        "Discord",
+        "Unity",
+        "Agreement"
+      ],
+      "ans": 1,
+      "exp": "'Harmony' (सामंजस्य) का विलोम 'Discord' (कलह/मतभेद) है।"
+    },
+    {
+      "id": "eng_05_039",
+      "q": "Choose the correct antonym of 'Temporary':",
+      "options": [
+        "Brief",
+        "Short",
+        "Permanent",
+        "Passing"
+      ],
+      "ans": 2,
+      "exp": "'Temporary' (अस्थायी) का विलोम 'Permanent' (स्थायी) होता है।"
+    },
+    {
+      "id": "eng_05_040",
+      "q": "Choose the correct antonym of 'Export':",
+      "options": [
+        "Send",
+        "Sell",
+        "Transport",
+        "Import"
+      ],
+      "ans": 3,
+      "exp": "'Export' (निर्यात) का विलोम 'Import' (आयात) है।"
+    },
+    {
+      "id": "eng_05_041",
+      "q": "One who believes in the existence of God:",
+      "options": [
+        "Theist",
+        "Atheist",
+        "Optimist",
+        "Fatalist"
+      ],
+      "ans": 0,
+      "exp": "ईश्वर में विश्वास रखने वाले को 'Theist' (आस्तिक) कहते हैं।"
+    },
+    {
+      "id": "eng_05_042",
+      "q": "One who does not believe in the existence of God:",
+      "options": [
+        "Theist",
+        "Atheist",
+        "Agnostic",
+        "Altruist"
+      ],
+      "ans": 1,
+      "exp": "ईश्वर में विश्वास न रखने वाले को 'Atheist' (नास्तिक) कहते हैं।"
+    },
+    {
+      "id": "eng_05_043",
+      "q": "The life history of a person written by himself:",
+      "options": [
+        "Biography",
+        "Bibliography",
+        "Autobiography",
+        "Calligraphy"
+      ],
+      "ans": 2,
+      "exp": "स्वयं लिखी गई जीवन कथा 'Autobiography' (आत्मकथा) कहलाती है।"
+    },
+    {
+      "id": "eng_05_044",
+      "q": "A remedy for all diseases:",
+      "options": [
+        "Antidote",
+        "Antibiotic",
+        "Vaccine",
+        "Panacea"
+      ],
+      "ans": 3,
+      "exp": "सभी रोगों की एक दवा को 'Panacea' (रामबाण औषधि) कहते हैं।"
+    },
+    {
+      "id": "eng_05_045",
+      "q": "One who knows everything:",
+      "options": [
+        "Omniscient",
+        "Omnipotent",
+        "Omnipresent",
+        "Illiterate"
+      ],
+      "ans": 0,
+      "exp": "सब कुछ जानने वाला 'Omniscient' (सर्वज्ञ) कहलाता है।"
+    },
+    {
+      "id": "eng_05_046",
+      "q": "One who is all-powerful:",
+      "options": [
+        "Omniscient",
+        "Omnipotent",
+        "Omnipresent",
+        "Infallible"
+      ],
+      "ans": 1,
+      "exp": "सर्वशक्तिमान के लिए एक शब्द 'Omnipotent' है।"
+    },
+    {
+      "id": "eng_05_047",
+      "q": "One who is present everywhere:",
+      "options": [
+        "Omnipotent",
+        "Omniscient",
+        "Omnipresent",
+        "Universal"
+      ],
+      "ans": 2,
+      "exp": "सर्वव्यापी के लिए 'Omnipresent' प्रयुक्त होता है।"
+    },
+    {
+      "id": "eng_05_048",
+      "q": "A person who looks at the bright side of things:",
+      "options": [
+        "Pessimist",
+        "Egoist",
+        "Cynic",
+        "Optimist"
+      ],
+      "ans": 3,
+      "exp": "सकारात्मक पक्ष देखने वाला व्यक्ति 'Optimist' (आशावादी) कहलाता है।"
+    },
+    {
+      "id": "eng_05_049",
+      "q": "A government by the people, of the people, and for the people:",
+      "options": [
+        "Democracy",
+        "Autocracy",
+        "Monarchy",
+        "Oligarchy"
+      ],
+      "ans": 0,
+      "exp": "जनता का शासन 'Democracy' (लोकतंत्र) कहलाता है।"
+    },
+    {
+      "id": "eng_05_050",
+      "q": "That which cannot be read:",
+      "options": [
+        "Eligible",
+        "Illegible",
+        "Inaudible",
+        "Invisible"
+      ],
+      "ans": 1,
+      "exp": "जिसे पढ़ा न जा सके उसे 'Illegible' (अपठनीय) कहते हैं।"
+    },
+    {
+      "id": "eng_05_051",
+      "q": "A person who hates mankind:",
+      "options": [
+        "Philanthropist",
+        "Misogynist",
+        "Misanthrope",
+        "Mercenary"
+      ],
+      "ans": 2,
+      "exp": "मानवजाति से घृणा करने वाला 'Misanthrope' कहलाता है।"
+    },
+    {
+      "id": "eng_05_052",
+      "q": "A lover of mankind:",
+      "options": [
+        "Misanthrope",
+        "Optimist",
+        "Patriot",
+        "Philanthropist"
+      ],
+      "ans": 3,
+      "exp": "मानवजाति से प्रेम और परोपकार करने वाला 'Philanthropist' कहलाता है।"
+    },
+    {
+      "id": "eng_05_053",
+      "q": "One who cannot die:",
+      "options": [
+        "Immortal",
+        "Mortal",
+        "Invincible",
+        "Incurable"
+      ],
+      "ans": 0,
+      "exp": "जो कभी न मरे उसे 'Immortal' (अमर) कहते हैं।"
+    },
+    {
+      "id": "eng_05_054",
+      "q": "A person who is unable to pay his debts:",
+      "options": [
+        "Creditor",
+        "Insolvent (Bankrupt)",
+        "Miser",
+        "Spendthrift"
+      ],
+      "ans": 1,
+      "exp": "कर्ज न चुका पाने वाले को 'Insolvent' या 'Bankrupt' (दिवालिया) कहते हैं।"
+    },
+    {
+      "id": "eng_05_055",
+      "q": "One who eats only vegetables and plants:",
+      "options": [
+        "Carnivore",
+        "Omnivore",
+        "Vegetarian",
+        "Cannibal"
+      ],
+      "ans": 2,
+      "exp": "केवल शाकाहारी भोजन करने वाला 'Vegetarian' कहलाता है।"
+    },
+    {
+      "id": "eng_05_056",
+      "q": "A speech delivered without any previous preparation:",
+      "options": [
+        "Dialogue",
+        "Monologue",
+        "Oration",
+        "Extempore"
+      ],
+      "ans": 3,
+      "exp": "बिना पूर्व तैयारी के दिया गया भाषण 'Extempore' कहलाता है।"
+    },
+    {
+      "id": "eng_05_057",
+      "q": "A child whose parents are dead:",
+      "options": [
+        "Orphan",
+        "Widow",
+        "Widower",
+        "Refugee"
+      ],
+      "ans": 0,
+      "exp": "जिसके माता-पिता न हों वह 'Orphan' (अनाथ) कहलाता है।"
+    },
+    {
+      "id": "eng_05_058",
+      "q": "That which cannot be conquered:",
+      "options": [
+        "Invisible",
+        "Invincible",
+        "Inevitable",
+        "Inaudible"
+      ],
+      "ans": 1,
+      "exp": "जिसे जीता न जा सके उसे 'Invincible' (अजेय) कहते हैं।"
+    },
+    {
+      "id": "eng_05_059",
+      "q": "A person who travels to a holy place:",
+      "options": [
+        "Tourist",
+        "Immigrant",
+        "Pilgrim",
+        "Emigrant"
+      ],
+      "ans": 2,
+      "exp": "तीर्थयात्रा करने वाले को 'Pilgrim' (तीर्थयात्री) कहते हैं।"
+    },
+    {
+      "id": "eng_05_060",
+      "q": "Murder of a human being:",
+      "options": [
+        "Suicide",
+        "Matricide",
+        "Patricide",
+        "Homicide"
+      ],
+      "ans": 3,
+      "exp": "मनुष्य की हत्या 'Homicide' कहलाती है।"
+    },
+    {
+      "id": "eng_05_061",
+      "q": "What is the meaning of the idiom 'A bed of roses'?",
+      "options": [
+        "An easy and comfortable situation",
+        "A garden of flowers",
+        "A thorny path",
+        "A dangerous task"
+      ],
+      "ans": 0,
+      "exp": "'A bed of roses' का अर्थ अत्यंत सरल और आरामदायक स्थिति होता है।"
+    },
+    {
+      "id": "eng_05_062",
+      "q": "What is the meaning of the idiom 'A bone of contention'?",
+      "options": [
+        "A sign of friendship",
+        "A cause of quarrel or dispute",
+        "A delicious meal",
+        "A hidden treasure"
+      ],
+      "ans": 1,
+      "exp": "'A bone of contention' का अर्थ झगड़े की जड़ (cause of dispute) होता है।"
+    },
+    {
+      "id": "eng_05_063",
+      "q": "What is the meaning of the idiom 'At sixes and sevens'?",
+      "options": [
+        "At six o'clock",
+        "In perfect order",
+        "In a state of disorder or confusion",
+        "Very happy"
+      ],
+      "ans": 2,
+      "exp": "'At sixes and sevens' का अर्थ अस्त-व्यस्त या तितर-बितर अवस्था होता है।"
+    },
+    {
+      "id": "eng_05_064",
+      "q": "What is the meaning of the idiom 'By leaps and bounds'?",
+      "options": [
+        "Very slowly",
+        "With great difficulty",
+        "Secretly",
+        "Very rapidly"
+      ],
+      "ans": 3,
+      "exp": "'By leaps and bounds' का अर्थ दिन दूनी रात चौगुनी (अत्यंत तेजी से) होता है।"
+    },
+    {
+      "id": "eng_05_065",
+      "q": "What is the meaning of the idiom 'Crocodile tears'?",
+      "options": [
+        "False display of grief",
+        "Genuine sorrow",
+        "Tears of joy",
+        "Extreme anger"
+      ],
+      "ans": 0,
+      "exp": "'Crocodile tears' का अर्थ दिखावटी या झूठे आँसू (घड़ियाली आँसू) होता है।"
+    },
+    {
+      "id": "eng_05_066",
+      "q": "What is the meaning of the idiom 'To nip in the bud'?",
+      "options": [
+        "To pluck flowers",
+        "To destroy an evil at its very beginning",
+        "To postpone a plan",
+        "To encourage growth"
+      ],
+      "ans": 1,
+      "exp": "'To nip in the bud' का अर्थ किसी बुराई को शुरुआत में ही खत्म कर देना होता है।"
+    },
+    {
+      "id": "eng_05_067",
+      "q": "What is the meaning of the idiom 'A white elephant'?",
+      "options": [
+        "A rare animal",
+        "A profitable business",
+        "A costly but useless possession",
+        "A symbol of luck"
+      ],
+      "ans": 2,
+      "exp": "'A white elephant' का अर्थ बहुत खर्चीली किंतु अनुपयोगी वस्तु होता है।"
+    },
+    {
+      "id": "eng_05_068",
+      "q": "What is the meaning of the idiom 'To bell the cat'?",
+      "options": [
+        "To feed a pet",
+        "To run away from danger",
+        "To make a loud noise",
+        "To take a leading role in a dangerous task"
+      ],
+      "ans": 3,
+      "exp": "'To bell the cat' का अर्थ किसी जोखिम भरे कार्य की पहल करना होता है।"
+    },
+    {
+      "id": "eng_05_069",
+      "q": "What is the meaning of the idiom 'Once in a blue moon'?",
+      "options": [
+        "Very rarely",
+        "Every month",
+        "On a full moon night",
+        "Frequently"
+      ],
+      "ans": 0,
+      "exp": "'Once in a blue moon' का अर्थ बहुत कम या कभी-कभार (ईद का चाँद) होता है।"
+    },
+    {
+      "id": "eng_05_070",
+      "q": "What is the meaning of the idiom 'To beat about the bush'?",
+      "options": [
+        "To hunt in a forest",
+        "To avoid the main point and talk irrelevantly",
+        "To speak directly",
+        "To work very hard"
+      ],
+      "ans": 1,
+      "exp": "'To beat about the bush' का अर्थ घुमा-फिराकर बातें करना होता है।"
+    },
+    {
+      "id": "eng_05_071",
+      "q": "What is the meaning of the idiom 'A fair-weather friend'?",
+      "options": [
+        "A true and loyal friend",
+        "A childhood friend",
+        "A selfish friend who deserts in times of trouble",
+        "A friend met during travel"
+      ],
+      "ans": 2,
+      "exp": "'A fair-weather friend' का अर्थ केवल सुख के समय साथ रहने वाला स्वार्थी मित्र होता है।"
+    },
+    {
+      "id": "eng_05_072",
+      "q": "What is the meaning of the idiom 'To burn the midnight oil'?",
+      "options": [
+        "To waste electricity",
+        "To start a fire",
+        "To sleep early",
+        "To work or study late into the night"
+      ],
+      "ans": 3,
+      "exp": "'To burn the midnight oil' का अर्थ देर रात तक कठिन परिश्रम या अध्ययन करना होता है।"
+    },
+    {
+      "id": "eng_05_073",
+      "q": "What is the meaning of the idiom 'A dark horse'?",
+      "options": [
+        "An unexpected winner with hidden talent",
+        "A black animal",
+        "A known criminal",
+        "A slow runner"
+      ],
+      "ans": 0,
+      "exp": "'A dark horse' का अर्थ छुपा रुस्तम या अप्रत्याशित विजेता होता है।"
+    },
+    {
+      "id": "eng_05_074",
+      "q": "What is the meaning of the idiom 'In black and white'?",
+      "options": [
+        "In two colours",
+        "In writing",
+        "Orally",
+        "In secret"
+      ],
+      "ans": 1,
+      "exp": "'In black and white' का अर्थ लिखित रूप में (in writing) होता है।"
+    },
+    {
+      "id": "eng_05_075",
+      "q": "What is the meaning of the idiom 'To leave no stone unturned'?",
+      "options": [
+        "To build a wall",
+        "To give up easily",
+        "To make every possible effort",
+        "To search for jewels"
+      ],
+      "ans": 2,
+      "exp": "'To leave no stone unturned' का अर्थ हर संभव प्रयास करना होता है।"
+    },
+    {
+      "id": "eng_05_076",
+      "q": "What is the meaning of the idiom 'At the eleventh hour'?",
+      "options": [
+        "At eleven o'clock",
+        "Too early",
+        "Never",
+        "At the very last moment"
+      ],
+      "ans": 3,
+      "exp": "'At the eleventh hour' का अर्थ अंतिम क्षण में होता है।"
+    },
+    {
+      "id": "eng_05_077",
+      "q": "What is the meaning of the idiom 'To end in smoke'?",
+      "options": [
+        "To come to nothing / fail completely",
+        "To catch fire",
+        "To succeed brilliantly",
+        "To pollute the air"
+      ],
+      "ans": 0,
+      "exp": "'To end in smoke' का अर्थ व्यर्थ जाना या कोई परिणाम न निकलना होता है।"
+    },
+    {
+      "id": "eng_05_078",
+      "q": "What is the meaning of the idiom 'Null and void'?",
+      "options": [
+        "Completely valid",
+        "Invalid and having no legal force",
+        "Very powerful",
+        "Full of energy"
+      ],
+      "ans": 1,
+      "exp": "'Null and void' का अर्थ अमान्य या कानूनन रद्द होता है।"
+    },
+    {
+      "id": "eng_05_079",
+      "q": "What is the meaning of the idiom 'Pros and cons'?",
+      "options": [
+        "Friends and enemies",
+        "Profit only",
+        "Arguments for and against (advantages and disadvantages)",
+        "Questions and answers"
+      ],
+      "ans": 2,
+      "exp": "'Pros and cons' का अर्थ किसी विषय के पक्ष और विपक्ष (लाभ-हानि) होता है।"
+    },
+    {
+      "id": "eng_05_080",
+      "q": "What is the meaning of the idiom 'To read between the lines'?",
+      "options": [
+        "To read very fast",
+        "To skip pages",
+        "To read aloud",
+        "To understand the hidden or implied meaning"
+      ],
+      "ans": 3,
+      "exp": "'To read between the lines' का अर्थ छिपा हुआ भाव या गूढ़ अर्थ समझना होता है।"
+    },
+    {
+      "id": "eng_05_081",
+      "q": "Choose the correct pair of meanings for 'Accept' and 'Except':",
+      "options": [
+        "To receive; leaving out",
+        "Leaving out; to receive",
+        "To hope; to agree",
+        "To refuse; to include"
+      ],
+      "ans": 0,
+      "exp": "'Accept' का अर्थ स्वीकार करना और 'Except' का अर्थ के सिवाय/छोड़कर होता है।"
+    },
+    {
+      "id": "eng_05_082",
+      "q": "Choose the correct pair of meanings for 'Affect' and 'Effect':",
+      "options": [
+        "Result (noun); to influence (verb)",
+        "To influence (verb); result (noun)",
+        "To create; to destroy",
+        "Both mean the same"
+      ],
+      "ans": 1,
+      "exp": "'Affect' क्रिया है जिसका अर्थ प्रभावित करना और 'Effect' संज्ञा है जिसका अर्थ परिणाम/प्रभाव होता है।"
+    },
+    {
+      "id": "eng_05_083",
+      "q": "Choose the correct pair of meanings for 'Principal' and 'Principle':",
+      "options": [
+        "A rule; head of a school",
+        "Money; teacher",
+        "Head of a school / main; a fundamental rule or belief",
+        "Student; discipline"
+      ],
+      "ans": 2,
+      "exp": "'Principal' का अर्थ प्रधानाचार्य/प्रमुख और 'Principle' का अर्थ सिद्धांत होता है।"
+    },
+    {
+      "id": "eng_05_084",
+      "q": "Choose the correct pair of meanings for 'Stationary' and 'Stationery':",
+      "options": [
+        "Writing materials; not moving",
+        "A train station; a shop",
+        "Fast moving; books",
+        "Not moving; writing materials like pens and paper"
+      ],
+      "ans": 3,
+      "exp": "'Stationary' का अर्थ स्थिर और 'Stationery' का अर्थ लेखन सामग्री होता है।"
+    },
+    {
+      "id": "eng_05_085",
+      "q": "Choose the correct pair of meanings for 'Adopt' and 'Adapt':",
+      "options": [
+        "To legally take as one's own; to adjust to new conditions",
+        "To adjust; to take legally",
+        "To reject; to accept",
+        "To copy; to write"
+      ],
+      "ans": 0,
+      "exp": "'Adopt' का अर्थ गोद लेना/अपनाना और 'Adapt' का अर्थ परिस्थितियों के अनुकूल ढालना होता है।"
+    },
+    {
+      "id": "eng_05_086",
+      "q": "Choose the correct pair of meanings for 'Career' and 'Carrier':",
+      "options": [
+        "One that carries; profession",
+        "Profession or life's work; one that carries something",
+        "A road; a vehicle",
+        "A degree; a bag"
+      ],
+      "ans": 1,
+      "exp": "'Career' का अर्थ व्यवसाय/जीविका और 'Carrier' का अर्थ वाहक होता है।"
+    },
+    {
+      "id": "eng_05_087",
+      "q": "Choose the correct pair of meanings for 'Access' and 'Excess':",
+      "options": [
+        "More than necessary; entry",
+        "Success; failure",
+        "Approach or entry; more than necessary",
+        "Exit; surplus"
+      ],
+      "ans": 2,
+      "exp": "'Access' का अर्थ पहुँच और 'Excess' का अर्थ अधिकता होता है।"
+    },
+    {
+      "id": "eng_05_088",
+      "q": "Choose the correct pair of meanings for 'Birth' and 'Berth':",
+      "options": [
+        "A sleeping place; being born",
+        "A celebration; a seat",
+        "Life; death",
+        "Act of being born; a sleeping place in a train or ship"
+      ],
+      "ans": 3,
+      "exp": "'Birth' का अर्थ जन्म और 'Berth' का अर्थ रेल/जहाज में सोने की सीट होता है।"
+    },
+    {
+      "id": "eng_05_089",
+      "q": "Choose the correct pair of meanings for 'Check' and 'Cheque':",
+      "options": [
+        "To examine or stop; a written bank order for money",
+        "A bank order; to examine",
+        "A game; a bill",
+        "A ticket; a receipt"
+      ],
+      "ans": 0,
+      "exp": "'Check' का अर्थ जाँच करना/रोकना और 'Cheque' का अर्थ बैंक का चेक होता है।"
+    },
+    {
+      "id": "eng_05_090",
+      "q": "Choose the correct pair of meanings for 'Quiet' and 'Quite':",
+      "options": [
+        "Completely; silent",
+        "Silent or peaceful; completely or fairly",
+        "Loud; partly",
+        "Fast; slow"
+      ],
+      "ans": 1,
+      "exp": "'Quiet' का अर्थ शांत और 'Quite' का अर्थ पूर्णतः/काफी होता है।"
+    },
+    {
+      "id": "eng_05_091",
+      "q": "In 'The Last Lesson', what did M. Hamel blame the parents for?",
+      "options": [
+        "Teaching them German at home",
+        "Sending them to Paris",
+        "Preferring to put children to work on a farm or at the mills for extra money",
+        "Buying too many books"
+      ],
+      "ans": 2,
+      "exp": "एम. हैमेल ने कहा कि माता-पिता बच्चों को स्कूल भेजने के बजाय खेतों या मिलों में काम पर लगाना पसंद करते थे।"
+    },
+    {
+      "id": "eng_05_092",
+      "q": "In 'Lost Spring', how many ragpickers live in Seemapuri?",
+      "options": [
+        "About 500",
+        "About 1,000",
+        "About 2,000",
+        "More than 10,000"
+      ],
+      "ans": 3,
+      "exp": "सीमापुरी में 10,000 से अधिक कूड़ा बीनने वाले बिना पहचान के राशन कार्ड के सहारे रहते हैं।"
+    },
+    {
+      "id": "eng_05_093",
+      "q": "In 'Deep Water', how many months did the instructor take to build a swimmer out of Douglas?",
+      "options": [
+        "About six to seven months (October to April)",
+        "One week",
+        "Two years",
+        "One month"
+      ],
+      "ans": 0,
+      "exp": "अक्टूबर से अप्रैल तक लगभग 6-7 महीनों में प्रशिक्षक ने चरणबद्ध तरीके से डगलस को तैराक बनाया।"
+    },
+    {
+      "id": "eng_05_094",
+      "q": "In 'The Rattrap', why did the peddler steal from the crofter despite his hospitality?",
+      "options": [
+        "The crofter insulted him",
+        "He was tempted by the sight of the three wrinkled ten-kronor bills",
+        "He needed to pay rent",
+        "He hated the crofter"
+      ],
+      "ans": 1,
+      "exp": "खिड़की के पास लटके चमड़े के थैले में 30 क्रोनर देखकर वह लालच (bait) में फँस गया।"
+    },
+    {
+      "id": "eng_05_095",
+      "q": "In 'Indigo', who were the two young disciples of Gandhi who volunteered to teach in Champaran?",
+      "options": [
+        "Rajkumar Shukla and J.B. Kripalani",
+        "Subhash Bose and Patel",
+        "Mahadev Desai and Narhari Parikh",
+        "Nehru and Azad"
+      ],
+      "ans": 2,
+      "exp": "महादेव देसाई और नरहरि पारिख अपनी पत्नियों के साथ चंपारण के प्राथमिक विद्यालयों में पढ़ाने आए।"
+    },
+    {
+      "id": "eng_05_096",
+      "q": "In 'A Thing of Beauty', what binds us to the earth every morning?",
+      "options": [
+        "A heavy chain",
+        "Our duties only",
+        "Fear of death",
+        "A flowery band of beauty"
+      ],
+      "ans": 3,
+      "exp": "सुंदरता रूपी फूलों की माला (flowery band) हमें प्रतिदिन इस धरती से जोड़े रखती है।"
+    },
+    {
+      "id": "eng_05_097",
+      "q": "In 'Keeping Quiet', what does Pablo Neruda advocate?",
+      "options": [
+        "Introspection, universal brotherhood, and peace",
+        "Complete laziness",
+        "Stopping all schools",
+        "Building more industries"
+      ],
+      "ans": 0,
+      "exp": "पाब्लो नेरुदा आत्मनिरीक्षण (introspection), वैश्विक बंधुत्व और शांति का संदेश देते हैं।"
+    },
+    {
+      "id": "eng_05_098",
+      "q": "In 'The Third Level', what does the third level represent symbolically?",
+      "options": [
+        "A new subway project",
+        "An escapist refuge from the insecurity, fear, and war of the modern world",
+        "A haunted place",
+        "A historical museum"
+      ],
+      "ans": 1,
+      "exp": "तीसरा तल आधुनिक युग की असुरक्षा, भय और तनाव से पलायन का प्रतीक है।"
+    },
+    {
+      "id": "eng_05_099",
+      "q": "In 'The Enemy', what was the name of the old Japanese General?",
+      "options": [
+        "General Sadao",
+        "General Yumi",
+        "General Takima",
+        "General Tojo"
+      ],
+      "ans": 2,
+      "exp": "कहानी में बूढ़े जापानी जनरल का नाम जनरल ताकीमा (General Takima) था।"
+    },
+    {
+      "id": "eng_05_100",
+      "q": "In 'On the Face of It', why did Derry finally return to Mr. Lamb's garden?",
+      "options": [
+        "To steal apples",
+        "Because his mother sent him",
+        "To hide from the rain",
+        "Because Mr. Lamb inspired him to live fearlessly and he wanted to help pluck crab apples"
+      ],
+      "ans": 3,
+      "exp": "मिस्टर लैंब की बातों ने डेरी को निडरता से जीने की प्रेरणा दी और वह सेब तोड़ने में उनकी मदद करने लौटा।"
+    }
+  ]
+}

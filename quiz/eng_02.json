@@ -1,0 +1,1206 @@
+{
+  "subject": "English",
+  "set": "Set 02 — UP Board Class 12",
+  "questions": [
+    {
+      "id": "eng_02_001",
+      "q": "Who is the poetess of 'My Mother at Sixty-six'?",
+      "options": [
+        "Kamala Das",
+        "Adrienne Rich",
+        "Sarojini Naidu",
+        "Emily Dickinson"
+      ],
+      "ans": 0,
+      "exp": "'My Mother at Sixty-six' की कवयित्री कमला दास (Kamala Das) हैं।"
+    },
+    {
+      "id": "eng_02_002",
+      "q": "Where was the poetess driving to in 'My Mother at Sixty-six'?",
+      "options": [
+        "Delhi airport",
+        "Cochin airport",
+        "Mumbai railway station",
+        "Chennai harbour"
+      ],
+      "ans": 1,
+      "exp": "कवयित्री अपने माता-पिता के घर से कोचीन हवाई अड्डे (Cochin airport) जा रही थीं।"
+    },
+    {
+      "id": "eng_02_003",
+      "q": "On which day of the week was the poetess driving to Cochin?",
+      "options": [
+        "Sunday evening",
+        "Monday afternoon",
+        "Last Friday morning",
+        "Saturday night"
+      ],
+      "ans": 2,
+      "exp": "कविता की पहली पंक्ति के अनुसार यह शुक्रवार की सुबह (last Friday morning) की बात है।"
+    },
+    {
+      "id": "eng_02_004",
+      "q": "What was the poetess's mother doing beside her in the car?",
+      "options": [
+        "Reading a book",
+        "Singing a song",
+        "Looking at the trees",
+        "Dozing open-mouthed"
+      ],
+      "ans": 3,
+      "exp": "कवयित्री की माँ कार में उनके बगल में मुँह खोले ऊँघ (dozing) रही थीं।"
+    },
+    {
+      "id": "eng_02_005",
+      "q": "To what is the mother's ashen face first compared?",
+      "options": [
+        "That of a corpse",
+        "A blooming rose",
+        "A bright star",
+        "A summer cloud"
+      ],
+      "ans": 0,
+      "exp": "माँ के पीले-मुरझाए चेहरे की तुलना शव (corpse) से की गई है।"
+    },
+    {
+      "id": "eng_02_006",
+      "q": "Why did the poetess look outside the car window?",
+      "options": [
+        "To check the traffic",
+        "To put away the painful thought of her mother's ageing",
+        "To wave at her friends",
+        "To admire the buildings"
+      ],
+      "ans": 1,
+      "exp": "माँ के बुढ़ापे और बिछड़ने के दर्दनाक विचार को मन से हटाने के लिए वे खिड़की से बाहर देखने लगीं।"
+    },
+    {
+      "id": "eng_02_007",
+      "q": "What did the poetess see outside the car window?",
+      "options": [
+        "Old men walking slowly",
+        "Heavy rain falling",
+        "Young trees sprinting and merry children spilling out of their homes",
+        "Empty desert roads"
+      ],
+      "ans": 2,
+      "exp": "बाहर उन्हें तेजी से पीछे भागते युवा पेड़ और घरों से निकलते प्रसन्न बच्चे दिखे।"
+    },
+    {
+      "id": "eng_02_008",
+      "q": "What do 'sprinting trees' and 'merry children' symbolize in the poem?",
+      "options": [
+        "Sadness and gloom",
+        "Poverty and hunger",
+        "Anger and fear",
+        "Youth, energy, vitality, and the passage of time"
+      ],
+      "ans": 3,
+      "exp": "भागते पेड़ और हँसते बच्चे यौवन, ऊर्जा, जीवंतता और बीतते समय के प्रतीक हैं।"
+    },
+    {
+      "id": "eng_02_009",
+      "q": "After the airport security check, to what does the poetess compare her pale mother?",
+      "options": [
+        "A late winter's moon",
+        "A rising sun",
+        "An autumn leaf",
+        "A silver star"
+      ],
+      "ans": 0,
+      "exp": "सुरक्षा जाँच के बाद उन्होंने माँ के फीके चेहरे की तुलना 'देर सर्दियों के चंद्रमा' (late winter's moon) से की।"
+    },
+    {
+      "id": "eng_02_010",
+      "q": "What was the 'familiar ache' the poetess felt?",
+      "options": [
+        "A severe headache",
+        "Her childhood fear of losing her mother",
+        "Fear of flying",
+        "Regret of leaving home"
+      ],
+      "ans": 1,
+      "exp": "'Familiar ache' कवयित्री के बचपन का वह पुराना डर है जिसमें उन्हें अपनी माँ को खोने का भय था।"
+    },
+    {
+      "id": "eng_02_011",
+      "q": "What were the parting words of Kamala Das to her mother?",
+      "options": [
+        "Goodbye forever, Mother",
+        "Take care of yourself",
+        "See you soon, Amma",
+        "Write to me soon"
+      ],
+      "ans": 2,
+      "exp": "विदा लेते समय उन्होंने आशा भरे शब्दों में कहा—'See you soon, Amma'।"
+    },
+    {
+      "id": "eng_02_012",
+      "q": "What did the poetess do repeatedly at the end of 'My Mother at Sixty-six'?",
+      "options": [
+        "Cry loudly",
+        "Wave her handkerchief",
+        "Run back to her mother",
+        "Smile and smile and smile"
+      ],
+      "ans": 3,
+      "exp": "अपना दुख छिपाने और माँ को दिलासा देने के लिए वे बार-बार केवल मुस्कुराती रहीं।"
+    },
+    {
+      "id": "eng_02_013",
+      "q": "Which poetic device is used in 'face ashen like that of a corpse'?",
+      "options": [
+        "Simile",
+        "Oxymoron",
+        "Apostrophe",
+        "Hyperbole"
+      ],
+      "ans": 0,
+      "exp": "'Like' शब्द के साथ स्पष्ट तुलना होने के कारण इसमें Simile (उपमा अलंकार) है।"
+    },
+    {
+      "id": "eng_02_014",
+      "q": "Which poetic device is used in 'Trees sprinting'?",
+      "options": [
+        "Simile",
+        "Personification",
+        "Alliteration",
+        "Onomatopoeia"
+      ],
+      "ans": 1,
+      "exp": "निर्जीव/अचल पेड़ों को दौड़ते हुए (sprinting) दिखाने के कारण Personification (मानवीकरण) है।"
+    },
+    {
+      "id": "eng_02_015",
+      "q": "Which poetic device is used in 'smile and smile and smile'?",
+      "options": [
+        "Simile",
+        "Metaphor",
+        "Repetition",
+        "Oxymoron"
+      ],
+      "ans": 2,
+      "exp": "'Smile' शब्द की बार-बार आवृत्ति होने से Repetition (पुनरुक्ति) अलंकार है।"
+    },
+    {
+      "id": "eng_02_016",
+      "q": "What is the central theme of 'My Mother at Sixty-six'?",
+      "options": [
+        "Beauty of nature",
+        "Importance of travel",
+        "Joy of childhood games",
+        "Fear of loss, ageing, and the deep bond between mother and daughter"
+      ],
+      "ans": 3,
+      "exp": "कविता का मुख्य विषय बुढ़ापा, अपनों को खोने का भय और माँ-बेटी का गहरा प्रेम है।"
+    },
+    {
+      "id": "eng_02_017",
+      "q": "Who is the poet of 'Keeping Quiet'?",
+      "options": [
+        "Pablo Neruda",
+        "Robert Frost",
+        "John Keats",
+        "Stephen Spender"
+      ],
+      "ans": 0,
+      "exp": "'Keeping Quiet' के कवि चिली के नोबेल पुरस्कार विजेता पाब्लो नेरुदा (Pablo Neruda) हैं।"
+    },
+    {
+      "id": "eng_02_018",
+      "q": "Up to what number does the poet ask us to count in 'Keeping Quiet'?",
+      "options": [
+        "Ten",
+        "Twelve",
+        "Hundred",
+        "Sixty"
+      ],
+      "ans": 1,
+      "exp": "कवि सभी से बारह (twelve) तक गिनने और फिर शांत रहने का आग्रह करते हैं।"
+    },
+    {
+      "id": "eng_02_019",
+      "q": "What does the number 'twelve' symbolize in 'Keeping Quiet'?",
+      "options": [
+        "Twelve planets",
+        "Twelve continents",
+        "Twelve hours on a clock or twelve months of a year",
+        "Twelve oceans"
+      ],
+      "ans": 2,
+      "exp": "बारह की संख्या घड़ी के 12 घंटों और वर्ष के 12 महीनों (संपूर्ण समय चक्र) का प्रतीक है।"
+    },
+    {
+      "id": "eng_02_020",
+      "q": "What does the poet mean by 'not move our arms so much'?",
+      "options": [
+        "Do not exercise",
+        "Sit with hands tied",
+        "Sleep all day",
+        "Stop physical activity and stop using weapons/violence"
+      ],
+      "ans": 3,
+      "exp": "'Arms' के दो अर्थ हैं—भुजाएँ और हथियार; कवि व्यस्तता और हिंसा दोनों रोकने की बात करते हैं।"
+    },
+    {
+      "id": "eng_02_021",
+      "q": "Why does the poet call the moment of stillness an 'exotic moment'?",
+      "options": [
+        "Because there would be no rush, no engines, and sudden strange unity",
+        "Because people would travel abroad",
+        "Because it would happen at midnight",
+        "Because animals would speak"
+      ],
+      "ans": 0,
+      "exp": "बिना भागदौड़ और मशीनों के शोर के, वह क्षण अत्यंत अनोखा और वैश्विक एकता का होगा।"
+    },
+    {
+      "id": "eng_02_022",
+      "q": "What would fishermen in the cold sea NOT do during this quiet moment?",
+      "options": [
+        "Sail boats",
+        "Harm whales",
+        "Catch crabs",
+        "Swim"
+      ],
+      "ans": 1,
+      "exp": "ठंडे समुद्र में मछुआरे व्हेल मछलियों को नुकसान नहीं पहुँचाएँगे।"
+    },
+    {
+      "id": "eng_02_023",
+      "q": "What would the man gathering salt do during the quiet moment?",
+      "options": [
+        "Collect more salt",
+        "Go home to sleep",
+        "Look at his hurt hands",
+        "Sell his salt"
+      ],
+      "ans": 2,
+      "exp": "नमक इकट्ठा करने वाला व्यक्ति रुककर अपने घायल हाथों को देख सकेगा।"
+    },
+    {
+      "id": "eng_02_024",
+      "q": "What kind of wars does Pablo Neruda mention in 'Keeping Quiet'?",
+      "options": [
+        "Only naval wars",
+        "Ancient sword fights",
+        "Space wars",
+        "Green wars, wars with gas, and wars with fire"
+      ],
+      "ans": 3,
+      "exp": "कवि पर्यावरण के विरुद्ध 'ग्रीन वॉर्स', गैस युद्ध और अग्नि युद्ध का उल्लेख करते हैं।"
+    },
+    {
+      "id": "eng_02_025",
+      "q": "What does the phrase 'victory with no survivors' imply?",
+      "options": [
+        "Modern warfare destroys everyone, making victory meaningless",
+        "Soldiers win easily",
+        "Peace treaties are signed",
+        "Only leaders survive"
+      ],
+      "ans": 0,
+      "exp": "आधुनिक युद्धों में इतनी तबाही होती है कि जीत का जश्न मनाने के लिए कोई जीवित नहीं बचता।"
+    },
+    {
+      "id": "eng_02_026",
+      "q": "What does the poet want war-mongers to do during the quiet moment?",
+      "options": [
+        "Build more weapons",
+        "Put on clean clothes and walk about with their brothers in the shade",
+        "Hide in bunkers",
+        "Leave the country"
+      ],
+      "ans": 1,
+      "exp": "कवि चाहते हैं कि वे स्वच्छ वस्त्र पहनें और भाइयों के साथ छाया में शांत भाव से चलें।"
+    },
+    {
+      "id": "eng_02_027",
+      "q": "With what should 'keeping quiet' NOT be confused according to the poet?",
+      "options": [
+        "Meditation",
+        "Self-reflection",
+        "Total inactivity (death)",
+        "Peaceful living"
+      ],
+      "ans": 2,
+      "exp": "कवि स्पष्ट करते हैं कि शांत रहने का अर्थ 'पूर्ण निष्क्रियता' (मृत्यु) कदापि नहीं है।"
+    },
+    {
+      "id": "eng_02_028",
+      "q": "What does the poet mean by 'I want no truck with death'?",
+      "options": [
+        "He dislikes trucks",
+        "He fears road accidents",
+        "He wants to stop transport",
+        "He refuses to have any association with death"
+      ],
+      "ans": 3,
+      "exp": "'No truck with death' का अर्थ है कि कवि का मृत्यु से कोई संबंध या समझौता नहीं है।"
+    },
+    {
+      "id": "eng_02_029",
+      "q": "What can the Earth teach us according to Pablo Neruda?",
+      "options": [
+        "When everything seems dead, it later proves to be alive",
+        "How to build cities",
+        "How to mine metals",
+        "How to travel fast"
+      ],
+      "ans": 0,
+      "exp": "पृथ्वी हमें सिखाती है कि जब सब कुछ मृत प्रतीत होता है (जैसे सर्दी में बीज), बाद में वही जीवित हो उठता है।"
+    },
+    {
+      "id": "eng_02_030",
+      "q": "What is the cause of human sadness mentioned in 'Keeping Quiet'?",
+      "options": [
+        "Lack of money",
+        "Never understanding ourselves and threatening ourselves with death",
+        "Cold weather",
+        "Too much silence"
+      ],
+      "ans": 1,
+      "exp": "स्वयं को न समझ पाना और स्वयं को मृत्यु के भय में रखना ही मानव के दुख का कारण है।"
+    },
+    {
+      "id": "eng_02_031",
+      "q": "Which poetic device is used in 'we would all be together in a sudden strangeness'?",
+      "options": [
+        "Simile",
+        "Oxymoron",
+        "Alliteration",
+        "Hyperbole"
+      ],
+      "ans": 2,
+      "exp": "'We would' और 'sudden strangeness' में समान व्यंजन ध्वनि की आवृत्ति से Alliteration (अनुप्रास) है।"
+    },
+    {
+      "id": "eng_02_032",
+      "q": "Which poetic device is used in 'his hurt hands'?",
+      "options": [
+        "Metaphor",
+        "Simile",
+        "Personification",
+        "Alliteration"
+      ],
+      "ans": 3,
+      "exp": "'His hurt hands' में 'h' ध्वनि की आवृत्ति होने से Alliteration है।"
+    },
+    {
+      "id": "eng_02_033",
+      "q": "Who is the poet of 'A Thing of Beauty'?",
+      "options": [
+        "John Keats",
+        "William Wordsworth",
+        "P.B. Shelley",
+        "Robert Frost"
+      ],
+      "ans": 0,
+      "exp": "'A Thing of Beauty' प्रसिद्ध रोमांटिक कवि जॉन कीट्स (John Keats) की रचना है।"
+    },
+    {
+      "id": "eng_02_034",
+      "q": "From which longer poem is 'A Thing of Beauty' an excerpt?",
+      "options": [
+        "Ode to a Nightingale",
+        "Endymion: A Poetic Romance",
+        "Hyperion",
+        "The Prelude"
+      ],
+      "ans": 1,
+      "exp": "यह कविता जॉन कीट्स के महाकाव्य 'Endymion' की प्रारंभिक पंक्तियों से ली गई है।"
+    },
+    {
+      "id": "eng_02_035",
+      "q": "According to John Keats, what is 'a thing of beauty'?",
+      "options": [
+        "A temporary pleasure",
+        "A fading dream",
+        "A joy forever",
+        "A source of pride"
+      ],
+      "ans": 2,
+      "exp": "कविता की प्रसिद्ध प्रथम पंक्ति है—'A thing of beauty is a joy forever' (सुंदर वस्तु सदैव आनंद देती है)।"
+    },
+    {
+      "id": "eng_02_036",
+      "q": "What happens to the loveliness of a thing of beauty over time?",
+      "options": [
+        "It fades away quickly",
+        "It remains constant only for a year",
+        "It turns into sorrow",
+        "It increases and never passes into nothingness"
+      ],
+      "ans": 3,
+      "exp": "सुंदर वस्तु की सुंदरता समय के साथ बढ़ती जाती है और कभी शून्य (समाप्त) नहीं होती।"
+    },
+    {
+      "id": "eng_02_037",
+      "q": "What does 'bower' mean in 'A Thing of Beauty'?",
+      "options": [
+        "A shady, pleasant place under trees",
+        "A tall mountain",
+        "A deep ocean",
+        "A golden palace"
+      ],
+      "ans": 0,
+      "exp": "'Bower' का अर्थ पेड़ों के नीचे शांत और छायादार स्थान (कुंज) होता है।"
+    },
+    {
+      "id": "eng_02_038",
+      "q": "What are we wreathing every morrow according to the poem?",
+      "options": [
+        "A crown of thorns",
+        "A flowery band to bind us to the earth",
+        "A chain of iron",
+        "A net of silk"
+      ],
+      "ans": 1,
+      "exp": "हम प्रतिदिन सुबह एक फूलों की माला (flowery band) गूँथते हैं जो हमें इस पृथ्वी से जोड़े रखती है।"
+    },
+    {
+      "id": "eng_02_039",
+      "q": "What does 'pall' refer to in 'moves away the pall from our dark spirits'?",
+      "options": [
+        "A white flower",
+        "A bright light",
+        "A dark covering of sadness and gloom",
+        "A wooden bridge"
+      ],
+      "ans": 2,
+      "exp": "'Pall' का अर्थ उदासी या निराशा का काला आवरण है जिसे सुंदरता हटा देती है।"
+    },
+    {
+      "id": "eng_02_040",
+      "q": "Which trees are mentioned as sprouting a shady boon for simple sheep?",
+      "options": [
+        "Only pine trees",
+        "Only oak trees",
+        "Only banyan trees",
+        "Trees old and young"
+      ],
+      "ans": 3,
+      "exp": "पुराने और नए वृक्ष सरल भेड़ों के लिए छाया का वरदान (shady boon) प्रदान करते हैं।"
+    },
+    {
+      "id": "eng_02_041",
+      "q": "What do 'clear rills' make for themselves against the hot season?",
+      "options": [
+        "A cooling covert",
+        "A rocky waterfall",
+        "A dry riverbed",
+        "A deep lake"
+      ],
+      "ans": 0,
+      "exp": "स्वच्छ छोटी नदियाँ (clear rills) गर्मी के मौसम के विरुद्ध अपने लिए शीतल छायादार आश्रय बनाती हैं।"
+    },
+    {
+      "id": "eng_02_042",
+      "q": "Which flowers are specifically named in 'A Thing of Beauty'?",
+      "options": [
+        "Tulips and sunflowers",
+        "Daffodils and musk-roses",
+        "Lilies and marigolds",
+        "Lotuses and jasmines"
+      ],
+      "ans": 1,
+      "exp": "कविता में डैफोडिल्स (daffodils) और कस्तूरी गुलाब (musk-roses) का सुंदर वर्णन है।"
+    },
+    {
+      "id": "eng_02_043",
+      "q": "What does 'grandeur of the dooms' refer to?",
+      "options": [
+        "The destruction of nature",
+        "The fear of storms",
+        "The magnificence imagined for the mighty dead heroes",
+        "The fall of empires"
+      ],
+      "ans": 2,
+      "exp": "यह महान दिवंगत वीरों के गौरवशाली कार्यों और उनकी अमर गाथाओं की भव्यता को दर्शाता है।"
+    },
+    {
+      "id": "eng_02_044",
+      "q": "What is compared to an 'endless fountain of immortal drink'?",
+      "options": [
+        "A mountain spring",
+        "Rainwater from clouds",
+        "A river in Greece",
+        "All lovely tales and things of beauty pouring from heaven's brink"
+      ],
+      "ans": 3,
+      "exp": "सुंदर वस्तुएँ और महान कथाएँ स्वर्ग के किनारे से बरसते अमर अमृत के अनंत फव्वारे के समान हैं।"
+    },
+    {
+      "id": "eng_02_045",
+      "q": "What does 'inhuman dearth of noble natures' mean?",
+      "options": [
+        "Severe scarcity of good and noble people in the world",
+        "Abundance of kind people",
+        "Lack of food and water",
+        "Too many forests"
+      ],
+      "ans": 0,
+      "exp": "इसका अर्थ संसार में श्रेष्ठ और उदार स्वभाव वाले लोगों की भारी कमी है।"
+    },
+    {
+      "id": "eng_02_046",
+      "q": "Which poetic device is used in 'noble natures' and 'cooling covert'?",
+      "options": [
+        "Simile",
+        "Alliteration",
+        "Oxymoron",
+        "Apostrophe"
+      ],
+      "ans": 1,
+      "exp": "दोनों में क्रमशः 'n' और 'c' ध्वनि की आवृत्ति होने से Alliteration (अनुप्रास) है।"
+    },
+    {
+      "id": "eng_02_047",
+      "q": "Which poetic device is used in 'wreathing a flowery band' and 'endless fountain of immortal drink'?",
+      "options": [
+        "Simile",
+        "Onomatopoeia",
+        "Metaphor",
+        "Irony"
+      ],
+      "ans": 2,
+      "exp": "प्रकृति से जुड़ाव को फूलों की माला और सुंदरता को अमृत का फव्वारा कहने में Metaphor (रूपक) है।"
+    },
+    {
+      "id": "eng_02_048",
+      "q": "What is the rhyme scheme of 'A Thing of Beauty'?",
+      "options": [
+        "abab cdcd",
+        "abba cddc",
+        "Free verse",
+        "aabbcc (rhyming couplets)"
+      ],
+      "ans": 3,
+      "exp": "'A Thing of Beauty' तुकांत दोहों (aabbcc — heroic couplets) में लिखी गई है।"
+    },
+    {
+      "id": "eng_02_049",
+      "q": "What does 'morrow' mean in 'Therefore, on every morrow'?",
+      "options": [
+        "The following day / morning",
+        "Sorrow",
+        "Midnight",
+        "Last year"
+      ],
+      "ans": 0,
+      "exp": "'Morrow' का अर्थ आने वाला कल या अगली सुबह होता है।"
+    },
+    {
+      "id": "eng_02_050",
+      "q": "What does the poem say beauty gives us in our sleep?",
+      "options": [
+        "Nightmares",
+        "Sweet dreams, health, and quiet breathing",
+        "Restlessness",
+        "Wealth"
+      ],
+      "ans": 1,
+      "exp": "सुंदरता हमें मधुर स्वप्न, अच्छा स्वास्थ्य और शांत श्वास से भरी नींद प्रदान करती है।"
+    },
+    {
+      "id": "eng_02_051",
+      "q": "Who is the poet of 'A Roadside Stand'?",
+      "options": [
+        "Pablo Neruda",
+        "John Keats",
+        "Robert Frost",
+        "Kamala Das"
+      ],
+      "ans": 2,
+      "exp": "'A Roadside Stand' के कवि प्रसिद्ध अमेरिकी कवि रॉबर्ट फ्रॉस्ट (Robert Frost) हैं।"
+    },
+    {
+      "id": "eng_02_052",
+      "q": "Why was the little new shed built at the edge of the road?",
+      "options": [
+        "To shelter cattle from rain",
+        "To serve as a bus stop",
+        "To display art paintings",
+        "To earn some city money by selling farm produce"
+      ],
+      "ans": 3,
+      "exp": "गरीब ग्रामीणों ने सड़क के किनारे यह दुकान शहर के लोगों से कुछ धन कमाने की आशा में बनाई थी।"
+    },
+    {
+      "id": "eng_02_053",
+      "q": "What did the roadside stand pathetically plead for?",
+      "options": [
+        "Some city money to support their livelihood, not a dole of bread",
+        "Free charity and food",
+        "A new highway",
+        "Free cars"
+      ],
+      "ans": 0,
+      "exp": "वे भीख (dole of bread) नहीं, बल्कि अपने सामान के बदले शहर का कुछ पैसा चाहते थे।"
+    },
+    {
+      "id": "eng_02_054",
+      "q": "How did the 'polished traffic' respond to the roadside stand?",
+      "options": [
+        "They stopped happily to buy everything",
+        "They passed with a mind ahead, ignoring it or feeling irritated",
+        "They donated money generously",
+        "They helped paint the stand"
+      ],
+      "ans": 1,
+      "exp": "चमकदार गाड़ियों में बैठे शहरी लोग सीधे आगे निकल जाते थे या भद्दे साइनबोर्ड से चिढ़ जाते थे।"
+    },
+    {
+      "id": "eng_02_055",
+      "q": "What irritated the city people about the roadside stand?",
+      "options": [
+        "The loud music played there",
+        "The high prices",
+        "The artless paint and signs with 'N' and 'S' turned wrong",
+        "The crowded parking"
+      ],
+      "ans": 2,
+      "exp": "उन्हें बेढंगी पुताई और उल्टे बने 'N' व 'S' के साइनबोर्ड से प्राकृतिक दृश्य बिगड़ने की शिकायत थी।"
+    },
+    {
+      "id": "eng_02_056",
+      "q": "What items were offered for sale at the roadside stand?",
+      "options": [
+        "Expensive electronics",
+        "Imported clothes",
+        "Gold jewellery",
+        "Wild berries in wooden quarts and crook-necked golden squash"
+      ],
+      "ans": 3,
+      "exp": "वहाँ लकड़ी के डिब्बों में जंगली बेर (wild berries) और सुनहरी लौकी/कद्दू (golden squash) बिक रहे थे।"
+    },
+    {
+      "id": "eng_02_057",
+      "q": "Who are called 'greedy good-doers' and 'beneficent beasts of prey' in the poem?",
+      "options": [
+        "Selfish politicians and developers who exploit the rural poor",
+        "Wild animals in the forest",
+        "School teachers",
+        "Poor farmers"
+      ],
+      "ans": 0,
+      "exp": "स्वार्थी नेता और पूँजीपति जो भलाई का दिखावा करके गरीब ग्रामीणों का शोषण करते हैं।"
+    },
+    {
+      "id": "eng_02_058",
+      "q": "Why do cars sometimes stop at the roadside stand according to the poet?",
+      "options": [
+        "To buy all the berries",
+        "To turn around, ask directions, or ask for a gallon of gas",
+        "To invite farmers to the city",
+        "To repair the shed"
+      ],
+      "ans": 1,
+      "exp": "गाड़ियाँ सामान खरीदने के लिए नहीं, बल्कि मोड़ने, रास्ता पूछने या पेट्रोल पूछने के लिए रुकती थीं।"
+    },
+    {
+      "id": "eng_02_059",
+      "q": "What does 'childish longing in vain' refer to?",
+      "options": [
+        "Children waiting for toys",
+        "Students waiting for holidays",
+        "The farmers' hopeful but futile wait for a car to stop and buy",
+        "Travelers waiting for rain"
+      ],
+      "ans": 2,
+      "exp": "किसानों का दिन भर खिड़की के पास बैठकर किसी ग्राहक के रुकने की व्यर्थ प्रतीक्षा करना।"
+    },
+    {
+      "id": "eng_02_060",
+      "q": "Where do the 'greedy good-doers' plan to relocate the rural poor?",
+      "options": [
+        "Into big skyscrapers",
+        "Into foreign countries",
+        "Into mountain resorts",
+        "Into villages next to the theatre and the store"
+      ],
+      "ans": 3,
+      "exp": "वे ग्रामीणों को थिएटर और दुकानों के पास बसाकर उन्हें अपने ऊपर निर्भर बनाना चाहते हैं।"
+    },
+    {
+      "id": "eng_02_061",
+      "q": "Which poetic device is used in 'greedy good-doers' and 'beneficent beasts of prey'?",
+      "options": [
+        "Oxymoron and Alliteration",
+        "Simile",
+        "Onomatopoeia",
+        "Hyperbole"
+      ],
+      "ans": 0,
+      "exp": "विरोधी शब्दों ('beneficent' और 'beasts of prey') के साथ होने से Oxymoron तथा समान ध्वनि से Alliteration है।"
+    },
+    {
+      "id": "eng_02_062",
+      "q": "Which poetic device is used in 'polished traffic' and 'selfish cars'?",
+      "options": [
+        "Simile",
+        "Transferred Epithet",
+        "Oxymoron",
+        "Apostrophe"
+      ],
+      "ans": 1,
+      "exp": "लोगों के गुण (polished, selfish) को यातायात व कारों पर आरोपित करने से Transferred Epithet है।"
+    },
+    {
+      "id": "eng_02_063",
+      "q": "What does Robert Frost feel about the unbearable pain of the poor farmers at the end?",
+      "options": [
+        "He ignores their pain",
+        "He blames them for being lazy",
+        "He briefly wishes they could be put out of their pain at one stroke, then feels guilty",
+        "He asks them to move to cities"
+      ],
+      "ans": 2,
+      "exp": "कवि पहले उनके दुख का एक झटके में अंत चाहते हैं, फिर होश आने पर अपनी इस सोच पर खेद व्यक्त करते हैं।"
+    },
+    {
+      "id": "eng_02_064",
+      "q": "What is meant by 'the flower of cities' in 'A Roadside Stand'?",
+      "options": [
+        "Roses grown in city parks",
+        "A famous city market",
+        "City fountains",
+        "The rich and prosperous elite of the cities"
+      ],
+      "ans": 3,
+      "exp": "'Flower of cities' से तात्पर्य शहरों के समृद्ध और उच्च वर्ग के लोगों से है।"
+    },
+    {
+      "id": "eng_02_065",
+      "q": "What is the central theme of 'A Roadside Stand'?",
+      "options": [
+        "The economic disparity and indifference of city dwellers toward the rural poor",
+        "The joy of road trips",
+        "The beauty of autumn",
+        "The importance of modern art"
+      ],
+      "ans": 0,
+      "exp": "कविता का मुख्य विषय शहरी और ग्रामीण जीवन की आर्थिक खाई तथा गरीब किसानों की उपेक्षा है।"
+    },
+    {
+      "id": "eng_02_066",
+      "q": "Why do the farmers destroy their sleep according to the poem?",
+      "options": [
+        "Because of loud highway noise",
+        "Because manipulative benefactors soothe them out of their wits and teach them to sleep all day",
+        "Because they work at night",
+        "Because of cold weather"
+      ],
+      "ans": 1,
+      "exp": "स्वार्थी लोग उन्हें झूठे दिलासे देकर उनकी सोचने-समझने की शक्ति छीन लेते हैं।"
+    },
+    {
+      "id": "eng_02_067",
+      "q": "Who is the poetess of 'Aunt Jennifer's Tigers'?",
+      "options": [
+        "Kamala Das",
+        "Sylvia Plath",
+        "Adrienne Rich",
+        "Sarojini Naidu"
+      ],
+      "ans": 2,
+      "exp": "'Aunt Jennifer's Tigers' की कवयित्री एड्रियन रिच (Adrienne Rich) हैं।"
+    },
+    {
+      "id": "eng_02_068",
+      "q": "What are Aunt Jennifer's tigers doing on the screen?",
+      "options": [
+        "Sleeping in a cave",
+        "Hunting deer",
+        "Hiding behind bushes",
+        "Prancing across a screen"
+      ],
+      "ans": 3,
+      "exp": "आंट जेनिफर के बाघ पर्दे (tapestry/screen) पर शान से उछल-कूद (prancing) कर रहे हैं।"
+    },
+    {
+      "id": "eng_02_069",
+      "q": "To what precious stone are Aunt Jennifer's tigers compared?",
+      "options": [
+        "Bright topaz",
+        "Green emerald",
+        "Blue sapphire",
+        "Red ruby"
+      ],
+      "ans": 0,
+      "exp": "हरे जंगल के बीच बाघों की तुलना चमकते पुखराज (bright topaz) से की गई है।"
+    },
+    {
+      "id": "eng_02_070",
+      "q": "What does 'denizens of a world of green' mean?",
+      "options": [
+        "Citizens of a green city",
+        "Inhabitants of the green forest",
+        "Birds in a garden",
+        "Fish in a green river"
+      ],
+      "ans": 1,
+      "exp": "'Denizens' का अर्थ निवासी होता है—अर्थात् हरे जंगल के निवासी।"
+    },
+    {
+      "id": "eng_02_071",
+      "q": "How do Aunt Jennifer's tigers feel about the men beneath the tree?",
+      "options": [
+        "They run away from them",
+        "They attack them immediately",
+        "They do not fear them",
+        "They hide from them"
+      ],
+      "ans": 2,
+      "exp": "बाघ पेड़ के नीचे खड़े पुरुषों से बिल्कुल नहीं डरते, जो उनकी निडरता दर्शाता है।"
+    },
+    {
+      "id": "eng_02_072",
+      "q": "What qualities do Aunt Jennifer's tigers possess?",
+      "options": [
+        "Fear, weakness, and hesitation",
+        "Cruelty and laziness",
+        "Shyness and silence",
+        "Sleek, chivalric certainty, courage, and freedom"
+      ],
+      "ans": 3,
+      "exp": "बाघ सुंदर, वीरतापूर्ण, आत्मविश्वासी और स्वतंत्र स्वभाव के हैं।"
+    },
+    {
+      "id": "eng_02_073",
+      "q": "Why are Aunt Jennifer's fingers fluttering through her wool?",
+      "options": [
+        "Because of nervousness, fear, and the burden of an oppressive marriage",
+        "Because she is very cold",
+        "Because she is sewing too fast",
+        "Because the needle is broken"
+      ],
+      "ans": 0,
+      "exp": "भय और वैवाहिक जीवन के दमन के कारण ऊन बुनते समय उनकी उँगलियाँ काँप रही हैं।"
+    },
+    {
+      "id": "eng_02_074",
+      "q": "Why does Aunt Jennifer find even the ivory needle hard to pull?",
+      "options": [
+        "Because the needle is rusty",
+        "Because she is physically and emotionally weakened by marital oppression",
+        "Because the wool is too thick",
+        "Because she does not know embroidery"
+      ],
+      "ans": 1,
+      "exp": "मानसिक और शारीरिक उत्पीड़न के कारण उन्हें हल्की हाथीदाँत की सुई खींचना भी कठिन लगता है।"
+    },
+    {
+      "id": "eng_02_075",
+      "q": "What sits heavily upon Aunt Jennifer's hand?",
+      "options": [
+        "A heavy gold bracelet",
+        "A thick woollen glove",
+        "The massive weight of Uncle's wedding band",
+        "A bundle of keys"
+      ],
+      "ans": 2,
+      "exp": "अंकल की शादी की अंगूठी (wedding band) का भारी बोझ उनके हाथ पर दबा हुआ है।"
+    },
+    {
+      "id": "eng_02_076",
+      "q": "What does 'ringed with ordeals' symbolize?",
+      "options": [
+        "Wearing many diamond rings",
+        "Standing in a circus ring",
+        "Winning a medal",
+        "Trapped and surrounded by the bitter trials of her married life"
+      ],
+      "ans": 3,
+      "exp": "'Ringed' के दो अर्थ हैं—अंगूठी पहने हुए और कठिन परीक्षाओं (ordeals) से घिरी हुई।"
+    },
+    {
+      "id": "eng_02_077",
+      "q": "What will happen to Aunt Jennifer's tigers after her death?",
+      "options": [
+        "They will go on prancing, proud and unafraid",
+        "They will fade away",
+        "They will be thrown away",
+        "They will become timid"
+      ],
+      "ans": 0,
+      "exp": "उनकी मृत्यु के बाद भी उनकी कला (बाघ) सदा गर्व और निडरता से उछलते रहेंगे।"
+    },
+    {
+      "id": "eng_02_078",
+      "q": "What contrast is highlighted in 'Aunt Jennifer's Tigers'?",
+      "options": [
+        "Rich vs. poor",
+        "The timid, oppressed Aunt Jennifer vs. her fearless, free tigers",
+        "Old vs. young",
+        "Summer vs. winter"
+      ],
+      "ans": 1,
+      "exp": "कविता में डरी-सहमी आंट जेनिफर और उनके निडर, स्वतंत्र बाघों के बीच गहरा विरोधाभास है।"
+    },
+    {
+      "id": "eng_02_079",
+      "q": "Which poetic device is used in 'fingers fluttering' and 'prancing, proud'?",
+      "options": [
+        "Simile",
+        "Oxymoron",
+        "Alliteration",
+        "Apostrophe"
+      ],
+      "ans": 2,
+      "exp": "'f' और 'p' व्यंजन ध्वनियों की आवृत्ति के कारण Alliteration (अनुप्रास) है।"
+    },
+    {
+      "id": "eng_02_080",
+      "q": "Which poetic device is used in 'bright topaz denizens'?",
+      "options": [
+        "Simile",
+        "Personification",
+        "Hyperbole",
+        "Metaphor"
+      ],
+      "ans": 3,
+      "exp": "बाघों को सीधे 'चमकते पुखराज' कहने से इसमें Metaphor (रूपक) अलंकार है।"
+    },
+    {
+      "id": "eng_02_081",
+      "q": "What is the rhyme scheme of each stanza in 'Aunt Jennifer's Tigers'?",
+      "options": [
+        "aabb",
+        "abab",
+        "abba",
+        "abcd"
+      ],
+      "ans": 0,
+      "exp": "इस कविता के प्रत्येक चार-पंक्ति के छंद की तुकबंदी 'aabb' है।"
+    },
+    {
+      "id": "eng_02_082",
+      "q": "What is the central theme of 'Aunt Jennifer's Tigers'?",
+      "options": [
+        "Wildlife conservation",
+        "Patriarchal oppression of women in marriage and the immortality of art",
+        "Embroidery techniques",
+        "Family vacations"
+      ],
+      "ans": 1,
+      "exp": "यह कविता पितृसत्तात्मक समाज में स्त्री के दमन और कला की अमरता को दर्शाती है।"
+    },
+    {
+      "id": "eng_02_083",
+      "q": "Which figure of speech makes a direct comparison between two unlike things using 'like' or 'as'?",
+      "options": [
+        "Metaphor",
+        "Personification",
+        "Simile",
+        "Hyperbole"
+      ],
+      "ans": 2,
+      "exp": "'Like' या 'as' का प्रयोग करके दो भिन्न वस्तुओं की तुलना करने पर Simile (उपमा) होता है।"
+    },
+    {
+      "id": "eng_02_084",
+      "q": "Identify the figure of speech in: 'Life is a dream.'",
+      "options": [
+        "Simile",
+        "Oxymoron",
+        "Apostrophe",
+        "Metaphor"
+      ],
+      "ans": 3,
+      "exp": "बिना 'like' या 'as' के सीधी तुलना (अभेद आरोप) होने से Metaphor (रूपक) अलंकार है।"
+    },
+    {
+      "id": "eng_02_085",
+      "q": "Identify the figure of speech in: 'Opportunity knocks at the door but once.'",
+      "options": [
+        "Personification",
+        "Simile",
+        "Hyperbole",
+        "Onomatopoeia"
+      ],
+      "ans": 0,
+      "exp": "अमूर्त 'अवसर' (Opportunity) को दरवाजा खटखटाते मानव की तरह दिखाने से Personification है।"
+    },
+    {
+      "id": "eng_02_086",
+      "q": "Which figure of speech addresses the dead, the absent, or a personified object directly?",
+      "options": [
+        "Oxymoron",
+        "Apostrophe",
+        "Simile",
+        "Alliteration"
+      ],
+      "ans": 1,
+      "exp": "मृत, अनुपस्थित या निर्जीव को सीधे संबोधित करने पर Apostrophe (संबोधन अलंकार) होता है।"
+    },
+    {
+      "id": "eng_02_087",
+      "q": "Identify the figure of speech in: 'O Death! Where is thy sting?'",
+      "options": [
+        "Simile",
+        "Onomatopoeia",
+        "Apostrophe",
+        "Oxymoron"
+      ],
+      "ans": 2,
+      "exp": "यहाँ मृत्यु (Death) को सीधे संबोधित किया गया है, अतः Apostrophe अलंकार है।"
+    },
+    {
+      "id": "eng_02_088",
+      "q": "Which figure of speech uses extreme exaggeration for emphasis or effect?",
+      "options": [
+        "Oxymoron",
+        "Metaphor",
+        "Simile",
+        "Hyperbole"
+      ],
+      "ans": 3,
+      "exp": "किसी बात को बहुत बढ़ा-चढ़ाकर कहने पर Hyperbole (अतिशयोक्ति अलंकार) होता है।"
+    },
+    {
+      "id": "eng_02_089",
+      "q": "Identify the figure of speech in: 'Ten thousand saw I at a glance.'",
+      "options": [
+        "Hyperbole",
+        "Simile",
+        "Oxymoron",
+        "Apostrophe"
+      ],
+      "ans": 0,
+      "exp": "एक ही नजर में दस हजार देखने की अतिशयोक्ति के कारण Hyperbole अलंकार है।"
+    },
+    {
+      "id": "eng_02_090",
+      "q": "Which figure of speech combines two contradictory terms side by side?",
+      "options": [
+        "Simile",
+        "Oxymoron",
+        "Personification",
+        "Onomatopoeia"
+      ],
+      "ans": 1,
+      "exp": "दो परस्पर विरोधी शब्दों को एक साथ रखने पर Oxymoron (विरोधाभास) होता है।"
+    },
+    {
+      "id": "eng_02_091",
+      "q": "Identify the figure of speech in: 'It is an open secret.'",
+      "options": [
+        "Metaphor",
+        "Hyperbole",
+        "Oxymoron",
+        "Apostrophe"
+      ],
+      "ans": 2,
+      "exp": "'Open' (खुला) और 'secret' (गुप्त) दो विपरीत शब्द साथ हैं, अतः Oxymoron है।"
+    },
+    {
+      "id": "eng_02_092",
+      "q": "Which figure of speech uses words that imitate the natural sounds they describe?",
+      "options": [
+        "Alliteration",
+        "Simile",
+        "Oxymoron",
+        "Onomatopoeia"
+      ],
+      "ans": 3,
+      "exp": "ध्वनि का अनुकरण करने वाले शब्दों (जैसे buzz, hiss, murmur) में Onomatopoeia (ध्वनि-सूचक अलंकार) होता है।"
+    },
+    {
+      "id": "eng_02_093",
+      "q": "Identify the figure of speech in: 'The snakes hiss and the bees buzz.'",
+      "options": [
+        "Onomatopoeia",
+        "Metaphor",
+        "Apostrophe",
+        "Hyperbole"
+      ],
+      "ans": 0,
+      "exp": "'Hiss' और 'buzz' ध्वनि-सूचक शब्द हैं, अतः Onomatopoeia अलंकार है।"
+    },
+    {
+      "id": "eng_02_094",
+      "q": "Identify the figure of speech in: 'Life is bitter-sweet.'",
+      "options": [
+        "Simile",
+        "Oxymoron",
+        "Personification",
+        "Onomatopoeia"
+      ],
+      "ans": 1,
+      "exp": "'Bitter' (कड़वा) और 'sweet' (मीठा) विरोधी शब्दों के मेल से Oxymoron है।"
+    },
+    {
+      "id": "eng_02_095",
+      "q": "Identify the figure of speech in: 'The camel is the ship of the desert.'",
+      "options": [
+        "Simile",
+        "Hyperbole",
+        "Metaphor",
+        "Apostrophe"
+      ],
+      "ans": 2,
+      "exp": "ऊँट को सीधे रेगिस्तान का जहाज कहा गया है, अतः Metaphor (रूपक) है।"
+    },
+    {
+      "id": "eng_02_096",
+      "q": "Identify the figure of speech in: 'Rivers of blood flowed in the battle.'",
+      "options": [
+        "Simile",
+        "Oxymoron",
+        "Personification",
+        "Hyperbole"
+      ],
+      "ans": 3,
+      "exp": "युद्ध में खून की नदियाँ बहना अत्यधिक बढ़ा-चढ़ाकर वर्णन (Hyperbole) है।"
+    },
+    {
+      "id": "eng_02_097",
+      "q": "Identify the figure of speech in: 'Experience is the best teacher.'",
+      "options": [
+        "Personification",
+        "Simile",
+        "Oxymoron",
+        "Onomatopoeia"
+      ],
+      "ans": 0,
+      "exp": "अनुभव (Experience) को शिक्षक (मानवीय रूप) बताने से Personification है।"
+    },
+    {
+      "id": "eng_02_098",
+      "q": "Identify the figure of speech in: 'She wept oceans of tears.'",
+      "options": [
+        "Metaphor",
+        "Hyperbole",
+        "Oxymoron",
+        "Apostrophe"
+      ],
+      "ans": 1,
+      "exp": "आँसुओं के महासागर रोने की बात अतिशयोक्ति (Hyperbole) है।"
+    },
+    {
+      "id": "eng_02_099",
+      "q": "Identify the figure of speech in: 'He fought like a lion in the battlefield.'",
+      "options": [
+        "Metaphor",
+        "Oxymoron",
+        "Simile",
+        "Apostrophe"
+      ],
+      "ans": 2,
+      "exp": "'Like' शब्द के प्रयोग से शेर के साथ स्पष्ट तुलना होने पर Simile है।"
+    },
+    {
+      "id": "eng_02_100",
+      "q": "Identify the figure of speech in: 'O Julius Caesar! Thou art mighty yet.'",
+      "options": [
+        "Hyperbole",
+        "Onomatopoeia",
+        "Simile",
+        "Apostrophe"
+      ],
+      "ans": 3,
+      "exp": "मृत जूलियस सीजर को सीधे संबोधित करने के कारण Apostrophe अलंकार है।"
+    }
+  ]
+}

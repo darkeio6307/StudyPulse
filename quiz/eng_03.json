@@ -1,0 +1,1206 @@
+{
+  "subject": "English",
+  "set": "Set 03 — UP Board Class 12",
+  "questions": [
+    {
+      "id": "eng_03_001",
+      "q": "Who is the author of 'The Third Level'?",
+      "options": [
+        "Jack Finney",
+        "Kalki",
+        "Pearl S. Buck",
+        "Susan Hill"
+      ],
+      "ans": 0,
+      "exp": "'The Third Level' के लेखक जैक फिनी (Jack Finney) हैं।"
+    },
+    {
+      "id": "eng_03_002",
+      "q": "Who is the 31-year-old protagonist of 'The Third Level'?",
+      "options": [
+        "Sam Weiner",
+        "Charley",
+        "Louisa",
+        "Galesburg"
+      ],
+      "ans": 1,
+      "exp": "31 वर्षीय चार्ली (Charley) इस कहानी का मुख्य पात्र है।"
+    },
+    {
+      "id": "eng_03_003",
+      "q": "At which railway station did Charley claim to find the third level?",
+      "options": [
+        "Penn Station, New York",
+        "Victoria Station, London",
+        "Grand Central Station, New York",
+        "Union Station, Chicago"
+      ],
+      "ans": 2,
+      "exp": "चार्ली का दावा था कि उसने न्यूयॉर्क के ग्रैंड सेंट्रल स्टेशन पर तीसरा तल (third level) देखा।"
+    },
+    {
+      "id": "eng_03_004",
+      "q": "Who was Charley's psychiatrist friend?",
+      "options": [
+        "Dr. Sadao",
+        "Mr. Lamb",
+        "Jack",
+        "Sam Weiner"
+      ],
+      "ans": 3,
+      "exp": "सैम वीनर (Sam Weiner) चार्ली का मनोचिकित्सक मित्र था।"
+    },
+    {
+      "id": "eng_03_005",
+      "q": "How did Sam describe Charley's experience of the third level?",
+      "options": [
+        "A waking-dream wish fulfillment",
+        "A true historical discovery",
+        "A scientific experiment",
+        "A memory loss"
+      ],
+      "ans": 0,
+      "exp": "सैम ने इसे आधुनिक दुनिया की चिंताओं से बचने की 'waking-dream wish fulfillment' बताया।"
+    },
+    {
+      "id": "eng_03_006",
+      "q": "What was Charley's hobby that Sam called a 'temporary refuge from reality'?",
+      "options": [
+        "Coin collecting",
+        "Stamp collecting (Philately)",
+        "Painting",
+        "Gardening"
+      ],
+      "ans": 1,
+      "exp": "चार्ली का डाक-टिकट संग्रह (stamp collecting) का शौक सैम के अनुसार वास्तविकता से अस्थायी पलायन था।"
+    },
+    {
+      "id": "eng_03_007",
+      "q": "Which US President also collected stamps according to Charley?",
+      "options": [
+        "Abraham Lincoln",
+        "John F. Kennedy",
+        "Franklin D. Roosevelt",
+        "George Washington"
+      ],
+      "ans": 2,
+      "exp": "चार्ली ने तर्क दिया कि राष्ट्रपति रूजवेल्ट भी डाक-टिकट इकट्ठा करते थे।"
+    },
+    {
+      "id": "eng_03_008",
+      "q": "Which year did Charley find himself in when he reached the third level?",
+      "options": [
+        "1945",
+        "1857",
+        "1920",
+        "1894"
+      ],
+      "ans": 3,
+      "exp": "तीसरे तल पर चार्ली स्वयं को वर्ष 1894 के शांत युग में पाता है।"
+    },
+    {
+      "id": "eng_03_009",
+      "q": "What was the name of the newspaper Charley saw at the third level?",
+      "options": [
+        "The World",
+        "The New York Times",
+        "The Herald",
+        "The Daily Star"
+      ],
+      "ans": 0,
+      "exp": "चार्ली ने 'The World' अखबार देखा जिस पर 11 जून 1894 की तारीख और राष्ट्रपति क्लीवलैंड की खबर थी।"
+    },
+    {
+      "id": "eng_03_010",
+      "q": "Where did Charley want to buy two rail tickets to from the third level?",
+      "options": [
+        "Boston, Massachusetts",
+        "Galesburg, Illinois",
+        "Los Angeles, California",
+        "Chicago, Illinois"
+      ],
+      "ans": 1,
+      "exp": "चार्ली अपनी पत्नी लुइसा के साथ 1894 के शांत शहर गेल्सबर्ग (इलिनोइस) जाना चाहता था।"
+    },
+    {
+      "id": "eng_03_011",
+      "q": "Why couldn't Charley buy the tickets at the third level?",
+      "options": [
+        "The ticket counter was closed",
+        "He forgot his wallet",
+        "He had modern currency, not old-style 1894 bills",
+        "The train was cancelled"
+      ],
+      "ans": 2,
+      "exp": "उसके पास आधुनिक नोट थे, जबकि 1894 के क्लर्क ने उन्हें नकली समझकर जेल भेजने की धमकी दी।"
+    },
+    {
+      "id": "eng_03_012",
+      "q": "How much money did Charley draw from the bank to buy old-style currency?",
+      "options": [
+        "Five hundred dollars",
+        "One hundred dollars",
+        "One thousand dollars",
+        "Three hundred dollars"
+      ],
+      "ans": 3,
+      "exp": "चार्ली ने बैंक से अपने लगभग सारे 300 डॉलर निकालकर पुराने नोट खरीदे।"
+    },
+    {
+      "id": "eng_03_013",
+      "q": "What is a 'first-day cover' in stamp collecting?",
+      "options": [
+        "An envelope mailed to oneself on the first day a new stamp is issued",
+        "A book cover",
+        "A train ticket",
+        "A bank cheque"
+      ],
+      "ans": 0,
+      "exp": "नया डाक-टिकट जारी होने के पहले दिन खुद को पोस्ट किया गया खाली लिफाफा 'first-day cover' कहलाता है।"
+    },
+    {
+      "id": "eng_03_014",
+      "q": "Whose letter did Charley find inside his grandfather's oldest first-day cover?",
+      "options": [
+        "His father's letter",
+        "Sam's letter dated July 18, 1894",
+        "Louisa's letter",
+        "The ticket clerk's letter"
+      ],
+      "ans": 1,
+      "exp": "चार्ली को 18 जुलाई 1894 का सैम का पत्र मिला जो गेल्सबर्ग से भेजा गया था।"
+    },
+    {
+      "id": "eng_03_015",
+      "q": "How much money did Sam exchange into old-style currency before disappearing?",
+      "options": [
+        "Three hundred dollars",
+        "Two hundred dollars",
+        "Eight hundred dollars",
+        "One thousand dollars"
+      ],
+      "ans": 2,
+      "exp": "चार्ली को पता चला कि सैम ने 800 डॉलर के पुराने नोट खरीदे थे।"
+    },
+    {
+      "id": "eng_03_016",
+      "q": "What business did Sam plan to set up in 1894 Galesburg?",
+      "options": [
+        "A psychiatry clinic",
+        "A bank",
+        "A stamp shop",
+        "A nice little hay, feed, and grain business"
+      ],
+      "ans": 3,
+      "exp": "1894 में मनोचिकित्सक की जरूरत नहीं थी, इसलिए सैम ने भूसे, चारे और अनाज का व्यापार शुरू किया।"
+    },
+    {
+      "id": "eng_03_017",
+      "q": "What was Charley's wife's name?",
+      "options": [
+        "Louisa",
+        "Hana",
+        "Edla",
+        "Clara"
+      ],
+      "ans": 0,
+      "exp": "चार्ली की पत्नी का नाम लुइसा (Louisa) था।"
+    },
+    {
+      "id": "eng_03_018",
+      "q": "What were the lights like on the third level?",
+      "options": [
+        "Bright LED bulbs",
+        "Open-flame gaslights",
+        "Fluorescent tubes",
+        "Solar lamps"
+      ],
+      "ans": 1,
+      "exp": "तीसरे तल पर पुराने जमाने की खुली लौ वाली गैसलाइट्स (open-flame gaslights) जल रही थीं।"
+    },
+    {
+      "id": "eng_03_019",
+      "q": "Who is the author of 'The Tiger King'?",
+      "options": [
+        "Jack Finney",
+        "Tishani Doshi",
+        "Kalki (Ramaswamy Aiyer Krishnamurthy)",
+        "Pearl S. Buck"
+      ],
+      "ans": 2,
+      "exp": "'The Tiger King' के लेखक तमिल साहित्यकार कल्कि (Kalki) हैं।"
+    },
+    {
+      "id": "eng_03_020",
+      "q": "What was the name of the Maharaja's kingdom in 'The Tiger King'?",
+      "options": [
+        "Vijayanagar",
+        "Mysore",
+        "Travancore",
+        "Pratibandapuram"
+      ],
+      "ans": 3,
+      "exp": "टाइगर किंग का राज्य प्रतिबंधपुरम (Pratibandapuram) था।"
+    },
+    {
+      "id": "eng_03_021",
+      "q": "How old was the prince when he spoke his first clear words to the astrologers?",
+      "options": [
+        "Ten days old",
+        "Ten months old",
+        "Five years old",
+        "One year old"
+      ],
+      "ans": 0,
+      "exp": "केवल दस दिन की उम्र में नन्हे राजकुमार ने ज्योतिषियों से स्पष्ट भाषा में प्रश्न पूछे।"
+    },
+    {
+      "id": "eng_03_022",
+      "q": "In which astrological hour was the Tiger King born?",
+      "options": [
+        "The hour of the Lion",
+        "The hour of the Bull",
+        "The hour of the Tiger",
+        "The hour of the Eagle"
+      ],
+      "ans": 1,
+      "exp": "राजकुमार का जन्म वृषभ (Bull) लग्न में हुआ था और वृषभ तथा बाघ शत्रु माने जाते हैं।"
+    },
+    {
+      "id": "eng_03_023",
+      "q": "According to the chief astrologer, which tiger would be the cause of the Maharaja's death?",
+      "options": [
+        "The first tiger",
+        "The fiftieth tiger",
+        "The hundredth tiger",
+        "The tenth tiger"
+      ],
+      "ans": 2,
+      "exp": "मुख्य ज्योतिषी ने भविष्यवाणी की कि राजा को सौवें बाघ (100th tiger) से सावधान रहना होगा।"
+    },
+    {
+      "id": "eng_03_024",
+      "q": "At what age did the Crown Prince Jung Jung Bahadur become the Maharaja?",
+      "options": [
+        "Eighteen years old",
+        "Twenty-five years old",
+        "Sixteen years old",
+        "Twenty years old"
+      ],
+      "ans": 3,
+      "exp": "20 वर्ष की आयु में राजकुमार जंग जंग बहादुर ने राज्य की बागडोर संभाली।"
+    },
+    {
+      "id": "eng_03_025",
+      "q": "How many tigers did the Maharaja kill within ten years in Pratibandapuram?",
+      "options": [
+        "Seventy tigers",
+        "Fifty tigers",
+        "Eighty tigers",
+        "Ninety tigers"
+      ],
+      "ans": 0,
+      "exp": "दस वर्षों के भीतर महाराजा ने अपने राज्य के 70 बाघों का शिकार कर दिया।"
+    },
+    {
+      "id": "eng_03_026",
+      "q": "Why did the Maharaja decide to marry a princess from a royal family?",
+      "options": [
+        "Because he wanted more wealth",
+        "Because he needed a kingdom with a large tiger population",
+        "Because his mother insisted",
+        "Because he wanted an alliance against the British"
+      ],
+      "ans": 1,
+      "exp": "अपने राज्य के बाघ खत्म होने पर उसने ऐसे राज्य की राजकुमारी से शादी की जहाँ बाघों की संख्या अधिक थी।"
+    },
+    {
+      "id": "eng_03_027",
+      "q": "How did the Maharaja save his throne when he refused a British officer permission to hunt tigers?",
+      "options": [
+        "By paying heavy land tax",
+        "By apologizing publicly",
+        "By sending 50 expensive diamond rings to the officer's wife (Duraisani)",
+        "By gifting him a palace"
+      ],
+      "ans": 2,
+      "exp": "उसने ब्रिटिश अधिकारी की पत्नी को 50 हीरे की अँगूठियाँ (3 लाख रुपये की) भेजकर अपना राज्य बचाया।"
+    },
+    {
+      "id": "eng_03_028",
+      "q": "Who brought an old, weak tiger from the People's Park in Madras to save his job?",
+      "options": [
+        "The Chief Astrologer",
+        "The British Officer",
+        "The Maharaja's son",
+        "The Dewan"
+      ],
+      "ans": 3,
+      "exp": "महाराजा के क्रोध से अपनी नौकरी बचाने के लिए दीवान ने मद्रास के पीपल्स पार्क से एक बूढ़ा बाघ मँगवाया।"
+    },
+    {
+      "id": "eng_03_029",
+      "q": "What actually happened when the Maharaja shot at the hundredth tiger?",
+      "options": [
+        "The bullet missed, and the tiger fainted from the shock of the loud sound",
+        "The tiger died instantly",
+        "The tiger attacked the king",
+        "The gun jammed"
+      ],
+      "ans": 0,
+      "exp": "महाराजा की गोली चूक गई और बूढ़ा बाघ केवल गोली की तेज आवाज से बेहोश होकर गिर पड़ा।"
+    },
+    {
+      "id": "eng_03_030",
+      "q": "Who finally killed the hundredth tiger?",
+      "options": [
+        "The Maharaja himself",
+        "One of the hunters from a distance of one foot",
+        "The Dewan",
+        "The British officer"
+      ],
+      "ans": 1,
+      "exp": "महाराजा के जाने के बाद एक शिकारी ने डर के मारे बहुत पास से गोली मारकर उस बाघ को मार डाला।"
+    },
+    {
+      "id": "eng_03_031",
+      "q": "What gift did the Maharaja buy for his son's third birthday?",
+      "options": [
+        "A gold crown",
+        "A toy train",
+        "A wooden tiger",
+        "A silver horse"
+      ],
+      "ans": 2,
+      "exp": "अपने बेटे के तीसरे जन्मदिन पर महाराजा ने एक सस्ता लकड़ी का बाघ (wooden tiger) खरीदा।"
+    },
+    {
+      "id": "eng_03_032",
+      "q": "How much did the shopkeeper actually charge the Maharaja for the wooden tiger?",
+      "options": [
+        "Two annas and a quarter",
+        "Fifty rupees",
+        "One thousand rupees",
+        "Three hundred rupees"
+      ],
+      "ans": 3,
+      "exp": "लकड़ी का बाघ केवल सवा दो आने का था, पर दुकानदार ने डर से उसे 300 रुपये की दुर्लभ कलाकृति बताकर बेचा।"
+    },
+    {
+      "id": "eng_03_033",
+      "q": "What directly caused the Maharaja's death?",
+      "options": [
+        "A tiny wooden sliver from the toy tiger caused a fatal infection",
+        "A real tiger mauled him",
+        "He fell from his horse",
+        "Poison in his food"
+      ],
+      "ans": 0,
+      "exp": "लकड़ी के बाघ की एक छोटी-सी फांस (sliver) उसके हाथ में चुभ गई जिससे संक्रमण (infection) फैल गया।"
+    },
+    {
+      "id": "eng_03_034",
+      "q": "How many famous surgeons were called from Madras to operate on the Maharaja?",
+      "options": [
+        "Two",
+        "Three",
+        "Five",
+        "Four"
+      ],
+      "ans": 1,
+      "exp": "मद्रास से तीन प्रसिद्ध सर्जन बुलाए गए जिन्होंने कहा—'ऑपरेशन सफल रहा, महाराजा मर गए।'"
+    },
+    {
+      "id": "eng_03_035",
+      "q": "What is the main literary tone of 'The Tiger King'?",
+      "options": [
+        "Pure tragedy",
+        "Romanticism",
+        "Satire and dramatic irony",
+        "Science fiction"
+      ],
+      "ans": 2,
+      "exp": "यह कहानी सत्ता के अहंकार और अंधविश्वास पर एक तीखा व्यंग्य (satire) और विडंबना है।"
+    },
+    {
+      "id": "eng_03_036",
+      "q": "What was banned in Pratibandapuram by the Maharaja's proclamation?",
+      "options": [
+        "Selling wooden toys",
+        "Entering the forest",
+        "Celebrating birthdays",
+        "Tiger hunting by anyone except the Maharaja"
+      ],
+      "ans": 3,
+      "exp": "महाराजा के अतिरिक्त किसी के भी द्वारा बाघ के शिकार पर पूर्ण प्रतिबंध लगा दिया गया था।"
+    },
+    {
+      "id": "eng_03_037",
+      "q": "Who is the author of 'Journey to the End of the Earth'?",
+      "options": [
+        "Tishani Doshi",
+        "Anees Jung",
+        "Susan Hill",
+        "Bama"
+      ],
+      "ans": 0,
+      "exp": "'Journey to the End of the Earth' की लेखिका भारतीय कवयित्री और लेखिका तिशानी दोशी (Tishani Doshi) हैं।"
+    },
+    {
+      "id": "eng_03_038",
+      "q": "What was the name of the Russian research vessel on which the author travelled to Antarctica?",
+      "options": [
+        "Titanic",
+        "Akademik Shokalskiy",
+        "Vostok",
+        "Polaris"
+      ],
+      "ans": 1,
+      "exp": "लेखिका ने रूसी अनुसंधान जहाज 'Akademik Shokalskiy' पर अंटार्कटिका की यात्रा की।"
+    },
+    {
+      "id": "eng_03_039",
+      "q": "What was the name of the giant southern supercontinent that existed 650 million years ago?",
+      "options": [
+        "Pangaea",
+        "Laurasia",
+        "Gondwana",
+        "Atlantis"
+      ],
+      "ans": 2,
+      "exp": "65 करोड़ वर्ष पूर्व दक्षिणी गोलार्ध में 'गोंडवाना' (Gondwana) नामक विशाल महाद्वीप था।"
+    },
+    {
+      "id": "eng_03_040",
+      "q": "How many hours did Tishani Doshi travel to reach Antarctica from Madras?",
+      "options": [
+        "24 hours",
+        "48 hours",
+        "72 hours",
+        "Over 100 hours"
+      ],
+      "ans": 3,
+      "exp": "मद्रास से अंटार्कटिका पहुँचने में उन्हें कार, हवाई जहाज और जहाज से 100 घंटे से अधिक समय लगा।"
+    },
+    {
+      "id": "eng_03_041",
+      "q": "Who headed the 'Students on Ice' programme?",
+      "options": [
+        "Geoff Green",
+        "Jack Finney",
+        "Robert Frost",
+        "John Keats"
+      ],
+      "ans": 0,
+      "exp": "कनाडा के ज्योफ ग्रीन (Geoff Green) ने 'Students on Ice' कार्यक्रम की शुरुआत की।"
+    },
+    {
+      "id": "eng_03_042",
+      "q": "Why did Geoff Green shift from taking celebrities to taking high school students to Antarctica?",
+      "options": [
+        "Because celebrities refused to pay",
+        "Because students are the future policy-makers ready to absorb, learn, and act",
+        "Because students were lighter",
+        "Because schools sponsored the ship"
+      ],
+      "ans": 1,
+      "exp": "हाई स्कूल के छात्र भविष्य के नीति-निर्माता हैं जो पर्यावरण संरक्षण के लिए सीखने और कार्य करने को तैयार रहते हैं।"
+    },
+    {
+      "id": "eng_03_043",
+      "q": "What percentage of the Earth's total ice volumes is stored in Antarctica?",
+      "options": [
+        "About 50 percent",
+        "About 30 percent",
+        "About 90 percent",
+        "About 10 percent"
+      ],
+      "ans": 2,
+      "exp": "पृथ्वी की कुल बर्फ का लगभग 90% भाग अंटार्कटिका में संचित है।"
+    },
+    {
+      "id": "eng_03_044",
+      "q": "What are the microscopic single-celled plants that sustain the entire Southern Ocean's food chain?",
+      "options": [
+        "Algae blooms",
+        "Mosses",
+        "Lichens",
+        "Phytoplankton"
+      ],
+      "ans": 3,
+      "exp": "फाइटोप्लांकटन (Phytoplankton) वे सूक्ष्म घास/पौधे हैं जो पूरे दक्षिणी महासागर की खाद्य श्रृंखला का आधार हैं।"
+    },
+    {
+      "id": "eng_03_045",
+      "q": "What environmental threat directly affects the activities of phytoplankton?",
+      "options": [
+        "Depletion of the ozone layer",
+        "Noise pollution",
+        "Soil erosion",
+        "Acid rain only"
+      ],
+      "ans": 0,
+      "exp": "ओजोन परत के क्षरण से बढ़ने वाली पराबैंगनी किरणें फाइटोप्लांकटन की प्रकाश-संश्लेषण प्रक्रिया को प्रभावित करती हैं।"
+    },
+    {
+      "id": "eng_03_046",
+      "q": "What lesson does the metaphor of phytoplankton teach us?",
+      "options": [
+        "Only large animals matter",
+        "Take care of the small things and the big things will fall into place",
+        "Oceans never change",
+        "Climate change is reversible overnight"
+      ],
+      "ans": 1,
+      "exp": "इसका संदेश है कि छोटी चीजों (प्रकृति के सूक्ष्म संतुलन) की रक्षा करें तो बड़ी चीजें स्वयं संभल जाएँगी।"
+    },
+    {
+      "id": "eng_03_047",
+      "q": "At what latitude did the ship wedge itself into thick white ice, allowing students to walk on the ocean?",
+      "options": [
+        "90 degrees South",
+        "23.5 degrees South",
+        "65.55 degrees South",
+        "45 degrees South"
+      ],
+      "ans": 2,
+      "exp": "65.55 डिग्री दक्षिण अक्षांश पर जहाज बर्फ में फँस गया और छात्रों ने जमे हुए महासागर पर चहलकदमी की।"
+    },
+    {
+      "id": "eng_03_048",
+      "q": "How thick was the ice pack on which the students walked over the ocean?",
+      "options": [
+        "Ten metres thick",
+        "Ten centimetres thick",
+        "Fifty metres thick",
+        "One metre thick"
+      ],
+      "ans": 3,
+      "exp": "उनके पैरों के नीचे लगभग एक मीटर मोटी बर्फ की परत और उसके नीचे 180 मीटर गहरा जीवंत समुद्र था।"
+    },
+    {
+      "id": "eng_03_049",
+      "q": "How long have humans been on Earth according to the chapter?",
+      "options": [
+        "A mere 12,000 years",
+        "650 million years",
+        "One million years",
+        "One lakh years"
+      ],
+      "ans": 0,
+      "exp": "भूवैज्ञानिक समय के सामने मानव का अस्तित्व मात्र 12,000 वर्षों का है, फिर भी उसने भारी उथल-पुथल मचा दी है।"
+    },
+    {
+      "id": "eng_03_050",
+      "q": "What animals did the author see sunning themselves on ice floes like stray dogs?",
+      "options": [
+        "Polar bears",
+        "Crabeater seals",
+        "Tigers",
+        "Walruses"
+      ],
+      "ans": 1,
+      "exp": "क्रैबईटर सील (Crabeater seals) बर्फ की चट्टानों पर आवारा कुत्तों की तरह धूप सेंक रही थीं।"
+    },
+    {
+      "id": "eng_03_051",
+      "q": "Why is Antarctica the best place to study Earth's past, present, and future?",
+      "options": [
+        "Because it has many museums",
+        "Because it has the oldest cities",
+        "Because it holds half-million-year-old carbon records trapped in its ice cores",
+        "Because it has no winter"
+      ],
+      "ans": 2,
+      "exp": "अंटार्कटिका की बर्फ की परतों में 5 लाख वर्ष पुराने कार्बन रिकॉर्ड सुरक्षित हैं।"
+    },
+    {
+      "id": "eng_03_052",
+      "q": "How many time zones did the author cross to reach Antarctica?",
+      "options": [
+        "Three time zones",
+        "Five time zones",
+        "Twelve time zones",
+        "Nine time zones"
+      ],
+      "ans": 3,
+      "exp": "उन्होंने 9 टाइम जोन, 6 चेकपॉइंट, 3 जल निकाय और कई इकोस्फीयर पार किए।"
+    },
+    {
+      "id": "eng_03_053",
+      "q": "Who is the author of 'The Enemy'?",
+      "options": [
+        "Pearl S. Buck",
+        "Susan Hill",
+        "Tishani Doshi",
+        "Kalki"
+      ],
+      "ans": 0,
+      "exp": "'The Enemy' की लेखिका नोबेल पुरस्कार विजेता पर्ल एस. बक (Pearl S. Buck) हैं।"
+    },
+    {
+      "id": "eng_03_054",
+      "q": "Who is the Japanese surgeon protagonist in 'The Enemy'?",
+      "options": [
+        "Dr. Takima",
+        "Dr. Sadao Hoki",
+        "General Takima",
+        "Dr. Tom"
+      ],
+      "ans": 1,
+      "exp": "डॉ. सदाओ होकी (Dr. Sadao Hoki) एक प्रसिद्ध जापानी सर्जन और वैज्ञानिक हैं।"
+    },
+    {
+      "id": "eng_03_055",
+      "q": "Where had Dr. Sadao gone at the age of twenty-two to study surgery and medicine?",
+      "options": [
+        "England",
+        "Germany",
+        "America",
+        "France"
+      ],
+      "ans": 2,
+      "exp": "सदाओ 22 वर्ष की उम्र में चिकित्सा और शल्य-चिकित्सा पढ़ने अमेरिका गए थे।"
+    },
+    {
+      "id": "eng_03_056",
+      "q": "Where did Dr. Sadao first meet his wife Hana?",
+      "options": [
+        "In Tokyo",
+        "On a ship",
+        "At a hospital in Japan",
+        "At Professor Harley's house in America"
+      ],
+      "ans": 3,
+      "exp": "वे अपनी पत्नी हाना से पहली बार अमेरिका में प्रोफेसर हार्ले के घर मिले थे।"
+    },
+    {
+      "id": "eng_03_057",
+      "q": "Why was Dr. Sadao NOT sent abroad with the Japanese troops during World War II?",
+      "options": [
+        "He was perfecting a discovery to clean wounds and the old General might need his surgery",
+        "He was too old",
+        "He refused to go",
+        "He was injured"
+      ],
+      "ans": 0,
+      "exp": "वे घाव साफ करने की खोज कर रहे थे और बूढ़े जनरल को कभी भी उनके ऑपरेशन की जरूरत पड़ सकती थी।"
+    },
+    {
+      "id": "eng_03_058",
+      "q": "Who was washed ashore near Dr. Sadao's house one misty evening?",
+      "options": [
+        "A Japanese soldier",
+        "A wounded American prisoner of war (Tom)",
+        "A Chinese fisherman",
+        "A British spy"
+      ],
+      "ans": 1,
+      "exp": "एक घायल अमेरिकी युद्धबंदी (POW) समुद्र की लहरों से बहकर सदाओ के घर के पास तट पर आ गया।"
+    },
+    {
+      "id": "eng_03_059",
+      "q": "What was the name of the wounded American sailor?",
+      "options": [
+        "Jack",
+        "Sam",
+        "Tom",
+        "Derry"
+      ],
+      "ans": 2,
+      "exp": "उस युवा अमेरिकी नाविक का नाम टॉम (Tom) था।"
+    },
+    {
+      "id": "eng_03_060",
+      "q": "Who refused to wash the wounded white man, forcing Hana to do it herself?",
+      "options": [
+        "The old gardener",
+        "The cook",
+        "The General",
+        "Yumi (the maid)"
+      ],
+      "ans": 3,
+      "exp": "नौकरानी यूमी (Yumi) ने अमेरिकी सैनिक को साफ करने से इनकार कर दिया, तब हाना ने स्वयं उसे धोया।"
+    },
+    {
+      "id": "eng_03_061",
+      "q": "What did the servants do on the seventh day after the American soldier arrived?",
+      "options": [
+        "They left Dr. Sadao's house in protest",
+        "They informed the police",
+        "They helped operate on him",
+        "They asked for higher wages"
+      ],
+      "ans": 0,
+      "exp": "देशभक्ति और डर के कारण सातवें दिन सभी नौकर डॉ. सदाओ का घर छोड़कर चले गए।"
+    },
+    {
+      "id": "eng_03_062",
+      "q": "What did the General promise Dr. Sadao he would do to get rid of the American?",
+      "options": [
+        "Arrest him immediately",
+        "Send his private assassins to quietly kill and remove the body",
+        "Send him to America",
+        "Transfer Dr. Sadao to Tokyo"
+      ],
+      "ans": 1,
+      "exp": "जनरल ने वादा किया कि वे अपने निजी हत्यारे (private assassins) भेजकर चुपचाप उसे मरवा देंगे।"
+    },
+    {
+      "id": "eng_03_063",
+      "q": "Why did the General NOT send the assassins to Dr. Sadao's house?",
+      "options": [
+        "Because he pitied the American",
+        "Because the war ended",
+        "Because he was too absorbed in his own illness and simply forgot",
+        "Because the assassins refused"
+      ],
+      "ans": 2,
+      "exp": "जनरल अपनी बीमारी में इतना उलझा रहा कि वह हत्यारे भेजने का वादा भूल गया।"
+    },
+    {
+      "id": "eng_03_064",
+      "q": "How did Dr. Sadao finally help the American prisoner escape?",
+      "options": [
+        "By hiding him in a train",
+        "By calling the American embassy",
+        "By giving him a car",
+        "By giving him a boat, food, water, quilts, a flashlight, and Japanese clothes"
+      ],
+      "ans": 3,
+      "exp": "सदाओ ने उसे एक नाव, भोजन, पानी, कपड़े और एक टॉर्च देकर पास के द्वीप से कोरियन मछली पकड़ने वाली नाव पकड़ने भेजा।"
+    },
+    {
+      "id": "eng_03_065",
+      "q": "What signal did Dr. Sadao tell Tom to give with the flashlight if his food ran out?",
+      "options": [
+        "Two flashes at sunset",
+        "One flash at midnight",
+        "Three flashes at dawn",
+        "Continuous light"
+      ],
+      "ans": 0,
+      "exp": "सदाओ ने कहा था कि यदि भोजन खत्म हो जाए तो सूर्यास्त के समय दो बार टॉर्च चमकाना।"
+    },
+    {
+      "id": "eng_03_066",
+      "q": "How did Dr. Sadao know that Tom had safely escaped?",
+      "options": [
+        "Tom sent him a letter",
+        "There was no flash of light on the island at twilight",
+        "The General told him",
+        "A fisherman informed him"
+      ],
+      "ans": 1,
+      "exp": "द्वीप से टॉर्च की कोई रोशनी नहीं दिखी, जिससे सदाओ समझ गए कि टॉम सुरक्षित निकल गया।"
+    },
+    {
+      "id": "eng_03_067",
+      "q": "What was Dr. Sadao's father's chief concern throughout his life?",
+      "options": [
+        "Building a bigger house",
+        "Collecting weapons",
+        "Sadao's education",
+        "Travelling abroad"
+      ],
+      "ans": 2,
+      "exp": "सदाओ के पिता की सबसे बड़ी चिंता अपने बेटे की उच्च शिक्षा थी।"
+    },
+    {
+      "id": "eng_03_068",
+      "q": "What conflict is at the heart of 'The Enemy'?",
+      "options": [
+        "Wealth vs. poverty",
+        "Love vs. hatred",
+        "Tradition vs. science",
+        "Duty as a doctor (humanity) vs. loyalty to one's nation (patriotism)"
+      ],
+      "ans": 3,
+      "exp": "कहानी का मुख्य द्वंद्व एक डॉक्टर के मानवीय कर्तव्य और देशभक्ति के बीच का संघर्ष है।"
+    },
+    {
+      "id": "eng_03_069",
+      "q": "What were the letters on the battered cap of the wounded sailor?",
+      "options": [
+        "U.S. Navy",
+        "U.S. Army",
+        "Royal Navy",
+        "Red Cross"
+      ],
+      "ans": 0,
+      "exp": "घायल नाविक की टोपी पर हल्के अक्षरों में 'U.S. Navy' लिखा था।"
+    },
+    {
+      "id": "eng_03_070",
+      "q": "Where was the bullet lodged in the American soldier's body?",
+      "options": [
+        "In his left arm",
+        "In his right lower back, very close to the kidney",
+        "In his leg",
+        "In his shoulder"
+      ],
+      "ans": 1,
+      "exp": "गोली उसकी दाहिनी निचली पीठ में गुर्दे (kidney) के बहुत पास धँसी थी।"
+    },
+    {
+      "id": "eng_03_071",
+      "q": "Why did Hana run outside and retch during the operation?",
+      "options": [
+        "She was ill with fever",
+        "The room was too hot",
+        "She had never seen an operation before",
+        "She heard a gunshot"
+      ],
+      "ans": 2,
+      "exp": "हाना ने पहले कभी कोई ऑपरेशन नहीं देखा था, इसलिए वह घबराकर बाहर चली गई।"
+    },
+    {
+      "id": "eng_03_072",
+      "q": "What made Dr. Sadao rise above narrow national prejudice?",
+      "options": [
+        "Fear of the American army",
+        "Desire for money",
+        "Advice from his servants",
+        "His deep commitment to medical ethics and universal humanity"
+      ],
+      "ans": 3,
+      "exp": "डॉ. सदाओ की चिकित्सा नैतिकता और मानवता के प्रति निष्ठा ने उन्हें संकीर्ण राष्ट्रवाद से ऊपर उठाया।"
+    },
+    {
+      "id": "eng_03_073",
+      "q": "Who is the playwright of 'On the Face of It'?",
+      "options": [
+        "Susan Hill",
+        "Pearl S. Buck",
+        "Bama",
+        "Zitkala-Sa"
+      ],
+      "ans": 0,
+      "exp": "'On the Face of It' नाटक की लेखिका सुसान हिल (Susan Hill) हैं।"
+    },
+    {
+      "id": "eng_03_074",
+      "q": "Who are the two main characters in 'On the Face of It'?",
+      "options": [
+        "Charley and Sam",
+        "Mr. Lamb and Derry",
+        "Sadao and Tom",
+        "Bama and Annan"
+      ],
+      "ans": 1,
+      "exp": "इस नाटक के दो मुख्य पात्र बूढ़े मिस्टर लैंब और चौदह वर्षीय लड़का डेरी (Derry) हैं।"
+    },
+    {
+      "id": "eng_03_075",
+      "q": "How old is Derry in 'On the Face of It'?",
+      "options": [
+        "Ten years old",
+        "Eighteen years old",
+        "Fourteen years old",
+        "Twelve years old"
+      ],
+      "ans": 2,
+      "exp": "डेरी चौदह (14) वर्ष का एक संवेदनशील लड़का है।"
+    },
+    {
+      "id": "eng_03_076",
+      "q": "How did one side of Derry's face get badly burnt?",
+      "options": [
+        "In a house fire",
+        "In a car accident",
+        "By boiling water",
+        "By acid spilling on it"
+      ],
+      "ans": 3,
+      "exp": "डेरी के चेहरे का एक हिस्सा तेजाब (acid) गिरने से बुरी तरह जल गया था।"
+    },
+    {
+      "id": "eng_03_077",
+      "q": "What physical disability did Mr. Lamb have?",
+      "options": [
+        "He had a tin leg (lost his real leg in a war)",
+        "He was blind",
+        "He was deaf",
+        "He had a burnt arm"
+      ],
+      "ans": 0,
+      "exp": "मिस्टर लैंब ने युद्ध में बम विस्फोट में अपना एक पैर खो दिया था और उनकी टिन की टाँग थी।"
+    },
+    {
+      "id": "eng_03_078",
+      "q": "What did the street kids teasingly call Mr. Lamb?",
+      "options": [
+        "Old Crab",
+        "Lamey-Lamb",
+        "Tin Man",
+        "Grumpy Lamb"
+      ],
+      "ans": 1,
+      "exp": "बच्चे उन्हें चिढ़ाकर 'Lamey-Lamb' कहते थे, लेकिन मिस्टर लैंब इसका बुरा नहीं मानते थे।"
+    },
+    {
+      "id": "eng_03_079",
+      "q": "How did Derry enter Mr. Lamb's garden?",
+      "options": [
+        "Through the open front gate",
+        "Through the kitchen door",
+        "By climbing over the garden wall",
+        "With Mr. Lamb's permission"
+      ],
+      "ans": 2,
+      "exp": "हालांकि गेट हमेशा खुला रहता था, फिर भी डेरी लोगों से छिपकर दीवार फाँदकर अंदर आया।"
+    },
+    {
+      "id": "eng_03_080",
+      "q": "What did Mr. Lamb make out of the crab apples in his garden?",
+      "options": [
+        "Cider",
+        "Pickles",
+        "Jam for sale",
+        "Jelly"
+      ],
+      "ans": 3,
+      "exp": "मिस्टर लैंब बगीचे के जंगली सेबों (crab apples) से जेली बनाते थे।"
+    },
+    {
+      "id": "eng_03_081",
+      "q": "Why did Mr. Lamb have no curtains on the windows of his house?",
+      "options": [
+        "He did not like shutting things in or shutting things out",
+        "He could not afford curtains",
+        "The curtains were torn",
+        "He lived alone in the dark"
+      ],
+      "ans": 0,
+      "exp": "उन्हें चीजें बंद रखना पसंद नहीं था; वे रोशनी, अंधेरे और हवा की आवाज को महसूस करना चाहते थे।"
+    },
+    {
+      "id": "eng_03_082",
+      "q": "How did Mr. Lamb view weeds compared to flowers?",
+      "options": [
+        "Weeds must be destroyed immediately",
+        "Weeds are just green growing plants like flowers; it is all life",
+        "Weeds are ugly and useless",
+        "Weeds harm the apples"
+      ],
+      "ans": 1,
+      "exp": "मिस्टर लैंब के अनुसार खरपतवार भी फूलों की तरह जीवंत पौधे हैं—फर्क केवल देखने के नजरिये का है।"
+    },
+    {
+      "id": "eng_03_083",
+      "q": "What story did Mr. Lamb tell Derry about a man who feared everything?",
+      "options": [
+        "The man sailed away forever",
+        "The man became rich",
+        "The man locked himself in a room, and a picture fell off the wall and killed him",
+        "The man conquered his fear"
+      ],
+      "ans": 2,
+      "exp": "उस आदमी ने डर से खुद को कमरे में बंद कर लिया, फिर भी दीवार से तस्वीर गिरकर उसकी मृत्यु हो गई।"
+    },
+    {
+      "id": "eng_03_084",
+      "q": "Who tried to stop Derry from going back to Mr. Lamb's garden?",
+      "options": [
+        "Derry's father",
+        "Derry's teacher",
+        "The neighbours",
+        "Derry's mother"
+      ],
+      "ans": 3,
+      "exp": "डेरी की माँ ने मिस्टर लैंब के बारे में सुनी-सुनाई बातों के कारण उसे वापस जाने से रोका।"
+    },
+    {
+      "id": "eng_03_085",
+      "q": "What happened to Mr. Lamb at the end of the play?",
+      "options": [
+        "He fell off the ladder while plucking crab apples and died",
+        "He moved to another city",
+        "He went to the hospital and recovered",
+        "He closed his garden forever"
+      ],
+      "ans": 0,
+      "exp": "सेब तोड़ते समय सीढ़ी से गिरकर मिस्टर लैंब की मृत्यु हो जाती है।"
+    },
+    {
+      "id": "eng_03_086",
+      "q": "What positive change did Mr. Lamb bring in Derry?",
+      "options": [
+        "Derry decided to stay indoors forever",
+        "Derry overcame his inferiority complex and decided to face the world boldly",
+        "Derry became angry at everyone",
+        "Derry left his home"
+      ],
+      "ans": 1,
+      "exp": "मिस्टर लैंब की सकारात्मक सोच ने डेरी की हीन-भावना दूर कर दी और उसमें आत्मविश्वास जगाया।"
+    },
+    {
+      "id": "eng_03_087",
+      "q": "What did Mr. Lamb say about the sound of bees?",
+      "options": [
+        "Bees are dangerous",
+        "He hated the noise of bees",
+        "Some say bees buzz, but to him they hum and sing",
+        "Bees never visit his garden"
+      ],
+      "ans": 2,
+      "exp": "मिस्टर लैंब कहते हैं कि ध्यान से सुनने पर मधुमक्खियों की भिनभिनाहट भी गीत जैसी लगती है।"
+    },
+    {
+      "id": "eng_03_088",
+      "q": "What does the title 'On the Face of It' suggest?",
+      "options": [
+        "Faces never change",
+        "Beauty is only physical",
+        "Gardens look better in summer",
+        "People often judge others superficially by outward appearance rather than inner worth"
+      ],
+      "ans": 3,
+      "exp": "शीर्षक बताता है कि समाज लोगों को उनके आंतरिक गुणों के बजाय बाहरी रूप-रंग से आँकता है।"
+    },
+    {
+      "id": "eng_03_089",
+      "q": "Who are the two autobiographical authors of 'Memories of Childhood'?",
+      "options": [
+        "Zitkala-Sa and Bama",
+        "Kamala Das and Susan Hill",
+        "Anees Jung and Pearl S. Buck",
+        "Tishani Doshi and Selma Lagerlof"
+      ],
+      "ans": 0,
+      "exp": "'Memories of Childhood' में ज़िटकाला-सा और बामा के बचपन के दो आत्मकथात्मक अंश हैं।"
+    },
+    {
+      "id": "eng_03_090",
+      "q": "What is the title of Zitkala-Sa's excerpt in 'Memories of Childhood'?",
+      "options": [
+        "We Too are Human Beings",
+        "The Cutting of My Long Hair",
+        "The Land of Apples",
+        "The Third Level"
+      ],
+      "ans": 1,
+      "exp": "ज़िटकाला-सा के अंश का शीर्षक 'The Cutting of My Long Hair' है।"
+    },
+    {
+      "id": "eng_03_091",
+      "q": "What is the title of Bama's excerpt in 'Memories of Childhood'?",
+      "options": [
+        "The Cutting of My Long Hair",
+        "Lost Spring",
+        "We Too are Human Beings",
+        "Deep Water"
+      ],
+      "ans": 2,
+      "exp": "बामा के अंश का शीर्षक 'We Too are Human Beings' है।"
+    },
+    {
+      "id": "eng_03_092",
+      "q": "Where was Zitkala-Sa sent to study as a young Native American girl?",
+      "options": [
+        "Oxford School",
+        "Galesburg Academy",
+        "Tokyo School",
+        "Carlisle Indian School"
+      ],
+      "ans": 3,
+      "exp": "ज़िटकाला-सा को कार्लाइल इंडियन स्कूल (Carlisle Indian School) में भेजा गया था।"
+    },
+    {
+      "id": "eng_03_093",
+      "q": "What did short, shingled hair signify among Zitkala-Sa's Native American people?",
+      "options": [
+        "Mourners or unskilled warriors captured by the enemy (cowards)",
+        "Bravery and victory",
+        "High social status",
+        "Wisdom and age"
+      ],
+      "ans": 0,
+      "exp": "उनकी संस्कृति में छोटे बाल केवल शोक मनाने वालों या कायर/पकड़े गए योद्धाओं के रखे जाते थे।"
+    },
+    {
+      "id": "eng_03_094",
+      "q": "Who warned Zitkala-Sa that the authorities planned to cut her long hair?",
+      "options": [
+        "The paleface woman",
+        "Her friend Judewin",
+        "Her mother",
+        "The school principal"
+      ],
+      "ans": 1,
+      "exp": "उसकी सहेली जूडविन (Judewin) ने उसे बताया कि स्कूल वाले उसके लंबे बाल काटने वाले हैं।"
+    },
+    {
+      "id": "eng_03_095",
+      "q": "Where did Zitkala-Sa hide to save her long hair from being cut?",
+      "options": [
+        "In the dining hall",
+        "In the snow outside",
+        "Under a bed in a large dim room upstairs",
+        "Inside a cupboard"
+      ],
+      "ans": 2,
+      "exp": "अपने बाल बचाने के लिए वह ऊपर के एक बड़े कमरे में पलंग के नीचे छिप गई थी।"
+    },
+    {
+      "id": "eng_03_096",
+      "q": "What amused young Bama on her way home from school until she learned the bitter truth?",
+      "options": [
+        "A monkey performing tricks",
+        "A street magician",
+        "A politician giving a speech",
+        "An elder carrying a packet of vadais by its string without touching it"
+      ],
+      "ans": 3,
+      "exp": "बचपन में बामा को एक बुजुर्ग का वड़े का पैकेट धागे से पकड़कर ले जाना मजेदार लगा, पर बाद में उसे छुआछूत का सच पता चला।"
+    },
+    {
+      "id": "eng_03_097",
+      "q": "Why did the elder carry the vadai packet by its string?",
+      "options": [
+        "Because he belonged to a lower caste and the landlord considered his touch polluting",
+        "Because the vadais were too hot",
+        "Because his hands were muddy",
+        "Because he was playing a game"
+      ],
+      "ans": 0,
+      "exp": "जातिगत भेदभाव और छुआछूत के कारण उसे जमींदार के खाने के पैकेट को सीधे छूने की अनुमति नहीं थी।"
+    },
+    {
+      "id": "eng_03_098",
+      "q": "Who explained the reality of caste discrimination and untouchability to Bama?",
+      "options": [
+        "Her school teacher",
+        "Her elder brother, Annan",
+        "Her mother",
+        "The landlord"
+      ],
+      "ans": 1,
+      "exp": "बामा के बड़े भाई अन्नान (Annan) ने उसे जातिगत भेदभाव की कड़वी सच्चाई समझाई।"
+    },
+    {
+      "id": "eng_03_099",
+      "q": "What weapon did Annan advise Bama to use to overcome caste indignities?",
+      "options": [
+        "Physical violence",
+        "Leaving the village",
+        "Education and hard study to stand first in class",
+        "Arguing with the landlord"
+      ],
+      "ans": 2,
+      "exp": "अन्नान ने कहा कि मन लगाकर पढ़ाई करने और अव्वल आने से ही सम्मान और समानता मिल सकती है।"
+    },
+    {
+      "id": "eng_03_100",
+      "q": "What common theme unites the stories of Zitkala-Sa and Bama?",
+      "options": [
+        "Love for nature",
+        "Adventure and travel",
+        "War and peace",
+        "Resistance against social oppression, racial/caste discrimination, and injustice"
+      ],
+      "ans": 3,
+      "exp": "दोनों कहानियाँ सामाजिक उत्पीड़न, नस्लीय व जातिगत भेदभाव के विरुद्ध संघर्ष को दर्शाती हैं।"
+    }
+  ]
+}

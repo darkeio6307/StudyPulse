@@ -1,0 +1,1206 @@
+{
+  "subject": "English",
+  "set": "Set 04 — UP Board Class 12",
+  "questions": [
+    {
+      "id": "eng_04_001",
+      "q": "Change to Indirect Speech: He said to me, 'I am busy now.'",
+      "options": [
+        "He told me that he was busy then.",
+        "He told me that I was busy now.",
+        "He asked me that he is busy then.",
+        "He said to me that he had been busy then."
+      ],
+      "ans": 0,
+      "exp": "Reporting verb भूतकाल में होने पर 'am' का 'was' और 'now' का 'then' हो जाता है।"
+    },
+    {
+      "id": "eng_04_002",
+      "q": "Change to Indirect Speech: The teacher said, 'The earth revolves round the sun.'",
+      "options": [
+        "The teacher said that the earth revolved round the sun.",
+        "The teacher said that the earth revolves round the sun.",
+        "The teacher told that the earth had revolved round the sun.",
+        "The teacher said that the earth is revolving round the sun."
+      ],
+      "ans": 1,
+      "exp": "सार्वभौमिक सत्य (universal truth) का tense indirect speech में नहीं बदलता।"
+    },
+    {
+      "id": "eng_04_003",
+      "q": "Change to Indirect Speech: She said to him, 'Do you know my name?'",
+      "options": [
+        "She asked him that he knew her name.",
+        "She told him if he knows her name.",
+        "She asked him if he knew her name.",
+        "She asked him did he know her name."
+      ],
+      "ans": 2,
+      "exp": "Yes/No प्रश्नवाचक वाक्य में 'if/whether' का प्रयोग होता है और वाक्य assertive (past indefinite) बन जाता है।"
+    },
+    {
+      "id": "eng_04_004",
+      "q": "Change to Indirect Speech: He said to his servant, 'Bring a glass of water.'",
+      "options": [
+        "He requested his servant that bring a glass of water.",
+        "He asked his servant bringing a glass of water.",
+        "He ordered his servant to brought a glass of water.",
+        "He ordered his servant to bring a glass of water."
+      ],
+      "ans": 3,
+      "exp": "आदेशात्मक (imperative) वाक्य में 'ordered' + infinitive ('to + V1') का प्रयोग होता है।"
+    },
+    {
+      "id": "eng_04_005",
+      "q": "Change to Indirect Speech: The doctor said to the patient, 'Do not smoke.'",
+      "options": [
+        "The doctor advised the patient not to smoke.",
+        "The doctor advised the patient to not smoke.",
+        "The doctor forbade the patient not to smoke.",
+        "The doctor said the patient do not smoke."
+      ],
+      "ans": 0,
+      "exp": "नकारात्मक सलाह में 'advised + object + not to + V1' का प्रयोग होता है।"
+    },
+    {
+      "id": "eng_04_006",
+      "q": "Change to Indirect Speech: He said, 'Alas! I am ruined.'",
+      "options": [
+        "He exclaimed with joy that he was ruined.",
+        "He exclaimed with sorrow that he was ruined.",
+        "He asked with sorrow that he is ruined.",
+        "He said alas he was ruined."
+      ],
+      "ans": 1,
+      "exp": "'Alas!' दुख प्रकट करता है, अतः 'exclaimed with sorrow' का प्रयोग होगा।"
+    },
+    {
+      "id": "eng_04_007",
+      "q": "Change to Indirect Speech: The boy said, 'Hurrah! We have won the match.'",
+      "options": [
+        "The boy exclaimed with joy that we won the match.",
+        "The boy told with joy that they have won the match.",
+        "The boy exclaimed with joy that they had won the match.",
+        "The boy exclaimed that they will win the match."
+      ],
+      "ans": 2,
+      "exp": "'Hurrah!' हर्ष दर्शाता है और Present Perfect ('have won') का Past Perfect ('had won') हो जाता है।"
+    },
+    {
+      "id": "eng_04_008",
+      "q": "Change to Indirect Speech: She said to me, 'May God bless you!'",
+      "options": [
+        "She prayed that God may bless you.",
+        "She wished that God will bless me.",
+        "She ordered that God might bless me.",
+        "She prayed that God might bless me."
+      ],
+      "ans": 3,
+      "exp": "इच्छासूचक (optative) वाक्य में प्रार्थना के लिए 'prayed' और 'may' का 'might' होता है।"
+    },
+    {
+      "id": "eng_04_009",
+      "q": "Change to Indirect Speech: Ram said to Mohan, 'Where do you live?'",
+      "options": [
+        "Ram asked Mohan where he lived.",
+        "Ram asked Mohan where did he live.",
+        "Ram asked Mohan that where he lived.",
+        "Ram told Mohan where he lives."
+      ],
+      "ans": 0,
+      "exp": "Wh-प्रश्न में conjunction वही wh-शब्द रहता है और वाक्य assertive क्रम (subject + verb) में आ जाता है।"
+    },
+    {
+      "id": "eng_04_010",
+      "q": "Change to Indirect Speech: He said to me, 'Let us go for a walk.'",
+      "options": [
+        "He ordered me to let us go for a walk.",
+        "He proposed to me that we should go for a walk.",
+        "He asked me if we go for a walk.",
+        "He suggested me that they shall go for a walk."
+      ],
+      "ans": 1,
+      "exp": "'Let us' से प्रस्ताव (proposal) का बोध होने पर 'proposed/suggested + that + we/they should' लगता है।"
+    },
+    {
+      "id": "eng_04_011",
+      "q": "Change to Indirect Speech: My father said to me, 'Work hard if you want to succeed.'",
+      "options": [
+        "My father advised me that work hard if I want to succeed.",
+        "My father ordered me working hard if I wanted to succeed.",
+        "My father advised me to work hard if I wanted to succeed.",
+        "My father told me to work hard if you wanted to succeed."
+      ],
+      "ans": 2,
+      "exp": "सलाह के लिए 'advised me to work hard' और 'want' का भूतकाल 'wanted' होगा।"
+    },
+    {
+      "id": "eng_04_012",
+      "q": "Change to Indirect Speech: She said, 'I bought a new pen yesterday.'",
+      "options": [
+        "She said that she bought a new pen yesterday.",
+        "She said that she has bought a new pen the next day.",
+        "She told that she had bought a new pen tomorrow.",
+        "She said that she had bought a new pen the previous day."
+      ],
+      "ans": 3,
+      "exp": "Past Indefinite ('bought') का Past Perfect ('had bought') और 'yesterday' का 'the previous day' होता है।"
+    },
+    {
+      "id": "eng_04_013",
+      "q": "Change to Indirect Speech: He said to her, 'Will you help me tomorrow?'",
+      "options": [
+        "He asked her whether she would help him the next day.",
+        "He asked her whether she will help him tomorrow.",
+        "He told her if she would help him the previous day.",
+        "He asked her that would she help him the next day."
+      ],
+      "ans": 0,
+      "exp": "'Will' का 'would' और 'tomorrow' का 'the next day' हो जाता है।"
+    },
+    {
+      "id": "eng_04_014",
+      "q": "Change to Indirect Speech: The captain said, 'Bravo! You have played well.'",
+      "options": [
+        "The captain ordered them that they played well.",
+        "The captain applauded them, saying that they had played well.",
+        "The captain exclaimed with sorrow that they had played well.",
+        "The captain asked them if they had played well."
+      ],
+      "ans": 1,
+      "exp": "'Bravo!' प्रशंसा दर्शाता है, अतः 'applauded ... saying that' का प्रयोग होता है।"
+    },
+    {
+      "id": "eng_04_015",
+      "q": "Change to Indirect Speech: Mohan says, 'I am writing a letter.'",
+      "options": [
+        "Mohan says that he was writing a letter.",
+        "Mohan said that he is writing a letter.",
+        "Mohan says that he is writing a letter.",
+        "Mohan says that I am writing a letter."
+      ],
+      "ans": 2,
+      "exp": "Reporting verb ('says') वर्तमान काल में होने पर reported speech का tense नहीं बदलता।"
+    },
+    {
+      "id": "eng_04_016",
+      "q": "Change to Indirect Speech: He said to me, 'Please lend me your book.'",
+      "options": [
+        "He ordered me to lend him my book.",
+        "He requested me that I lend him my book.",
+        "He begged me to lent him my book.",
+        "He requested me to lend him my book."
+      ],
+      "ans": 3,
+      "exp": "'Please' हटाकर 'requested + object + to + V1' लगाया जाता है।"
+    },
+    {
+      "id": "eng_04_017",
+      "q": "Change to Indirect Speech: She said, 'What a beautiful flower it is!'",
+      "options": [
+        "She exclaimed that it was a very beautiful flower.",
+        "She asked what a beautiful flower it was.",
+        "She exclaimed that what a beautiful flower it is.",
+        "She told that it was a beautiful flower."
+      ],
+      "ans": 0,
+      "exp": "Exclamatory वाक्य में 'what a' को 'very' में बदलकर assertive बनाया जाता है।"
+    },
+    {
+      "id": "eng_04_018",
+      "q": "Change to Indirect Speech: He said to his friend, 'Good morning! How are you?'",
+      "options": [
+        "He told his friend good morning and asked how was he.",
+        "He wished his friend good morning and asked how he was.",
+        "He asked his friend good morning and how he is.",
+        "He wished his friend good morning that how he was."
+      ],
+      "ans": 1,
+      "exp": "अभिवादन के लिए 'wished' और प्रश्न के लिए 'asked how he was' का प्रयोग होता है।"
+    },
+    {
+      "id": "eng_04_019",
+      "q": "Change to Indirect Speech: The teacher said, 'Honesty is the best policy.'",
+      "options": [
+        "The teacher said that honesty was the best policy.",
+        "The teacher told that honesty had been the best policy.",
+        "The teacher said that honesty is the best policy.",
+        "The teacher asked if honesty is the best policy."
+      ],
+      "ans": 2,
+      "exp": "कहावत (proverb) का tense indirect speech में नहीं बदलता।"
+    },
+    {
+      "id": "eng_04_020",
+      "q": "Change to Indirect Speech: Sita said, 'I can solve this sum.'",
+      "options": [
+        "Sita said that she can solve this sum.",
+        "Sita said that she could solve this sum.",
+        "Sita told that she may solve that sum.",
+        "Sita said that she could solve that sum."
+      ],
+      "ans": 3,
+      "exp": "'Can' का 'could' और 'this' का 'that' हो जाता है।"
+    },
+    {
+      "id": "eng_04_021",
+      "q": "Combine into a Simple Sentence: He saw a snake. He ran away.",
+      "options": [
+        "Seeing a snake, he ran away.",
+        "He saw a snake and ran away.",
+        "When he saw a snake, he ran away.",
+        "Because he saw a snake, he ran away."
+      ],
+      "ans": 0,
+      "exp": "Present Participle ('Seeing') का प्रयोग करके एक Simple Sentence बनाया जाता है।"
+    },
+    {
+      "id": "eng_04_022",
+      "q": "Combine into a Simple Sentence: He is very weak. He cannot walk.",
+      "options": [
+        "He is so weak that he cannot walk.",
+        "He is too weak to walk.",
+        "He is weak and he cannot walk.",
+        "Although he is weak, he cannot walk."
+      ],
+      "ans": 1,
+      "exp": "Infinitive ('too ... to') के प्रयोग से Simple Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_023",
+      "q": "Combine into a Simple Sentence: The sun rose. The fog disappeared.",
+      "options": [
+        "When the sun rose, the fog disappeared.",
+        "The sun rose and the fog disappeared.",
+        "The sun having risen, the fog disappeared.",
+        "The sun rising and fog disappeared."
+      ],
+      "ans": 2,
+      "exp": "Nominative Absolute ('The sun having risen') के प्रयोग से Simple Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_024",
+      "q": "Combine into a Complex Sentence: He worked hard. He failed.",
+      "options": [
+        "He worked hard but he failed.",
+        "In spite of working hard, he failed.",
+        "Working hard, he failed.",
+        "Although he worked hard, he failed."
+      ],
+      "ans": 3,
+      "exp": "'Although/Though' subordinating conjunction से Complex Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_025",
+      "q": "Combine into a Compound Sentence: He is poor. He is honest.",
+      "options": [
+        "He is poor, yet he is honest.",
+        "Though he is poor, he is honest.",
+        "In spite of being poor, he is honest.",
+        "Being poor, he is honest."
+      ],
+      "ans": 0,
+      "exp": "Coordinating conjunction ('yet' / 'but') से Compound Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_026",
+      "q": "Combine into a Complex Sentence: Tell me the time. The train will arrive then.",
+      "options": [
+        "Tell me the arrival time of the train.",
+        "Tell me when the train will arrive.",
+        "Tell me the time and the train will arrive.",
+        "The train will arrive, tell me."
+      ],
+      "ans": 1,
+      "exp": "Adverb/Noun clause ('when the train will arrive') से Complex Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_027",
+      "q": "Combine into a Simple Sentence: Tagore was a great poet. He wrote the Gitanjali.",
+      "options": [
+        "Tagore was a great poet who wrote the Gitanjali.",
+        "Tagore was a great poet and he wrote the Gitanjali.",
+        "Tagore, a great poet, wrote the Gitanjali.",
+        "Because Tagore was a great poet, he wrote the Gitanjali."
+      ],
+      "ans": 2,
+      "exp": "Noun in Apposition ('Tagore, a great poet,') से Simple Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_028",
+      "q": "Combine into a Compound Sentence: Make haste. You will miss the train.",
+      "options": [
+        "If you do not make haste, you will miss the train.",
+        "Making haste, you will catch the train.",
+        "Unless you make haste, you will miss the train.",
+        "Make haste, otherwise you will miss the train."
+      ],
+      "ans": 3,
+      "exp": "'Otherwise' या 'or' (alternative conjunction) से Compound Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_029",
+      "q": "Combine into a Complex Sentence: He will pass. It is certain.",
+      "options": [
+        "It is certain that he will pass.",
+        "Certainly he will pass.",
+        "He will pass and it is certain.",
+        "Passing is certain for him."
+      ],
+      "ans": 0,
+      "exp": "Noun clause ('that he will pass') से Complex Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_030",
+      "q": "Combine into a Simple Sentence: He heard the news. He was glad.",
+      "options": [
+        "When he heard the news, he was glad.",
+        "On hearing the news, he was glad.",
+        "He heard the news and he was glad.",
+        "Because he heard the news, he was glad."
+      ],
+      "ans": 1,
+      "exp": "Preposition + Gerund ('On hearing') से Simple Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_031",
+      "q": "Combine into a Simple Sentence: I have some duties. I must perform them.",
+      "options": [
+        "I have some duties which I must perform.",
+        "I have some duties and I must perform them.",
+        "I have some duties to perform.",
+        "Having duties, I perform them."
+      ],
+      "ans": 2,
+      "exp": "Infinitive ('to perform') के प्रयोग से Simple Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_032",
+      "q": "Combine into a Complex Sentence: This is the house. My grandfather built it.",
+      "options": [
+        "This is my grandfather's built house.",
+        "This is the house and my grandfather built it.",
+        "My grandfather built this house.",
+        "This is the house which my grandfather built."
+      ],
+      "ans": 3,
+      "exp": "Adjective clause ('which my grandfather built') से Complex Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_033",
+      "q": "Combine into a Compound Sentence: He was ill. Therefore, he could not attend school.",
+      "options": [
+        "He was ill, so he could not attend school.",
+        "Being ill, he could not attend school.",
+        "Because he was ill, he could not attend school.",
+        "On account of illness, he could not attend school."
+      ],
+      "ans": 0,
+      "exp": "Illative coordinating conjunction ('so' / 'therefore') से Compound Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_034",
+      "q": "Combine into a Simple Sentence: He finished his work. He went home.",
+      "options": [
+        "After he finished his work, he went home.",
+        "Having finished his work, he went home.",
+        "He finished his work and went home.",
+        "When he finished his work, he went home."
+      ],
+      "ans": 1,
+      "exp": "Perfect Participle ('Having finished') से Simple Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_035",
+      "q": "Combine into a Complex Sentence: Work hard. You will succeed.",
+      "options": [
+        "Work hard and you will succeed.",
+        "By working hard, you will succeed.",
+        "If you work hard, you will succeed.",
+        "Working hard brings success."
+      ],
+      "ans": 2,
+      "exp": "Adverb clause of condition ('If you work hard') से Complex Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_036",
+      "q": "Combine into a Compound Sentence: He is not a thief. He is not a liar.",
+      "options": [
+        "He is not a thief who is a liar.",
+        "Besides not being a thief, he is not a liar.",
+        "Though not a thief, he is not a liar.",
+        "He is neither a thief nor a liar."
+      ],
+      "ans": 3,
+      "exp": "'Neither ... nor' coordinating conjunction से Compound Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_037",
+      "q": "Combine into a Simple Sentence: He bought a pen. He paid ten rupees for it.",
+      "options": [
+        "He bought a pen for ten rupees.",
+        "He bought a pen and paid ten rupees for it.",
+        "He bought a pen which cost ten rupees.",
+        "Paying ten rupees, a pen was bought."
+      ],
+      "ans": 0,
+      "exp": "Prepositional phrase ('for ten rupees') के प्रयोग से Simple Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_038",
+      "q": "Combine into a Complex Sentence: Wait here. I shall return.",
+      "options": [
+        "Wait here till my return.",
+        "Wait here until I return.",
+        "Wait here and I shall return.",
+        "Waiting here, I shall return."
+      ],
+      "ans": 1,
+      "exp": "Adverb clause of time ('until I return') से Complex Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_039",
+      "q": "Combine into a Simple Sentence: He failed many times. He still hopes to succeed.",
+      "options": [
+        "Though he failed many times, he still hopes to succeed.",
+        "He failed many times, yet he still hopes to succeed.",
+        "In spite of failing many times, he still hopes to succeed.",
+        "Because he failed, he hopes to succeed."
+      ],
+      "ans": 2,
+      "exp": "Preposition + Gerund ('In spite of failing') से Simple Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_040",
+      "q": "Combine into a Compound Sentence: Night came on. The room grew dark.",
+      "options": [
+        "When night came on, the room grew dark.",
+        "Night having come on, the room grew dark.",
+        "As night came on, the room grew dark.",
+        "Night came on and the room grew dark."
+      ],
+      "ans": 3,
+      "exp": "Cumulative conjunction 'and' के प्रयोग से Compound Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_041",
+      "q": "Change into Passive Voice: She writes a letter.",
+      "options": [
+        "A letter is written by her.",
+        "A letter was written by her.",
+        "A letter is being written by her.",
+        "A letter has been written by her."
+      ],
+      "ans": 0,
+      "exp": "Present Indefinite का Passive Voice: 'is/am/are + V3' होता है।"
+    },
+    {
+      "id": "eng_04_042",
+      "q": "Change into Passive Voice: Who taught you English?",
+      "options": [
+        "Who was taught you English?",
+        "By whom were you taught English?",
+        "By whom was English teaching you?",
+        "Whom were you taught English by?"
+      ],
+      "ans": 1,
+      "exp": "'Who' को 'By whom' में बदलकर Past Indefinite का passive ('were you taught') बनता है।"
+    },
+    {
+      "id": "eng_04_043",
+      "q": "Change into Passive Voice: Open the door.",
+      "options": [
+        "The door is opened.",
+        "You are opened the door.",
+        "Let the door be opened.",
+        "Let the door opened."
+      ],
+      "ans": 2,
+      "exp": "Imperative वाक्य का Passive: 'Let + object + be + V3' होता है।"
+    },
+    {
+      "id": "eng_04_044",
+      "q": "Change into Passive Voice: Did he complete the work?",
+      "options": [
+        "Were the work completed by him?",
+        "Is the work completed by him?",
+        "Had the work completed by him?",
+        "Was the work completed by him?"
+      ],
+      "ans": 3,
+      "exp": "Past Indefinite प्रश्नवाचक का Passive: 'Was/Were + object + V3 + by + subject?' होता है।"
+    },
+    {
+      "id": "eng_04_045",
+      "q": "Change into Passive Voice: I know him well.",
+      "options": [
+        "He is well known to me.",
+        "He is well known by me.",
+        "He was known well by me.",
+        "He is being known to me."
+      ],
+      "ans": 0,
+      "exp": "'Know' क्रिया के साथ Passive Voice में 'by' के स्थान पर 'to' लगता है।"
+    },
+    {
+      "id": "eng_04_046",
+      "q": "Remove 'too': He is too proud to beg.",
+      "options": [
+        "He is very proud to beg.",
+        "He is so proud that he cannot beg.",
+        "He is so proud that he could not beg.",
+        "He is proud enough to beg."
+      ],
+      "ans": 1,
+      "exp": "'Too ... to' हटाकर 'so ... that + subject + cannot/could not' लगाया जाता है।"
+    },
+    {
+      "id": "eng_04_047",
+      "q": "Remove 'too': The news is too good to be true.",
+      "options": [
+        "The news is very good to be true.",
+        "The news is so good that it can be true.",
+        "The news is so good that it cannot be true.",
+        "The news is extremely good and true."
+      ],
+      "ans": 2,
+      "exp": "वर्तमान काल में 'so good that it cannot be true' सही रूपांतरण है।"
+    },
+    {
+      "id": "eng_04_048",
+      "q": "Change into Comparative Degree: Mumbai is the best seaport in India.",
+      "options": [
+        "Mumbai is better than all seaport in India.",
+        "No other seaport is as good as Mumbai.",
+        "Mumbai is good than any other seaport in India.",
+        "Mumbai is better than any other seaport in India."
+      ],
+      "ans": 3,
+      "exp": "Superlative ('the best') का Comparative रूप 'better than any other + singular noun' होता है।"
+    },
+    {
+      "id": "eng_04_049",
+      "q": "Change into Positive Degree: Ashoka was one of the greatest kings.",
+      "options": [
+        "Very few kings were as great as Ashoka.",
+        "No other king was as great as Ashoka.",
+        "Ashoka was greater than most other kings.",
+        "Some kings were greater than Ashoka."
+      ],
+      "ans": 0,
+      "exp": "'One of the + superlative' का Positive Degree 'Very few ... as + positive + as' से बनता है।"
+    },
+    {
+      "id": "eng_04_050",
+      "q": "Change into Superlative Degree: No other metal is as useful as iron.",
+      "options": [
+        "Iron is more useful than any other metal.",
+        "Iron is the most useful metal.",
+        "Iron is one of the most useful metals.",
+        "Iron is very useful metal."
+      ],
+      "ans": 1,
+      "exp": "'No other ... as + positive + as' का Superlative रूप 'the + superlative' होता है।"
+    },
+    {
+      "id": "eng_04_051",
+      "q": "Change into Negative without changing meaning: Man is mortal.",
+      "options": [
+        "Man is never mortal.",
+        "No man is mortal.",
+        "Man is not immortal.",
+        "Man cannot be mortal."
+      ],
+      "ans": 2,
+      "exp": "अर्थ बदले बिना नकारात्मक बनाने के लिए विलोम शब्द ('not immortal') का प्रयोग करते हैं।"
+    },
+    {
+      "id": "eng_04_052",
+      "q": "Change into Negative without changing meaning: As soon as he saw the lion, he fled.",
+      "options": [
+        "No sooner had he saw the lion then he fled.",
+        "Hardly did he see the lion than he fled.",
+        "No sooner he saw the lion than he fled.",
+        "No sooner did he see the lion than he fled."
+      ],
+      "ans": 3,
+      "exp": "'As soon as' का Negative रूपांतरण 'No sooner did + sub + V1 ... than' होता है।"
+    },
+    {
+      "id": "eng_04_053",
+      "q": "Change into Interrogative without changing meaning: Everyone loves his motherland.",
+      "options": [
+        "Who does not love his motherland?",
+        "Does everyone love his motherland?",
+        "Who loves his motherland?",
+        "Why does everyone love his motherland?"
+      ],
+      "ans": 0,
+      "exp": "Affirmative वाक्य 'Everyone...' का अर्थ-समान Interrogative 'Who does not...?' बनता है।"
+    },
+    {
+      "id": "eng_04_054",
+      "q": "Change into Assertive: Can a leopard change its spots?",
+      "options": [
+        "A leopard can change its spots.",
+        "A leopard cannot change its spots.",
+        "A leopard never changes its spots easily.",
+        "Every leopard changes its spots."
+      ],
+      "ans": 1,
+      "exp": "सकारात्मक rhetorical प्रश्न का Assertive रूप नकारात्मक ('cannot') होता है।"
+    },
+    {
+      "id": "eng_04_055",
+      "q": "Change into Exclamatory: It is a very fine morning.",
+      "options": [
+        "How fine morning it is!",
+        "What fine morning is it!",
+        "What a fine morning it is!",
+        "Is it a fine morning!"
+      ],
+      "ans": 2,
+      "exp": "'A very + adj + noun' का Exclamatory रूप 'What a + adj + noun + sub + verb!' बनता है।"
+    },
+    {
+      "id": "eng_04_056",
+      "q": "Change into Assertive: O that I were a bird!",
+      "options": [
+        "I am a bird.",
+        "I was a bird.",
+        "Can I be a bird?",
+        "I wish that I were a bird."
+      ],
+      "ans": 3,
+      "exp": "'O that / Would that' से आरंभ होने वाले Exclamatory वाक्य का Assertive 'I wish that...' बनता है।"
+    },
+    {
+      "id": "eng_04_057",
+      "q": "Change into Passive Voice: Someone has stolen my watch.",
+      "options": [
+        "My watch has been stolen.",
+        "My watch was stolen by someone.",
+        "My watch had been stolen.",
+        "My watch is stolen."
+      ],
+      "ans": 0,
+      "exp": "Present Perfect ('has stolen') का Passive 'has been stolen' होता है ('by someone' अनावश्यक है)।"
+    },
+    {
+      "id": "eng_04_058",
+      "q": "Change into Active Voice: The match will be won by India.",
+      "options": [
+        "India would win the match.",
+        "India will win the match.",
+        "India has won the match.",
+        "India is winning the match."
+      ],
+      "ans": 1,
+      "exp": "Future Indefinite Passive ('will be won') का Active 'will win' होता है।"
+    },
+    {
+      "id": "eng_04_059",
+      "q": "Change into Negative without changing meaning: Only a fool can do this.",
+      "options": [
+        "No fool can do this.",
+        "Not only a fool can do this.",
+        "None but a fool can do this.",
+        "A fool cannot do this."
+      ],
+      "ans": 2,
+      "exp": "व्यक्ति के लिए 'Only' को 'None but' में बदलकर Negative बनाया जाता है।"
+    },
+    {
+      "id": "eng_04_060",
+      "q": "Change into Passive Voice: Please sit down.",
+      "options": [
+        "Let you sit down.",
+        "You are ordered to sit down.",
+        "Sit down is requested.",
+        "You are requested to sit down."
+      ],
+      "ans": 3,
+      "exp": "अकर्मक (intransitive) अनुरोध वाक्य का Passive 'You are requested to + V1' होता है।"
+    },
+    {
+      "id": "eng_04_061",
+      "q": "Change into Comparative Degree: He is as wise as Solomon.",
+      "options": [
+        "Solomon is not wiser than he.",
+        "He is wiser than Solomon.",
+        "Solomon is wiser than he.",
+        "He is not wiser than Solomon."
+      ],
+      "ans": 0,
+      "exp": "सकारात्मक Positive तुलना का Comparative नकारात्मक ('not wiser than') बनता है।"
+    },
+    {
+      "id": "eng_04_062",
+      "q": "Change into Simple Sentence: He is rich, yet he is not happy.",
+      "options": [
+        "Although he is rich, he is not happy.",
+        "In spite of being rich, he is not happy.",
+        "He is rich and not happy.",
+        "Because he is rich, he is not happy."
+      ],
+      "ans": 1,
+      "exp": "'In spite of + gerund' के प्रयोग से यह एक Simple Sentence बन जाता है।"
+    },
+    {
+      "id": "eng_04_063",
+      "q": "Change into Complex Sentence: He confessed his guilt.",
+      "options": [
+        "He confessed and he was guilty.",
+        "Confessing his guilt, he wept.",
+        "He confessed that he was guilty.",
+        "His guilt was confessed by him."
+      ],
+      "ans": 2,
+      "exp": "Noun phrase ('his guilt') को Noun clause ('that he was guilty') में बदलने से Complex Sentence बनता है।"
+    },
+    {
+      "id": "eng_04_064",
+      "q": "Change into Passive Voice: They are playing cricket.",
+      "options": [
+        "Cricket was being played by them.",
+        "Cricket is played by them.",
+        "Cricket has been played by them.",
+        "Cricket is being played by them."
+      ],
+      "ans": 3,
+      "exp": "Present Continuous का Passive: 'is/am/are + being + V3' होता है।"
+    },
+    {
+      "id": "eng_04_065",
+      "q": "Change into Passive Voice: Your behaviour surprised me.",
+      "options": [
+        "I was surprised at your behaviour.",
+        "I was surprised by your behaviour.",
+        "I am surprised with your behaviour.",
+        "I was surprised in your behaviour."
+      ],
+      "ans": 0,
+      "exp": "'Surprised' के साथ Passive Voice में 'at' preposition का प्रयोग होता है।"
+    },
+    {
+      "id": "eng_04_066",
+      "q": "Choose the grammatically correct sentence regarding 'senior':",
+      "options": [
+        "He is senior than me by two years.",
+        "He is senior to me by two years.",
+        "He is more senior than me.",
+        "He is senior from me."
+      ],
+      "ans": 1,
+      "exp": "'Senior, junior, superior, inferior, prefer' के बाद 'than' नहीं बल्कि 'to' लगता है।"
+    },
+    {
+      "id": "eng_04_067",
+      "q": "Choose the grammatically correct sentence regarding 'scenery':",
+      "options": [
+        "The sceneries of Kashmir are very charming.",
+        "The sceneries of Kashmir is very charming.",
+        "The scenery of Kashmir is very charming.",
+        "A scenery of Kashmir are charming."
+      ],
+      "ans": 2,
+      "exp": "'Scenery' uncountable noun है, इसका बहुवचन 'sceneries' नहीं होता और क्रिया एकवचन लगती है।"
+    },
+    {
+      "id": "eng_04_068",
+      "q": "Choose the grammatically correct sentence regarding 'news':",
+      "options": [
+        "No news are good news.",
+        "No newses are good.",
+        "No news were good news.",
+        "No news is good news."
+      ],
+      "ans": 3,
+      "exp": "'News' देखने में बहुवचन लगता है पर यह एकवचन (singular) होता है।"
+    },
+    {
+      "id": "eng_04_069",
+      "q": "Choose the grammatically correct sentence regarding 'neither of':",
+      "options": [
+        "Neither of the two boys has done his work.",
+        "Neither of the two boys have done their work.",
+        "Neither of the two boys has done their work.",
+        "Neither of the two boys have done his work."
+      ],
+      "ans": 0,
+      "exp": "'Neither of + plural noun' के साथ एकवचन क्रिया ('has') और एकवचन pronoun ('his') लगता है।"
+    },
+    {
+      "id": "eng_04_070",
+      "q": "Choose the grammatically correct sentence regarding 'physics':",
+      "options": [
+        "Physics are an interesting subject.",
+        "Physics is an interesting subject.",
+        "The physics are interesting.",
+        "Physics were an interesting subject."
+      ],
+      "ans": 1,
+      "exp": "विषयों के नाम (Physics, Mathematics, Economics) एकवचन क्रिया लेते हैं।"
+    },
+    {
+      "id": "eng_04_071",
+      "q": "Choose the grammatically correct sentence regarding 'unless':",
+      "options": [
+        "You will not succeed unless you do not work hard.",
+        "You will succeed unless you work hard.",
+        "You will not succeed unless you work hard.",
+        "You will not succeed until you do not work hard."
+      ],
+      "ans": 2,
+      "exp": "'Unless' में 'not' का भाव पहले से निहित होता है, अतः इसके साथ 'do not' नहीं लगाते।"
+    },
+    {
+      "id": "eng_04_072",
+      "q": "Choose the grammatically correct sentence regarding 'one of':",
+      "options": [
+        "One of my friend is a doctor.",
+        "One of my friends are a doctor.",
+        "One of my friend are a doctor.",
+        "One of my friends is a doctor."
+      ],
+      "ans": 3,
+      "exp": "'One of + plural noun' के साथ एकवचन क्रिया ('is') का प्रयोग होता है।"
+    },
+    {
+      "id": "eng_04_073",
+      "q": "Choose the grammatically correct sentence regarding 'prefer':",
+      "options": [
+        "I prefer coffee to tea.",
+        "I prefer coffee than tea.",
+        "I prefer coffee from tea.",
+        "I prefer coffee over than tea."
+      ],
+      "ans": 0,
+      "exp": "'Prefer' के साथ तुलना करने पर 'to' preposition का प्रयोग होता है।"
+    },
+    {
+      "id": "eng_04_074",
+      "q": "Choose the grammatically correct sentence regarding 'although':",
+      "options": [
+        "Although he is poor, but he is honest.",
+        "Although he is poor, yet he is honest.",
+        "Although he is poor, so he is honest.",
+        "Although he is poor, therefore he is honest."
+      ],
+      "ans": 1,
+      "exp": "'Although / Though' के साथ 'but' नहीं बल्कि 'yet' या केवल कॉमा (,) लगता है।"
+    },
+    {
+      "id": "eng_04_075",
+      "q": "Choose the grammatically correct sentence regarding 'died of':",
+      "options": [
+        "He died from cholera.",
+        "He died with cholera.",
+        "He died of cholera.",
+        "He died by cholera."
+      ],
+      "ans": 2,
+      "exp": "किसी बीमारी से मृत्यु होने पर 'died of' का प्रयोग होता है।"
+    },
+    {
+      "id": "eng_04_076",
+      "q": "Choose the grammatically correct sentence regarding 'cattle':",
+      "options": [
+        "The cattles are grazing in the field.",
+        "The cattle is grazing in the field.",
+        "The cattles is grazing in the field.",
+        "The cattle are grazing in the field."
+      ],
+      "ans": 3,
+      "exp": "'Cattle' स्वयं बहुवचन (plural) है; इसमें 's' नहीं लगता और क्रिया बहुवचन ('are') होती है।"
+    },
+    {
+      "id": "eng_04_077",
+      "q": "Choose the grammatically correct sentence regarding 'enter':",
+      "options": [
+        "He entered the room quietly.",
+        "He entered into the room quietly.",
+        "He entered in the room quietly.",
+        "He entered to the room quietly."
+      ],
+      "ans": 0,
+      "exp": "किसी स्थान में प्रवेश करने के अर्थ में 'enter' के बाद 'into' नहीं लगता।"
+    },
+    {
+      "id": "eng_04_078",
+      "q": "Choose the grammatically correct sentence regarding 'furniture':",
+      "options": [
+        "All the furnitures in this room are new.",
+        "All the furniture in this room is new.",
+        "All the furnitures in this room is new.",
+        "All furniture in this room are new."
+      ],
+      "ans": 1,
+      "exp": "'Furniture' uncountable noun है, इसका बहुवचन 'furnitures' नहीं बनता।"
+    },
+    {
+      "id": "eng_04_079",
+      "q": "Choose the grammatically correct sentence regarding 'lest':",
+      "options": [
+        "Walk carefully lest you should not fall.",
+        "Walk carefully lest you will fall.",
+        "Walk carefully lest you should fall.",
+        "Walk carefully lest you may fall."
+      ],
+      "ans": 2,
+      "exp": "'Lest' के बाद हमेशा 'should' का प्रयोग होता है और 'not' नहीं लगता।"
+    },
+    {
+      "id": "eng_04_080",
+      "q": "Choose the grammatically correct sentence regarding 'as well as':",
+      "options": [
+        "The captain as well as the players were present.",
+        "The captain as well as the players are present.",
+        "The captain as well as the players have present.",
+        "The captain as well as the players was present."
+      ],
+      "ans": 3,
+      "exp": "'As well as' से जुड़े कर्ताओं में क्रिया पहले कर्ता ('The captain' — एकवचन) के अनुसार लगती है।"
+    },
+    {
+      "id": "eng_04_081",
+      "q": "Choose the grammatically correct sentence regarding 'wait':",
+      "options": [
+        "I have been waiting for you since morning.",
+        "I am waiting for you since morning.",
+        "I have been waiting for you from morning.",
+        "I was waiting for you for morning."
+      ],
+      "ans": 0,
+      "exp": "निश्चित समय ('morning') से जारी कार्य के लिए Present Perfect Continuous + 'since' लगता है।"
+    },
+    {
+      "id": "eng_04_082",
+      "q": "Choose the grammatically correct sentence regarding 'discuss':",
+      "options": [
+        "Let us discuss about the matter seriously.",
+        "Let us discuss the matter seriously.",
+        "Let us discuss on the matter seriously.",
+        "Let us discuss over the matter seriously."
+      ],
+      "ans": 1,
+      "exp": "'Discuss' के बाद 'about' का प्रयोग अशुद्ध होता है।"
+    },
+    {
+      "id": "eng_04_083",
+      "q": "Choose the grammatically correct sentence regarding 'hair':",
+      "options": [
+        "Her hairs are black and long.",
+        "Her hairs is black and long.",
+        "Her hair is black and long.",
+        "Her hair are black and long."
+      ],
+      "ans": 2,
+      "exp": "सिर के सभी बालों के लिए 'hair' एकवचन (uncountable) रूप में प्रयुक्त होता है।"
+    },
+    {
+      "id": "eng_04_084",
+      "q": "Choose the grammatically correct sentence regarding 'each':",
+      "options": [
+        "Each boy and each girl were given a prize.",
+        "Each boy and each girl have been given a prize.",
+        "Each boy and each girl are given a prize.",
+        "Each boy and each girl was given a prize."
+      ],
+      "ans": 3,
+      "exp": "'Each' से जुड़े कर्ताओं के साथ क्रिया सदैव एकवचन ('was') होती है।"
+    },
+    {
+      "id": "eng_04_085",
+      "q": "Choose the grammatically correct sentence regarding 'return':",
+      "options": [
+        "He returned from Delhi yesterday.",
+        "He returned back from Delhi yesterday.",
+        "He return back from Delhi yesterday.",
+        "He has returned from Delhi yesterday."
+      ],
+      "ans": 0,
+      "exp": "'Return' का अर्थ ही वापस आना है, अतः 'back' लगाना अशुद्ध है और 'yesterday' के साथ Past Indefinite लगता है।"
+    },
+    {
+      "id": "eng_04_086",
+      "q": "What is the meaning of the phrasal verb 'give up'?",
+      "options": [
+        "To distribute",
+        "To stop trying or abandon a habit",
+        "To rise early",
+        "To return something"
+      ],
+      "ans": 1,
+      "exp": "'Give up' का अर्थ किसी आदत या प्रयास को छोड़ देना (त्याग देना) होता है।"
+    },
+    {
+      "id": "eng_04_087",
+      "q": "What is the meaning of the phrasal verb 'call off'?",
+      "options": [
+        "To visit someone",
+        "To shout loudly",
+        "To cancel",
+        "To postpone indefinitely"
+      ],
+      "ans": 2,
+      "exp": "'Call off' का अर्थ किसी कार्यक्रम या हड़ताल को रद्द करना (cancel) होता है।"
+    },
+    {
+      "id": "eng_04_088",
+      "q": "What is the meaning of the phrasal verb 'look after'?",
+      "options": [
+        "To search for",
+        "To resemble",
+        "To despise",
+        "To take care of"
+      ],
+      "ans": 3,
+      "exp": "'Look after' का अर्थ देखभाल करना (take care of) होता है।"
+    },
+    {
+      "id": "eng_04_089",
+      "q": "What is the meaning of the phrasal verb 'put out'?",
+      "options": [
+        "To extinguish (a fire or light)",
+        "To postpone",
+        "To wear clothes",
+        "To tolerate"
+      ],
+      "ans": 0,
+      "exp": "'Put out' का अर्थ आग या दीपक बुझाना (extinguish) होता है।"
+    },
+    {
+      "id": "eng_04_090",
+      "q": "What is the meaning of the phrasal verb 'put off'?",
+      "options": [
+        "To extinguish",
+        "To postpone",
+        "To wear",
+        "To save money"
+      ],
+      "ans": 1,
+      "exp": "'Put off' का अर्थ किसी काम को टालना या स्थगित करना (postpone) होता है।"
+    },
+    {
+      "id": "eng_04_091",
+      "q": "What is the meaning of the phrasal verb 'break out'?",
+      "options": [
+        "To escape from jail",
+        "To stop working (machine)",
+        "To start suddenly (like war, fire, or epidemic)",
+        "To enter forcibly"
+      ],
+      "ans": 2,
+      "exp": "'Break out' का अर्थ युद्ध, आग या महामारी का अचानक फैलना होता है।"
+    },
+    {
+      "id": "eng_04_092",
+      "q": "What is the meaning of the phrasal verb 'bring up'?",
+      "options": [
+        "To cause to happen",
+        "To publish a book",
+        "To vomit",
+        "To rear or educate a child"
+      ],
+      "ans": 3,
+      "exp": "'Bring up' का अर्थ बच्चे का पालन-पोषण करना होता है।"
+    },
+    {
+      "id": "eng_04_093",
+      "q": "What is the meaning of the phrasal verb 'turn down'?",
+      "options": [
+        "To reject or refuse an offer",
+        "To arrive unexpectedly",
+        "To increase volume",
+        "To hand over"
+      ],
+      "ans": 0,
+      "exp": "'Turn down' का अर्थ किसी प्रस्ताव को अस्वीकार करना (reject) होता है।"
+    },
+    {
+      "id": "eng_04_094",
+      "q": "What is the meaning of the phrasal verb 'carry on'?",
+      "options": [
+        "To obey orders",
+        "To continue",
+        "To cancel",
+        "To lift up"
+      ],
+      "ans": 1,
+      "exp": "'Carry on' का अर्थ किसी कार्य को जारी रखना (continue) होता है।"
+    },
+    {
+      "id": "eng_04_095",
+      "q": "What is the meaning of the phrasal verb 'run out of'?",
+      "options": [
+        "To meet by chance",
+        "To chase someone",
+        "To exhaust the supply of something",
+        "To crush under a vehicle"
+      ],
+      "ans": 2,
+      "exp": "'Run out of' का अर्थ किसी वस्तु का भंडार समाप्त हो जाना होता है।"
+    },
+    {
+      "id": "eng_04_096",
+      "q": "What is the meaning of the phrasal verb 'look forward to'?",
+      "options": [
+        "To investigate",
+        "To look back",
+        "To search in a dictionary",
+        "To await eagerly with pleasure"
+      ],
+      "ans": 3,
+      "exp": "'Look forward to' का अर्थ किसी सुखद घटना की उत्सुकता से प्रतीक्षा करना होता है।"
+    },
+    {
+      "id": "eng_04_097",
+      "q": "What is the meaning of the phrasal verb 'get over'?",
+      "options": [
+        "To recover from an illness or shock",
+        "To wake up",
+        "To escape punishment",
+        "To climb a wall"
+      ],
+      "ans": 0,
+      "exp": "'Get over' का अर्थ बीमारी, दुख या सदमे से उबर जाना होता है।"
+    },
+    {
+      "id": "eng_04_098",
+      "q": "What is the meaning of the phrasal verb 'pass away'?",
+      "options": [
+        "To faint",
+        "To die",
+        "To succeed in an exam",
+        "To distribute"
+      ],
+      "ans": 1,
+      "exp": "'Pass away' का अर्थ निधन या मृत्यु हो जाना (to die) होता है।"
+    },
+    {
+      "id": "eng_04_099",
+      "q": "What is the meaning of the phrasal verb 'make up one's mind'?",
+      "options": [
+        "To invent a story",
+        "To forgive",
+        "To decide",
+        "To apply cosmetics"
+      ],
+      "ans": 2,
+      "exp": "'Make up one's mind' का अर्थ पक्का निश्चय करना (to decide) होता है।"
+    },
+    {
+      "id": "eng_04_100",
+      "q": "What is the meaning of the phrasal verb 'set up'?",
+      "options": [
+        "To begin a journey",
+        "To sit down",
+        "To destroy",
+        "To establish or start a business/institution"
+      ],
+      "ans": 3,
+      "exp": "'Set up' का अर्थ कोई संस्था या व्यापार स्थापित करना (establish) होता है।"
+    }
+  ]
+}

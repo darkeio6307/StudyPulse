@@ -2,6 +2,8 @@ package com.darkeio.studypulse
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import androidx.activity.result.ActivityResultCaller
+import androidx.activity.result.contract.ActivityResultContracts
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
@@ -36,6 +38,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.CheckBox
 import android.widget.EditText
@@ -64,6 +69,23 @@ import kotlin.math.sin
 object NovaSystemUi {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingEffectPhotoCallback: ((Uri) -> Unit)? = null
+
+    fun registerEffectPhotoPicker(caller: ActivityResultCaller) =
+        caller.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    caller.let {
+                        if (it is Context) {
+                            it.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+                pendingEffectPhotoCallback?.invoke(uri)
+            }
+            pendingEffectPhotoCallback = null
+        }
 
     // ================= SOLO LEVELING HOLOGRAM DRAWABLES =================
 
@@ -627,6 +649,49 @@ object NovaSystemUi {
                     canvas.drawPath(crown, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; color = Color.WHITE })
                     drawSparkle(canvas, 50f, 68f, 8f, Color.parseColor("#FEF08A"))
                 }
+                "glow_cyan", "glow_violet", "glow_crimson", "glow_top1_gold" -> {
+                    val cMain = when (kind) {
+                        "glow_violet" -> Color.parseColor("#C084FC")
+                        "glow_crimson" -> Color.parseColor("#FB7185")
+                        "glow_top1_gold" -> Color.parseColor("#FDE047")
+                        else -> Color.parseColor("#00E5FF")
+                    }
+                    canvas.drawCircle(50f, 50f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 46f, Color.argb(150, Color.red(cMain), Color.green(cMain), Color.blue(cMain)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.WHITE
+                        textSize = 32f
+                        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                        setShadowLayer(12f, 0f, 0f, cMain)
+                    }
+                    canvas.drawText(if (kind == "glow_top1_gold") "#1" else "Aa", 50f, 61f, txtP)
+                    drawSparkle(canvas, 22f, 26f, 8f, cMain)
+                    drawSparkle(canvas, 78f, 74f, 7f, Color.WHITE)
+                }
+                "pfp_halo_cyan", "pfp_halo_frost", "pfp_halo_monarch" -> {
+                    val c1 = when (kind) {
+                        "pfp_halo_frost" -> Color.parseColor("#BAE6FD")
+                        "pfp_halo_monarch" -> Color.parseColor("#FDE047")
+                        else -> Color.parseColor("#00E5FF")
+                    }
+                    val c2 = when (kind) {
+                        "pfp_halo_frost" -> Color.parseColor("#0284C7")
+                        "pfp_halo_monarch" -> Color.parseColor("#EF4444")
+                        else -> Color.parseColor("#6366F1")
+                    }
+                    canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 45f, Color.argb(120, Color.red(c1), Color.green(c1), Color.blue(c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawCircle(50f, 50f, 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 5.5f
+                        shader = LinearGradient(16f, 16f, 84f, 84f, c1, c2, Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawCircle(50f, 43f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E2E8F0") })
+                    canvas.drawArc(RectF(31f, 55f, 69f, 79f), 180f, 180f, true, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E2E8F0") })
+                    drawSparkle(canvas, 78f, 24f, 7f, c1)
+                }
                 else -> {
                     canvas.drawCircle(50f, 52f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 52f, 45f, Color.argb(115, 251, 191, 36), Color.TRANSPARENT, Shader.TileMode.CLAMP)
@@ -960,6 +1025,7 @@ object NovaSystemUi {
         }
 
         var activeSubTab = 0 // 0=STATUS, 1=QUESTS, 2=LIMITS, 3=SHOP, 4=BADGES
+        var activeShopSection = "ITEM" // "BUFF" | "TITLE" | "ITEM" 
         var liveDungeonClockTv: TextView? = null
         var liveDungeonTicker: Runnable? = null
 
@@ -999,8 +1065,18 @@ object NovaSystemUi {
             }
             setPadding(dp(8), dp(5), dp(8), dp(5))
         }
-        applySpring(btnHolidayToggle); applySpring(btnSoundToggle); applySpring(btnReport)
-        topControlRow.addView(tvSysTag); topControlRow.addView(btnHolidayToggle); topControlRow.addView(btnSoundToggle); topControlRow.addView(btnReport)
+        val btnRanks = TextView(activity).apply {
+            text = "RANKS"; setTextColor(Color.parseColor("#030917")); textSize = 9.8f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#00E5FF"), Color.parseColor("#FDE047"))
+            ).apply { cornerRadius = dp(10).toFloat() }
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(5) }
+        }
+        applySpring(btnHolidayToggle); applySpring(btnSoundToggle); applySpring(btnReport); applySpring(btnRanks)
+        topControlRow.addView(tvSysTag); topControlRow.addView(btnHolidayToggle); topControlRow.addView(btnSoundToggle); topControlRow.addView(btnReport); topControlRow.addView(btnRanks)
         inner.addView(topControlRow)
 
         // --- 5 SOLO LEVELING SUB-TABS (STATUS • QUESTS • LIMITS • SHOP • BADGES) ---
@@ -1306,7 +1382,341 @@ object NovaSystemUi {
             Toast.makeText(activity, if (on) "System SFX Enabled" else "System SFX Muted", Toast.LENGTH_SHORT).show()
             renderSystemUi()
         }
+        fun applyNameGlow(tv: TextView, glowId: String, isTop1: Boolean) {
+            when (glowId) {
+                "glow_top1_gold" -> {
+                    tv.setTextColor(Color.parseColor("#FEF08A"))
+                    tv.setShadowLayer(14f, 0f, 0f, Color.parseColor("#F59E0B"))
+                }
+                "glow_cyan" -> {
+                    tv.setTextColor(Color.parseColor("#E0F2FE"))
+                    tv.setShadowLayer(14f, 0f, 0f, Color.parseColor("#00E5FF"))
+                }
+                "glow_violet" -> {
+                    tv.setTextColor(Color.parseColor("#F3E8FF"))
+                    tv.setShadowLayer(14f, 0f, 0f, Color.parseColor("#A855F7"))
+                }
+                "glow_crimson" -> {
+                    tv.setTextColor(Color.parseColor("#FFE4E6"))
+                    tv.setShadowLayer(14f, 0f, 0f, Color.parseColor("#EF4444"))
+                }
+                else -> {
+                    if (isTop1) {
+                        tv.setTextColor(Color.parseColor("#FEF08A"))
+                        tv.setShadowLayer(12f, 0f, 0f, Color.parseColor("#F59E0B"))
+                    } else {
+                        tv.setTextColor(Color.WHITE)
+                        tv.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                    }
+                }
+            }
+        }
+
+        fun showAddBotDialog(onAdded: () -> Unit) {
+            var etName: EditText? = null
+            var etXp: EditText? = null
+            showHoloModalDialog(
+                activity = activity,
+                headerTag = "[ ADMIN • BOT MANAGER ]",
+                title = "ADD LEADERBOARD BOT",
+                accentColor = Color.parseColor("#00E5FF"),
+                secondaryColor = Color.parseColor("#FDE047"),
+                positiveText = "ADD BOT",
+                buildBody = { box, den ->
+                    etName = makeHoloInput(activity, "Bot Name (e.g. Rohan Gupta)", "", InputType.TYPE_CLASS_TEXT, den)
+                    etXp = makeHoloInput(activity, "Weekly XP (10 - 780)", "180", InputType.TYPE_CLASS_NUMBER, den)
+                    box.addView(etName)
+                    box.addView(etXp)
+                },
+                onConfirm = { dlg ->
+                    val nm = etName?.text?.toString()?.trim() ?: ""
+                    val xp = etXp?.text?.toString()?.trim()?.toIntOrNull() ?: 150
+                    NovaSystemEngine.addOrUpdateLeaderboardBot(activity, nm, xp) { ok, msg ->
+                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        if (ok) { dlg.dismiss(); onAdded() }
+                    }
+                }
+            )
+        }
+
+        fun showLeaderboardDialog() {
+            val snap = NovaSystemEngine.getSnapshot(activity)
+            val accent = Color.parseColor(snap.equippedSkin.primaryHex)
+            val sec = Color.parseColor(snap.equippedSkin.secondaryHex)
+            val dlg = Dialog(activity)
+            dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+            val root = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = HologramBoxDrawable(
+                    accent, sec,
+                    Color.parseColor("#F6071936"), Color.parseColor("#FA030916"),
+                    dp(18).toFloat(), d, frostSheen = true
+                )
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+
+            val topRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val hCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+            hCol.addView(TextView(activity).apply {
+                text = "[ WEEKLY HUNTER RANKINGS ]"; setTextColor(accent); textSize = 10f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.12f
+            })
+            hCol.addView(TextView(activity).apply {
+                text = "Active Participants Only"; setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+            })
+            val btnClose = TextView(activity).apply {
+                text = "CLOSE"; setTextColor(Color.parseColor("#94A3B8")); textSize = 10f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#241E293B")); setStroke(dp(1), Color.parseColor("#4494A3B8")) }
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnClickListener { dlg.dismiss() }
+            }
+            topRow.addView(hCol); topRow.addView(btnClose)
+            root.addView(topRow)
+
+            // Weekly #1 Free Reward Strip
+            val top1Banner = TextView(activity).apply {
+                text = "#1 WEEKLY REWARD: FREE #1 Gold Name Glow (7d) + 10% XP Buff + 20 Coins"
+                setTextColor(Color.parseColor("#FDE047")); textSize = 10.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#33F59E0B"), Color.parseColor("#22EF4444"))).apply {
+                    cornerRadius = dp(10).toFloat(); setStroke(dp(1), Color.parseColor("#88FDE047"))
+                }
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+            }
+            root.addView(top1Banner)
+
+            val adminBar = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                visibility = if (snap.isDeveloperMode) View.VISIBLE else View.GONE
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            }
+            val btnToggleBots = TextView(activity).apply {
+                text = "BOTS: ..."; textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
+            }
+            val btnAddBot = TextView(activity).apply {
+                text = "+ ADD BOT"; setTextColor(Color.parseColor("#030917")); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#38BDF8")) }
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
+            }
+            val btnSeedBots = TextView(activity).apply {
+                text = "SEED 5"; setTextColor(Color.parseColor("#FDE047")); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#2A1F0A")); setStroke(dp(1), Color.parseColor("#88FDE047")) }
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.75f)
+            }
+            adminBar.addView(btnToggleBots); adminBar.addView(btnAddBot); adminBar.addView(btnSeedBots)
+            root.addView(adminBar)
+
+            val listScroll = ScrollView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(390)).apply { topMargin = dp(10) }
+                isVerticalScrollBarEnabled = false
+            }
+            val listCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            listScroll.addView(listCol)
+            root.addView(listScroll)
+
+            lateinit var loadLb: () -> Unit
+            var currentBotsEnabled = true
+
+            loadLb = {
+                listCol.removeAllViews()
+                listCol.addView(TextView(activity).apply {
+                    text = "Scanning active hunters..."; setTextColor(Color.parseColor("#7DD3FC")); textSize = 12f
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER; setPadding(0, dp(30), 0, dp(30))
+                })
+                NovaSystemEngine.fetchWeeklyLeaderboard(activity) { entries, botsOn ->
+                    currentBotsEnabled = botsOn
+                    btnToggleBots.text = if (botsOn) "BOTS: ON" else "BOTS: OFF"
+                    btnToggleBots.setTextColor(Color.parseColor(if (botsOn) "#34D399" else "#FCA5A5"))
+                    btnToggleBots.background = GradientDrawable().apply {
+                        cornerRadius = dp(9).toFloat()
+                        setColor(Color.parseColor(if (botsOn) "#2410B981" else "#28EF4444"))
+                        setStroke(dp(1), Color.parseColor(if (botsOn) "#6634D399" else "#66F87171"))
+                    }
+
+                    listCol.removeAllViews()
+                    if (entries.isEmpty()) {
+                        listCol.addView(TextView(activity).apply {
+                            text = "No active participants yet this week! Complete a Daily Quiz or Study Quest to claim #1!"
+                            setTextColor(Color.parseColor("#94A3B8")); textSize = 12f; gravity = Gravity.CENTER; setPadding(dp(12), dp(26), dp(12), dp(26))
+                        })
+                        return@fetchWeeklyLeaderboard
+                    }
+
+                    var visibleRank = 0
+                    for (entry in entries) {
+                        if (!entry.isHidden) visibleRank++
+                        val isTop1 = !entry.isHidden && visibleRank == 1
+                        val rankColor = when {
+                            entry.isHidden -> "#64748B"
+                            visibleRank == 1 -> "#FDE047"
+                            visibleRank == 2 -> "#E2E8F0"
+                            visibleRank == 3 -> "#FB923C"
+                            else -> "#38BDF8"
+                        }
+
+                        val row = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            background = GradientDrawable(
+                                GradientDrawable.Orientation.LEFT_RIGHT,
+                                if (entry.isCurrentUser) intArrayOf(Color.parseColor("#CC0D2B54"), Color.parseColor("#CC071832"))
+                                else if (isTop1) intArrayOf(Color.parseColor("#CC2A1F09"), Color.parseColor("#CC0A182E"))
+                                else intArrayOf(Color.parseColor("#B5071429"), Color.parseColor("#B5040C1C"))
+                            ).apply {
+                                cornerRadius = dp(13).toFloat()
+                                setStroke(dp(1), Color.parseColor(if (isTop1) "#CCFDE047" else if (entry.isCurrentUser) "#AA00E5FF" else "#3338BDF8"))
+                            }
+                            setPadding(dp(10), dp(9), dp(10), dp(9))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                            alpha = if (entry.isHidden) 0.55f else 1f
+                        }
+
+                        // Rank Number
+                        row.addView(TextView(activity).apply {
+                            text = if (entry.isHidden) "HID" else "#$visibleRank"
+                            setTextColor(Color.parseColor(rankColor)); textSize = 13f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                            gravity = Gravity.CENTER
+                            layoutParams = LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.WRAP_CONTENT)
+                        })
+
+                        // Avatar with optional Animated PFP Ring!
+                        val pfpFrame = FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(9) }
+                        }
+                        if (entry.pfpAnimId.isNotBlank()) {
+                            val ringColor1 = when (entry.pfpAnimId) {
+                                "pfp_halo_frost" -> Color.parseColor("#BAE6FD")
+                                "pfp_halo_monarch" -> Color.parseColor("#FDE047")
+                                else -> Color.parseColor("#00E5FF")
+                            }
+                            val ringColor2 = when (entry.pfpAnimId) {
+                                "pfp_halo_frost" -> Color.parseColor("#0284C7")
+                                "pfp_halo_monarch" -> Color.parseColor("#EF4444")
+                                else -> Color.parseColor("#6366F1")
+                            }
+                            val animRing = View(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(ringColor1, ringColor2)).apply {
+                                    shape = GradientDrawable.OVAL
+                                    setStroke(dp(2), Color.WHITE)
+                                }
+                            }
+                            pfpFrame.addView(animRing)
+                            ObjectAnimator.ofFloat(animRing, "rotation", 0f, 360f).apply {
+                                duration = if (entry.pfpAnimId == "pfp_halo_monarch") 2400L else 3600L
+                                repeatCount = ValueAnimator.INFINITE
+                                interpolator = LinearInterpolator()
+                                start()
+                            }
+                        }
+                        val avatarCircle = TextView(activity).apply {
+                            text = entry.name.take(1).uppercase(Locale.ENGLISH)
+                            setTextColor(Color.WHITE); textSize = 14f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL
+                                setColor(Color.parseColor("#0B2040"))
+                                setStroke(dp(1), Color.parseColor(rankColor))
+                            }
+                            layoutParams = FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER)
+                        }
+                        pfpFrame.addView(avatarCircle)
+                        row.addView(pfpFrame)
+
+                        // Name (with Glow!) + Rank & Streak
+                        val infoCol = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                        }
+                        val namePrefix = if (isTop1) "#1 " else ""
+                        val tvName = TextView(activity).apply {
+                            text = "$namePrefix${entry.name}" + if (entry.isCurrentUser) " (You)" else ""
+                            textSize = 13.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        }
+                        applyNameGlow(tvName, entry.nameGlowId, isTop1)
+                        infoCol.addView(tvName)
+                        val botTag = if (entry.isBot && snap.isDeveloperMode) " • BOT" else ""
+                        infoCol.addView(TextView(activity).apply {
+                            text = "${entry.rankCode}-RANK • ${entry.streakDays}d streak$botTag"
+                            setTextColor(Color.parseColor("#94A3B8")); textSize = 10f
+                        })
+                        row.addView(infoCol)
+
+                        // Weekly XP
+                        row.addView(TextView(activity).apply {
+                            text = "${entry.weeklyXp} XP"
+                            setTextColor(Color.parseColor(if (isTop1) "#FDE047" else "#7DD3FC"))
+                            textSize = 12f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        })
+
+                        // Admin-only Hide/Unhide or Delete Bot button!
+                        if (snap.isDeveloperMode) {
+                            val btnAdm = TextView(activity).apply {
+                                text = when {
+                                    entry.isBot -> "DEL"
+                                    entry.isHidden -> "SHOW"
+                                    else -> "HIDE"
+                                }
+                                setTextColor(Color.parseColor(if (entry.isHidden) "#34D399" else "#FCA5A5"))
+                                textSize = 8.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                background = GradientDrawable().apply {
+                                    cornerRadius = dp(7).toFloat()
+                                    setColor(Color.parseColor(if (entry.isHidden) "#2410B981" else "#28EF4444"))
+                                    setStroke(dp(1), Color.parseColor(if (entry.isHidden) "#6634D399" else "#66F87171"))
+                                }
+                                setPadding(dp(7), dp(5), dp(7), dp(5))
+                                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) }
+                                setOnClickListener {
+                                    if (entry.isBot) {
+                                        NovaSystemEngine.deleteLeaderboardBot(activity, entry.uid) { ok, msg ->
+                                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                            if (ok) loadLb()
+                                        }
+                                    } else {
+                                        NovaSystemEngine.setLeaderboardUserHidden(activity, entry.uid, !entry.isHidden) { ok, msg ->
+                                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                            if (ok) loadLb()
+                                        }
+                                    }
+                                }
+                            }
+                            row.addView(btnAdm)
+                        }
+                        listCol.addView(row)
+                    }
+                }
+            }
+
+            btnToggleBots.setOnClickListener {
+                NovaSystemEngine.setLeaderboardBotsEnabled(activity, !currentBotsEnabled) { ok, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    if (ok) loadLb()
+                }
+            }
+            btnAddBot.setOnClickListener { showAddBotDialog { loadLb() } }
+            btnSeedBots.setOnClickListener {
+                NovaSystemEngine.seedDefaultLeaderboardBots(activity) { ok, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    if (ok) loadLb()
+                }
+            }
+
+            dlg.setContentView(root)
+            dlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setDimAmount(0.66f)
+                val widthPx = (activity.resources.displayMetrics.widthPixels - dp(24)).coerceAtLeast(dp(290))
+                setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            NovaSystemEngine.playSystemSound(activity, NovaSystemEngine.SoundKind.OPEN)
+            dlg.show()
+            loadLb()
+        }
+
         btnReport.setOnClickListener { showSundayBossReportDialog() }
+        btnRanks.setOnClickListener { showLeaderboardDialog() }
 
         fun stopDungeonTicker() {
             liveDungeonTicker?.let { mainHandler.removeCallbacks(it) }
@@ -1410,7 +1820,9 @@ object NovaSystemUi {
                         text = "[ PLAYER STATUS ]"; setTextColor(accent); textSize = 10f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.14f
                     })
                     heroCol.addView(TextView(activity).apply {
-                        text = snap.playerName; setTextColor(Color.WHITE); textSize = 19f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        text = (if (snap.weeklyTop1Active) "#1 " else "") + snap.playerName
+                        textSize = 19f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        applyNameGlow(this, snap.equippedNameGlowId, snap.weeklyTop1Active)
                     })
 
                     // Equipped Title Badge with Custom Emblem Icon & Rarity Underline!
@@ -1491,57 +1903,303 @@ object NovaSystemUi {
                     heroCard.addView(pillRow)
                     bodyContainer.addView(heroCard)
 
-                    // Winter Snow Pack Control Card (30 Coins in Shop — Auto-Unlocked FREE on Dev Account!)
-                    val snowCard = LinearLayout(activity).apply {
+                    // Widget Effects Studio Card (Snow FREE for all + BGMI/FF-style Live Preview!)
+                    val curEffId = NovaSystemEngine.getActiveWidgetEffectId(activity)
+                    val curEffDef = NovaSystemEngine.WIDGET_EFFECTS.firstOrNull { it.id == curEffId } ?: NovaSystemEngine.WIDGET_EFFECTS.first()
+
+                    fun showEffectPreviewDialog(eff: NovaSystemEngine.WidgetEffectDef) {
+                        val effAccent = Color.parseColor(eff.accentHex)
+                        val ownedEffs = NovaSystemEngine.getOwnedEffectIds(activity)
+                        val isOwned = eff.isFreeForAll || eff.coinCost <= 0 || ownedEffs.contains(eff.id)
+                        val btnLabel = if (isOwned) "EQUIP EFFECT" else "BUY (${eff.coinCost} COINS)"
+
+                        showHoloModalDialog(
+                            activity = activity,
+                            headerTag = "[ WIDGET EFFECT PREVIEW • ${eff.tag} ]",
+                            title = eff.name.uppercase(Locale.ENGLISH),
+                            accentColor = effAccent,
+                            secondaryColor = accent,
+                            positiveText = btnLabel,
+                            buildBody = { box, den ->
+                                val isWhitePreview = eff.id == "snow_white_frost"
+                                val stage = FrameLayout(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(156)).apply { bottomMargin = dp(10) }
+                                    background = if (isWhitePreview) {
+                                        GradientDrawable(
+                                            GradientDrawable.Orientation.TL_BR,
+                                            intArrayOf(Color.parseColor("#EEF8FCFF"), Color.parseColor("#E6E6F4FF"), Color.parseColor("#ECDBEFFE"))
+                                        ).apply {
+                                            cornerRadius = dp(16).toFloat()
+                                            setStroke(dp(2), Color.parseColor("#0284C7"))
+                                        }
+                                    } else {
+                                        val g1 = when (eff.id) {
+                                            "eff_shadow_mist" -> Color.parseColor("#180C32")
+                                            "eff_crimson_pulse" -> Color.parseColor("#2B0914")
+                                            else -> Color.parseColor("#091B3A")
+                                        }
+                                        val g2 = Color.parseColor("#030917")
+                                        GradientDrawable(
+                                            GradientDrawable.Orientation.TL_BR,
+                                            intArrayOf(g1, g2)
+                                        ).apply {
+                                            cornerRadius = dp(16).toFloat()
+                                            setStroke(dp(2), effAccent)
+                                        }
+                                    }
+                                }
+
+                                // Realistic 4x2 Mini-Widget Preview inside the stage (no photo needed!)
+                                val miniWidgetRow = LinearLayout(activity).apply {
+                                    orientation = LinearLayout.HORIZONTAL
+                                    gravity = Gravity.CENTER_VERTICAL
+                                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                                }
+                                val hexBadge = ImageView(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(dp(58), dp(58)).apply { marginEnd = dp(12) }
+                                    setImageDrawable(RankHexDrawable(snap.rank.code, effAccent, den))
+                                }
+                                val infoCol = LinearLayout(activity).apply {
+                                    orientation = LinearLayout.VERTICAL
+                                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                                }
+                                val fgTextCol = if (isWhitePreview) Color.parseColor("#0B1E3D") else Color.WHITE
+                                val subTextCol = if (isWhitePreview) Color.parseColor("#334155") else Color.parseColor("#CBD5E1")
+                                infoCol.addView(TextView(activity).apply {
+                                    text = "[THE SYSTEM] • ${snap.daysToBoard}D"
+                                    setTextColor(effAccent); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                })
+                                infoCol.addView(TextView(activity).apply {
+                                    text = snap.playerName
+                                    setTextColor(fgTextCol); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
+                                })
+                                infoCol.addView(TextView(activity).apply {
+                                    text = "XP ${snap.totalXp}/${snap.rank.nextXp} • ${snap.coins} C"
+                                    setTextColor(subTextCol); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                })
+                                infoCol.addView(makeHoloProgressBar(68, effAccent))
+                                miniWidgetRow.addView(hexBadge)
+                                miniWidgetRow.addView(infoCol)
+                                stage.addView(miniWidgetRow)
+
+                                // Effect Overlay Visuals on top of mini-widget preview!
+                                when (eff.id) {
+                                    "snow_free", "extra_snow_drifts", "eff_frost_shard" -> {
+                                        val flakeArt = ImageView(activity).apply {
+                                            layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
+                                                topMargin = dp(8); marginEnd = dp(10)
+                                            }
+                                            setImageDrawable(EmblemArtDrawable("snowflake", locked = false))
+                                        }
+                                        stage.addView(flakeArt)
+                                        ObjectAnimator.ofFloat(flakeArt, "rotation", 0f, 360f).apply {
+                                            duration = if (eff.id == "extra_snow_drifts") 4200L else 6500L
+                                            repeatCount = ValueAnimator.INFINITE
+                                            interpolator = LinearInterpolator()
+                                            start()
+                                        }
+                                    }
+                                    "eff_monarch_spark", "eff_crimson_pulse" -> {
+                                        val sparkArt = ImageView(activity).apply {
+                                            layoutParams = FrameLayout.LayoutParams(dp(42), dp(42), Gravity.TOP or Gravity.END).apply {
+                                                topMargin = dp(8); marginEnd = dp(10)
+                                            }
+                                            setImageDrawable(EmblemArtDrawable("mythic_crown", locked = false))
+                                        }
+                                        stage.addView(sparkArt)
+                                        ObjectAnimator.ofFloat(sparkArt, "scaleX", 0.92f, 1.08f).apply {
+                                            duration = 850L
+                                            repeatCount = ValueAnimator.INFINITE
+                                            repeatMode = ValueAnimator.REVERSE
+                                            addUpdateListener { sparkArt.scaleY = it.animatedValue as Float }
+                                            start()
+                                        }
+                                    }
+                                    "eff_aurora_wave", "eff_cyber_grid", "eff_shadow_mist" -> {
+                                        val waveArt = ImageView(activity).apply {
+                                            layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END).apply {
+                                                topMargin = dp(8); marginEnd = dp(10)
+                                            }
+                                            setImageDrawable(EmblemArtDrawable("skin_ice", locked = false))
+                                        }
+                                        stage.addView(waveArt)
+                                        ObjectAnimator.ofFloat(waveArt, "alpha", 0.65f, 1.0f).apply {
+                                            duration = 900L
+                                            repeatCount = ValueAnimator.INFINITE
+                                            repeatMode = ValueAnimator.REVERSE
+                                            start()
+                                        }
+                                    }
+                                }
+
+                                box.addView(stage)
+                                box.addView(TextView(activity).apply {
+                                    text = eff.desc
+                                    setTextColor(Color.parseColor("#E2E8F0"))
+                                    textSize = 11.8f; setLineSpacing(dp(2).toFloat(), 1.14f)
+                                })
+                            },
+                            onConfirm = { dlg ->
+                                dlg.dismiss()
+                                val (ok, msg) = NovaSystemEngine.selectOrBuyWidgetEffect(activity, eff.id)
+                                if (ok) showFloatingSystemAlert(activity, "WIDGET EFFECT", msg, isWarning = false)
+                                else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                renderSystemUi()
+                            }
+                        )
+                    }
+
+                    // Live Name Glow & PFP Animation Preview Card (NO photo needed!)
+                    fun showNameAndPfpPreviewDialog(glowId: String, pfpId: String, titleStr: String, accentHexStr: String, costCoins: Int, onApply: () -> Unit) {
+                        val cAcc = Color.parseColor(accentHexStr)
+                        showHoloModalDialog(
+                            activity = activity,
+                            headerTag = "[ LIVE NAME & PFP PREVIEW ]",
+                            title = titleStr.uppercase(Locale.ENGLISH),
+                            accentColor = cAcc,
+                            secondaryColor = accent,
+                            positiveText = if (costCoins > 0) "UNLOCK / EQUIP (${costCoins}C)" else "EQUIP PREVIEW",
+                            buildBody = { box, den ->
+                                val stage = LinearLayout(activity).apply {
+                                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(104)).apply { bottomMargin = dp(10) }
+                                    background = GradientDrawable(
+                                        GradientDrawable.Orientation.LEFT_RIGHT,
+                                        intArrayOf(Color.parseColor("#0B2040"), Color.parseColor("#040B1A"))
+                                    ).apply {
+                                        cornerRadius = dp(14).toFloat()
+                                        setStroke(dp(2), cAcc)
+                                    }
+                                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                                }
+
+                                val pfpBox = FrameLayout(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(14) }
+                                }
+                                if (pfpId.isNotBlank()) {
+                                    val haloView = View(activity).apply {
+                                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                                        background = GradientDrawable(
+                                            GradientDrawable.Orientation.TL_BR,
+                                            intArrayOf(cAcc, Color.parseColor("#FDE047"))
+                                        ).apply {
+                                            shape = GradientDrawable.OVAL
+                                            setStroke(dp(3), Color.WHITE)
+                                        }
+                                    }
+                                    pfpBox.addView(haloView)
+                                    ObjectAnimator.ofFloat(haloView, "rotation", 0f, 360f).apply {
+                                        duration = 2400L
+                                        repeatCount = ValueAnimator.INFINITE
+                                        interpolator = LinearInterpolator()
+                                        start()
+                                    }
+                                }
+                                pfpBox.addView(TextView(activity).apply {
+                                    text = snap.playerName.take(1).uppercase(Locale.ENGLISH)
+                                    setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#07152B")) }
+                                    layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER)
+                                })
+                                stage.addView(pfpBox)
+
+                                val nCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                                val sampleName = TextView(activity).apply {
+                                    text = "#1 ${snap.playerName}"
+                                    textSize = 18f; setTypeface(null, Typeface.BOLD)
+                                }
+                                applyNameGlow(sampleName, glowId.ifBlank { "glow_top1_gold" }, true)
+                                nCol.addView(sampleName)
+                                nCol.addView(TextView(activity).apply {
+                                    text = "${snap.rank.label} • ${snap.weeklyXpEarned} Weekly XP"
+                                    setTextColor(Color.parseColor("#94A3B8")); textSize = 11f; setPadding(0, dp(3), 0, 0)
+                                })
+                                stage.addView(nCol)
+                                box.addView(stage)
+
+                                box.addView(TextView(activity).apply {
+                                    text = "Live preview without any photo — shows how your Name Glow & PFP Ring look on Leaderboard & Status."
+                                    setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.5f
+                                })
+                            },
+                            onConfirm = { dlg ->
+                                dlg.dismiss()
+                                onApply()
+                            }
+                        )
+                    }
+
+                    val effCard = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         background = holoBg(18)
-                        setPadding(dp(16), dp(13), dp(16), dp(13))
+                        setPadding(dp(16), dp(13), dp(16), dp(14))
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
                     }
-                    snowCard.addView(TextView(activity).apply {
-                        text = if (snap.snowPackOwned) {
-                            "[ WINTER SNOW STUDIO — ${if (snap.isDeveloperMode) "DEV UNLOCKED" else "OWNED"} ]"
-                        } else {
-                            "[ WINTER SNOW STUDIO — 30 COINS IN SHOP ]"
-                        }
-                        setTextColor(Color.parseColor("#BAE6FD"))
-                        textSize = 10.2f
-                        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    val effTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    effTop.addView(TextView(activity).apply {
+                        text = "[ EFFECTS SECTION • SNOW FREE ]"
+                        setTextColor(Color.parseColor("#BAE6FD")); textSize = 10.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
-                    snowCard.addView(TextView(activity).apply {
-                        text = "Toggle fluffy snowdrift + icicles or milky Snow-White Frost theme across ALL 13 home widgets!"
-                        setTextColor(Color.parseColor("#94A3B8")); textSize = 11f; setPadding(0, dp(4), 0, dp(10))
+                    effTop.addView(TextView(activity).apply {
+                        text = curEffDef.tag
+                        setTextColor(Color.parseColor("#030917")); textSize = 8.8f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(Color.parseColor(curEffDef.accentHex)) }
+                        setPadding(dp(7), dp(3), dp(7), dp(3))
                     })
-                    val snowBtnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-                    if (snap.snowPackOwned) {
-                        snowBtnRow.addView(makeHoloActionBtn(
-                            if (snap.extraSnowyActive) "EXTRA SNOW: ON" else "EXTRA SNOW: OFF",
-                            if (snap.extraSnowyActive) "#0284C7" else "#1E293B",
-                            if (snap.extraSnowyActive) "#0369A1" else "#0F172A"
-                        ) {
-                            val (_, msg) = NovaSystemEngine.toggleExtraSnowy(activity)
-                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                            renderSystemUi()
-                        }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) } })
+                    effCard.addView(effTop)
 
-                        snowBtnRow.addView(makeHoloActionBtn(
-                            if (snap.snowWhiteThemeActive) "WHITE FROST: ON" else "WHITE FROST: OFF",
-                            if (snap.snowWhiteThemeActive) "#E0F2FE" else "#1E293B",
-                            if (snap.snowWhiteThemeActive) "#BAE6FD" else "#0F172A",
-                            if (snap.snowWhiteThemeActive) Color.parseColor("#0B1E3D") else Color.WHITE
-                        ) {
-                            val (_, msg) = NovaSystemEngine.toggleSnowWhiteTheme(activity)
-                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                            renderSystemUi()
-                        }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
-                    } else {
-                        snowBtnRow.addView(makeHoloActionBtn("UNLOCK IN SHOP (30 COINS)", "#F59E0B", "#D97706", Color.parseColor("#030917")) {
-                            activeSubTab = 3
-                            renderSystemUi()
-                        }.apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) })
+                    effCard.addView(TextView(activity).apply {
+                        text = "Active: ${curEffDef.name} • Tap any effect for live preview (35–80 Coins)"
+                        setTextColor(Color.parseColor("#94A3B8")); textSize = 11f; setPadding(0, dp(5), 0, dp(8))
+                    })
+
+                    val ownedEffSet = NovaSystemEngine.getOwnedEffectIds(activity)
+                    val allEffs = NovaSystemEngine.WIDGET_EFFECTS
+                    var eIdx = 0
+                    while (eIdx < allEffs.size) {
+                        val rEff = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+                        }
+                        for (cSlot in 0 until 2) {
+                            val idxE = eIdx + cSlot
+                            if (idxE >= allEffs.size) {
+                                rEff.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(10), 1f) })
+                                continue
+                            }
+                            val ef = allEffs[idxE]
+                            val isSel = ef.id == curEffId
+                            val isUnlocked = ef.isFreeForAll || ef.coinCost <= 0 || ownedEffSet.contains(ef.id)
+                            val cHex = Color.parseColor(ef.accentHex)
+                            val suffixPrice = if (!isUnlocked && ef.coinCost > 0) " (${ef.coinCost}C)" else ""
+                            val chipBtn = TextView(activity).apply {
+                                text = (if (isSel) "✓ " else "") + ef.name + suffixPrice
+                                setTextColor(if (isSel) Color.parseColor("#030917") else Color.WHITE)
+                                textSize = 10.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                                background = GradientDrawable().apply {
+                                    cornerRadius = dp(10).toFloat()
+                                    if (isSel) setColor(cHex)
+                                    else {
+                                        setColor(Color.parseColor("#A8051226"))
+                                        setStroke(dp(1), Color.argb(120, Color.red(cHex), Color.green(cHex), Color.blue(cHex)))
+                                    }
+                                }
+                                setPadding(dp(8), dp(8), dp(8), dp(8))
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                    if (cSlot == 0) marginEnd = dp(6) else marginStart = dp(6)
+                                }
+                                setOnClickListener { showEffectPreviewDialog(ef) }
+                            }
+                            applySpring(chipBtn)
+                            rEff.addView(chipBtn)
+                        }
+                        effCard.addView(rEff)
+                        eIdx += 2
                     }
-                    snowCard.addView(snowBtnRow)
-                    bodyContainer.addView(snowCard)
+                    bodyContainer.addView(effCard)
 
                     // 4 Pure Study Attributes Grid
                     val statsCard = LinearLayout(activity).apply {
@@ -2068,8 +2726,46 @@ object NovaSystemUi {
                     vaultCard.addView(invRow)
                     bodyContainer.addView(vaultCard)
 
+                    // 3 Clean Shop Section Tabs: BUFF • TITLE • ITEM
+                    val shopSecRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(13).toFloat()
+                            setColor(Color.parseColor("#CC061328"))
+                            setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                        }
+                        setPadding(dp(4), dp(4), dp(4), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                    }
+                    val shopSections = listOf("BUFF" to "BUFF", "TITLE" to "TITLE", "ITEM" to "ITEM")
+                    for ((sKey, sLbl) in shopSections) {
+                        val sel = activeShopSection == sKey
+                        shopSecRow.addView(TextView(activity).apply {
+                            text = sLbl
+                            setTextColor(if (sel) Color.parseColor("#030917") else Color.parseColor("#CBD5E1"))
+                            textSize = 10.8f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = if (sel) GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(accent) } else null
+                            setPadding(dp(8), dp(8), dp(8), dp(8))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                            setOnClickListener {
+                                if (activeShopSection != sKey) {
+                                    activeShopSection = sKey
+                                    NovaSystemEngine.playSystemSound(activity, NovaSystemEngine.SoundKind.NOTIFY)
+                                    renderSystemUi()
+                                }
+                            }
+                        })
+                    }
+                    bodyContainer.addView(shopSecRow)
+
                     val ownedSet = NovaSystemEngine.getOwnedItems(activity)
-                    val items = NovaSystemEngine.SHOP_ITEMS
+                    val items = NovaSystemEngine.SHOP_ITEMS.filter { it ->
+                        when (activeShopSection) {
+                            "BUFF" -> it.tag in setOf("WEEKLY", "DEFENSE", "RARE")
+                            "TITLE" -> it.tag == "TITLE"
+                            else -> it.tag in setOf("NAME_GLOW", "PFP_ANIM", "SKIN", "WINTER")
+                        }
+                    }
                     var idxItem = 0
                     while (idxItem < items.size) {
                         val gridRow = LinearLayout(activity).apply {
@@ -2090,6 +2786,8 @@ object NovaSystemUi {
                                 item.id == "extra_snowy_pack" -> snap.snowWhiteThemeActive
                                 item.tag == "SKIN" -> snap.equippedSkin.id == item.id
                                 item.tag == "TITLE" -> snap.equippedTitleId == item.id
+                                item.tag == "NAME_GLOW" -> snap.equippedNameGlowId == item.id
+                                item.tag == "PFP_ANIM" -> snap.equippedPfpAnimId == item.id
                                 else -> false
                             }
 
@@ -2104,13 +2802,28 @@ object NovaSystemUi {
                                     if (colSlot == 0) marginEnd = dp(5) else marginStart = dp(5)
                                 }
                                 setOnClickListener {
-                                    showFloatingSystemAlert(
-                                        activity,
-                                        "[${item.rarity.label}] ${item.name}",
-                                        "${item.desc}\n\nOwned: $ownedQty  •  Price: ${if (isSnowDevFree && snap.isDeveloperMode) "DEV FREE" else "${item.cost} Coins"}",
-                                        isWarning = false,
-                                        autoDismissMs = 5200L
-                                    )
+                                    if (item.tag == "NAME_GLOW" || item.tag == "PFP_ANIM") {
+                                        showNameAndPfpPreviewDialog(
+                                            glowId = if (item.tag == "NAME_GLOW") item.id else "",
+                                            pfpId = if (item.tag == "PFP_ANIM") item.id else "",
+                                            titleStr = item.name,
+                                            accentHexStr = item.rarity.primaryHex,
+                                            costCoins = if (isOwnedCosmetic) 0 else item.cost
+                                        ) {
+                                            val (ok, msg) = NovaSystemEngine.buyOrEquipShopItem(activity, item.id)
+                                            if (ok) showFloatingSystemAlert(activity, "SYSTEM SHOP", msg, isWarning = false)
+                                            else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                            renderSystemUi()
+                                        }
+                                    } else {
+                                        showFloatingSystemAlert(
+                                            activity,
+                                            "[${item.rarity.label}] ${item.name}",
+                                            "${item.desc}\n\nOwned: $ownedQty  •  Price: ${if (item.id == "extra_snowy_pack" || (isSnowDevFree && snap.isDeveloperMode)) "FREE FOR ALL" else "${item.cost} Coins"}",
+                                            isWarning = false,
+                                            autoDismissMs = 5200L
+                                        )
+                                    }
                                 }
                             }
                             applySpring(card)
@@ -2172,7 +2885,7 @@ object NovaSystemUi {
                                     null
                                 )
                                 setOnClickListener {
-                                    if (isEquipped && item.id != "extra_snowy_pack") return@setOnClickListener
+                                    if (isEquipped && item.id != "extra_snowy_pack" && item.tag != "NAME_GLOW" && item.tag != "PFP_ANIM") return@setOnClickListener
                                     val (ok, msg) = NovaSystemEngine.buyOrEquipShopItem(activity, item.id)
                                     if (ok) showFloatingSystemAlert(activity, "SYSTEM SHOP", msg, isWarning = false)
                                     else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()

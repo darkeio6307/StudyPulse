@@ -35,7 +35,11 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -505,6 +509,9 @@ object NovaSystemEngine {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var stateChangeListener: (() -> Unit)? = null
+    private var quizSyncRef: DatabaseReference? = null
+    private var quizSyncListener: ValueEventListener? = null
+    private var quizSyncWatchKey: String = "" 
 
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1101,6 +1108,103 @@ object NovaSystemEngine {
         return true to "QUEST CLEARED [${quest.badgeLabel}] ($cleanSub: $safeScore/$safeTotal • $pct%)! +$xpAdded XP$coinNote"
     }
 
+    private fun handleRemoteQuizSnapshot(
+        ctx: Context,
+        snap: DataSnapshot,
+        fallbackUid: String,
+        tKey: String,
+        isLiveAutoSync: Boolean
+    ): Pair<Boolean, String> {
+        if (!snap.exists()) {
+            return false to "No submitted quiz found for your ID today yet."
+        }
+        val score = (snap.child("score").getValue(Long::class.java) ?: 0L).toInt()
+        val total = (snap.child("total").getValue(Long::class.java) ?: 10L).toInt()
+        val subject = snap.child("subject").getValue(String::class.java) ?: "Daily Mix"
+        val qid = snap.child("qid").getValue(String::class.java) ?: ""
+        val rUid = snap.child("uid").getValue(String::class.java) ?: fallbackUid
+        val ts = snap.child("ts").getValue(Long::class.java) ?: 0L
+
+        val p = prefs(ctx)
+        val lastTs = p.getLong("last_synced_quiz_ts", 0L)
+        val alreadyDone = p.getBoolean("today_quiz_done", false)
+
+        if (isLiveAutoSync && ts > 0L && ts <= lastTs && alreadyDone) {
+            return false to ""
+        }
+
+        val (ok, msg) = recordDailyQuizResult(ctx, subject, score, total, tKey, rUid, qid)
+        if (ts > lastTs) {
+            p.edit().putLong("last_synced_quiz_ts", ts).apply()
+        }
+
+        if (isLiveAutoSync) {
+            if (ok) {
+                NovaSystemUi.showFloatingSystemAlert(
+                    ctx.applicationContext,
+                    "QUEST CLEARED!",
+                    msg,
+                    isWarning = false,
+                    autoDismissMs = 6000L
+                )
+                postQuizResultSystemNotification(ctx.applicationContext, "[SYSTEM] QUEST CLEARED!", msg)
+            } else if (ts > lastTs && !alreadyDone && msg.isNotBlank()) {
+                NovaSystemUi.showFloatingSystemAlert(
+                    ctx.applicationContext,
+                    "QUEST ATTEMPT LOGGED",
+                    msg,
+                    isWarning = true,
+                    autoDismissMs = 5000L
+                )
+            }
+        }
+        return ok to msg
+    }
+
+    /**
+     * Attaches a Real-Time Firebase listener on today's quiz result node so the EXACT moment
+     * the user finishes the quiz in browser, NovaPulse auto-syncs XP & pops a Solo Leveling Notification!
+     */
+    fun startListeningForTodayQuizSync(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        val uid = resolveTrackedUserId(appCtx)
+        if (uid.isBlank()) return
+        val tKey = todayKey()
+        val watchKey = "$uid::$tKey"
+        if (quizSyncWatchKey == watchKey && quizSyncListener != null) return
+
+        stopListeningForTodayQuizSync()
+        try {
+            val ref = FirebaseDatabase.getInstance()
+                .getReference("system_quiz_results")
+                .child(uid)
+                .child(tKey)
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    if (!snapshot.exists()) return
+                    handleRemoteQuizSnapshot(appCtx, snapshot, uid, tKey, isLiveAutoSync = true)
+                }
+                override fun onCancelled(error: DatabaseError) {}
+            }
+            ref.addValueEventListener(listener)
+            quizSyncRef = ref
+            quizSyncListener = listener
+            quizSyncWatchKey = watchKey
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun stopListeningForTodayQuizSync() {
+        try {
+            val l = quizSyncListener
+            if (l != null) quizSyncRef?.removeEventListener(l)
+        } catch (_: Throwable) {
+        }
+        quizSyncListener = null
+        quizSyncRef = null
+        quizSyncWatchKey = ""
+    }
+
     fun syncQuizResultFromFirebase(ctx: Context, onResult: ((Boolean, String) -> Unit)? = null) {
         val uid = resolveTrackedUserId(ctx)
         if (uid.isBlank()) {
@@ -1115,16 +1219,7 @@ object NovaSystemEngine {
                 .child(tKey)
                 .get()
                 .addOnSuccessListener { snap ->
-                    if (!snap.exists()) {
-                        onResult?.invoke(false, "No submitted quiz found for your ID today yet.")
-                        return@addOnSuccessListener
-                    }
-                    val score = (snap.child("score").getValue(Long::class.java) ?: 0L).toInt()
-                    val total = (snap.child("total").getValue(Long::class.java) ?: 10L).toInt()
-                    val subject = snap.child("subject").getValue(String::class.java) ?: "Daily Mix"
-                    val qid = snap.child("qid").getValue(String::class.java) ?: ""
-                    val rUid = snap.child("uid").getValue(String::class.java) ?: uid
-                    val (ok, msg) = recordDailyQuizResult(ctx, subject, score, total, tKey, rUid, qid)
+                    val (ok, msg) = handleRemoteQuizSnapshot(ctx, snap, uid, tKey, isLiveAutoSync = false)
                     onResult?.invoke(ok, msg)
                 }
                 .addOnFailureListener {
@@ -1132,6 +1227,48 @@ object NovaSystemEngine {
                 }
         } catch (_: Throwable) {
             onResult?.invoke(false, "Firebase quiz sync unavailable.")
+        }
+    }
+
+    fun postQuizResultSystemNotification(ctx: Context, title: String, message: String) {
+        val appCtx = ctx.applicationContext
+        try {
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        WAKE_CHANNEL_ID,
+                        "THE SYSTEM Quests & Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        enableVibration(true)
+                        enableLights(true)
+                        lightColor = Color.parseColor("#00E5FF")
+                    }
+                )
+            }
+            val openPi = PendingIntent.getActivity(
+                appCtx,
+                8825,
+                Intent(appCtx, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(WidgetRefreshHelper.EXTRA_WIDGET_ACTION, ACTION_OPEN_SYSTEM)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = NotificationCompat.Builder(appCtx, WAKE_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_clock)
+                .setColor(Color.parseColor("#00E5FF"))
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true)
+                .setContentIntent(openPi)
+                .build()
+            nm.notify(8825, n)
+        } catch (_: Throwable) {
         }
     }
 

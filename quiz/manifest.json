@@ -1,0 +1,48 @@
+{
+  "version": "2.0",
+  "defaultQuestionsPerQuiz": 10,
+  "subjects": [
+    {
+      "id": "physics",
+      "name": "Physics",
+      "prefix": "quiz/physics_",
+      "from": 1,
+      "to": 20
+    },
+    {
+      "id": "chemistry",
+      "name": "Chemistry",
+      "prefix": "quiz/chemistry_",
+      "from": 1,
+      "to": 20
+    },
+    {
+      "id": "maths",
+      "name": "Maths",
+      "prefix": "quiz/maths_",
+      "from": 1,
+      "to": 20
+    },
+    {
+      "id": "english",
+      "name": "English",
+      "prefix": "quiz/english_",
+      "from": 1,
+      "to": 20
+    },
+    {
+      "id": "hindi",
+      "name": "Hindi",
+      "prefix": "quiz/hindi_",
+      "from": 1,
+      "to": 20
+    },
+    {
+      "id": "biology",
+      "name": "Biology",
+      "prefix": "quiz/biology_",
+      "from": 1,
+      "to": 20
+    }
+  ]
+}

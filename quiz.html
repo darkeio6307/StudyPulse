@@ -1,0 +1,1201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>THE SYSTEM — Board Ascension Quiz Gate | NovaPulse</title>
+
+<!-- KaTeX + mhchem (Physics, Maths & Chemistry LaTeX Engine) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/mhchem.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+
+<style>
+  :root {
+    --bg: #020816;
+    --panel-top: rgba(11, 31, 64, 0.90);
+    --panel-bot: rgba(3, 10, 24, 0.96);
+    --cyan: #00E5FF;
+    --blue: #38BDF8;
+    --indigo: #6366F1;
+    --gold: #FDE047;
+    --amber: #F59E0B;
+    --green: #34D399;
+    --red: #FB7185;
+    --danger: #EF4444;
+    --text: #F8FAFC;
+    --muted: #94A3B8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+  body {
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(circle at 18% 8%, rgba(0, 229, 255, 0.16) 0%, transparent 40%),
+      radial-gradient(circle at 86% 14%, rgba(99, 102, 241, 0.16) 0%, transparent 42%),
+      radial-gradient(circle at 50% 90%, rgba(253, 224, 71, 0.08) 0%, transparent 45%),
+      linear-gradient(180deg, #040d21 0%, #020714 55%, #01040c 100%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 14px 12px 54px;
+    display: flex;
+    justify-content: center;
+    overflow-x: hidden;
+  }
+
+  /* Subtle Solo Leveling Hologram Cyber Grid Backdrop */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(56, 189, 248, 0.045) 1px, transparent 1px);
+    background-size: 32px 32px;
+    z-index: 0;
+  }
+
+  .wrap {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 580px;
+  }
+
+  /* Top Floating System HUD Header */
+  .top-hud {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    border-radius: 14px;
+    background: rgba(5, 16, 36, 0.85);
+    border: 1px solid rgba(0, 229, 255, 0.32);
+    backdrop-filter: blur(14px);
+  }
+  .brand-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .hex-badge {
+    width: 34px; height: 34px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, rgba(0, 229, 255, 0.25), rgba(37, 99, 235, 0.35));
+    border: 1.5px solid var(--cyan);
+    clip-path: polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%);
+    font-weight: 900; font-size: 13px; color: #fff;
+    text-shadow: 0 0 10px var(--cyan);
+  }
+  .brand-title { font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: var(--cyan); }
+  .brand-sub { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .mini-chip {
+    padding: 5px 9px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    background: rgba(56, 189, 248, 0.12);
+    color: #BAE6FD;
+    cursor: pointer;
+  }
+  .mini-chip.gold {
+    border-color: rgba(253, 224, 71, 0.55);
+    background: rgba(253, 224, 71, 0.14);
+    color: var(--gold);
+  }
+  .mini-chip.green {
+    border-color: rgba(52, 211, 153, 0.55);
+    background: rgba(52, 211, 153, 0.14);
+    color: var(--green);
+  }
+
+  /* Authentic Solo Leveling Double-Border Hologram Card with Corner Brackets */
+  .holo {
+    position: relative;
+    background: linear-gradient(155deg, var(--panel-top), var(--panel-bot));
+    border: 1.5px solid rgba(0, 229, 255, 0.55);
+    border-radius: 18px;
+    padding: 18px;
+    box-shadow:
+      0 12px 34px rgba(0, 0, 0, 0.55),
+      0 0 26px rgba(0, 229, 255, 0.14),
+      inset 0 1px 0 rgba(224, 242, 254, 0.24);
+    margin-bottom: 14px;
+    overflow: hidden;
+  }
+  .holo::before {
+    content: "";
+    position: absolute;
+    inset: 6px;
+    border-radius: 13px;
+    border: 1px solid rgba(0, 229, 255, 0.16);
+    pointer-events: none;
+  }
+  .holo.gold-frame {
+    border-color: rgba(253, 224, 71, 0.72);
+    box-shadow:
+      0 12px 34px rgba(0, 0, 0, 0.55),
+      0 0 28px rgba(253, 224, 71, 0.16),
+      inset 0 1px 0 rgba(254, 240, 138, 0.35);
+  }
+  .holo.gold-frame::before { border-color: rgba(253, 224, 71, 0.22); }
+
+  .corner {
+    position: absolute;
+    width: 14px; height: 14px;
+    border-color: #E0F2FE;
+    border-style: solid;
+    pointer-events: none;
+  }
+  .corner.tl { top: 8px; left: 8px; border-width: 2.5px 0 0 2.5px; border-radius: 3px 0 0 0; }
+  .corner.tr { top: 8px; right: 8px; border-width: 2.5px 2.5px 0 0; border-radius: 0 3px 0 0; }
+  .corner.bl { bottom: 8px; left: 8px; border-width: 0 0 2.5px 2.5px; border-radius: 0 0 0 3px; }
+  .corner.br { bottom: 8px; right: 8px; border-width: 0 2.5px 2.5px 0; border-radius: 0 0 3px 0; }
+
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .tag {
+    color: var(--cyan);
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+  }
+  .tag.gold { color: var(--gold); }
+  h1 { font-size: 21px; font-weight: 800; margin-top: 4px; letter-spacing: 0.01em; }
+  h2 { font-size: 17px; font-weight: 800; margin-top: 4px; }
+  .sub { color: var(--muted); font-size: 12.2px; margin-top: 6px; line-height: 1.5; }
+
+  .stat-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .stat-box {
+    background: rgba(3, 10, 24, 0.72);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 12px;
+    padding: 8px 6px;
+    text-align: center;
+  }
+  .stat-val { font-size: 14px; font-weight: 900; color: #fff; }
+  .stat-lbl { font-size: 9.2px; color: var(--muted); margin-top: 2px; letter-spacing: 0.08em; }
+
+  /* Mode Pills */
+  .mode-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 7px;
+    margin-top: 12px;
+  }
+  .mode-pill {
+    background: rgba(4, 14, 32, 0.88);
+    border: 1px solid rgba(56, 189, 248, 0.30);
+    color: #CBD5E1;
+    border-radius: 12px;
+    padding: 10px 6px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    text-align: center;
+    transition: all .15s ease;
+  }
+  .mode-pill .m-sub { display: block; font-size: 9.2px; color: var(--muted); margin-top: 2px; font-weight: 600; }
+  .mode-pill.active {
+    background: linear-gradient(135deg, rgba(0, 229, 255, 0.24), rgba(37, 99, 235, 0.36));
+    border-color: var(--cyan);
+    color: #fff;
+    box-shadow: 0 0 14px rgba(0, 229, 255, 0.2);
+  }
+  .mode-pill.active .m-sub { color: #BAE6FD; }
+
+  .grid-sub {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 9px;
+    margin-top: 10px;
+  }
+  .sub-btn {
+    background: rgba(5, 16, 36, 0.88);
+    border: 1px solid rgba(56, 189, 248, 0.30);
+    color: var(--text);
+    border-radius: 13px;
+    padding: 11px 10px;
+    font-weight: 700;
+    font-size: 12.8px;
+    cursor: pointer;
+    transition: transform .12s, border-color .15s, background .15s;
+    text-align: left;
+    position: relative;
+  }
+  .sub-btn .sub-meta {
+    display: block; font-size: 10px; color: var(--muted); margin-top: 3px; font-weight: 600;
+  }
+  .sub-btn.active {
+    background: linear-gradient(135deg, rgba(0, 229, 255, 0.22), rgba(37, 99, 235, 0.35));
+    border-color: var(--cyan);
+    box-shadow: 0 0 16px rgba(0, 229, 255, 0.20);
+  }
+  .sub-btn.active .sub-meta { color: #BAE6FD; }
+  .sub-btn:active { transform: scale(0.97); }
+
+  /* Chamfered Solo Leveling Action Buttons */
+  .cta {
+    width: 100%;
+    border: 1px solid rgba(224, 242, 254, 0.72);
+    background: linear-gradient(95deg, #00E5FF, #2563EB);
+    color: #030917;
+    font-weight: 900;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    padding: 14px 16px;
+    border-radius: 13px;
+    cursor: pointer;
+    margin-top: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-decoration: none;
+    box-shadow: 0 6px 20px rgba(0, 229, 255, 0.24);
+    transition: transform .12s, filter .15s;
+  }
+  .cta:active { transform: scale(0.975); }
+  .cta:disabled { opacity: 0.42; cursor: not-allowed; box-shadow: none; }
+  .cta.gold {
+    background: linear-gradient(95deg, #FEF08A, #F59E0B);
+    color: #030917;
+    box-shadow: 0 6px 20px rgba(245, 158, 11, 0.28);
+  }
+  .cta.ghost {
+    background: rgba(12, 30, 58, 0.80);
+    color: #7DD3FC;
+    border-color: rgba(56, 189, 248, 0.45);
+    box-shadow: none;
+  }
+
+  /* Live Quiz Screen */
+  .hud-bar {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    margin-bottom: 10px; font-size: 11.5px; font-weight: 800;
+  }
+  .q-sub-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 8px;
+    background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.48);
+    color: var(--cyan); font-size: 10.5px; font-weight: 800;
+  }
+  .timer-pill {
+    padding: 5px 11px; border-radius: 999px;
+    background: rgba(253, 224, 71, 0.14); border: 1px solid rgba(253, 224, 71, 0.6);
+    color: var(--gold); font-size: 12px;
+  }
+  .timer-pill.urgent {
+    background: rgba(239, 68, 68, 0.2); border-color: var(--danger);
+    color: #FCA5A5; animation: pulseWarn 0.9s infinite;
+  }
+  @keyframes pulseWarn { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+
+  .dots-row {
+    display: flex; gap: 5px; margin-bottom: 12px; flex-wrap: wrap;
+  }
+  .q-dot {
+    height: 6px; flex: 1; min-width: 14px; border-radius: 999px;
+    background: rgba(148, 163, 184, 0.22);
+    transition: background .2s, box-shadow .2s;
+  }
+  .q-dot.done { background: var(--blue); }
+  .q-dot.current { background: var(--gold); box-shadow: 0 0 10px rgba(253, 224, 71, 0.7); }
+
+  .cycle-banner {
+    background: rgba(253, 224, 71, 0.14);
+    border: 1px solid rgba(253, 224, 71, 0.55);
+    color: var(--gold);
+    border-radius: 11px; padding: 8px 11px; margin-bottom: 12px;
+    font-size: 11px; font-weight: 700; line-height: 1.4;
+  }
+
+  .q-box {
+    background: rgba(3, 10, 24, 0.65);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 14px;
+    padding: 15px 14px;
+    margin-bottom: 13px;
+  }
+  .q-text {
+    font-size: 16px; font-weight: 700; line-height: 1.65;
+    overflow-x: auto; word-wrap: break-word;
+  }
+
+  .opt {
+    width: 100%; text-align: left;
+    background: rgba(5, 16, 36, 0.92);
+    border: 1.2px solid rgba(148, 163, 184, 0.28);
+    color: var(--text); border-radius: 13px;
+    padding: 13px 13px; margin-bottom: 9px;
+    font-size: 14px; font-weight: 600; cursor: pointer;
+    display: flex; align-items: center; gap: 11px;
+    transition: transform .1s, border-color .15s, background .15s, box-shadow .15s;
+  }
+  .opt:active { transform: scale(0.985); }
+  .opt-body { flex: 1; overflow-x: auto; line-height: 1.48; }
+  .opt.selected {
+    border-color: var(--cyan);
+    background: linear-gradient(90deg, rgba(0, 229, 255, 0.18), rgba(37, 99, 235, 0.14));
+    box-shadow: 0 0 16px rgba(0, 229, 255, 0.18);
+  }
+  .opt-key {
+    width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+    background: rgba(56, 189, 248, 0.16); color: var(--blue);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 900;
+  }
+  .opt.selected .opt-key {
+    background: var(--cyan); color: #030917; border-color: #fff;
+  }
+
+  /* Result Screen Ring & Review */
+  .ring-wrap {
+    display: flex; flex-direction: column; align-items: center; margin: 12px 0 8px;
+  }
+  .score-ring {
+    position: relative; width: 136px; height: 136px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .score-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .score-center { text-align: center; z-index: 2; }
+  .score-pct { font-size: 30px; font-weight: 900; line-height: 1; }
+  .score-frac { font-size: 12px; color: var(--muted); margin-top: 4px; font-weight: 700; }
+  .pass { color: var(--green); }
+  .fail { color: var(--red); }
+
+  .sync-box {
+    margin-top: 12px; padding: 11px 13px; border-radius: 12px; font-size: 11.8px;
+    background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.38);
+    color: #BAE6FD; line-height: 1.5;
+  }
+  .rev-card {
+    background: rgba(4, 13, 30, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.20);
+    border-left: 3.5px solid var(--green);
+    border-radius: 12px;
+    padding: 12px 13px;
+    margin-top: 10px;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .rev-card.bad { border-left-color: var(--red); }
+  .reset-link {
+    display: inline-block; margin-top: 12px; font-size: 11px; color: #64748B;
+    text-decoration: underline; cursor: pointer; background: none; border: none;
+  }
+
+  .katex { font-size: 1.06em !important; color: #F8FAFC; }
+  .katex-display { overflow-x: auto; overflow-y: hidden; padding: 6px 0; margin: 6px 0 !important; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- PERSISTENT TOP HUD BAR -->
+  <div class="top-hud">
+    <div class="brand-left">
+      <div class="hex-badge mono">S</div>
+      <div style="min-width:0;">
+        <div class="brand-title mono">THE SYSTEM • QUIZ</div>
+        <div id="hudUserLine" class="brand-sub mono">PLAYER: Guest • WEB MODE</div>
+      </div>
+    </div>
+    <div class="hud-right">
+      <span id="solvedPill" class="mini-chip gold mono">0 SOLVED</span>
+      <button id="btnSfx" class="mini-chip green mono">SFX: ON</button>
+    </div>
+  </div>
+
+  <!-- ACTIVE DAILY QUEST BANNER (AUTO-SHOWN WHEN LAUNCHED FROM NOVAPULSE [QUESTS]!) -->
+  <div id="assignedQuestCard" class="holo gold-frame hidden">
+    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <span class="tag gold mono">[ ACTIVE DAILY QUEST • ID TRACKED ]</span>
+      <span id="aqBadge" class="mini-chip gold mono">DAILY MIX</span>
+    </div>
+    <h2 id="aqTitle">All-Subject Daily Mix Gate</h2>
+    <p id="aqMeta" class="sub mono" style="color:#BAE6FD;">10 MCQs • 30s/Q • Pass 70%+ • UID Linked</p>
+    <button id="btnStartAssigned" class="cta gold mono" disabled>ENTER ASSIGNED QUEST GATE</button>
+  </div>
+
+  <!-- SCREEN 1: LOBBY -->
+  <div id="screenLobby" class="holo">
+    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+    <div class="tag mono">[ PRACTICE & CUSTOM GATES ]</div>
+    <h1>Board Ascension Quiz</h1>
+    <p class="sub">Full <b>KaTeX + mhchem LaTeX</b> support, auto-scans <b>01–20 JSON</b> files per subject, and guarantees <b>ZERO repeated questions</b> until every uploaded question is mastered.</p>
+
+    <div class="stat-strip mono">
+      <div class="stat-box">
+        <div id="stSubjects" class="stat-val">--</div>
+        <div class="stat-lbl">SUBJECTS</div>
+      </div>
+      <div class="stat-box">
+        <div id="stFiles" class="stat-val" style="color:var(--cyan);">--</div>
+        <div class="stat-lbl">JSON FILES</div>
+      </div>
+      <div class="stat-box">
+        <div id="stUid" class="stat-val" style="color:var(--gold);">WEB</div>
+        <div class="stat-lbl">TRACKED ID</div>
+      </div>
+    </div>
+
+    <div class="tag mono" style="margin-top:16px;">1. CHOOSE GATE MODE</div>
+    <div class="mode-tabs">
+      <button class="mode-pill active" data-mode="daily_mix">DAILY MIX<span class="m-sub">All Subjects</span></button>
+      <button class="mode-pill" data-mode="special">SPECIAL<span class="m-sub">1 Subject</span></button>
+      <button class="mode-pill" data-mode="speed_blitz">SPEED BLITZ<span class="m-sub">20s/Q Mix</span></button>
+    </div>
+
+    <div id="specialSubjectWrap" class="hidden">
+      <div class="tag mono" style="margin-top:14px;">2. PICK SPECIAL SUBJECT</div>
+      <div id="subjectGrid" class="grid-sub"></div>
+    </div>
+
+    <div id="bankStats" class="sub mono" style="margin-top:12px;">Auto-discovering JSON packs (01–20)...</div>
+    <button id="btnStart" class="cta mono" disabled>ENTER QUIZ GATE</button>
+    <div style="text-align:center;">
+      <button id="btnResetSeen" class="reset-link mono">Reset Solved History</button>
+    </div>
+  </div>
+
+  <!-- SCREEN 2: LIVE QUIZ -->
+  <div id="screenQuiz" class="holo hidden">
+    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+    <div class="hud-bar mono">
+      <span id="hudSubject" class="q-sub-chip">DAILY MIX</span>
+      <span id="hudCounter" style="color:#E2E8F0;">Q 1 / 10</span>
+      <span id="hudTimer" class="timer-pill">05:00</span>
+    </div>
+    <div id="dotsRow" class="dots-row"></div>
+    <div id="cycleBanner" class="cycle-banner mono hidden"></div>
+    <div class="q-box">
+      <div id="qText" class="q-text">Loading question...</div>
+    </div>
+    <div id="optList"></div>
+    <button id="btnNext" class="cta mono" disabled>NEXT QUESTION</button>
+  </div>
+
+  <!-- SCREEN 3: RESULT & APP SYNC -->
+  <div id="screenResult" class="holo hidden">
+    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+    <div class="tag mono" style="text-align:center;">[ GATE EVALUATION COMPLETE ]</div>
+
+    <div class="ring-wrap">
+      <div class="score-ring">
+        <svg width="136" height="136" viewBox="0 0 136 136">
+          <circle cx="68" cy="68" r="58" fill="none" stroke="rgba(148,163,184,0.2)" stroke-width="10" />
+          <circle id="ringArc" cx="68" cy="68" r="58" fill="none" stroke="#00E5FF" stroke-width="10"
+            stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="364.4"
+            style="transition: stroke-dashoffset 0.8s cubic-bezier(.22,1,.36,1);" />
+        </svg>
+        <div class="score-center mono">
+          <div id="resPct" class="score-pct">0%</div>
+          <div id="resFrac" class="score-frac">0 / 10</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="resVerdict" style="text-align:center;font-weight:800;font-size:14px;line-height:1.45;"></div>
+    <div id="syncStatus" class="sync-box mono">Syncing score to NovaPulse...</div>
+
+    <a id="btnOpenAppSync" href="#" class="cta gold mono">SYNC RESULT TO NOVAPULSE APP</a>
+    <button id="btnRetry" class="cta ghost mono">PLAY NEXT UNSEEN GATE</button>
+
+    <div class="tag mono" style="margin-top:20px;margin-bottom:4px;">DETAILED SOLUTION REVIEW</div>
+    <div id="reviewList"></div>
+  </div>
+</div>
+
+<script>
+const DEFAULT_FIREBASE_DB_URL = "";
+const DEFAULT_MAX_FILE_INDEX = 20;
+
+const params = new URLSearchParams(window.location.search);
+const USER_UID = (params.get("uid") || "").trim();
+const USER_NAME = (params.get("name") || "Student").trim();
+const FIREBASE_DB = (params.get("db") || DEFAULT_FIREBASE_DB_URL || "").replace(/\/+$/, "");
+const TODAY_KEY = params.get("date") || new Date().toISOString().slice(0, 10);
+const FROM_QUEST = params.get("from") === "quest";
+const QUEST_ID = params.get("qid") || "";
+const QUEST_MODE = params.get("mode") || "daily_mix";
+const QUEST_SUBJECT = params.get("subject") || "ALL";
+const QUEST_TITLE = params.get("qtitle") || "All-Subject Daily Mix Gate";
+const QUEST_BADGE = params.get("qbadge") || "DAILY MIX";
+const QUEST_COUNT = Math.max(4, Math.min(25, parseInt(params.get("count") || "10", 10) || 10));
+const QUEST_PASS_PCT = Math.max(50, Math.min(95, parseInt(params.get("passPct") || "70", 10) || 70));
+const QUEST_SEC_PER_Q = Math.max(12, Math.min(60, parseInt(params.get("secPerQ") || "30", 10) || 30));
+
+const SEEN_STORAGE_KEY = USER_UID ? `novapulse_seen_by_sub_v2_${USER_UID}` : "novapulse_seen_by_sub_v2";
+const CYCLE_STORAGE_KEY = USER_UID ? `novapulse_cycle_by_sub_v2_${USER_UID}` : "novapulse_cycle_by_sub_v2";
+
+let manifest = null;
+let activeSubjects = [];
+const fileJsonCache = new Map();
+let chosenMode = "daily_mix"; // "daily_mix" | "special" | "speed_blitz"
+let selectedSpecialSubId = "";
+let runningPassPct = 70;
+let runningModeLabel = "Daily Mix";
+let runningQuestId = "";
+let quizQuestions = []; // [{ id, q, options, ans, exp, subId, subName }]
+let currentIdx = 0;
+let userAnswers = [];
+let timerSec = 300;
+let timerHandle = null;
+let sfxEnabled = true;
+let audioCtx = null;
+
+const elAssignedCard = document.getElementById("assignedQuestCard");
+const elLobby = document.getElementById("screenLobby");
+const elQuiz = document.getElementById("screenQuiz");
+const elResult = document.getElementById("screenResult");
+const elSubGrid = document.getElementById("subjectGrid");
+const elSpecWrap = document.getElementById("specialSubjectWrap");
+const elBankStats = document.getElementById("bankStats");
+const elCycleBanner = document.getElementById("cycleBanner");
+const btnStart = document.getElementById("btnStart");
+const btnStartAssigned = document.getElementById("btnStartAssigned");
+
+// ================= WEB AUDIO SOLO LEVELING SFX =================
+function playSfx(kind) {
+  if (!sfxEnabled) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    if (kind === "tap") {
+      osc.type = "sine"; osc.frequency.setValueAtTime(860, now); osc.frequency.exponentialRampToValueAtTime(1240, now + 0.08);
+      gain.gain.setValueAtTime(0.08, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.start(now); osc.stop(now + 0.1);
+    } else if (kind === "open") {
+      osc.type = "triangle"; osc.frequency.setValueAtTime(440, now); osc.frequency.exponentialRampToValueAtTime(1080, now + 0.18);
+      gain.gain.setValueAtTime(0.11, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      osc.start(now); osc.stop(now + 0.24);
+    } else if (kind === "clear") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(587, now);
+      osc.frequency.setValueAtTime(880, now + 0.10);
+      osc.frequency.setValueAtTime(1174, now + 0.20);
+      gain.gain.setValueAtTime(0.12, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.start(now); osc.stop(now + 0.44);
+    } else {
+      osc.type = "sawtooth"; osc.frequency.setValueAtTime(220, now); osc.frequency.linearRampToValueAtTime(160, now + 0.24);
+      gain.gain.setValueAtTime(0.09, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.start(now); osc.stop(now + 0.30);
+    }
+  } catch {}
+}
+
+document.getElementById("btnSfx").onclick = () => {
+  sfxEnabled = !sfxEnabled;
+  const b = document.getElementById("btnSfx");
+  b.textContent = sfxEnabled ? "SFX: ON" : "SFX: OFF";
+  b.className = sfxEnabled ? "mini-chip green mono" : "mini-chip mono";
+  if (sfxEnabled) playSfx("tap");
+};
+
+// Header UID Setup
+const uidShort = USER_UID ? `#${USER_UID.slice(0, 8).toUpperCase()}` : "WEB";
+document.getElementById("hudUserLine").textContent =
+  `PLAYER: ${USER_NAME} • ${USER_UID ? "ID " + uidShort : "WEB MODE"}`;
+document.getElementById("stUid").textContent = uidShort;
+
+if (FROM_QUEST && USER_UID) {
+  elAssignedCard.classList.remove("hidden");
+  document.getElementById("aqBadge").textContent = QUEST_BADGE;
+  document.getElementById("aqTitle").textContent = QUEST_TITLE;
+  document.getElementById("aqMeta").textContent =
+    `ID ${uidShort} • ${QUEST_COUNT} MCQs (${QUEST_SEC_PER_Q}s/Q) • Pass ${QUEST_PASS_PCT}%+ • Auto Firebase Sync`;
+}
+
+// ================= KATEX + MHCHEM LATEX RENDERER =================
+function renderLatex(el) {
+  if (!el) return;
+  if (typeof renderMathInElement === "function") {
+    try {
+      renderMathInElement(el, {
+        delimiters: [
+          { left: "$$", right: "$$", display: true },
+          { left: "$", right: "$", display: false },
+          { left: "\\(", right: "\\)", display: false },
+          { left: "\\[", right: "\\]", display: true }
+        ],
+        throwOnError: false,
+        strict: false
+      });
+    } catch {}
+  } else {
+    setTimeout(() => { if (typeof renderMathInElement === "function") renderLatex(el); }, 250);
+  }
+}
+
+// ================= ZERO-REPEAT SEEN STORAGE (PER SUBJECT, PER UID, UNLIMITED!) =================
+function loadSeenMap() {
+  try {
+    const obj = JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY) || "{}");
+    return (obj && typeof obj === "object") ? obj : {};
+  } catch { return {}; }
+}
+function saveSeenMap(mapObj) {
+  try { localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(mapObj)); } catch {}
+}
+function getSeenSetForSubject(subId) {
+  const mapObj = loadSeenMap();
+  return new Set(Array.isArray(mapObj[subId]) ? mapObj[subId] : []);
+}
+function markQuestionsSolved(qs) {
+  const mapObj = loadSeenMap();
+  for (const q of qs) {
+    const sid = q.subId || "misc";
+    const set = new Set(Array.isArray(mapObj[sid]) ? mapObj[sid] : []);
+    set.add(q.id);
+    mapObj[sid] = Array.from(set);
+  }
+  saveSeenMap(mapObj);
+  updateSolvedPill();
+}
+function resetSeenForSubject(subId) {
+  const mapObj = loadSeenMap();
+  mapObj[subId] = [];
+  saveSeenMap(mapObj);
+  try {
+    const cyc = JSON.parse(localStorage.getItem(CYCLE_STORAGE_KEY) || "{}");
+    cyc[subId] = (cyc[subId] || 1) + 1;
+    localStorage.setItem(CYCLE_STORAGE_KEY, JSON.stringify(cyc));
+    return cyc[subId];
+  } catch { return 2; }
+}
+function getTotalUniqueSolved() {
+  const mapObj = loadSeenMap();
+  let total = 0;
+  for (const k of Object.keys(mapObj)) {
+    if (Array.isArray(mapObj[k])) total += mapObj[k].length;
+  }
+  return total;
+}
+function updateSolvedPill() {
+  document.getElementById("solvedPill").textContent = `${getTotalUniqueSolved()} SOLVED`;
+}
+
+// ================= AUTO 01–20 MULTI-FILE DISCOVERY =================
+function pad2(n) { return String(n).padStart(2, "0"); }
+
+function buildCandidatePaths(sub) {
+  const list = [];
+  const seenP = new Set();
+  const addP = (p) => { if (p && !seenP.has(p)) { seenP.add(p); list.push(p); } };
+  if (Array.isArray(sub.files)) for (const f of sub.files) addP(f);
+  const prefix = sub.prefix || `quiz/${sub.id}_`;
+  const fromIdx = Number.isInteger(sub.from) ? sub.from : 1;
+  const toIdx = Number.isInteger(sub.to) ? sub.to : DEFAULT_MAX_FILE_INDEX;
+  for (let i = fromIdx; i <= toIdx; i++) addP(`${prefix}${pad2(i)}.json`);
+  return list;
+}
+
+async function probeFileExists(path) {
+  try {
+    let res = await fetch(path, { method: "HEAD", cache: "no-cache" });
+    if (res.status === 405) res = await fetch(path, { method: "GET", cache: "no-cache" });
+    if (!res.ok) return false;
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("text/html")) return false;
+    return true;
+  } catch { return false; }
+}
+
+async function loadQuestionsFromFile(subObj, path) {
+  if (fileJsonCache.has(path)) return fileJsonCache.get(path);
+  try {
+    const res = await fetch(path + "?v=" + Math.floor(Date.now() / 60000));
+    if (!res.ok) return [];
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("text/html")) return [];
+    const data = await res.json();
+    const raw = Array.isArray(data.questions) ? data.questions : (Array.isArray(data) ? data : []);
+    const normalized = raw
+      .filter(q => q && q.q && Array.isArray(q.options) && q.options.length >= 2)
+      .map((q, idx) => ({
+        id: q.id ? String(q.id) : `${subObj.id}::${path}::${idx}`,
+        q: String(q.q),
+        options: q.options.map(String),
+        ans: Number(q.ans) || 0,
+        exp: q.exp ? String(q.exp) : "",
+        subId: subObj.id,
+        subName: subObj.name
+      }));
+    fileJsonCache.set(path, normalized);
+    return normalized;
+  } catch { return []; }
+}
+
+function shuffle(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+async function initManifestAndScan() {
+  updateSolvedPill();
+  try {
+    const res = await fetch("quiz/manifest.json?v=" + Date.now());
+    if (res.ok) manifest = await res.json();
+    else throw new Error("fallback");
+  } catch {
+    manifest = {
+      defaultQuestionsPerQuiz: 10,
+      subjects: [
+        { id: "physics", name: "Physics", prefix: "quiz/physics_", from: 1, to: 20 },
+        { id: "chemistry", name: "Chemistry", prefix: "quiz/chemistry_", from: 1, to: 20 },
+        { id: "maths", name: "Maths", prefix: "quiz/maths_", from: 1, to: 20 },
+        { id: "english", name: "English", prefix: "quiz/english_", from: 1, to: 20 },
+        { id: "hindi", name: "Hindi", prefix: "quiz/hindi_", from: 1, to: 20 },
+        { id: "biology", name: "Biology", prefix: "quiz/biology_", from: 1, to: 20 }
+      ]
+    };
+  }
+
+  const subjects = manifest.subjects || [];
+  activeSubjects = [];
+  await Promise.all(subjects.map(async (sub) => {
+    const candidates = buildCandidatePaths(sub);
+    const checks = await Promise.all(candidates.map(async (p) => (await probeFileExists(p)) ? p : null));
+    const found = checks.filter(Boolean);
+    if (found.length > 0) activeSubjects.push({ id: sub.id, name: sub.name, availableFiles: found });
+  }));
+
+  const orderMap = new Map(subjects.map((s, i) => [s.id, i]));
+  activeSubjects.sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99));
+
+  if (activeSubjects.length > 0 && !selectedSpecialSubId) {
+    selectedSpecialSubId = activeSubjects[0].id;
+  }
+  renderLobby();
+}
+
+function renderLobby() {
+  const totalFiles = activeSubjects.reduce((acc, s) => acc + s.availableFiles.length, 0);
+  document.getElementById("stSubjects").textContent = String(activeSubjects.length);
+  document.getElementById("stFiles").textContent = String(totalFiles);
+
+  elSubGrid.innerHTML = "";
+  for (const s of activeSubjects) {
+    const solvedCnt = getSeenSetForSubject(s.id).size;
+    const b = document.createElement("button");
+    b.className = "sub-btn" + (selectedSpecialSubId === s.id ? " active" : "");
+    b.innerHTML = `${s.name}<span class="sub-meta">${s.availableFiles.length} pack${s.availableFiles.length > 1 ? "s" : ""} • ${solvedCnt} solved</span>`;
+    b.onclick = () => {
+      playSfx("tap");
+      selectedSpecialSubId = s.id;
+      renderLobby();
+    };
+    elSubGrid.appendChild(b);
+  }
+
+  if (activeSubjects.length === 0) {
+    elBankStats.textContent = "No JSON quiz files found yet! Upload quiz/physics_01.json etc. to Vercel.";
+    btnStart.disabled = true;
+    btnStartAssigned.disabled = true;
+    return;
+  }
+
+  elBankStats.textContent = `Ready! Scanned 01–20 across ${activeSubjects.length} subject(s) (${totalFiles} JSON files). Missing packs skipped silently.`;
+  btnStart.disabled = false;
+  btnStartAssigned.disabled = false;
+  btnStart.textContent = chosenMode === "daily_mix"
+    ? "ENTER DAILY MIX (ALL SUBJECTS)"
+    : chosenMode === "speed_blitz"
+      ? "ENTER SPEED BLITZ (20s/Q)"
+      : `ENTER SPECIAL: ${(activeSubjects.find(s => s.id === selectedSpecialSubId)?.name || "SUBJECT").toUpperCase()}`;
+}
+
+// Mode tab selector
+document.querySelectorAll(".mode-pill").forEach(btn => {
+  btn.onclick = () => {
+    playSfx("tap");
+    chosenMode = btn.dataset.mode;
+    document.querySelectorAll(".mode-pill").forEach(x => x.classList.remove("active"));
+    btn.classList.add("active");
+    elSpecWrap.classList.toggle("hidden", chosenMode !== "special");
+    renderLobby();
+  };
+});
+
+// ================= ZERO-REPEAT QUESTION COLLECTORS (SPECIAL + TRUE ALL-SUBJECT DAILY MIX!) =================
+async function collectUnseenForSingleSubject(subObj, neededCount) {
+  const seen = getSeenSetForSubject(subObj.id);
+  const picked = [];
+  const pickedIds = new Set();
+  for (const path of shuffle(subObj.availableFiles)) {
+    if (picked.length >= neededCount) break;
+    const pool = await loadQuestionsFromFile(subObj, path);
+    for (const q of shuffle(pool.filter(x => !seen.has(x.id) && !pickedIds.has(x.id)))) {
+      picked.push(q);
+      pickedIds.add(q.id);
+      if (picked.length >= neededCount) break;
+    }
+  }
+  return picked;
+}
+
+async function collectUnseenAllSubjectsMix(neededCount) {
+  // True Round-Robin Balanced Daily Mix across EVERY active subject (zero repeats!)
+  const subs = shuffle(activeSubjects);
+  const perSubQuota = Math.max(2, Math.ceil(neededCount / Math.max(1, subs.length)) + 1);
+  const buckets = [];
+  for (const s of subs) {
+    const unseen = await collectUnseenForSingleSubject(s, perSubQuota);
+    if (unseen.length > 0) buckets.push(unseen);
+  }
+  const mixed = [];
+  const usedIds = new Set();
+  let cursor = 0;
+  while (mixed.length < neededCount && buckets.some(b => cursor < b.length)) {
+    for (const b of buckets) {
+      if (cursor < b.length && mixed.length < neededCount) {
+        const q = b[cursor];
+        if (!usedIds.has(q.id)) {
+          usedIds.add(q.id);
+          mixed.push(q);
+        }
+      }
+    }
+    cursor++;
+  }
+  return shuffle(mixed);
+}
+
+async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, label, qid }) {
+  if (activeSubjects.length === 0) return;
+  playSfx("open");
+  btnStart.disabled = true;
+  btnStartAssigned.disabled = true;
+  elCycleBanner.classList.add("hidden");
+  elCycleBanner.textContent = "";
+
+  try {
+    let chosenQs = [];
+    let bannerMsg = "";
+    let finalLabel = label;
+
+    const wantsSingleSubject = (mode === "special" && subjectId && subjectId !== "ALL");
+    const matchedSub = wantsSingleSubject ? activeSubjects.find(s => s.id === subjectId) : null;
+
+    if (wantsSingleSubject && matchedSub) {
+      finalLabel = matchedSub.name;
+      chosenQs = await collectUnseenForSingleSubject(matchedSub, count);
+      if (chosenQs.length === 0) {
+        const cyc = resetSeenForSubject(matchedSub.id);
+        chosenQs = await collectUnseenForSingleSubject(matchedSub, count);
+        bannerMsg = `100% OF ${matchedSub.name.toUpperCase()} MASTERED! Starting Revision Cycle #${cyc}!`;
+      } else if (chosenQs.length < count) {
+        bannerMsg = `FINAL ${chosenQs.length} UNSEEN QUESTIONS IN ${matchedSub.name.toUpperCase()} — ZERO REPEATS!`;
+      }
+    } else {
+      // Daily Mix / Speed Blitz / Accuracy (or graceful fallback if a special subject JSON isn't uploaded yet!)
+      if (wantsSingleSubject && !matchedSub) {
+        bannerMsg = `${subjectId.toUpperCase()} pack not uploaded yet — auto-switched to All-Subject Daily Mix!`;
+        finalLabel = "All Subjects Mix";
+      }
+      chosenQs = await collectUnseenAllSubjectsMix(count);
+      if (chosenQs.length === 0) {
+        // Every single question across ALL subjects completed -> reset all cycles cleanly!
+        let cyc = 2;
+        for (const s of activeSubjects) cyc = resetSeenForSubject(s.id);
+        chosenQs = await collectUnseenAllSubjectsMix(count);
+        bannerMsg = `100% OF ALL SUBJECTS MASTERED! Starting Full Revision Cycle #${cyc}!`;
+      } else if (chosenQs.length < count && !bannerMsg) {
+        bannerMsg = `FINAL ${chosenQs.length} UNSEEN QUESTIONS ACROSS ALL SUBJECTS — ZERO REPEATS!`;
+      }
+    }
+
+    if (chosenQs.length === 0) {
+      alert("No valid questions found in uploaded JSON files.");
+      renderLobby();
+      return;
+    }
+
+    quizQuestions = chosenQs;
+    userAnswers = new Array(quizQuestions.length).fill(-1);
+    currentIdx = 0;
+    runningPassPct = passPct;
+    runningModeLabel = finalLabel;
+    runningQuestId = qid || "";
+    timerSec = quizQuestions.length * secPerQ;
+
+    if (bannerMsg) {
+      elCycleBanner.textContent = bannerMsg;
+      elCycleBanner.classList.remove("hidden");
+    }
+
+    elAssignedCard.classList.add("hidden");
+    elLobby.classList.add("hidden");
+    elResult.classList.add("hidden");
+    elQuiz.classList.remove("hidden");
+    renderQuestion();
+    startTimer();
+  } catch (err) {
+    alert("Failed to load quiz: " + err.message);
+    renderLobby();
+  }
+}
+
+btnStartAssigned.onclick = () => {
+  launchQuizSession({
+    mode: QUEST_MODE,
+    subjectId: QUEST_SUBJECT,
+    count: QUEST_COUNT,
+    passPct: QUEST_PASS_PCT,
+    secPerQ: QUEST_SEC_PER_Q,
+    label: QUEST_TITLE,
+    qid: QUEST_ID
+  });
+};
+
+btnStart.onclick = () => {
+  const defaultCnt = (manifest && manifest.defaultQuestionsPerQuiz) || 10;
+  if (chosenMode === "speed_blitz") {
+    launchQuizSession({ mode: "speed_blitz", subjectId: "ALL", count: 8, passPct: 75, secPerQ: 20, label: "Speed Blitz Mix", qid: QUEST_ID });
+  } else if (chosenMode === "special") {
+    const sub = activeSubjects.find(s => s.id === selectedSpecialSubId) || activeSubjects[0];
+    launchQuizSession({ mode: "special", subjectId: sub.id, count: defaultCnt, passPct: 70, secPerQ: 30, label: sub.name, qid: QUEST_ID });
+  } else {
+    launchQuizSession({ mode: "daily_mix", subjectId: "ALL", count: defaultCnt, passPct: 70, secPerQ: 30, label: "All Subjects Mix", qid: QUEST_ID });
+  }
+};
+
+function startTimer() {
+  clearInterval(timerHandle);
+  updateTimerLabel();
+  timerHandle = setInterval(() => {
+    timerSec--;
+    updateTimerLabel();
+    if (timerSec <= 0) {
+      clearInterval(timerHandle);
+      finishQuiz();
+    }
+  }, 1000);
+}
+
+function updateTimerLabel() {
+  const el = document.getElementById("hudTimer");
+  const m = String(Math.floor(Math.max(0, timerSec) / 60)).padStart(2, "0");
+  const s = String(Math.max(0, timerSec) % 60).padStart(2, "0");
+  el.textContent = `${m}:${s}`;
+  el.classList.toggle("urgent", timerSec <= 30);
+}
+
+function renderQuestion() {
+  const q = quizQuestions[currentIdx];
+  document.getElementById("hudSubject").textContent = (q.subName || runningModeLabel).toUpperCase();
+  document.getElementById("hudCounter").textContent = `Q ${currentIdx + 1} / ${quizQuestions.length}`;
+
+  // Question Navigator Progress Dots
+  const dotsRow = document.getElementById("dotsRow");
+  dotsRow.innerHTML = "";
+  for (let i = 0; i < quizQuestions.length; i++) {
+    const d = document.createElement("div");
+    d.className = "q-dot" + (i === currentIdx ? " current" : (userAnswers[i] !== -1 ? " done" : ""));
+    dotsRow.appendChild(d);
+  }
+
+  const qEl = document.getElementById("qText");
+  qEl.textContent = q.q;
+  renderLatex(qEl);
+
+  const optList = document.getElementById("optList");
+  optList.innerHTML = "";
+  const letters = ["A", "B", "C", "D"];
+  (q.options || []).forEach((optText, idx) => {
+    const btn = document.createElement("button");
+    btn.className = "opt" + (userAnswers[currentIdx] === idx ? " selected" : "");
+
+    const keySpan = document.createElement("span");
+    keySpan.className = "opt-key mono";
+    keySpan.textContent = letters[idx] || String(idx + 1);
+
+    const bodySpan = document.createElement("span");
+    bodySpan.className = "opt-body";
+    bodySpan.textContent = optText;
+
+    btn.appendChild(keySpan);
+    btn.appendChild(bodySpan);
+    btn.onclick = () => {
+      playSfx("tap");
+      userAnswers[currentIdx] = idx;
+      renderQuestion();
+    };
+    optList.appendChild(btn);
+    renderLatex(bodySpan);
+  });
+
+  const btnNext = document.getElementById("btnNext");
+  btnNext.disabled = userAnswers[currentIdx] === -1;
+  btnNext.textContent = currentIdx === quizQuestions.length - 1 ? "SUBMIT & SYNC TO SYSTEM" : "NEXT QUESTION";
+}
+
+document.getElementById("btnNext").onclick = () => {
+  playSfx("tap");
+  if (currentIdx < quizQuestions.length - 1) {
+    currentIdx++;
+    renderQuestion();
+  } else {
+    finishQuiz();
+  }
+};
+
+async function finishQuiz() {
+  clearInterval(timerHandle);
+  let score = 0;
+  quizQuestions.forEach((q, idx) => {
+    if (userAnswers[idx] === q.ans) score++;
+  });
+  markQuestionsSolved(quizQuestions);
+
+  const total = quizQuestions.length;
+  const pct = Math.round((score * 100) / Math.max(1, total));
+  const passed = pct >= runningPassPct;
+  playSfx(passed ? "clear" : "fail");
+
+  elQuiz.classList.add("hidden");
+  elResult.classList.remove("hidden");
+
+  const resPct = document.getElementById("resPct");
+  resPct.textContent = `${pct}%`;
+  resPct.className = "score-pct " + (passed ? "pass" : "fail");
+  document.getElementById("resFrac").textContent = `${score} / ${total} CORRECT`;
+
+  // Animate circular SVG ring
+  const ring = document.getElementById("ringArc");
+  const circumference = 364.4;
+  ring.setAttribute("stroke", passed ? (pct >= 80 ? "#FDE047" : "#34D399") : "#FB7185");
+  requestAnimationFrame(() => {
+    ring.style.strokeDashoffset = String(circumference * (1 - pct / 100));
+  });
+
+  document.getElementById("resVerdict").textContent = passed
+    ? (pct >= 80
+        ? `[ S-CLEAR ] ${runningModeLabel} Conquered! XP + Bonus Coins Unlocked`
+        : `[ GATE CLEARED ] ${runningModeLabel} Passed (${runningPassPct}%+ req)!`)
+    : `[ GATE FAILED ] Need ${runningPassPct}%+ for today's Quest — Try Next Unseen Set!`;
+
+  const syncParams = new URLSearchParams({
+    quiz_sync: "1",
+    score: String(score),
+    total: String(total),
+    subject: runningModeLabel,
+    date: TODAY_KEY
+  });
+  if (USER_UID) syncParams.set("uid", USER_UID);
+  if (runningQuestId) syncParams.set("qid", runningQuestId);
+  document.getElementById("btnOpenAppSync").href = `https://getnovapulse.vercel.app/?${syncParams.toString()}`;
+
+  const syncEl = document.getElementById("syncStatus");
+  if (USER_UID && FIREBASE_DB) {
+    try {
+      const payload = {
+        uid: USER_UID,
+        name: USER_NAME,
+        qid: runningQuestId || QUEST_ID,
+        mode: QUEST_MODE,
+        subject: runningModeLabel,
+        score,
+        total,
+        percent: pct,
+        date: TODAY_KEY,
+        ts: Date.now()
+      };
+      const putRes = await fetch(`${FIREBASE_DB}/system_quiz_results/${encodeURIComponent(USER_UID)}/${encodeURIComponent(TODAY_KEY)}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      syncEl.textContent = putRes.ok
+        ? `ID ${uidShort} AUTO-SYNCED TO FIREBASE! Tap golden button below (or open NovaPulse System tab) to claim XP.`
+        : `ID ${uidShort} Ready — Tap the golden button below to sync score directly into NovaPulse App!`;
+    } catch {
+      syncEl.textContent = `ID ${uidShort} Ready — Tap the golden button below to sync score directly into NovaPulse App!`;
+    }
+  } else {
+    syncEl.textContent = "Tap the golden button below to return & sync this score into NovaPulse App!";
+  }
+
+  // Detailed Solution Review (with subject tag + full LaTeX!)
+  const rev = document.getElementById("reviewList");
+  rev.innerHTML = "";
+  quizQuestions.forEach((q, idx) => {
+    const picked = userAnswers[idx];
+    const ok = picked === q.ans;
+    const card = document.createElement("div");
+    card.className = "rev-card" + (ok ? "" : " bad");
+
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;font-size:10.5px;font-weight:800;";
+    head.className = "mono";
+    head.innerHTML = `<span style="color:${ok ? "#34D399" : "#FB7185"};">Q${idx + 1} • ${ok ? "CORRECT" : "WRONG"}</span><span style="color:#7DD3FC;">${(q.subName || "").toUpperCase()}</span>`;
+
+    const qLine = document.createElement("div");
+    qLine.style.fontWeight = "700";
+    qLine.textContent = q.q;
+
+    const yourLine = document.createElement("div");
+    yourLine.style.cssText = "color:#CBD5E1;margin-top:6px;font-size:12.5px;";
+    yourLine.textContent = `Your Answer: ${picked >= 0 ? q.options[picked] : "Skipped"}`;
+
+    const corrLine = document.createElement("div");
+    corrLine.style.cssText = "color:#34D399;font-weight:700;margin-top:2px;font-size:12.5px;";
+    corrLine.textContent = `Correct Answer: ${q.options[q.ans]}`;
+
+    card.appendChild(head);
+    card.appendChild(qLine);
+    card.appendChild(yourLine);
+    card.appendChild(corrLine);
+
+    if (q.exp) {
+      const expLine = document.createElement("div");
+      expLine.style.cssText = "color:#94A3B8;font-size:12px;margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);";
+      expLine.textContent = q.exp;
+      card.appendChild(expLine);
+    }
+
+    rev.appendChild(card);
+    renderLatex(card);
+  });
+}
+
+document.getElementById("btnRetry").onclick = () => {
+  playSfx("tap");
+  elResult.classList.add("hidden");
+  elLobby.classList.remove("hidden");
+  if (FROM_QUEST && USER_UID) elAssignedCard.classList.remove("hidden");
+  renderLobby();
+};
+
+document.getElementById("btnResetSeen").onclick = () => {
+  if (confirm("Reset your solved question history so old questions can appear again?")) {
+    localStorage.removeItem(SEEN_STORAGE_KEY);
+    localStorage.removeItem(CYCLE_STORAGE_KEY);
+    updateSolvedPill();
+    renderLobby();
+  }
+};
+
+initManifestAndScan();
+</script>
+</body>
+</html>

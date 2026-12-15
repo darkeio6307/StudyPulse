@@ -1745,6 +1745,122 @@ object NovaSystemUi {
             mainHandler.postDelayed(run, 1000L)
         }
 
+    // Live Name Glow & PFP Animation Preview Card (NO photo needed!)
+    private fun showNameAndPfpPreviewDialog(
+        activity: Activity,
+        playerName: String,
+        rankLabel: String,
+        weeklyXp: Int,
+        defaultAccent: Int,
+        glowId: String,
+        pfpId: String,
+        titleStr: String,
+        accentHexStr: String,
+        costCoins: Int,
+        onApply: () -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val cAcc = Color.parseColor(accentHexStr)
+        showHoloModalDialog(
+            activity = activity,
+            headerTag = "[ LIVE NAME & PFP PREVIEW ]",
+            title = titleStr.uppercase(Locale.ENGLISH),
+            accentColor = cAcc,
+            secondaryColor = defaultAccent,
+            positiveText = if (costCoins > 0) "UNLOCK / EQUIP (${costCoins}C)" else "EQUIP PREVIEW",
+            buildBody = { box, _ ->
+                val stage = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(104)).apply { bottomMargin = dp(10) }
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#0B2040"), Color.parseColor("#040B1A"))
+                    ).apply {
+                        cornerRadius = dp(14).toFloat()
+                        setStroke(dp(2), cAcc)
+                    }
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                }
+
+                val pfpBox = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(14) }
+                }
+                if (pfpId.isNotBlank()) {
+                    val haloView = View(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(cAcc, Color.parseColor("#FDE047"))
+                        ).apply {
+                            shape = GradientDrawable.OVAL
+                            setStroke(dp(3), Color.WHITE)
+                        }
+                    }
+                    pfpBox.addView(haloView)
+                    ObjectAnimator.ofFloat(haloView, "rotation", 0f, 360f).apply {
+                        duration = 2400L
+                        repeatCount = ValueAnimator.INFINITE
+                        interpolator = LinearInterpolator()
+                        start()
+                    }
+                }
+                pfpBox.addView(TextView(activity).apply {
+                    text = playerName.take(1).uppercase(Locale.ENGLISH)
+                    setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#07152B")) }
+                    layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER)
+                })
+                stage.addView(pfpBox)
+
+                val nCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                val sampleName = TextView(activity).apply {
+                    text = "#1 $playerName"
+                    textSize = 18f; setTypeface(null, Typeface.BOLD)
+                }
+                when (glowId.ifBlank { "glow_top1_gold" }) {
+                    "glow_top1_gold" -> {
+                        sampleName.setTextColor(Color.parseColor("#FEF08A"))
+                        sampleName.setShadowLayer(14f, 0f, 0f, Color.parseColor("#F59E0B"))
+                    }
+                    "glow_cyan" -> {
+                        sampleName.setTextColor(Color.parseColor("#E0F2FE"))
+                        sampleName.setShadowLayer(14f, 0f, 0f, Color.parseColor("#00E5FF"))
+                    }
+                    "glow_violet" -> {
+                        sampleName.setTextColor(Color.parseColor("#F3E8FF"))
+                        sampleName.setShadowLayer(14f, 0f, 0f, Color.parseColor("#A855F7"))
+                    }
+                    "glow_crimson" -> {
+                        sampleName.setTextColor(Color.parseColor("#FFE4E6"))
+                        sampleName.setShadowLayer(14f, 0f, 0f, Color.parseColor("#EF4444"))
+                    }
+                    else -> {
+                        sampleName.setTextColor(Color.parseColor("#FEF08A"))
+                        sampleName.setShadowLayer(12f, 0f, 0f, Color.parseColor("#F59E0B"))
+                    }
+                }
+                nCol.addView(sampleName)
+                nCol.addView(TextView(activity).apply {
+                    text = "$rankLabel • $weeklyXp Weekly XP"
+                    setTextColor(Color.parseColor("#94A3B8")); textSize = 11f; setPadding(0, dp(3), 0, 0)
+                })
+                stage.addView(nCol)
+                box.addView(stage)
+
+                box.addView(TextView(activity).apply {
+                    text = "Live preview without any photo — shows how your Name Glow & PFP Ring look on Leaderboard & Status."
+                    setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.5f
+                })
+            },
+            onConfirm = { dlg ->
+                dlg.dismiss()
+                onApply()
+            }
+        )
+    }
+
+
         // --- MAIN RENDER FUNCTION ---
         renderSystemUi = {
             stopDungeonTicker()
@@ -2046,86 +2162,6 @@ object NovaSystemUi {
                                 if (ok) showFloatingSystemAlert(activity, "WIDGET EFFECT", msg, isWarning = false)
                                 else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                                 renderSystemUi()
-                            }
-                        )
-                    }
-
-                    // Live Name Glow & PFP Animation Preview Card (NO photo needed!)
-                    fun showNameAndPfpPreviewDialog(glowId: String, pfpId: String, titleStr: String, accentHexStr: String, costCoins: Int, onApply: () -> Unit) {
-                        val cAcc = Color.parseColor(accentHexStr)
-                        showHoloModalDialog(
-                            activity = activity,
-                            headerTag = "[ LIVE NAME & PFP PREVIEW ]",
-                            title = titleStr.uppercase(Locale.ENGLISH),
-                            accentColor = cAcc,
-                            secondaryColor = accent,
-                            positiveText = if (costCoins > 0) "UNLOCK / EQUIP (${costCoins}C)" else "EQUIP PREVIEW",
-                            buildBody = { box, den ->
-                                val stage = LinearLayout(activity).apply {
-                                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(104)).apply { bottomMargin = dp(10) }
-                                    background = GradientDrawable(
-                                        GradientDrawable.Orientation.LEFT_RIGHT,
-                                        intArrayOf(Color.parseColor("#0B2040"), Color.parseColor("#040B1A"))
-                                    ).apply {
-                                        cornerRadius = dp(14).toFloat()
-                                        setStroke(dp(2), cAcc)
-                                    }
-                                    setPadding(dp(16), dp(12), dp(16), dp(12))
-                                }
-
-                                val pfpBox = FrameLayout(activity).apply {
-                                    layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(14) }
-                                }
-                                if (pfpId.isNotBlank()) {
-                                    val haloView = View(activity).apply {
-                                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                                        background = GradientDrawable(
-                                            GradientDrawable.Orientation.TL_BR,
-                                            intArrayOf(cAcc, Color.parseColor("#FDE047"))
-                                        ).apply {
-                                            shape = GradientDrawable.OVAL
-                                            setStroke(dp(3), Color.WHITE)
-                                        }
-                                    }
-                                    pfpBox.addView(haloView)
-                                    ObjectAnimator.ofFloat(haloView, "rotation", 0f, 360f).apply {
-                                        duration = 2400L
-                                        repeatCount = ValueAnimator.INFINITE
-                                        interpolator = LinearInterpolator()
-                                        start()
-                                    }
-                                }
-                                pfpBox.addView(TextView(activity).apply {
-                                    text = snap.playerName.take(1).uppercase(Locale.ENGLISH)
-                                    setTextColor(Color.WHITE); textSize = 18f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
-                                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#07152B")) }
-                                    layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER)
-                                })
-                                stage.addView(pfpBox)
-
-                                val nCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-                                val sampleName = TextView(activity).apply {
-                                    text = "#1 ${snap.playerName}"
-                                    textSize = 18f; setTypeface(null, Typeface.BOLD)
-                                }
-                                applyNameGlow(sampleName, glowId.ifBlank { "glow_top1_gold" }, true)
-                                nCol.addView(sampleName)
-                                nCol.addView(TextView(activity).apply {
-                                    text = "${snap.rank.label} • ${snap.weeklyXpEarned} Weekly XP"
-                                    setTextColor(Color.parseColor("#94A3B8")); textSize = 11f; setPadding(0, dp(3), 0, 0)
-                                })
-                                stage.addView(nCol)
-                                box.addView(stage)
-
-                                box.addView(TextView(activity).apply {
-                                    text = "Live preview without any photo — shows how your Name Glow & PFP Ring look on Leaderboard & Status."
-                                    setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.5f
-                                })
-                            },
-                            onConfirm = { dlg ->
-                                dlg.dismiss()
-                                onApply()
                             }
                         )
                     }
@@ -2804,6 +2840,11 @@ object NovaSystemUi {
                                 setOnClickListener {
                                     if (item.tag == "NAME_GLOW" || item.tag == "PFP_ANIM") {
                                         showNameAndPfpPreviewDialog(
+                                            activity = activity,
+                                            playerName = snap.playerName,
+                                            rankLabel = snap.rank.label,
+                                            weeklyXp = snap.weeklyXpEarned,
+                                            defaultAccent = accent,
                                             glowId = if (item.tag == "NAME_GLOW") item.id else "",
                                             pfpId = if (item.tag == "PFP_ANIM") item.id else "",
                                             titleStr = item.name,

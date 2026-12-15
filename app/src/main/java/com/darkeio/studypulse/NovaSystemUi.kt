@@ -80,24 +80,38 @@ object NovaSystemUi {
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.6f * density
+            strokeWidth = 1.65f * density
         }
         private val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 0.9f * density
-            color = Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            strokeWidth = 0.85f * density
+            color = Color.argb(65, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
         }
-        private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val accentEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2.4f * density
             strokeCap = Paint.Cap.ROUND
             color = Color.parseColor("#E0F2FE")
         }
         private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val outerRect = RectF()
-        private val innerRect = RectF()
+        private val outerPath = Path()
+        private val innerPath = Path()
         private var lastW = -1
         private var lastH = -1
+        private var cutPx = 12f
+
+        private fun buildChamfer(l: Float, t: Float, r: Float, bot: Float, cut: Float, target: Path) {
+            target.reset()
+            target.moveTo(l + cut, t)
+            target.lineTo(r - cut, t)
+            target.lineTo(r, t + cut)
+            target.lineTo(r, bot - cut)
+            target.lineTo(r - cut, bot)
+            target.lineTo(l + cut, bot)
+            target.lineTo(l, bot - cut)
+            target.lineTo(l, t + cut)
+            target.close()
+        }
 
         override fun onBoundsChange(bounds: Rect) {
             super.onBoundsChange(bounds)
@@ -107,21 +121,27 @@ object NovaSystemUi {
             if (w != lastW || h != lastH) {
                 lastW = w
                 lastH = h
-                val pad = 1.5f * density
-                outerRect.set(bounds.left + pad, bounds.top + pad, bounds.right - pad, bounds.bottom - pad)
-                val inPad = 5.5f * density
-                innerRect.set(bounds.left + inPad, bounds.top + inPad, bounds.right - inPad, bounds.bottom - inPad)
-                bgPaint.shader = LinearGradient(
-                    outerRect.left, outerRect.top, outerRect.right, outerRect.bottom,
-                    bgTop, bgBot, Shader.TileMode.CLAMP
+                val pad = 1.6f * density
+                val l = bounds.left + pad
+                val t = bounds.top + pad
+                val r = bounds.right - pad
+                val bot = bounds.bottom - pad
+                cutPx = (cornerPx * 0.65f).coerceIn(8f * density, 14f * density)
+                buildChamfer(l, t, r, bot, cutPx, outerPath)
+                val inPad = 5.2f * density
+                buildChamfer(
+                    bounds.left + inPad,
+                    bounds.top + inPad,
+                    bounds.right - inPad,
+                    bounds.bottom - inPad,
+                    (cutPx - 3f * density).coerceAtLeast(5f * density),
+                    innerPath
                 )
-                borderPaint.shader = LinearGradient(
-                    outerRect.left, outerRect.top, outerRect.right, outerRect.bottom,
-                    accentColor, secondaryColor, Shader.TileMode.CLAMP
-                )
+                bgPaint.shader = LinearGradient(l, t, r, bot, bgTop, bgBot, Shader.TileMode.CLAMP)
+                borderPaint.shader = LinearGradient(l, t, r, bot, accentColor, secondaryColor, Shader.TileMode.CLAMP)
                 sheenPaint.shader = LinearGradient(
-                    0f, outerRect.top, 0f, outerRect.top + 28f * density,
-                    Color.argb(38, 224, 242, 254), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    0f, t, 0f, t + 30f * density,
+                    Color.argb(42, 224, 242, 254), Color.TRANSPARENT, Shader.TileMode.CLAMP
                 )
             }
         }
@@ -131,29 +151,52 @@ object NovaSystemUi {
                 onBoundsChange(bounds)
                 if (lastW <= 0 || lastH <= 0) return
             }
-            val clipPath = Path().apply { addRoundRect(outerRect, cornerPx, cornerPx, Path.Direction.CW) }
-            canvas.drawPath(clipPath, bgPaint)
+            canvas.drawPath(outerPath, bgPaint)
 
             if (frostSheen) {
                 canvas.save()
-                canvas.clipPath(clipPath)
-                canvas.drawRect(outerRect.left, outerRect.top, outerRect.right, outerRect.top + 28f * density, sheenPaint)
+                canvas.clipPath(outerPath)
+                canvas.drawRect(
+                    bounds.left.toFloat(),
+                    bounds.top.toFloat(),
+                    bounds.right.toFloat(),
+                    bounds.top + 30f * density,
+                    sheenPaint
+                )
                 canvas.restore()
             }
 
-            canvas.drawRoundRect(outerRect, cornerPx, cornerPx, borderPaint)
-            canvas.drawRoundRect(innerRect, (cornerPx - 4f * density).coerceAtLeast(4f), (cornerPx - 4f * density).coerceAtLeast(4f), innerBorderPaint)
+            canvas.drawPath(outerPath, borderPaint)
+            canvas.drawPath(innerPath, innerBorderPaint)
 
-            val bLen = 12f * density
-            val inset = 6.5f * density
-            val l = bounds.left + inset
-            val t = bounds.top + inset
-            val r = bounds.right - inset
-            val b = bounds.bottom - inset
-            canvas.drawLine(l, t + bLen, l, t, bracketPaint); canvas.drawLine(l, t, l + bLen, t, bracketPaint)
-            canvas.drawLine(r - bLen, t, r, t, bracketPaint); canvas.drawLine(r, t, r, t + bLen, bracketPaint)
-            canvas.drawLine(l, b - bLen, l, b, bracketPaint); canvas.drawLine(l, b, l + bLen, b, bracketPaint)
-            canvas.drawLine(r - bLen, b, r, b, bracketPaint); canvas.drawLine(r, b, r, b - bLen, bracketPaint)
+            // Crisp neon corner bevels hugging the exact 45-deg chamfers (ZERO overhang!)
+            val pad = 1.6f * density
+            val l = bounds.left + pad
+            val t = bounds.top + pad
+            val r = bounds.right - pad
+            val bot = bounds.bottom - pad
+            val c = cutPx
+            val wing = 11f * density
+
+            // Top-left bevel highlight
+            canvas.drawLine(l, t + c + wing * 0.5f, l, t + c, accentEdgePaint)
+            canvas.drawLine(l, t + c, l + c, t, accentEdgePaint)
+            canvas.drawLine(l + c, t, l + c + wing, t, accentEdgePaint)
+
+            // Top-right bevel highlight
+            canvas.drawLine(r - c - wing, t, r - c, t, accentEdgePaint)
+            canvas.drawLine(r - c, t, r, t + c, accentEdgePaint)
+            canvas.drawLine(r, t + c, r, t + c + wing * 0.5f, accentEdgePaint)
+
+            // Bottom-left bevel highlight
+            canvas.drawLine(l, bot - c - wing * 0.5f, l, bot - c, accentEdgePaint)
+            canvas.drawLine(l, bot - c, l + c, bot, accentEdgePaint)
+            canvas.drawLine(l + c, bot, l + c + wing, bot, accentEdgePaint)
+
+            // Bottom-right bevel highlight
+            canvas.drawLine(r - c - wing, bot, r - c, bot, accentEdgePaint)
+            canvas.drawLine(r - c, bot, r, bot - c, accentEdgePaint)
+            canvas.drawLine(r, bot - c, r, bot - c - wing * 0.5f, accentEdgePaint)
         }
 
         override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha; borderPaint.alpha = alpha }
@@ -1567,42 +1610,78 @@ object NovaSystemUi {
 
                 // ==================== SUB-TAB 1: [QUESTS & DAILY QUIZ & DUNGEON] ====================
                 1 -> {
-                    // 1. STRICT WAKE-UP QUEST (3:50 AM – 7:00 AM ONLY!)
-                    val wakeCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL; background = holoBg(18); setPadding(dp(16), dp(14), dp(16), dp(14))
+                    fun makeMiniTag(txt: String, textColorHex: String, bgColorHex: String, strokeHex: String): TextView {
+                        return TextView(activity).apply {
+                            text = txt
+                            setTextColor(Color.parseColor(textColorHex))
+                            textSize = 9.2f
+                            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(7).toFloat()
+                                setColor(Color.parseColor(bgColorHex))
+                                setStroke(dp(1), Color.parseColor(strokeHex))
+                            }
+                            setPadding(dp(8), dp(4), dp(8), dp(4))
+                        }
                     }
+
+                    // 1. WAKE-UP QUEST CARD (Clean header + status pill)
+                    val wakeCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL; background = holoBg(16); setPadding(dp(16), dp(14), dp(16), dp(14))
+                    }
+                    val wakeTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    wakeTop.addView(TextView(activity).apply {
+                        text = "[ WAKE-UP QUEST ]"
+                        setTextColor(accent); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.08f
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    wakeTop.addView(
+                        when {
+                            snap.wakeDoneToday -> makeMiniTag("CLEARED", "#34D399", "#2410B981", "#6634D399")
+                            snap.wakeWindowOpenNow -> makeMiniTag("OPEN NOW", "#030917", "#FDE047", "#FEF08A")
+                            else -> makeMiniTag("3:50 - 7:00 AM", "#94A3B8", "#241E293B", "#4464748B")
+                        }
+                    )
+                    wakeCard.addView(wakeTop)
+
                     wakeCard.addView(TextView(activity).apply {
-                        text = "[ WAKE-UP QUEST • STRICT 3:50 AM – 7:00 AM ]"
-                        setTextColor(accent); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        text = if (snap.wakeDoneToday) "Morning Awakening Complete" else "Morning Discipline Check-In"
+                        setTextColor(Color.WHITE); textSize = 15f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(6), 0, dp(3))
                     })
                     wakeCard.addView(TextView(activity).apply {
-                        text = if (snap.wakeDoneToday) "CLEARED! Morning alarm cancelled & Discipline awarded." else snap.wakeWindowHint
-                        setTextColor(Color.parseColor(if (snap.wakeDoneToday) "#34D399" else if (snap.wakeWindowOpenNow) "#FDE047" else "#94A3B8"))
-                        textSize = 12f; setPadding(0, dp(6), 0, dp(10))
+                        text = when {
+                            snap.wakeDoneToday -> "Morning alarm auto-cancelled • +DIS & Wake XP awarded for today."
+                            snap.wakeWindowOpenNow -> "Early Bird active! Solve a quick 5-sec warm-up to claim +15 to +20 XP."
+                            else -> "Strictly active between 3:50 AM and 7:00 AM. Opens again tomorrow morning."
+                        }
+                        setTextColor(Color.parseColor(if (snap.wakeDoneToday) "#6EE7B7" else if (snap.wakeWindowOpenNow) "#FDE047" else "#94A3B8"))
+                        textSize = 11.8f; setLineSpacing(dp(2).toFloat(), 1.12f)
                     })
                     if (!snap.wakeDoneToday) {
                         val canCheckIn = snap.wakeWindowOpenNow
                         wakeCard.addView(makeHoloActionBtn(
-                            if (canCheckIn) "I'M AWAKE — VERIFY NOW" else "LOCKED (OPENS 3:50 AM – 7:00 AM)",
-                            if (canCheckIn) "#38BDF8" else "#1E293B",
+                            if (canCheckIn) "VERIFY AWAKE NOW" else "LOCKED UNTIL 3:50 AM",
+                            if (canCheckIn) "#00E5FF" else "#1E293B",
                             if (canCheckIn) "#0284C7" else "#0F172A",
-                            if (canCheckIn) Color.WHITE else Color.parseColor("#64748B")
+                            if (canCheckIn) Color.parseColor("#030917") else Color.parseColor("#64748B")
                         ) {
                             showWakeUpChallengeDialog(accent, sec)
-                        }.apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) })
+                        }.apply {
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(11) }
+                        })
                     }
                     bodyContainer.addView(wakeCard)
 
-                    // 2. TODAY'S RANDOM QUIZ QUEST (Daily Mix / Special Subject / Speed Blitz / Sniper 80% — UID Linked!)
+                    // 2. DAILY QUIZ QUEST CARD (Sleek chips + Live Auto-Sync — ZERO Practice clutter in Quest mode!)
                     val dq = snap.dailyQuizQuest
                     val quizCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL; background = holoBg(20); setPadding(dp(16), dp(15), dp(16), dp(15))
+                        orientation = LinearLayout.VERTICAL; background = holoBg(18); setPadding(dp(16), dp(15), dp(16), dp(15))
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
                     }
                     val qTopRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                     qTopRow.addView(TextView(activity).apply {
-                        text = "[ TODAY'S QUIZ QUEST ]"
-                        setTextColor(Color.parseColor("#38BDF8")); textSize = 10.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        text = "[ DAILY QUIZ QUEST ]"
+                        setTextColor(accent); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.08f
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
                     qTopRow.addView(TextView(activity).apply {
@@ -1611,70 +1690,122 @@ object NovaSystemUi {
                         background = GradientDrawable(
                             GradientDrawable.Orientation.LEFT_RIGHT,
                             intArrayOf(Color.parseColor("#00E5FF"), Color.parseColor("#FDE047"))
-                        ).apply { cornerRadius = dp(8).toFloat() }
-                        setPadding(dp(7), dp(3), dp(7), dp(3))
+                        ).apply { cornerRadius = dp(7).toFloat() }
+                        setPadding(dp(8), dp(4), dp(8), dp(4))
                     })
                     quizCard.addView(qTopRow)
 
                     quizCard.addView(TextView(activity).apply {
                         text = dq.title
-                        setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(5), 0, dp(2))
-                    })
-                    quizCard.addView(TextView(activity).apply {
-                        text = "ID TRACKED: #${snap.linkedUidShort}  •  ${dq.questionCount} MCQs (${dq.secsPerQ}s/Q)  •  Pass ${dq.minPassPct}%+ -> +${dq.xpReward} XP (+${dq.coinBonus80}C at 80%+)"
-                        setTextColor(Color.parseColor("#7DD3FC")); textSize = 10f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(6), 0, dp(8))
                     })
 
-                    val quizDesc = if (snap.todayQuizDone) {
-                        val qPct = (snap.todayQuizScore * 100) / snap.todayQuizTotal.coerceAtLeast(1)
-                        "CLEARED TODAY! ${snap.todayQuizSubject}: ${snap.todayQuizScore}/${snap.todayQuizTotal} ($qPct%) • 80%+ Passes: ${snap.totalQuiz80Passes}/10"
-                    } else {
-                        "Every day The System rolls a fresh Random Quest (All-Subject Daily Mix, Special Subject, Speed Blitz or Sniper 80%). Your UID auto-tracks score back into NovaPulse!"
-                    }
-                    quizCard.addView(TextView(activity).apply {
-                        text = quizDesc
-                        setTextColor(Color.parseColor(if (snap.todayQuizDone) "#34D399" else "#CBD5E1"))
-                        textSize = 11.5f; setPadding(0, dp(6), 0, dp(10))
+                    // Clean 3-Chip Metadata Strip (replaces cramped text!)
+                    val qChipsRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                    qChipsRow.addView(makeMiniTag("${dq.questionCount} MCQs • ${dq.secsPerQ}s", "#7DD3FC", "#240EA5E9", "#5538BDF8").apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                     })
-                    val qBtnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-                    qBtnRow.addView(makeHoloActionBtn(if (snap.todayQuizDone) "PRACTICE QUIZ" else "START QUEST GATE", "#00E5FF", "#2563EB", Color.parseColor("#030917")) {
+                    qChipsRow.addView(makeMiniTag("PASS ${dq.minPassPct}%+", "#BAE6FD", "#2438BDF8", "#557DD3FC").apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                    })
+                    qChipsRow.addView(makeMiniTag("+${dq.xpReward} XP • +${dq.coinBonus80}C", "#FDE047", "#24F59E0B", "#66FDE047"))
+                    quizCard.addView(qChipsRow)
+
+                    if (snap.todayQuizDone) {
+                        val qPct = (snap.todayQuizScore * 100) / snap.todayQuizTotal.coerceAtLeast(1)
+                        val clearedBox = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(11).toFloat()
+                                setColor(Color.parseColor("#2410B981"))
+                                setStroke(dp(1), Color.parseColor("#6634D399"))
+                            }
+                            setPadding(dp(11), dp(9), dp(11), dp(9))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                        }
+                        val cLeft = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                        cLeft.addView(TextView(activity).apply {
+                            text = "CLEARED • ${snap.todayQuizScore}/${snap.todayQuizTotal} ($qPct%)"
+                            setTextColor(Color.parseColor("#34D399")); textSize = 12.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        })
+                        cLeft.addView(TextView(activity).apply {
+                            text = "${snap.todayQuizSubject} • Auto-Synced (#${snap.linkedUidShort})"
+                            setTextColor(Color.parseColor("#A7F3D0")); textSize = 10.5f; setPadding(0, dp(2), 0, 0)
+                        })
+                        clearedBox.addView(cLeft)
+                        clearedBox.addView(makeMiniTag("80%+: ${snap.totalQuiz80Passes}/10", "#FDE047", "#26F59E0B", "#55FDE047"))
+                        quizCard.addView(clearedBox)
+                    } else {
+                        quizCard.addView(TextView(activity).apply {
+                            text = "Auto-Sync ON (#${snap.linkedUidShort}) • Score & XP sync instantly the moment you finish."
+                            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.5f; setLineSpacing(dp(2).toFloat(), 1.12f); setPadding(0, dp(9), 0, 0)
+                        })
+                    }
+
+                    val qBtnRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+                    }
+                    qBtnRow.addView(makeHoloActionBtn(
+                        if (snap.todayQuizDone) "PRACTICE MODE" else "ENTER QUEST GATE",
+                        "#00E5FF", "#2563EB", Color.parseColor("#030917")
+                    ) {
+                        NovaSystemEngine.startListeningForTodayQuizSync(activity.applicationContext)
                         try {
                             val url = NovaSystemEngine.buildQuizLaunchUrl(activity, asQuest = !snap.todayQuizDone)
                             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         } catch (_: Throwable) {
                             Toast.makeText(activity, "Open getnovapulse.vercel.app/quiz.html in browser", Toast.LENGTH_LONG).show()
                         }
-                    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) } })
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, if (snap.todayQuizDone) 1.55f else 1f)
+                            .apply { if (snap.todayQuizDone) marginEnd = dp(8) }
+                    })
 
-                    qBtnRow.addView(makeHoloActionBtn("SYNC SCORE", "#102A4C", "#07162E", Color.parseColor("#7DD3FC")) {
-                        Toast.makeText(activity, "Checking Firebase for ID #${snap.linkedUidShort}...", Toast.LENGTH_SHORT).show()
-                        NovaSystemEngine.syncQuizResultFromFirebase(activity) { ok, msg ->
-                            showFloatingSystemAlert(activity, if (ok) "QUIZ SYNCED!" else "QUIZ SYNC", msg, isWarning = !ok)
-                            renderSystemUi()
-                        }
-                    }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f) })
+                    if (snap.todayQuizDone) {
+                        qBtnRow.addView(makeHoloActionBtn("SYNC", "#102A4C", "#07162E", Color.parseColor("#7DD3FC")) {
+                            NovaSystemEngine.syncQuizResultFromFirebase(activity) { ok, msg ->
+                                showFloatingSystemAlert(activity, if (ok) "QUEST SYNCED!" else "SYNC STATUS", msg, isWarning = !ok)
+                                renderSystemUi()
+                            }
+                        }.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.55f) })
+                    }
                     quizCard.addView(qBtnRow)
                     bodyContainer.addView(quizCard)
 
-                    // 3. ENTER STUDY DUNGEON CARD
+                    // 3. STUDY DUNGEON CARD (Clean chips + crisp copy)
                     val dun = snap.dungeon
                     val dunCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL; background = holoBg(20); setPadding(dp(16), dp(16), dp(16), dp(16))
+                        orientation = LinearLayout.VERTICAL; background = holoBg(18); setPadding(dp(16), dp(15), dp(16), dp(15))
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
                     }
-                    dunCard.addView(TextView(activity).apply {
-                        text = if (dun.active) "[ STUDY DUNGEON — ACTIVE ]" else "[ ENTER STUDY DUNGEON ]"
-                        setTextColor(if (dun.active) Color.parseColor("#34D399") else accent); textSize = 11f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    val dunTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    dunTop.addView(TextView(activity).apply {
+                        text = if (dun.active) "[ STUDY DUNGEON • LIVE ]" else "[ STUDY DUNGEON ]"
+                        setTextColor(if (dun.active) Color.parseColor("#34D399") else accent); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.08f
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
-                    dunCard.addView(TextView(activity).apply {
-                        text = "Anti-Cheat Rate: 5 XP/hour (Max ${dun.dungeonMaxXpToday} XP/day • Earned: ${dun.dungeonXpToday}/${dun.dungeonMaxXpToday} XP)"
-                        setTextColor(Color.parseColor("#FDE047")); textSize = 11f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setPadding(0, dp(4), 0, dp(6))
-                    })
+                    dunTop.addView(makeMiniTag("TODAY: ${dun.dungeonXpToday}/${dun.dungeonMaxXpToday} XP", "#FDE047", "#26F59E0B", "#66FDE047"))
+                    dunCard.addView(dunTop)
 
                     if (!dun.active) {
                         dunCard.addView(TextView(activity).apply {
-                            text = "Lock phone & study with books. Safe apps & Parent Pause freeze timer + 40m Awake Check cleanly."
-                            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.8f; setPadding(0, 0, 0, dp(12))
+                            text = "Deep Focus Book Session"
+                            setTextColor(Color.WHITE); textSize = 16f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(6), 0, dp(8))
+                        })
+                        val dChips = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                        dChips.addView(makeMiniTag("+5 XP / HR", "#34D399", "#2410B981", "#5534D399").apply {
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                        })
+                        dChips.addView(makeMiniTag("40M CHECK", "#7DD3FC", "#240EA5E9", "#5538BDF8").apply {
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                        })
+                        dChips.addView(makeMiniTag("PARENT PAUSE", "#C084FC", "#248B5CF6", "#55C084FC"))
+                        dunCard.addView(dChips)
+
+                        dunCard.addView(TextView(activity).apply {
+                            text = "Lock your phone & study with books. Parent Pause safely freezes both timer and awake check."
+                            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.8f; setLineSpacing(dp(2).toFloat(), 1.14f); setPadding(0, dp(9), 0, dp(12))
                         })
                         dunCard.addView(makeHoloActionBtn("ENTER DUNGEON", "#00E5FF", "#2563EB", Color.parseColor("#030917")) {
                             val (ok, msg) = NovaSystemEngine.startDungeon(activity)
@@ -1686,16 +1817,16 @@ object NovaSystemUi {
                         val clockTv = TextView(activity).apply {
                             text = String.format(Locale.ENGLISH, "%02d:%02d:%02d", totalSec / 3600L, (totalSec % 3600L) / 60L, totalSec % 60L)
                             setTextColor(if (dun.paused) Color.parseColor("#FDE047") else Color.WHITE)
-                            textSize = 34f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(4))
+                            textSize = 34f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(4))
                         }
                         liveDungeonClockTv = clockTv
                         dunCard.addView(clockTv)
                         dunCard.addView(TextView(activity).apply {
-                            text = if (dun.paused) "PAUSED (${dun.pauseReason.ifBlank { "Parent Pause" }}) • Awake Check Frozen" else "RUNNING • Lock phone & focus!"
-                            setTextColor(Color.parseColor(if (dun.paused) "#FDE047" else "#34D399")); textSize = 11f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12))
+                            text = if (dun.paused) "PAUSED (${dun.pauseReason.ifBlank { "Parent Pause" }}) • Awake Check Frozen" else "SESSION RUNNING • Stay locked in with books!"
+                            setTextColor(Color.parseColor(if (dun.paused) "#FDE047" else "#34D399")); textSize = 11.2f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12))
                         })
                         if (dun.awakeCheckPending) {
-                            dunCard.addView(makeHoloActionBtn("CONFIRM I AM AWAKE!", "#FDE047", "#F59E0B", Color.parseColor("#030917")) {
+                            dunCard.addView(makeHoloActionBtn("CONFIRM I AM AWAKE", "#FDE047", "#F59E0B", Color.parseColor("#030917")) {
                                 val (_, msg) = NovaSystemEngine.confirmDungeonAwakeCheck(activity)
                                 Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                                 renderSystemUi()
@@ -1722,25 +1853,43 @@ object NovaSystemUi {
                     }
                     bodyContainer.addView(dunCard)
 
-                    // 4. 30% WEEKLY OFFLINE STUDY QUOTA CARD
+                    // 4. OFFLINE BOOK STUDY QUOTA CARD
                     val offCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL; background = holoBg(18); setPadding(dp(16), dp(14), dp(16), dp(14))
+                        orientation = LinearLayout.VERTICAL; background = holoBg(18); setPadding(dp(16), dp(15), dp(16), dp(15))
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
                     }
                     val remOff = (snap.weeklyOfflineQuotaMin - snap.weeklyOfflineUsedMin).coerceAtLeast(0)
                     val offPct = ((snap.weeklyOfflineUsedMin * 100) / snap.weeklyOfflineQuotaMin.coerceAtLeast(1)).coerceIn(0, 100)
-                    offCard.addView(TextView(activity).apply { text = "[ WEEKLY 30% OFFLINE QUOTA ]"; setTextColor(accent); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
-                    offCard.addView(TextView(activity).apply {
-                        text = "Used: ${NovaSystemEngine.formatMinShort(snap.weeklyOfflineUsedMin)} / ${NovaSystemEngine.formatMinShort(snap.weeklyOfflineQuotaMin)}  (Left: ${NovaSystemEngine.formatMinShort(remOff)})"
-                        setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setPadding(0, dp(4), 0, 0)
+                    val offTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    offTop.addView(TextView(activity).apply {
+                        text = "[ OFFLINE BOOK STUDY ]"
+                        setTextColor(accent); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.08f
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
+                    offTop.addView(makeMiniTag("30% WEEKLY", "#C084FC", "#248B5CF6", "#66C084FC"))
+                    offCard.addView(offTop)
+
+                    val offStatRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7); bottomMargin = dp(2) }
+                    }
+                    offStatRow.addView(TextView(activity).apply {
+                        text = "${NovaSystemEngine.formatMinShort(snap.weeklyOfflineUsedMin)} / ${NovaSystemEngine.formatMinShort(snap.weeklyOfflineQuotaMin)}"
+                        setTextColor(Color.WHITE); textSize = 17f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    offStatRow.addView(TextView(activity).apply {
+                        text = "${NovaSystemEngine.formatMinShort(remOff)} LEFT"
+                        setTextColor(Color.parseColor("#A78BFA")); textSize = 11f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    })
+                    offCard.addView(offStatRow)
                     offCard.addView(makeHoloProgressBar(offPct, Color.parseColor("#A78BFA")))
                     offCard.addView(makeHoloActionBtn(
-                        if (remOff > 0) "+ LOG BOOK / OFFLINE STUDY" else "QUOTA LOCKED UNTIL MONDAY",
-                        if (remOff > 0) "#1D4ED8" else "#1E293B",
+                        if (remOff > 0) "+ LOG OFFLINE STUDY" else "QUOTA LOCKED UNTIL MONDAY",
+                        if (remOff > 0) "#2563EB" else "#1E293B",
                         if (remOff > 0) "#4F46E5" else "#0F172A"
                     ) { showClaimOfflineStudyDialog(remOff, accent, sec) }.apply {
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
                     })
                     val recentLogs = NovaSystemEngine.getOfflineLogs(activity).take(3)
                     if (recentLogs.isNotEmpty()) {
@@ -1748,7 +1897,7 @@ object NovaSystemUi {
                         for (log in recentLogs) {
                             offCard.addView(TextView(activity).apply {
                                 text = "• ${log.minutes}m — ${log.topic} (${fmt.format(Date(log.timestampMs))})"
-                                setTextColor(Color.parseColor("#94A3B8")); textSize = 10.5f; setPadding(dp(2), dp(6), dp(2), 0)
+                                setTextColor(Color.parseColor("#94A3B8")); textSize = 10.8f; setPadding(dp(2), dp(6), dp(2), 0)
                             })
                         }
                     }
@@ -1756,17 +1905,33 @@ object NovaSystemUi {
 
                     // 5. WEEKLY BOSS RAID CARD
                     val bossCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL; background = holoBg(18); setPadding(dp(16), dp(14), dp(16), dp(14))
+                        orientation = LinearLayout.VERTICAL; background = holoBg(18); setPadding(dp(16), dp(15), dp(16), dp(15))
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
                     }
-                    bossCard.addView(TextView(activity).apply { text = "[ WEEKLY BOSS RAID • +40 XP & +10 COINS ]"; setTextColor(Color.parseColor("#FDE047")); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
+                    val bossTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    bossTop.addView(TextView(activity).apply {
+                        text = "[ WEEKLY BOSS RAID ]"
+                        setTextColor(Color.parseColor("#FDE047")); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.08f
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    bossTop.addView(
+                        if (snap.bossRaidDoneThisWeek) makeMiniTag("CONQUERED", "#34D399", "#2410B981", "#6634D399")
+                        else makeMiniTag("+40 XP • +10C", "#030917", "#FDE047", "#FEF08A")
+                    )
+                    bossCard.addView(bossTop)
+
                     bossCard.addView(TextView(activity).apply {
-                        text = if (snap.bossRaidDoneThisWeek) "CONQUERED THIS WEEK! Next Boss Raid unlocks Monday." else "Solve 1 full 3-hour UP Board PYQ paper or major chapter revision."
-                        setTextColor(Color.parseColor(if (snap.bossRaidDoneThisWeek) "#34D399" else "#CBD5E1")); textSize = 12f; setPadding(0, dp(5), 0, dp(10))
+                        text = if (snap.bossRaidDoneThisWeek) "Weekly Boss Conquered" else "3-Hour Full Board PYQ Paper"
+                        setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(6), 0, dp(3))
+                    })
+                    bossCard.addView(TextView(activity).apply {
+                        text = if (snap.bossRaidDoneThisWeek) "Reward claimed! Next Boss Raid unlocks Monday at 5:00 AM." else "Complete 1 full 3-hour UP Board PYQ paper or major chapter mock to defeat the Boss."
+                        setTextColor(Color.parseColor(if (snap.bossRaidDoneThisWeek) "#6EE7B7" else "#CBD5E1"))
+                        textSize = 11.8f; setLineSpacing(dp(2).toFloat(), 1.12f)
                     })
                     if (!snap.bossRaidDoneThisWeek) {
-                        bossCard.addView(makeHoloActionBtn("CLAIM WEEKLY BOSS RAID", "#F59E0B", "#D97706", Color.parseColor("#030917")) { showBossRaidDialog(accent, sec) }.apply {
-                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        bossCard.addView(makeHoloActionBtn("CLAIM BOSS RAID", "#F59E0B", "#D97706", Color.parseColor("#030917")) { showBossRaidDialog(accent, sec) }.apply {
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(11) }
                         })
                     }
                     bodyContainer.addView(bossCard)

@@ -122,6 +122,8 @@ object WidgetRefreshHelper {
 
         val greetIds = manager.getAppWidgetIds(ComponentName(context, GreetingsWidgetProvider::class.java))
         for (id in greetIds) GreetingsWidgetProvider.updateSingle(context, manager, id)
+
+        SystemStatusWidgetProvider.updateAll(context)
     }
 
     fun buildMainPendingIntent(context: Context, actionTag: String, reqCode: Int): PendingIntent {
@@ -399,15 +401,34 @@ object WidgetRefreshHelper {
             canvas.restore()
             raw.recycle()
 
+            // Subtle Winter Frost top ice sheen + corner crystalline snowflakes (keeps photo 100% clear!)
+            canvas.save()
+            canvas.clipPath(clipPath)
+            canvas.drawRect(
+                RectF(photoRect.left, photoRect.top, photoRect.right, photoRect.top + photoRect.height() * 0.14f),
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, photoRect.top, 0f, photoRect.top + photoRect.height() * 0.14f,
+                        Color.argb(85, 224, 242, 254),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+            )
+            val fRad = (minDim * 0.032f).coerceIn(14f, 24f)
+            LiquidGlassWidgetPainter.drawCrystalSnowflake(canvas, photoRect.left + fRad * 2.1f, photoRect.top + fRad * 1.9f, fRad, 175)
+            LiquidGlassWidgetPainter.drawCrystalSnowflake(canvas, photoRect.right - fRad * 2.1f, photoRect.top + fRad * 1.9f, fRad * 0.85f, 155)
+            canvas.restore()
+
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = stroke
                 shader = LinearGradient(
                     0f, 0f, targetW.toFloat(), targetH.toFloat(),
                     intArrayOf(
+                        Color.parseColor("#E0F2FE"),
                         Color.parseColor("#38BDF8"),
-                        Color.parseColor("#60A5FA"),
-                        Color.parseColor("#FBBF24")
+                        Color.parseColor("#BAE6FD")
                     ),
                     floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
@@ -456,6 +477,113 @@ internal object LiquidGlassWidgetPainter {
             bgMid = Color.parseColor("#E8050B18"),
             bgRight = Color.parseColor("#DF0B1830")
         )
+    }
+
+    fun drawCrystalSnowflake(c: Canvas, cx: Float, cy: Float, radius: Float, alpha: Int = 145) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (radius * 0.13f).coerceIn(1.4f, 3.2f)
+            strokeCap = Paint.Cap.ROUND
+            color = Color.argb(alpha.coerceIn(20, 255), 224, 242, 254)
+        }
+        val piOver3 = Math.PI / 3.0
+        for (i in 0 until 6) {
+            val ang = piOver3 * i - Math.PI / 2.0
+            val ex = cx + (radius * cos(ang)).toFloat()
+            val ey = cy + (radius * sin(ang)).toFloat()
+            c.drawLine(cx, cy, ex, ey, p)
+            val mx = cx + (radius * 0.62f * cos(ang)).toFloat()
+            val my = cy + (radius * 0.62f * sin(ang)).toFloat()
+            val br = radius * 0.34f
+            for (side in intArrayOf(-1, 1)) {
+                val bAng = ang + side * (Math.PI / 4.2)
+                c.drawLine(
+                    mx, my,
+                    mx + (br * cos(bAng)).toFloat(),
+                    my + (br * sin(bAng)).toFloat(),
+                    p
+                )
+            }
+        }
+        c.drawCircle(cx, cy, (radius * 0.14f).coerceAtLeast(1.5f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb((alpha + 35).coerceAtMost(255), 255, 255, 255)
+        })
+    }
+
+    fun drawWinterFrostOverlay(c: Canvas, rect: RectF, radius: Float) {
+        val w = rect.width()
+        val h = rect.height()
+        if (w <= 20f || h <= 20f) return
+        val isSlimPill = h < 230f
+
+        // 1. Icy Top Frost Mist Wash
+        val mistH = (h * (if (isSlimPill) 0.34f else 0.24f)).coerceIn(32f, 118f)
+        c.drawRect(
+            RectF(rect.left, rect.top, rect.right, rect.top + mistH),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, rect.top, 0f, rect.top + mistH,
+                    intArrayOf(
+                        Color.argb(if (isSlimPill) 54 else 68, 224, 242, 254),
+                        Color.argb(24, 125, 211, 252),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+        )
+
+        // 2. Soft Sculpted Snowdrift Cap along top glass edge (keeps all text 100% clear!)
+        val capDepth = (h * (if (isSlimPill) 0.065f else 0.048f)).coerceIn(7f, 22f)
+        val snowPath = Path().apply {
+            moveTo(rect.left, rect.top)
+            lineTo(rect.right, rect.top)
+            lineTo(rect.right, rect.top + capDepth * 0.85f)
+            cubicTo(
+                rect.left + w * 0.78f, rect.top + capDepth * 1.45f,
+                rect.left + w * 0.58f, rect.top + capDepth * 0.45f,
+                rect.left + w * 0.38f, rect.top + capDepth * 1.30f
+            )
+            cubicTo(
+                rect.left + w * 0.22f, rect.top + capDepth * 1.70f,
+                rect.left + w * 0.10f, rect.top + capDepth * 0.65f,
+                rect.left, rect.top + capDepth * 1.05f
+            )
+            close()
+        }
+        c.drawPath(snowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, rect.top, 0f, rect.top + capDepth * 1.6f,
+                Color.argb(145, 240, 249, 255),
+                Color.argb(42, 186, 230, 253),
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // 3. Crisp Crystalline 6-Point Snowflakes in upper corners & ambient winter dust
+        val flakeR = (minOf(w, h) * (if (isSlimPill) 0.085f else 0.045f)).coerceIn(9f, 22f)
+        drawCrystalSnowflake(c, rect.right - flakeR * 2.4f, rect.top + flakeR * 2.1f, flakeR, if (isSlimPill) 115 else 150)
+        if (!isSlimPill) {
+            drawCrystalSnowflake(c, rect.left + flakeR * 2.5f, rect.top + flakeR * 2.3f, flakeR * 0.78f, 125)
+            drawCrystalSnowflake(c, rect.right - w * 0.26f, rect.bottom - flakeR * 2.1f, flakeR * 0.68f, 95)
+        }
+
+        // Subtle falling snow bokeh dots
+        val dotP = Paint(Paint.ANTI_ALIAS_FLAG)
+        val specks = arrayOf(
+            floatArrayOf(0.14f, 0.18f, 3.0f, 125f),
+            floatArrayOf(0.32f, 0.12f, 2.2f, 110f),
+            floatArrayOf(0.54f, 0.16f, 2.8f, 120f),
+            floatArrayOf(0.73f, 0.13f, 2.4f, 115f),
+            floatArrayOf(0.88f, 0.34f, 2.5f, 95f),
+            floatArrayOf(0.08f, 0.62f, 2.2f, 85f),
+            floatArrayOf(0.64f, 0.84f, 2.6f, 90f)
+        )
+        for (sp in specks) {
+            dotP.color = Color.argb(sp[3].toInt(), 224, 242, 254)
+            c.drawCircle(rect.left + w * sp[0], rect.top + h * sp[1], sp[2], dotP)
+        }
     }
 
     fun drawObsidianCard(
@@ -510,6 +638,10 @@ internal object LiquidGlassWidgetPainter {
                 )
             }
         )
+
+        // Default Winter Frost Effect across ALL Liquid-Glass Widgets!
+        drawWinterFrostOverlay(c, rect, radius)
+
         c.restore()
 
         c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -518,11 +650,11 @@ internal object LiquidGlassWidgetPainter {
             shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
-                    Color.argb(190, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
-                    Color.argb(115, 255, 255, 255),
+                    Color.argb(220, 224, 242, 254),
+                    Color.argb(195, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
                     Color.argb(185, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
                 ),
-                floatArrayOf(0f, 0.52f, 1f),
+                floatArrayOf(0f, 0.48f, 1f),
                 Shader.TileMode.CLAMP
             )
         })
@@ -1198,12 +1330,31 @@ internal object LiquidGlassWidgetPainter {
                 tickPaint
             )
         }
+        // Winter Frost upper crystal dome sheen + subtle snowflakes on dial perimeter
+        c.save()
+        c.clipPath(Path().apply { addCircle(cx, cy, outerR - 2f, Path.Direction.CW) })
+        c.drawRect(
+            RectF(cx - outerR, cy - outerR, cx + outerR, cy - outerR * 0.25f),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, cy - outerR, 0f, cy - outerR * 0.25f,
+                    Color.argb(72, 224, 242, 254),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            }
+        )
+        drawCrystalSnowflake(c, cx, cy - outerR * 0.72f, 14f, 165)
+        drawCrystalSnowflake(c, cx - outerR * 0.56f, cy - outerR * 0.42f, 9f, 125)
+        drawCrystalSnowflake(c, cx + outerR * 0.56f, cy - outerR * 0.42f, 9f, 125)
+        c.restore()
+
         c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 3.8f
             shader = LinearGradient(
                 cx - outerR, cy - outerR, cx + outerR, cy + outerR,
-                intArrayOf(pal.accent1, Color.argb(130, 255, 255, 255), pal.accent2),
+                intArrayOf(Color.parseColor("#E0F2FE"), pal.accent1, pal.accent2),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -2242,78 +2393,78 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
 
         private fun getGreetingSlot(hour: Int): GreetingSlot = when (hour) {
             in 5..11 -> GreetingSlot(
-                title = "Good Morning",
+                title = "Chilly Morning",
                 iconKind = "sunrise",
-                accent1 = Color.parseColor("#FDE047"),
-                accent2 = Color.parseColor("#38BDF8"),
-                bgTop = Color.parseColor("#DF1A1624"),
-                bgBot = Color.parseColor("#EA071022"),
+                accent1 = Color.parseColor("#BAE6FD"),
+                accent2 = Color.parseColor("#FDE047"),
+                bgTop = Color.parseColor("#DF0C223B"),
+                bgBot = Color.parseColor("#EA050E1E"),
                 messages = listOf(
-                    "New sunrise, fresh energy — make today truly yours.",
-                    "Start small, stay steady, and let today surprise you.",
-                    "Wishing you a calm mind and a bright day ahead.",
-                    "Every small win this morning builds your future.",
-                    "Breathe deep, smile wide, and own this morning!"
+                    "Crisp winter morning, warm chai & deep focus — own today!",
+                    "Cold air outside, fire inside — lock in and shine.",
+                    "Misty sunrise, fresh energy — every winter hour counts.",
+                    "Stay warm, stay steady, and build your rank today.",
+                    "Breathe in the cool morning air and crush your goals!"
                 )
             )
             in 12..16 -> GreetingSlot(
-                title = "Good Afternoon",
+                title = "Winter Sun",
                 iconKind = "sun",
-                accent1 = Color.parseColor("#FBBF24"),
-                accent2 = Color.parseColor("#60A5FA"),
-                bgTop = Color.parseColor("#DF121D33"),
-                bgBot = Color.parseColor("#EA050D1E"),
+                accent1 = Color.parseColor("#7DD3FC"),
+                accent2 = Color.parseColor("#FBBF24"),
+                bgTop = Color.parseColor("#DF0D1E38"),
+                bgBot = Color.parseColor("#EA040C1C"),
                 messages = listOf(
-                    "Halfway through the day — hydrate and keep shining.",
-                    "Take a quick breather; you are doing better than you think.",
-                    "Stay calm, stay focused, and finish the afternoon strong.",
-                    "One steady step at a time turns goals into reality.",
-                    "Keep your pace gentle and your mind crystal clear."
+                    "Warm winter sunlight & sharp focus — keep your streak alive.",
+                    "Halfway through the day — hydrate and finish strong.",
+                    "Cool breeze, calm mind — turn today's effort into results.",
+                    "One steady chapter at a time makes winter unforgettable.",
+                    "Stay cozy, stay locked in, and let nothing distract you."
                 )
             )
             in 17..20 -> GreetingSlot(
-                title = "Good Evening",
+                title = "Cozy Evening",
                 iconKind = "sunset",
-                accent1 = Color.parseColor("#FB923C"),
+                accent1 = Color.parseColor("#38BDF8"),
                 accent2 = Color.parseColor("#F472B6"),
-                bgTop = Color.parseColor("#DF221028"),
-                bgBot = Color.parseColor("#EA080B1C"),
+                bgTop = Color.parseColor("#DF151836"),
+                bgBot = Color.parseColor("#EA060A1A"),
                 messages = listOf(
-                    "Golden hour peace — unwind, recharge, and feel proud.",
-                    "Soft evening vibes: a little music, a little magic.",
-                    "Let the day's stress fade with the sunset tonight.",
-                    "Be proud of every effort you gave today.",
-                    "Slow down this evening and enjoy the quiet glow."
+                    "Chilly evening, lo-fi beats & deep revision — pure magic.",
+                    "Wrap up warm and finish tonight's target with pride.",
+                    "Cold twilight glow — unwind, recharge, and stay sharp.",
+                    "Be proud of every focused minute you earned today.",
+                    "Soft winter dusk: a little music, a lot of progress."
                 )
             )
             in 21..23 -> GreetingSlot(
-                title = "Good Night",
+                title = "Frosty Night",
                 iconKind = "moon",
-                accent1 = Color.parseColor("#818CF8"),
-                accent2 = Color.parseColor("#38BDF8"),
-                bgTop = Color.parseColor("#DF0C1330"),
-                bgBot = Color.parseColor("#EE040714"),
+                accent1 = Color.parseColor("#93C5FD"),
+                accent2 = Color.parseColor("#818CF8"),
+                bgTop = Color.parseColor("#DF091733"),
+                bgBot = Color.parseColor("#EE030714"),
                 messages = listOf(
-                    "Peaceful night, sweet dreams — you earned your rest.",
-                    "Let today go gently; tomorrow brings a brand-new start.",
-                    "Rest your mind tonight and wake up stronger tomorrow.",
-                    "Calm stars above, quiet peace within — sleep well.",
-                    "Put the worries away and drift into restful sleep."
+                    "Warm blanket, calm mind — rest well and wake up stronger.",
+                    "Winter stars above, peaceful sleep ahead — you earned it.",
+                    "Let today go gently; a crisp new morning awaits you.",
+                    "Cozy night, deep rest — recharge for tomorrow's climb.",
+                    "Put the worries away and drift into peaceful winter sleep."
                 )
             )
             else -> GreetingSlot(
-                title = "Late Night",
+                title = "Winter Midnight",
                 iconKind = "stars",
-                accent1 = Color.parseColor("#C084FC"),
-                accent2 = Color.parseColor("#FDE047"),
-                bgTop = Color.parseColor("#DF110C29"),
-                bgBot = Color.parseColor("#EE040612"),
+                accent1 = Color.parseColor("#BAE6FD"),
+                accent2 = Color.parseColor("#C084FC"),
+                bgTop = Color.parseColor("#DF0C1330"),
+                bgBot = Color.parseColor("#EE030612"),
                 messages = listOf(
-                    "Quiet hours, sharp mind — remember to rest soon too.",
-                    "While the world sleeps, your dreams are taking shape.",
-                    "Midnight stillness is special — stay gentle with yourself.",
-                    "Under the starry sky, keep believing in your journey.",
-                    "A little late-night focus, then deep peaceful sleep."
+                    "Silent frosty night, sharp mind — remember to rest soon too.",
+                    "While the winter world sleeps, your future is taking shape.",
+                    "Midnight chill & quiet focus — stay warm and kind to yourself.",
+                    "Under the starry winter sky, keep believing in your journey.",
+                    "One quick revision, then deep cozy sleep — you got this."
                 )
             )
         }

@@ -138,6 +138,8 @@ object NovaSystemEngine {
         val coins: Int,
         val streakDays: Int,
         val streakShields: Int,
+        val mercyScrolls: Int,
+        val isDeveloperMode: Boolean,
         val statInt: Int,
         val statFoc: Int,
         val statDis: Int,
@@ -273,6 +275,56 @@ object NovaSystemEngine {
         "com.ea.gp.",
         "com.gameloft."
     )
+
+    // Developer/Admin strict filters: ONLY BGMI tracked in games, Facebook excluded from social!
+    private val BGMI_ONLY_PACKAGES = setOf(
+        "com.pubg.imobile",
+        "com.tencent.ig"
+    )
+    private val FACEBOOK_PACKAGES = setOf(
+        "com.facebook.katana",
+        "com.facebook.lite"
+    )
+
+    // Clean display names so Android 11+ package visibility never shows raw package IDs
+    private val FRIENDLY_APP_NAMES = mapOf(
+        "com.pubg.imobile" to "BGMI",
+        "com.tencent.ig" to "PUBG Mobile",
+        "com.dts.freefiremax" to "Free Fire MAX",
+        "com.dts.freefireth" to "Free Fire",
+        "com.mojang.minecraftpe" to "Minecraft",
+        "com.activision.callofduty.shooter" to "Call of Duty Mobile",
+        "com.roblox.client" to "Roblox",
+        "com.ludo.king" to "Ludo King",
+        "com.kiloo.subwaysurf" to "Subway Surfers",
+        "com.imangi.templerun" to "Temple Run",
+        "com.imangi.templerun2" to "Temple Run 2",
+        "com.supercell.clashofclans" to "Clash of Clans",
+        "com.supercell.clashroyale" to "Clash Royale",
+        "com.supercell.brawlstars" to "Brawl Stars",
+        "com.instagram.android" to "Instagram",
+        "com.instagram.lite" to "Instagram Lite",
+        "com.snapchat.android" to "Snapchat",
+        "com.facebook.katana" to "Facebook",
+        "com.facebook.lite" to "Facebook Lite",
+        "com.twitter.android" to "X (Twitter)",
+        "com.instagram.barcelona" to "Threads",
+        "in.mohalla.video" to "Moj",
+        "com.eterno.shortvideos" to "Josh",
+        "in.mohalla.sharechat" to "ShareChat"
+    )
+
+    fun isDeveloperAccount(): Boolean = NovaCloudHub.isCurrentUserAdmin()
+
+    fun resolveAppLabel(ctx: Context, pkg: String): String {
+        FRIENDLY_APP_NAMES[pkg]?.let { return it }
+        return try {
+            val ai = ctx.packageManager.getApplicationInfo(pkg, 0)
+            ctx.packageManager.getApplicationLabel(ai).toString().ifBlank { pkg }
+        } catch (_: Throwable) {
+            pkg.substringAfterLast('.').replaceFirstChar { it.uppercase(Locale.ENGLISH) }
+        }
+    }
 
     private val soundExecutor = Executors.newSingleThreadExecutor()
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -1225,6 +1277,24 @@ object NovaSystemEngine {
 
     // ================= STRICT SYSTEM COIN SHOP =================
 
+    fun getShopItemOwnedCount(ctx: Context, itemId: String): Int {
+        val p = prefs(ctx)
+        val wKey = weekKey()
+        val owned = getOwnedItems(ctx)
+        return when (itemId) {
+            "offline_boost" -> if (p.getString("offline_boost_week", "") == wKey) 1 else 0
+            "game_pass" -> if (p.getString("game_pass_week", "") == wKey) 1 else 0
+            "streak_shield" -> p.getInt("streak_shields", 0).coerceAtLeast(0)
+            "mercy_scroll" -> p.getInt("mercy_scrolls", 0).coerceAtLeast(0)
+            else -> if (owned.contains(itemId)) 1 else 0
+        }
+    }
+
+    fun getOwnedCosmeticCount(ctx: Context): Int {
+        val owned = getOwnedItems(ctx)
+        return SHOP_ITEMS.count { it.isCosmetic && owned.contains(it.id) }
+    }
+
     fun buyOrEquipShopItem(ctx: Context, itemId: String): Pair<Boolean, String> {
         ensureDayAndWeekRollover(ctx)
         val item = SHOP_ITEMS.firstOrNull { it.id == itemId } ?: return false to "Item not found"
@@ -1249,29 +1319,41 @@ object NovaSystemEngine {
             }
         }
 
+        // If user already owns a stored Mercy Scroll & penalty is active -> activate it free!
+        if (item.id == "mercy_scroll" && p.getInt("mercy_scrolls", 0) > 0 && p.getBoolean("penalty_active", false)) {
+            p.edit()
+                .putInt("mercy_scrolls", (p.getInt("mercy_scrolls", 1) - 1).coerceAtLeast(0))
+                .putBoolean("penalty_active", false)
+                .putInt("penalty_remaining_min", 0)
+                .apply()
+            playSystemSound(ctx, SoundKind.RANK_UP)
+            notifyStateChanged(ctx)
+            return true to "Used stored Mercy Scroll! Penalty Zone cleared."
+        }
+
         // Strict cooldown & inventory checks
         when (item.id) {
             "offline_boost" -> {
                 if (p.getString("offline_boost_week", "") == wKey) {
-                    return false to "Already purchased once this week! Resets Monday."
+                    return false to "Already active this week (Owned: 1). Resets Monday."
                 }
             }
             "game_pass" -> {
                 if (p.getString("game_pass_week", "") == wKey) {
-                    return false to "Max 1 Game Quota Pass per week!"
+                    return false to "Already active this week (Owned: 1). Max 1/week!"
                 }
             }
             "streak_shield" -> {
                 if (p.getInt("streak_shields", 0) >= 1) {
-                    return false to "Max 1 Streak Shield allowed in inventory at a time!"
+                    return false to "Max 1 Streak Shield allowed in bag at a time!"
                 }
             }
             "mercy_scroll" -> {
-                if (!p.getBoolean("penalty_active", false)) {
-                    return false to "No active Penalty Zone right now!"
+                if (p.getInt("mercy_scrolls", 0) >= 1) {
+                    return false to "You already hold 1 Mercy Scroll in bag!"
                 }
                 if (p.getString("mercy_scroll_month", "") == mKey) {
-                    return false to "Penalty Mercy Scroll can only be used once per month!"
+                    return false to "Penalty Mercy Scroll can only be bought once per month!"
                 }
             }
         }
@@ -1296,12 +1378,20 @@ object NovaSystemEngine {
                 "Streak Shield stored! Will auto-protect your streak once."
             }
             "mercy_scroll" -> {
-                p.edit()
-                    .putBoolean("penalty_active", false)
-                    .putInt("penalty_remaining_min", 0)
-                    .putString("mercy_scroll_month", mKey)
-                    .apply()
-                "Penalty Mercy Scroll activated! Penalty Zone cleared."
+                if (p.getBoolean("penalty_active", false)) {
+                    p.edit()
+                        .putBoolean("penalty_active", false)
+                        .putInt("penalty_remaining_min", 0)
+                        .putString("mercy_scroll_month", mKey)
+                        .apply()
+                    "Penalty Mercy Scroll activated! Penalty Zone cleared."
+                } else {
+                    p.edit()
+                        .putInt("mercy_scrolls", 1)
+                        .putString("mercy_scroll_month", mKey)
+                        .apply()
+                    "Mercy Scroll stored in bag (Owned: 1)! Tap again if Penalty activates."
+                }
             }
             "title_monarch" -> {
                 owned.add(item.id)
@@ -1380,6 +1470,20 @@ object NovaSystemEngine {
             }
         } catch (_: Throwable) {
         }
+        // Merge games detected in recent usage events (covers Android 11+ package visibility)
+        try {
+            val existingPkgs = out.map { it.first }.toMutableSet()
+            val now = System.currentTimeMillis()
+            val recentMap = queryForegroundMsMap(ctx, now - 7L * 86_400_000L, now)
+            for (pkg in recentMap.keys) {
+                if (existingPkgs.contains(pkg)) continue
+                if (KNOWN_GAME_HINTS.any { pkg.startsWith(it, ignoreCase = true) }) {
+                    existingPkgs.add(pkg)
+                    out.add(pkg to resolveAppLabel(ctx, pkg))
+                }
+            }
+        } catch (_: Throwable) {
+        }
         return out.sortedBy { it.second.lowercase(Locale.ENGLISH) }
     }
 
@@ -1413,6 +1517,23 @@ object NovaSystemEngine {
         return out
     }
 
+    private fun isTrackedSocialPackage(pkg: String): Boolean {
+        if (!SOCIAL_PACKAGES.contains(pkg)) return false
+        // Developer/Admin excludes Facebook automatically; all other users track Facebook too!
+        if (isDeveloperAccount() && FACEBOOK_PACKAGES.contains(pkg)) return false
+        return true
+    }
+
+    private fun isTrackedGamePackage(pkg: String, installedGamePkgs: Set<String>, ignored: Set<String>): Boolean {
+        // Developer/Admin: strictly track ONLY BGMI (Free Fire & brother's other games auto-excluded!)
+        if (isDeveloperAccount()) {
+            return BGMI_ONLY_PACKAGES.contains(pkg)
+        }
+        // All other users: track BGMI, Free Fire, Free Fire MAX & all installed games (minus Ignored list)
+        if (ignored.contains(pkg)) return false
+        return installedGamePkgs.contains(pkg) || KNOWN_GAME_HINTS.any { pkg.startsWith(it, true) }
+    }
+
     private fun detectRecentDistractionInWindow(ctx: Context, startMs: Long, endMs: Long): String? {
         val ignored = getIgnoredGamePackages(ctx)
         val installedGames = getInstalledGamesList(ctx).map { it.first }.toSet()
@@ -1420,15 +1541,10 @@ object NovaSystemEngine {
         for ((pkg, ms) in usage) {
             if (ms < 20_000L) continue
             if (SAFE_DUNGEON_PACKAGES.contains(pkg)) continue
-            val isSocial = SOCIAL_PACKAGES.contains(pkg)
-            val isTrackedGame = (installedGames.contains(pkg) || KNOWN_GAME_HINTS.any { pkg.startsWith(it, true) }) && !ignored.contains(pkg)
+            val isSocial = isTrackedSocialPackage(pkg)
+            val isTrackedGame = isTrackedGamePackage(pkg, installedGames, ignored)
             if (isSocial || isTrackedGame) {
-                return try {
-                    val ai = ctx.packageManager.getApplicationInfo(pkg, 0)
-                    ctx.packageManager.getApplicationLabel(ai).toString()
-                } catch (_: Throwable) {
-                    pkg
-                }
+                return resolveAppLabel(ctx, pkg)
             }
         }
         return null
@@ -1440,12 +1556,10 @@ object NovaSystemEngine {
             set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
         val map = queryForegroundMsMap(ctx, cal.timeInMillis, System.currentTimeMillis())
-        val pm = ctx.packageManager
         val list = mutableListOf<AppUsageEntry>()
         for ((pkg, ms) in map) {
-            if (SOCIAL_PACKAGES.contains(pkg) && ms >= 30_000L) {
-                val lbl = try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } catch (_: Throwable) { pkg }
-                list.add(AppUsageEntry(pkg, lbl, (ms / 60_000L).toInt().coerceAtLeast(1)))
+            if (isTrackedSocialPackage(pkg) && ms >= 30_000L) {
+                list.add(AppUsageEntry(pkg, resolveAppLabel(ctx, pkg), (ms / 60_000L).toInt().coerceAtLeast(1)))
             }
         }
         return list.sortedByDescending { it.minutes }
@@ -1465,15 +1579,12 @@ object NovaSystemEngine {
         } else cal.timeInMillis
 
         val ignored = getIgnoredGamePackages(ctx)
-        val installedGames = getInstalledGamesList(ctx).toMap()
+        val installedGames = getInstalledGamesList(ctx).map { it.first }.toSet()
         val map = queryForegroundMsMap(ctx, startMs, System.currentTimeMillis())
         val out = mutableListOf<AppUsageEntry>()
         for ((pkg, ms) in map) {
-            if (ignored.contains(pkg)) continue
-            val isGame = installedGames.containsKey(pkg) || KNOWN_GAME_HINTS.any { pkg.startsWith(it, true) }
-            if (isGame && ms >= 30_000L) {
-                val lbl = installedGames[pkg] ?: pkg
-                out.add(AppUsageEntry(pkg, lbl, (ms / 60_000L).toInt().coerceAtLeast(1)))
+            if (isTrackedGamePackage(pkg, installedGames, ignored) && ms >= 30_000L) {
+                out.add(AppUsageEntry(pkg, resolveAppLabel(ctx, pkg), (ms / 60_000L).toInt().coerceAtLeast(1)))
             }
         }
         return out.sortedByDescending { it.minutes }
@@ -1511,6 +1622,8 @@ object NovaSystemEngine {
             coins = p.getInt("coins", 0),
             streakDays = p.getInt("streak_days", 0),
             streakShields = p.getInt("streak_shields", 0),
+            mercyScrolls = p.getInt("mercy_scrolls", 0),
+            isDeveloperMode = isDeveloperAccount(),
             statInt = p.getInt("stat_int", 10),
             statFoc = p.getInt("stat_foc", 10),
             statDis = p.getInt("stat_dis", 10),
@@ -1655,31 +1768,67 @@ object NovaSystemEngine {
         }
     }
 
-    // ================= 4x2 SOLO LEVELING WINTER FROST WIDGET RENDERER =================
+    // ================= 4x2 FLAGSHIP SOLO LEVELING WINTER FROST WIDGET RENDERER =================
+
+    private fun drawCrystalSnowflake(c: Canvas, cx: Float, cy: Float, radius: Float, paint: Paint) {
+        for (i in 0 until 6) {
+            val ang = (PI / 3.0) * i
+            val ex = cx + (radius * kotlin.math.cos(ang)).toFloat()
+            val ey = cy + (radius * sin(ang)).toFloat()
+            c.drawLine(cx, cy, ex, ey, paint)
+            val midX = cx + (radius * 0.60f * kotlin.math.cos(ang)).toFloat()
+            val midY = cy + (radius * 0.60f * sin(ang)).toFloat()
+            val brLen = radius * 0.34f
+            for (side in intArrayOf(-1, 1)) {
+                val bAng = ang + side * (PI / 4.2)
+                c.drawLine(
+                    midX, midY,
+                    midX + (brLen * kotlin.math.cos(bAng)).toFloat(),
+                    midY + (brLen * sin(bAng)).toFloat(),
+                    paint
+                )
+            }
+        }
+    }
+
+    private fun buildChamferPath(rect: RectF, cut: Float): Path {
+        return Path().apply {
+            moveTo(rect.left + cut, rect.top)
+            lineTo(rect.right - cut, rect.top)
+            lineTo(rect.right, rect.top + cut)
+            lineTo(rect.right, rect.bottom - cut)
+            lineTo(rect.right - cut, rect.bottom)
+            lineTo(rect.left + cut, rect.bottom)
+            lineTo(rect.left, rect.bottom - cut)
+            lineTo(rect.left, rect.top + cut)
+            close()
+        }
+    }
 
     fun renderSystemWidgetBitmap(ctx: Context): Bitmap {
         val snap = getSnapshot(ctx)
-        val w = 840
-        val h = 420
+        val w = 880
+        val h = 440
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
 
         val accentHex = if (snap.penaltyActive) "#EF4444" else snap.equippedSkin.primaryHex
         val secHex = if (snap.penaltyActive) "#FB7185" else snap.equippedSkin.secondaryHex
-        val bgTopHex = if (snap.penaltyActive) "#260812" else snap.equippedSkin.bgTopHex
-        val bgBotHex = if (snap.penaltyActive) "#0C0307" else snap.equippedSkin.bgBotHex
+        val bgTopHex = if (snap.penaltyActive) "#2B0814" else snap.equippedSkin.bgTopHex
+        val bgBotHex = if (snap.penaltyActive) "#0C0207" else snap.equippedSkin.bgBotHex
         val accent = Color.parseColor(accentHex)
         val sec = Color.parseColor(secHex)
+        val gold = Color.parseColor("#FDE047")
 
         val outerRect = RectF(10f, 10f, w - 10f, h - 10f)
-        val cardPath = Path().apply { addRoundRect(outerRect, 34f, 34f, Path.Direction.CW) }
+        val cardPath = buildChamferPath(outerRect, 30f)
 
-        // Deep Obsidian Hologram + Winter Frost Gradient
+        // 1. Deep Obsidian + Midnight Frost Backdrop
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, w.toFloat(), h.toFloat(),
-                intArrayOf(Color.parseColor(bgTopHex), Color.parseColor(bgBotHex), Color.parseColor("#041428")),
-                floatArrayOf(0f, 0.58f, 1f),
+                intArrayOf(Color.parseColor(bgTopHex), Color.parseColor("#040D1E"), Color.parseColor(bgBotHex)),
+                floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
         })
@@ -1687,79 +1836,105 @@ object NovaSystemEngine {
         c.save()
         c.clipPath(cardPath)
 
-        // Subtle Winter Frost Ambient Glow + Falling Snowflakes (Default Winter Look!)
-        c.drawCircle(w - 110f, 65f, 240f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 2. Dual Hologram Aurora Glows (Left Rank Aura + Top-Right Frost Glow)
+        c.drawCircle(130f, 155f, 195f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                w - 110f, 65f, 240f,
-                Color.argb(72, Color.red(accent), Color.green(accent), Color.blue(accent)),
+                130f, 155f, 195f,
+                Color.argb(92, Color.red(accent), Color.green(accent), Color.blue(accent)),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
         })
-        // Top Frosted Ice Rim Sheen
-        c.drawRect(RectF(10f, 10f, w - 10f, 56f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawCircle(w - 110f, 55f, 250f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w - 110f, 55f, 250f,
+                Color.argb(66, 186, 230, 253),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // 3. Winter Frost Top Ice Rim + Crisp 6-Point Crystalline Snowflakes
+        c.drawRect(RectF(10f, 10f, w - 10f, 64f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, 10f, 0f, 56f,
-                Color.argb(46, 224, 242, 254),
+                0f, 10f, 0f, 64f,
+                Color.argb(58, 224, 242, 254),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
         })
-        // Crisp Minimal Snowflakes scattered in background
-        val snowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(120, 224, 242, 254) }
-        val flakes = arrayOf(
-            floatArrayOf(82f, 44f, 3.2f), floatArrayOf(215f, 30f, 2.4f), floatArrayOf(385f, 52f, 3.0f),
-            floatArrayOf(535f, 36f, 2.6f), floatArrayOf(690f, 48f, 3.8f), floatArrayOf(776f, 86f, 2.5f),
-            floatArrayOf(620f, 118f, 2.0f), floatArrayOf(130f, 104f, 2.2f), floatArrayOf(750f, 285f, 2.6f)
+        val crystalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f
+            strokeCap = Paint.Cap.ROUND
+            color = Color.argb(115, 224, 242, 254)
+        }
+        drawCrystalSnowflake(c, 810f, 54f, 18f, crystalPaint)
+        drawCrystalSnowflake(c, 642f, 44f, 12f, crystalPaint)
+        drawCrystalSnowflake(c, 224f, 42f, 10f, crystalPaint)
+        drawCrystalSnowflake(c, 774f, 255f, 14f, crystalPaint)
+
+        val dotSnow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(130, 224, 242, 254) }
+        val microFlakes = arrayOf(
+            floatArrayOf(92f, 42f, 3.0f), floatArrayOf(342f, 34f, 2.5f), floatArrayOf(498f, 48f, 2.8f),
+            floatArrayOf(712f, 88f, 2.4f), floatArrayOf(835f, 122f, 3.2f), floatArrayOf(560f, 126f, 2.2f),
+            floatArrayOf(70f, 272f, 2.5f), floatArrayOf(612f, 286f, 2.3f)
         )
-        for (f in flakes) {
-            c.drawCircle(f[0], f[1], f[2], snowPaint)
-        }
+        for (f in microFlakes) c.drawCircle(f[0], f[1], f[2], dotSnow)
 
-        // Subtle Hologram Scanlines
-        val scanPaint = Paint().apply { color = Color.argb(14, 125, 211, 252); strokeWidth = 1.5f }
-        var sy = 26f
-        while (sy < h - 20f) {
-            c.drawLine(14f, sy, w - 14f, sy, scanPaint)
-            sy += 14f
+        // Subtle Cyber Scanlines + Vertical Grid Accents
+        val scanPaint = Paint().apply { color = Color.argb(16, 125, 211, 252); strokeWidth = 1.4f }
+        var sy = 24f
+        while (sy < h - 18f) {
+            c.drawLine(16f, sy, w - 16f, sy, scanPaint)
+            sy += 13f
         }
-
         c.restore()
 
-        // Outer Double-Line Solo Leveling Border
+        // 4. Double Chamfered Hologram Frame + Luminous Corner Tech Brackets
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 4.2f
             shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), accent, sec, Shader.TileMode.CLAMP)
         })
-        val innerRect = RectF(20f, 20f, w - 20f, h - 20f)
-        c.drawRoundRect(innerRect, 26f, 26f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val innerPath = buildChamferPath(RectF(21f, 21f, w - 21f, h - 21f), 24f)
+        c.drawPath(innerPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.4f
-            color = Color.argb(90, Color.red(accent), Color.green(accent), Color.blue(accent))
+            strokeWidth = 1.5f
+            color = Color.argb(95, Color.red(accent), Color.green(accent), Color.blue(accent))
         })
 
-        // 4 Sharp Solo Leveling Corner Tech-Brackets
-        val brPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
+        // Glowing top & bottom center energy bars on border
+        val barGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E0F2FE")
             strokeWidth = 5f
             strokeCap = Paint.Cap.ROUND
-            color = Color.parseColor("#E0F2FE")
         }
-        val bLen = 28f
-        // Top-Left
-        c.drawLine(24f, 52f, 24f, 24f, brPaint); c.drawLine(24f, 24f, 24f + bLen, 24f, brPaint)
-        // Top-Right
-        c.drawLine(w - 24f - bLen, 24f, w - 24f, 24f, brPaint); c.drawLine(w - 24f, 24f, w - 24f, 52f, brPaint)
-        // Bottom-Left
-        c.drawLine(24f, h - 52f, 24f, h - 24f, brPaint); c.drawLine(24f, h - 24f, 24f + bLen, h - 24f, brPaint)
-        // Bottom-Right
-        c.drawLine(w - 24f - bLen, h - 24f, w - 24f, h - 24f, brPaint); c.drawLine(w - 24f, h - 24f, w - 24f, h - 52f, brPaint)
+        c.drawLine(w / 2f - 68f, 11f, w / 2f + 68f, 11f, barGlow)
+        c.drawLine(w / 2f - 54f, h - 11f, w / 2f + 54f, h - 11f, barGlow)
 
-        // Left Rank Hexagon Emblem
-        val rx = 114f
-        val ry = 148f
-        val rr = 66f
+        // 5. Left 3D-Layered Rank Crest + Circular XP Arc Ring
+        val rx = 122f
+        val ry = 152f
+        val xpSpan = (snap.rank.nextXp - snap.rank.minXp).coerceAtLeast(1)
+        val xpFrac = ((snap.totalXp - snap.rank.minXp).toFloat() / xpSpan.toFloat()).coerceIn(0f, 1f)
+
+        // Outer XP Ring Track + Active Arc
+        val ringRect = RectF(rx - 82f, ry - 82f, rx + 82f, ry + 82f)
+        c.drawArc(ringRect, 0f, 360f, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+            color = Color.argb(55, 148, 163, 184)
+        })
+        c.drawArc(ringRect, -90f, (360f * xpFrac).coerceAtLeast(14f), false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 7f
+            strokeCap = Paint.Cap.ROUND
+            shader = LinearGradient(ringRect.left, ringRect.top, ringRect.right, ringRect.bottom, accent, gold, Shader.TileMode.CLAMP)
+        })
+
+        // Inner Glowing Hexagon Emblem
+        val rr = 64f
         val hexPath = Path()
         for (i in 0..5) {
             val ang = (PI / 3.0) * i - (PI / 2.0)
@@ -1769,128 +1944,182 @@ object NovaSystemEngine {
         }
         hexPath.close()
         c.drawPath(hexPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(58, Color.red(accent), Color.green(accent), Color.blue(accent))
+            shader = LinearGradient(rx, ry - rr, rx, ry + rr, Color.argb(120, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.parseColor("#CC051329"), Shader.TileMode.CLAMP)
         })
         c.drawPath(hexPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4.5f
-            color = accent
+            strokeWidth = 3.8f
+            color = Color.parseColor("#E0F2FE")
         })
-        c.drawText(snap.rank.code, rx, ry + 26f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawText(snap.rank.code, rx, ry + 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 72f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
+            setShadowLayer(14f, 0f, 0f, accent)
         })
-        c.drawText("RANK", rx, ry + 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent
-            textSize = 16f
+        c.drawText("RANK", rx, ry + 48f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold
+            textSize = 15f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
             letterSpacing = 0.16f
         })
 
-        // Top Header Text
-        val headerTag = if (snap.penaltyActive) "[PENALTY ZONE ACTIVE]" else "[THE SYSTEM]  •  ${snap.daysToBoard}D TO BOARD"
-        c.drawText(headerTag, 206f, 64f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 6. Top HUD Header Row: [THE SYSTEM] + Board Days Pill + Golden Coins Pill
+        val headerTag = if (snap.penaltyActive) "[ ! PENALTY ZONE ]" else "[ THE SYSTEM ]"
+        c.drawText(headerTag, 230f, 64f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accent
-            textSize = 20f
+            textSize = 21f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            letterSpacing = 0.08f
+            letterSpacing = 0.10f
+        })
+
+        // Board Days Pill
+        val daysPill = RectF(500f, 38f, 668f, 74f)
+        c.drawRoundRect(daysPill, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(55, 56, 189, 248)
+        })
+        c.drawRoundRect(daysPill, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = accent
+        })
+        c.drawText("${snap.daysToBoard}D TO BOARD", daysPill.centerX(), daysPill.centerY() + 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E0F2FE")
+            textSize = 16.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        })
+
+        // Golden Coins Pill
+        val coinPill = RectF(682f, 38f, w - 38f, 74f)
+        c.drawRoundRect(coinPill, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#44F59E0B")
+        })
+        c.drawRoundRect(coinPill, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2f; color = gold
+        })
+        // Mini golden coin circle
+        c.drawCircle(coinPill.left + 22f, coinPill.centerY(), 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = gold })
+        c.drawText("C", coinPill.left + 22f, coinPill.centerY() + 5.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#78350F"); textSize = 14f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+        })
+        c.drawText("${snap.coins} C", coinPill.centerX() + 12f, coinPill.centerY() + 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = gold; textSize = 18f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
         })
 
         // Player Name + Equipped Title
-        c.drawText("${snap.playerName}  •  ${snap.equippedTitle}", 206f, 108f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawText(snap.playerName, 230f, 114f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 31f
+            textSize = 33f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         })
-
-        // XP + Coins + Streak Row
-        c.drawText(
-            "XP: ${snap.totalXp} / ${snap.rank.nextXp}    |    COINS: ${snap.coins}    |    STREAK: ${snap.streakDays}d",
-            206f,
-            144f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#CBD5E1")
-                textSize = 20f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            }
-        )
-
-        // XP Progress Bar
-        val barL = 206f
-        val barR = w - 42f
-        val barY = 162f
-        c.drawRoundRect(RectF(barL, barY, barR, barY + 14f), 7f, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(60, 148, 163, 184)
-        })
-        val xpSpan = (snap.rank.nextXp - snap.rank.minXp).coerceAtLeast(1)
-        val xpPct = ((snap.totalXp - snap.rank.minXp).toFloat() / xpSpan.toFloat()).coerceIn(0f, 1f)
-        val fillR = barL + (barR - barL) * xpPct.coerceAtLeast(0.03f)
-        c.drawRoundRect(RectF(barL, barY, fillR, barY + 14f), 7f, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(barL, barY, barR, barY, accent, Color.parseColor("#FDE047"), Shader.TileMode.CLAMP)
+        c.drawText("${snap.equippedTitle}  •  STREAK ${snap.streakDays}d", 230f, 146f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#7DD3FC")
+            textSize = 19.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         })
 
-        // Today Study & Weekly Limits Strip
+        // XP Line + Bar
+        c.drawText("XP  ${snap.totalXp} / ${snap.rank.nextXp}   (WEEK ${snap.weeklyXpEarned}/780)", 230f, 182f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            textSize = 17.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        })
+        val xpBarL = 230f
+        val xpBarR = w - 40f
+        val xpBarY = 196f
+        c.drawRoundRect(RectF(xpBarL, xpBarY, xpBarR, xpBarY + 13f), 6.5f, 6.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(65, 148, 163, 184)
+        })
+        c.drawRoundRect(RectF(xpBarL, xpBarY, xpBarL + (xpBarR - xpBarL) * xpFrac.coerceAtLeast(0.03f), xpBarY + 13f), 6.5f, 6.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(xpBarL, xpBarY, xpBarR, xpBarY, accent, gold, Shader.TileMode.CLAMP)
+        })
+
+        // 7. Divider + Study Progress Bar
         val studyPct = ((snap.todayTotalStudyMin * 100) / snap.todayTargetStudyMin.coerceAtLeast(1)).coerceIn(0, 100)
         val modeTxt = if (snap.isHolidayToday) "HOLIDAY 6H" else "SCHOOL 4H"
         c.drawText(
-            "STUDY ($modeTxt): ${formatMinShort(snap.todayTotalStudyMin)} / ${formatMinShort(snap.todayTargetStudyMin)} ($studyPct%)",
-            44f,
-            246f,
+            "STUDY ($modeTxt): ${formatMinShort(snap.todayTotalStudyMin)} / ${formatMinShort(snap.todayTargetStudyMin)}",
+            44f, 266f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#E0F2FE")
-                textSize = 22f
+                textSize = 21f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             }
         )
+        c.drawText(
+            "$studyPct%",
+            w - 42f, 266f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#34D399")
+                textSize = 22f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textAlign = Paint.Align.RIGHT
+            }
+        )
 
-        val studyBarY = 262f
-        c.drawRoundRect(RectF(44f, studyBarY, w - 42f, studyBarY + 14f), 7f, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(55, 148, 163, 184)
+        val stY = 280f
+        c.drawRoundRect(RectF(44f, stY, w - 40f, stY + 16f), 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(60, 148, 163, 184)
         })
-        val sFillR = 44f + (w - 86f) * (studyPct / 100f).coerceAtLeast(0.02f)
-        c.drawRoundRect(RectF(44f, studyBarY, sFillR, studyBarY + 14f), 7f, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(44f, studyBarY, w - 42f, studyBarY, Color.parseColor("#38BDF8"), Color.parseColor("#34D399"), Shader.TileMode.CLAMP)
+        val stFillR = 44f + (w - 84f) * (studyPct / 100f).coerceAtLeast(0.025f)
+        c.drawRoundRect(RectF(44f, stY, stFillR, stY + 16f), 8f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(44f, stY, w - 40f, stY, Color.parseColor("#38BDF8"), Color.parseColor("#34D399"), Shader.TileMode.CLAMP)
         })
 
-        // Bottom Left Stats Summary + Bottom Right DUNGEON Pill
-        val limitsLine = "GAME: ${formatMinShort(snap.weeklyGameMin)}/${snap.weeklyGameLimitMin / 60}h  •  SOCIAL: ${formatMinShort(snap.todaySocialMin)}/${formatMinShort(snap.todaySocialLimitMin)}"
-        c.drawText(limitsLine, 44f, 344f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 8. Bottom Left: 4 Neon Attribute Pills + Limits Line
+        val statItems = listOf(
+            Triple("INT", snap.statInt, "#38BDF8"),
+            Triple("FOC", snap.statFoc, "#C084FC"),
+            Triple("DIS", snap.statDis, "#FDE047"),
+            Triple("CON", snap.statCon, "#34D399")
+        )
+        var sx = 44f
+        for ((lbl, v, colHex) in statItems) {
+            val pill = RectF(sx, 318f, sx + 122f, 360f)
+            val colInt = Color.parseColor(colHex)
+            c.drawRoundRect(pill, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#AA06142A") })
+            c.drawRoundRect(pill, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.6f; color = Color.argb(120, Color.red(colInt), Color.green(colInt), Color.blue(colInt))
+            })
+            c.drawText("$lbl $v", pill.centerX(), pill.centerY() + 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = colInt; textSize = 18.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+            })
+            sx += 132f
+        }
+
+        val gameTag = if (snap.isDeveloperMode) "BGMI" else "GAME"
+        val limitsLine = "$gameTag: ${formatMinShort(snap.weeklyGameMin)}/${snap.weeklyGameLimitMin / 60}h  •  SOCIAL: ${formatMinShort(snap.todaySocialMin)}/${formatMinShort(snap.todaySocialLimitMin)}"
+        c.drawText(limitsLine, 44f, 396f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#94A3B8")
-            textSize = 19f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        })
-        val statLine = "INT ${snap.statInt}  •  FOC ${snap.statFoc}  •  DIS ${snap.statDis}  •  CON ${snap.statCon}"
-        c.drawText(statLine, 44f, 376f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent
-            textSize = 18.5f
+            textSize = 18f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         })
 
-        // Bottom-Right Glowing DUNGEON CTA Pill
-        val btnRect = RectF(w - 252f, 314f, w - 38f, 384f)
-        c.drawRoundRect(btnRect, 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 9. Bottom-Right: Chamfered High-Impact ENTER DUNGEON CTA Button
+        val btnRect = RectF(w - 278f, 322f, w - 38f, 398f)
+        val btnPath = buildChamferPath(btnRect, 16f)
+        c.drawPath(btnPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 btnRect.left, btnRect.top, btnRect.right, btnRect.bottom,
-                if (snap.dungeon.active) intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#059669"))
-                else intArrayOf(accent, Color.parseColor("#2563EB")),
+                if (snap.dungeon.active) intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#047857"))
+                else intArrayOf(accent, Color.parseColor("#1D4ED8")),
                 null,
                 Shader.TileMode.CLAMP
             )
         })
-        c.drawRoundRect(btnRect, 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawPath(btnPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2f
+            strokeWidth = 2.6f
             color = Color.parseColor("#E0F2FE")
         })
         val btnLabel = if (snap.dungeon.active) "DUNGEON LIVE" else "ENTER DUNGEON"
         c.drawText(btnLabel, btnRect.centerX(), btnRect.centerY() + 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 20f
+            textSize = 21f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
+            setShadowLayer(8f, 0f, 2f, Color.parseColor("#99000000"))
         })
 
         return bmp

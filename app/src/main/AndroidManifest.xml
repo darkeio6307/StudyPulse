@@ -406,6 +406,33 @@
                 android:resource="@xml/widget_square_watch_info" />
         </receiver>
 
+        <receiver
+            android:name=".SystemAlarmReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.darkeio.studypulse.ACTION_SYSTEM_WAKE_ALARM" />
+                <action android:name="com.darkeio.studypulse.ACTION_SYSTEM_REFRESH_WIDGET" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".SystemStatusWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Solo Leveling [SYSTEM] (4x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="com.darkeio.studypulse.ACTION_SYSTEM_REFRESH_WIDGET" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_system_status_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

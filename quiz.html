@@ -843,28 +843,56 @@ function shuffle(arr) {
 
 async function initManifestAndScan() {
   updateSolvedPill();
+  const fallbackSubjects = [
+    { id: "physics", name: "Physics", prefixes: ["quiz/physics_", "quiz/phy_"], from: 1, to: 20 },
+    { id: "chemistry", name: "Chemistry", prefixes: ["quiz/chemistry_", "quiz/che_"], from: 1, to: 20 },
+    { id: "maths", name: "Maths", prefixes: ["quiz/maths_", "quiz/math_"], from: 1, to: 20 },
+    { id: "english", name: "English", prefixes: ["quiz/english_", "quiz/eng_"], from: 1, to: 20 },
+    { id: "hindi", name: "Hindi", prefixes: ["quiz/hindi_", "quiz/hin_"], from: 1, to: 20 },
+    { id: "biology", name: "Biology", prefixes: ["quiz/biology_", "quiz/bio_"], from: 1, to: 20 }
+  ];
+
   try {
     const res = await fetch("quiz/manifest.json?v=" + Date.now());
     if (res.ok) manifest = await res.json();
     else throw new Error("fallback");
   } catch {
-    manifest = {
-      defaultQuestionsPerQuiz: 10,
-      subjects: [
-        { id: "physics", name: "Physics", prefix: "quiz/physics_", from: 1, to: 20 },
-        { id: "chemistry", name: "Chemistry", prefix: "quiz/chemistry_", from: 1, to: 20 },
-        { id: "maths", name: "Maths", prefix: "quiz/maths_", from: 1, to: 20 },
-        { id: "english", name: "English", prefix: "quiz/english_", from: 1, to: 20 },
-        { id: "hindi", name: "Hindi", prefix: "quiz/hindi_", from: 1, to: 20 },
-        { id: "biology", name: "Biology", prefix: "quiz/biology_", from: 1, to: 20 }
-      ]
-    };
+    manifest = { defaultQuestionsPerQuiz: 10, subjects: fallbackSubjects };
   }
 
-  const subjects = manifest.subjects || [];
+  const rawSubjects = Array.isArray(manifest.subjects) && manifest.subjects.length > 0
+    ? manifest.subjects
+    : fallbackSubjects;
+
+  // Merge fallback short-prefix aliases (che_, phy_, math_, eng_, hin_, bio_) automatically so short names always get scanned!
+  const subjects = rawSubjects.map(sub => {
+    const fb = fallbackSubjects.find(x => x.id === sub.id);
+    const extraPrefs = Array.isArray(sub.prefixes) ? [...sub.prefixes] : [];
+    if (sub.prefix) extraPrefs.push(sub.prefix);
+    if (fb && Array.isArray(fb.prefixes)) {
+      for (const ep of fb.prefixes) {
+        if (!extraPrefs.includes(ep)) extraPrefs.push(ep);
+      }
+    }
+    return { ...sub, prefixes: extraPrefs };
+  });
+
   activeSubjects = [];
   await Promise.all(subjects.map(async (sub) => {
-    const candidates = buildCandidatePaths(sub);
+    const seenCand = new Set();
+    const candidates = [];
+    const addCand = (p) => { if (p && !seenCand.has(p)) { seenCand.add(p); candidates.push(p); } };
+    if (Array.isArray(sub.files)) for (const f of sub.files) addCand(f);
+    const fromIdx = Number.isInteger(sub.from) ? sub.from : 1;
+    const toIdx = Number.isInteger(sub.to) ? sub.to : DEFAULT_MAX_FILE_INDEX;
+    const prefList = (Array.isArray(sub.prefixes) && sub.prefixes.length > 0)
+      ? sub.prefixes
+      : [sub.prefix || `quiz/${sub.id}_`];
+    for (const pref of prefList) {
+      for (let i = fromIdx; i <= toIdx; i++) {
+        addCand(`${pref}${pad2(i)}.json`);
+      }
+    }
     const checks = await Promise.all(candidates.map(async (p) => (await probeFileExists(p)) ? p : null));
     const found = checks.filter(Boolean);
     if (found.length > 0) activeSubjects.push({ id: sub.id, name: sub.name, availableFiles: found });

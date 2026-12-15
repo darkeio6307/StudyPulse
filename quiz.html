@@ -14,8 +14,8 @@
 <style>
   :root {
     --bg: #020816;
-    --panel-top: rgba(11, 31, 64, 0.90);
-    --panel-bot: rgba(3, 10, 24, 0.96);
+    --panel-top: rgba(11, 31, 64, 0.92);
+    --panel-bot: rgba(3, 10, 24, 0.97);
     --cyan: #00E5FF;
     --blue: #38BDF8;
     --indigo: #6366F1;
@@ -44,7 +44,6 @@
     overflow-x: hidden;
   }
 
-  /* Subtle Solo Leveling Hologram Cyber Grid Backdrop */
   body::before {
     content: "";
     position: fixed;
@@ -64,6 +63,49 @@
     max-width: 580px;
   }
 
+  /* ================= SOLO LEVELING FLOATING [ NOTIFICATION ] HOLOGRAM ================= */
+  .sl-notif {
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translate(-50%, -140%);
+    width: calc(100% - 24px);
+    max-width: 540px;
+    z-index: 9999;
+    background: linear-gradient(155deg, rgba(8, 28, 60, 0.97), rgba(3, 10, 24, 0.98));
+    border: 1.8px solid var(--cyan);
+    border-radius: 14px;
+    padding: 15px 16px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), 0 0 32px rgba(0, 229, 255, 0.32), inset 0 1px 0 rgba(224, 242, 254, 0.35);
+    transition: transform 0.38s cubic-bezier(.22, 1.28, .36, 1), opacity 0.28s ease;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .sl-notif.show {
+    transform: translate(-50%, 0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .sl-notif.warn {
+    border-color: var(--danger);
+    background: linear-gradient(155deg, rgba(50, 10, 20, 0.97), rgba(16, 4, 9, 0.98));
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), 0 0 32px rgba(239, 68, 68, 0.35);
+  }
+  .sl-notif.gold {
+    border-color: var(--gold);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), 0 0 32px rgba(253, 224, 71, 0.34);
+  }
+  .sl-notif-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 10.5px; font-weight: 900; letter-spacing: 0.14em; color: var(--cyan);
+    padding-bottom: 7px; margin-bottom: 8px;
+    border-bottom: 1px solid rgba(56, 189, 248, 0.35);
+  }
+  .sl-notif.warn .sl-notif-head { color: #FCA5A5; border-bottom-color: rgba(239, 68, 68, 0.4); }
+  .sl-notif.gold .sl-notif-head { color: var(--gold); border-bottom-color: rgba(253, 224, 71, 0.4); }
+  .sl-notif-title { font-size: 16px; font-weight: 900; color: #fff; letter-spacing: 0.03em; }
+  .sl-notif-body { font-size: 12.2px; color: #CBD5E1; margin-top: 4px; line-height: 1.48; }
+
   /* Top Floating System HUD Header */
   .top-hud {
     display: flex;
@@ -73,8 +115,8 @@
     padding: 10px 14px;
     margin-bottom: 12px;
     border-radius: 14px;
-    background: rgba(5, 16, 36, 0.85);
-    border: 1px solid rgba(0, 229, 255, 0.32);
+    background: rgba(5, 16, 36, 0.88);
+    border: 1px solid rgba(0, 229, 255, 0.36);
     backdrop-filter: blur(14px);
   }
   .brand-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -112,79 +154,66 @@
     color: var(--green);
   }
 
-  /* Authentic Solo Leveling Double-Border Hologram Card with Corner Brackets */
+  /* Authentic Solo Leveling Chamfered Hologram Card */
   .holo {
     position: relative;
     background: linear-gradient(155deg, var(--panel-top), var(--panel-bot));
-    border: 1.5px solid rgba(0, 229, 255, 0.55);
-    border-radius: 18px;
+    border: 1.5px solid rgba(0, 229, 255, 0.58);
+    border-radius: 14px;
     padding: 18px;
     box-shadow:
-      0 12px 34px rgba(0, 0, 0, 0.55),
+      0 12px 34px rgba(0, 0, 0, 0.58),
       0 0 26px rgba(0, 229, 255, 0.14),
-      inset 0 1px 0 rgba(224, 242, 254, 0.24);
+      inset 0 1px 0 rgba(224, 242, 254, 0.25);
     margin-bottom: 14px;
     overflow: hidden;
   }
   .holo::before {
     content: "";
     position: absolute;
-    inset: 6px;
-    border-radius: 13px;
+    inset: 5px;
+    border-radius: 10px;
     border: 1px solid rgba(0, 229, 255, 0.16);
     pointer-events: none;
   }
   .holo.gold-frame {
-    border-color: rgba(253, 224, 71, 0.72);
+    border-color: rgba(253, 224, 71, 0.78);
     box-shadow:
-      0 12px 34px rgba(0, 0, 0, 0.55),
-      0 0 28px rgba(253, 224, 71, 0.16),
+      0 12px 34px rgba(0, 0, 0, 0.58),
+      0 0 30px rgba(253, 224, 71, 0.18),
       inset 0 1px 0 rgba(254, 240, 138, 0.35);
   }
   .holo.gold-frame::before { border-color: rgba(253, 224, 71, 0.22); }
-
-  .corner {
-    position: absolute;
-    width: 14px; height: 14px;
-    border-color: #E0F2FE;
-    border-style: solid;
-    pointer-events: none;
-  }
-  .corner.tl { top: 8px; left: 8px; border-width: 2.5px 0 0 2.5px; border-radius: 3px 0 0 0; }
-  .corner.tr { top: 8px; right: 8px; border-width: 2.5px 2.5px 0 0; border-radius: 0 3px 0 0; }
-  .corner.bl { bottom: 8px; left: 8px; border-width: 0 0 2.5px 2.5px; border-radius: 0 0 0 3px; }
-  .corner.br { bottom: 8px; right: 8px; border-width: 0 2.5px 2.5px 0; border-radius: 0 0 3px 0; }
 
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   .tag {
     color: var(--cyan);
     font-size: 10.5px;
     font-weight: 800;
-    letter-spacing: 0.15em;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
   }
   .tag.gold { color: var(--gold); }
-  h1 { font-size: 21px; font-weight: 800; margin-top: 4px; letter-spacing: 0.01em; }
-  h2 { font-size: 17px; font-weight: 800; margin-top: 4px; }
+  h1 { font-size: 21px; font-weight: 800; margin-top: 5px; letter-spacing: 0.01em; }
+  h2 { font-size: 19px; font-weight: 800; margin-top: 6px; }
   .sub { color: var(--muted); font-size: 12.2px; margin-top: 6px; line-height: 1.5; }
 
   .stat-strip {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 8px;
-    margin-top: 12px;
+    margin-top: 14px;
   }
   .stat-box {
-    background: rgba(3, 10, 24, 0.72);
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    border-radius: 12px;
-    padding: 8px 6px;
+    background: rgba(3, 10, 24, 0.75);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 11px;
+    padding: 9px 6px;
     text-align: center;
   }
   .stat-val { font-size: 14px; font-weight: 900; color: #fff; }
-  .stat-lbl { font-size: 9.2px; color: var(--muted); margin-top: 2px; letter-spacing: 0.08em; }
+  .stat-lbl { font-size: 9px; color: var(--muted); margin-top: 2px; letter-spacing: 0.08em; }
 
-  /* Mode Pills */
   .mode-tabs {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -222,27 +251,22 @@
     background: rgba(5, 16, 36, 0.88);
     border: 1px solid rgba(56, 189, 248, 0.30);
     color: var(--text);
-    border-radius: 13px;
+    border-radius: 12px;
     padding: 11px 10px;
     font-weight: 700;
     font-size: 12.8px;
     cursor: pointer;
     transition: transform .12s, border-color .15s, background .15s;
     text-align: left;
-    position: relative;
   }
-  .sub-btn .sub-meta {
-    display: block; font-size: 10px; color: var(--muted); margin-top: 3px; font-weight: 600;
-  }
+  .sub-btn .sub-meta { display: block; font-size: 10px; color: var(--muted); margin-top: 3px; font-weight: 600; }
   .sub-btn.active {
     background: linear-gradient(135deg, rgba(0, 229, 255, 0.22), rgba(37, 99, 235, 0.35));
     border-color: var(--cyan);
     box-shadow: 0 0 16px rgba(0, 229, 255, 0.20);
   }
   .sub-btn.active .sub-meta { color: #BAE6FD; }
-  .sub-btn:active { transform: scale(0.97); }
 
-  /* Chamfered Solo Leveling Action Buttons */
   .cta {
     width: 100%;
     border: 1px solid rgba(224, 242, 254, 0.72);
@@ -252,7 +276,7 @@
     font-size: 13px;
     letter-spacing: 0.08em;
     padding: 14px 16px;
-    border-radius: 13px;
+    border-radius: 12px;
     cursor: pointer;
     margin-top: 14px;
     display: inline-flex;
@@ -261,7 +285,7 @@
     gap: 8px;
     text-decoration: none;
     box-shadow: 0 6px 20px rgba(0, 229, 255, 0.24);
-    transition: transform .12s, filter .15s;
+    transition: transform .12s;
   }
   .cta:active { transform: scale(0.975); }
   .cta:disabled { opacity: 0.42; cursor: not-allowed; box-shadow: none; }
@@ -299,9 +323,7 @@
   }
   @keyframes pulseWarn { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
 
-  .dots-row {
-    display: flex; gap: 5px; margin-bottom: 12px; flex-wrap: wrap;
-  }
+  .dots-row { display: flex; gap: 5px; margin-bottom: 12px; flex-wrap: wrap; }
   .q-dot {
     height: 6px; flex: 1; min-width: 14px; border-radius: 999px;
     background: rgba(148, 163, 184, 0.22);
@@ -314,14 +336,14 @@
     background: rgba(253, 224, 71, 0.14);
     border: 1px solid rgba(253, 224, 71, 0.55);
     color: var(--gold);
-    border-radius: 11px; padding: 8px 11px; margin-bottom: 12px;
+    border-radius: 10px; padding: 8px 11px; margin-bottom: 12px;
     font-size: 11px; font-weight: 700; line-height: 1.4;
   }
 
   .q-box {
-    background: rgba(3, 10, 24, 0.65);
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    border-radius: 14px;
+    background: rgba(3, 10, 24, 0.72);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 12px;
     padding: 15px 14px;
     margin-bottom: 13px;
   }
@@ -334,7 +356,7 @@
     width: 100%; text-align: left;
     background: rgba(5, 16, 36, 0.92);
     border: 1.2px solid rgba(148, 163, 184, 0.28);
-    color: var(--text); border-radius: 13px;
+    color: var(--text); border-radius: 12px;
     padding: 13px 13px; margin-bottom: 9px;
     font-size: 14px; font-weight: 600; cursor: pointer;
     display: flex; align-items: center; gap: 11px;
@@ -354,18 +376,11 @@
     display: flex; align-items: center; justify-content: center;
     font-size: 12px; font-weight: 900;
   }
-  .opt.selected .opt-key {
-    background: var(--cyan); color: #030917; border-color: #fff;
-  }
+  .opt.selected .opt-key { background: var(--cyan); color: #030917; border-color: #fff; }
 
   /* Result Screen Ring & Review */
-  .ring-wrap {
-    display: flex; flex-direction: column; align-items: center; margin: 12px 0 8px;
-  }
-  .score-ring {
-    position: relative; width: 136px; height: 136px;
-    display: flex; align-items: center; justify-content: center;
-  }
+  .ring-wrap { display: flex; flex-direction: column; align-items: center; margin: 12px 0 8px; }
+  .score-ring { position: relative; width: 136px; height: 136px; display: flex; align-items: center; justify-content: center; }
   .score-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
   .score-center { text-align: center; z-index: 2; }
   .score-pct { font-size: 30px; font-weight: 900; line-height: 1; }
@@ -374,9 +389,13 @@
   .fail { color: var(--red); }
 
   .sync-box {
-    margin-top: 12px; padding: 11px 13px; border-radius: 12px; font-size: 11.8px;
+    margin-top: 12px; padding: 11px 13px; border-radius: 11px; font-size: 11.8px;
     background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.38);
     color: #BAE6FD; line-height: 1.5;
+  }
+  .sync-box.ok {
+    background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.55);
+    color: #A7F3D0;
   }
   .rev-card {
     background: rgba(4, 13, 30, 0.85);
@@ -400,6 +419,16 @@
 </style>
 </head>
 <body>
+<!-- INSTANT SOLO LEVELING FLOATING [ NOTIFICATION ] POPUP -->
+<div id="slNotif" class="sl-notif" onclick="hideSlNotif()">
+  <div class="sl-notif-head mono">
+    <span id="slNotifTag">[ ! SYSTEM NOTIFICATION ]</span>
+    <span style="font-size:9px;opacity:0.75;">TAP TO CLOSE</span>
+  </div>
+  <div id="slNotifTitle" class="sl-notif-title mono">QUEST CLEARED!</div>
+  <div id="slNotifBody" class="sl-notif-body">Score auto-synced to NovaPulse!</div>
+</div>
+
 <div class="wrap">
   <!-- PERSISTENT TOP HUD BAR -->
   <div class="top-hud">
@@ -416,24 +445,39 @@
     </div>
   </div>
 
-  <!-- ACTIVE DAILY QUEST BANNER (AUTO-SHOWN WHEN LAUNCHED FROM NOVAPULSE [QUESTS]!) -->
+  <!-- QUEST-LOCKED GATE SCREEN (ONLY THIS SHOWS WHEN LAUNCHED FROM DAILY/SPECIAL QUEST — NO PRACTICE BELOW!) -->
   <div id="assignedQuestCard" class="holo gold-frame hidden">
-    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-      <span class="tag gold mono">[ ACTIVE DAILY QUEST • ID TRACKED ]</span>
+      <span class="tag gold mono">[ ACTIVE QUEST GATE ]</span>
       <span id="aqBadge" class="mini-chip gold mono">DAILY MIX</span>
     </div>
     <h2 id="aqTitle">All-Subject Daily Mix Gate</h2>
-    <p id="aqMeta" class="sub mono" style="color:#BAE6FD;">10 MCQs • 30s/Q • Pass 70%+ • UID Linked</p>
-    <button id="btnStartAssigned" class="cta gold mono" disabled>ENTER ASSIGNED QUEST GATE</button>
+    <p id="aqDesc" class="sub">Complete today's assigned gate to earn XP & Coins. Your score auto-syncs to NovaPulse the instant you finish.</p>
+
+    <div class="stat-strip mono">
+      <div class="stat-box">
+        <div id="aqStatQ" class="stat-val" style="color:var(--cyan);">10 MCQs</div>
+        <div class="stat-lbl">QUESTIONS</div>
+      </div>
+      <div class="stat-box">
+        <div id="aqStatPass" class="stat-val" style="color:var(--gold);">70%+</div>
+        <div class="stat-lbl">TO CLEAR</div>
+      </div>
+      <div class="stat-box">
+        <div id="aqStatUid" class="stat-val" style="color:var(--green);">AUTO</div>
+        <div class="stat-lbl">ID SYNC</div>
+      </div>
+    </div>
+
+    <div id="aqScanNote" class="sub mono" style="margin-top:12px;">Loading question bank...</div>
+    <button id="btnStartAssigned" class="cta gold mono" disabled>ENTER QUEST GATE</button>
   </div>
 
-  <!-- SCREEN 1: LOBBY -->
+  <!-- SCREEN 1: PRACTICE LOBBY (ONLY SHOWN IN PRACTICE / DIRECT WEB MODE — HIDDEN DURING QUEST MODE!) -->
   <div id="screenLobby" class="holo">
-    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     <div class="tag mono">[ PRACTICE & CUSTOM GATES ]</div>
     <h1>Board Ascension Quiz</h1>
-    <p class="sub">Full <b>KaTeX + mhchem LaTeX</b> support, auto-scans <b>01–20 JSON</b> files per subject, and guarantees <b>ZERO repeated questions</b> until every uploaded question is mastered.</p>
+    <p class="sub">Full <b>KaTeX + mhchem LaTeX</b> rendering, auto-scans <b>01–20 JSON</b> packs per subject, and guarantees <b>ZERO repeats</b> until every question is solved.</p>
 
     <div class="stat-strip mono">
       <div class="stat-box">
@@ -450,7 +494,7 @@
       </div>
     </div>
 
-    <div class="tag mono" style="margin-top:16px;">1. CHOOSE GATE MODE</div>
+    <div class="tag mono" style="margin-top:16px;">1. CHOOSE PRACTICE MODE</div>
     <div class="mode-tabs">
       <button class="mode-pill active" data-mode="daily_mix">DAILY MIX<span class="m-sub">All Subjects</span></button>
       <button class="mode-pill" data-mode="special">SPECIAL<span class="m-sub">1 Subject</span></button>
@@ -458,12 +502,12 @@
     </div>
 
     <div id="specialSubjectWrap" class="hidden">
-      <div class="tag mono" style="margin-top:14px;">2. PICK SPECIAL SUBJECT</div>
+      <div class="tag mono" style="margin-top:14px;">2. PICK SUBJECT</div>
       <div id="subjectGrid" class="grid-sub"></div>
     </div>
 
     <div id="bankStats" class="sub mono" style="margin-top:12px;">Auto-discovering JSON packs (01–20)...</div>
-    <button id="btnStart" class="cta mono" disabled>ENTER QUIZ GATE</button>
+    <button id="btnStart" class="cta mono" disabled>ENTER PRACTICE GATE</button>
     <div style="text-align:center;">
       <button id="btnResetSeen" class="reset-link mono">Reset Solved History</button>
     </div>
@@ -471,7 +515,6 @@
 
   <!-- SCREEN 2: LIVE QUIZ -->
   <div id="screenQuiz" class="holo hidden">
-    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     <div class="hud-bar mono">
       <span id="hudSubject" class="q-sub-chip">DAILY MIX</span>
       <span id="hudCounter" style="color:#E2E8F0;">Q 1 / 10</span>
@@ -486,9 +529,8 @@
     <button id="btnNext" class="cta mono" disabled>NEXT QUESTION</button>
   </div>
 
-  <!-- SCREEN 3: RESULT & APP SYNC -->
+  <!-- SCREEN 3: RESULT & AUTO-SYNC -->
   <div id="screenResult" class="holo hidden">
-    <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     <div class="tag mono" style="text-align:center;">[ GATE EVALUATION COMPLETE ]</div>
 
     <div class="ring-wrap">
@@ -507,10 +549,10 @@
     </div>
 
     <div id="resVerdict" style="text-align:center;font-weight:800;font-size:14px;line-height:1.45;"></div>
-    <div id="syncStatus" class="sync-box mono">Syncing score to NovaPulse...</div>
+    <div id="syncStatus" class="sync-box mono">Auto-syncing result to THE SYSTEM...</div>
 
-    <a id="btnOpenAppSync" href="#" class="cta gold mono">SYNC RESULT TO NOVAPULSE APP</a>
-    <button id="btnRetry" class="cta ghost mono">PLAY NEXT UNSEEN GATE</button>
+    <a id="btnOpenAppSync" href="#" class="cta gold mono">RETURN TO NOVAPULSE APP</a>
+    <button id="btnRetry" class="cta ghost mono">RETRY QUEST GATE</button>
 
     <div class="tag mono" style="margin-top:20px;margin-bottom:4px;">DETAILED SOLUTION REVIEW</div>
     <div id="reviewList"></div>
@@ -542,18 +584,19 @@ const CYCLE_STORAGE_KEY = USER_UID ? `novapulse_cycle_by_sub_v2_${USER_UID}` : "
 let manifest = null;
 let activeSubjects = [];
 const fileJsonCache = new Map();
-let chosenMode = "daily_mix"; // "daily_mix" | "special" | "speed_blitz"
+let chosenMode = "daily_mix";
 let selectedSpecialSubId = "";
 let runningPassPct = 70;
 let runningModeLabel = "Daily Mix";
 let runningQuestId = "";
-let quizQuestions = []; // [{ id, q, options, ans, exp, subId, subName }]
+let quizQuestions = [];
 let currentIdx = 0;
 let userAnswers = [];
 let timerSec = 300;
 let timerHandle = null;
 let sfxEnabled = true;
 let audioCtx = null;
+let slNotifTimer = null;
 
 const elAssignedCard = document.getElementById("assignedQuestCard");
 const elLobby = document.getElementById("screenLobby");
@@ -562,9 +605,26 @@ const elResult = document.getElementById("screenResult");
 const elSubGrid = document.getElementById("subjectGrid");
 const elSpecWrap = document.getElementById("specialSubjectWrap");
 const elBankStats = document.getElementById("bankStats");
+const elAqScanNote = document.getElementById("aqScanNote");
 const elCycleBanner = document.getElementById("cycleBanner");
 const btnStart = document.getElementById("btnStart");
 const btnStartAssigned = document.getElementById("btnStartAssigned");
+
+// ================= SOLO LEVELING FLOATING [ NOTIFICATION ] =================
+function showSlNotif(tag, title, body, variant = "cyan", durationMs = 5600) {
+  const box = document.getElementById("slNotif");
+  clearTimeout(slNotifTimer);
+  box.className = "sl-notif" + (variant === "warn" ? " warn" : variant === "gold" ? " gold" : "");
+  document.getElementById("slNotifTag").textContent = tag;
+  document.getElementById("slNotifTitle").textContent = title;
+  document.getElementById("slNotifBody").textContent = body;
+  requestAnimationFrame(() => box.classList.add("show"));
+  slNotifTimer = setTimeout(() => box.classList.remove("show"), durationMs);
+}
+function hideSlNotif() {
+  clearTimeout(slNotifTimer);
+  document.getElementById("slNotif").classList.remove("show");
+}
 
 // ================= WEB AUDIO SOLO LEVELING SFX =================
 function playSfx(kind) {
@@ -589,10 +649,10 @@ function playSfx(kind) {
       osc.frequency.setValueAtTime(587, now);
       osc.frequency.setValueAtTime(880, now + 0.10);
       osc.frequency.setValueAtTime(1174, now + 0.20);
-      gain.gain.setValueAtTime(0.12, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-      osc.start(now); osc.stop(now + 0.44);
+      gain.gain.setValueAtTime(0.13, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.start(now); osc.stop(now + 0.47);
     } else {
-      osc.type = "sawtooth"; osc.frequency.setValueAtTime(220, now); osc.frequency.linearRampToValueAtTime(160, now + 0.24);
+      osc.type = "sawtooth"; osc.frequency.setValueAtTime(220, now); osc.frequency.linearRampToValueAtTime(155, now + 0.24);
       gain.gain.setValueAtTime(0.09, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
       osc.start(now); osc.stop(now + 0.30);
     }
@@ -607,18 +667,26 @@ document.getElementById("btnSfx").onclick = () => {
   if (sfxEnabled) playSfx("tap");
 };
 
-// Header UID Setup
+// ================= STRICT QUEST-MODE LOCK (NO PRACTICE CARD BELOW!) =================
 const uidShort = USER_UID ? `#${USER_UID.slice(0, 8).toUpperCase()}` : "WEB";
 document.getElementById("hudUserLine").textContent =
   `PLAYER: ${USER_NAME} • ${USER_UID ? "ID " + uidShort : "WEB MODE"}`;
 document.getElementById("stUid").textContent = uidShort;
 
-if (FROM_QUEST && USER_UID) {
+if (FROM_QUEST) {
+  // Strictly hide Practice & Custom Gates card when coming from Daily / Special Quest!
+  elLobby.classList.add("hidden");
   elAssignedCard.classList.remove("hidden");
   document.getElementById("aqBadge").textContent = QUEST_BADGE;
   document.getElementById("aqTitle").textContent = QUEST_TITLE;
-  document.getElementById("aqMeta").textContent =
-    `ID ${uidShort} • ${QUEST_COUNT} MCQs (${QUEST_SEC_PER_Q}s/Q) • Pass ${QUEST_PASS_PCT}%+ • Auto Firebase Sync`;
+  document.getElementById("aqStatQ").textContent = `${QUEST_COUNT} • ${QUEST_SEC_PER_Q}s`;
+  document.getElementById("aqStatPass").textContent = `${QUEST_PASS_PCT}%+`;
+  document.getElementById("aqStatUid").textContent = uidShort;
+  document.getElementById("btnRetry").textContent = "RETRY QUEST GATE";
+} else {
+  elAssignedCard.classList.add("hidden");
+  elLobby.classList.remove("hidden");
+  document.getElementById("btnRetry").textContent = "PLAY NEXT UNSEEN GATE";
 }
 
 // ================= KATEX + MHCHEM LATEX RENDERER =================
@@ -642,7 +710,7 @@ function renderLatex(el) {
   }
 }
 
-// ================= ZERO-REPEAT SEEN STORAGE (PER SUBJECT, PER UID, UNLIMITED!) =================
+// ================= ZERO-REPEAT SEEN STORAGE =================
 function loadSeenMap() {
   try {
     const obj = JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY) || "{}");
@@ -809,12 +877,14 @@ function renderLobby() {
 
   if (activeSubjects.length === 0) {
     elBankStats.textContent = "No JSON quiz files found yet! Upload quiz/physics_01.json etc. to Vercel.";
+    elAqScanNote.textContent = "No JSON quiz packs found on server yet.";
     btnStart.disabled = true;
     btnStartAssigned.disabled = true;
     return;
   }
 
-  elBankStats.textContent = `Ready! Scanned 01–20 across ${activeSubjects.length} subject(s) (${totalFiles} JSON files). Missing packs skipped silently.`;
+  elBankStats.textContent = `Ready • ${activeSubjects.length} subject(s), ${totalFiles} JSON pack(s) active. Zero repeats enabled.`;
+  elAqScanNote.textContent = `Gate Ready • ${totalFiles} verified JSON pack(s) loaded • Zero-Repeat Engine Active.`;
   btnStart.disabled = false;
   btnStartAssigned.disabled = false;
   btnStart.textContent = chosenMode === "daily_mix"
@@ -824,7 +894,6 @@ function renderLobby() {
       : `ENTER SPECIAL: ${(activeSubjects.find(s => s.id === selectedSpecialSubId)?.name || "SUBJECT").toUpperCase()}`;
 }
 
-// Mode tab selector
 document.querySelectorAll(".mode-pill").forEach(btn => {
   btn.onclick = () => {
     playSfx("tap");
@@ -836,7 +905,6 @@ document.querySelectorAll(".mode-pill").forEach(btn => {
   };
 });
 
-// ================= ZERO-REPEAT QUESTION COLLECTORS (SPECIAL + TRUE ALL-SUBJECT DAILY MIX!) =================
 async function collectUnseenForSingleSubject(subObj, neededCount) {
   const seen = getSeenSetForSubject(subObj.id);
   const picked = [];
@@ -854,7 +922,6 @@ async function collectUnseenForSingleSubject(subObj, neededCount) {
 }
 
 async function collectUnseenAllSubjectsMix(neededCount) {
-  // True Round-Robin Balanced Daily Mix across EVERY active subject (zero repeats!)
   const subs = shuffle(activeSubjects);
   const perSubQuota = Math.max(2, Math.ceil(neededCount / Math.max(1, subs.length)) + 1);
   const buckets = [];
@@ -907,14 +974,12 @@ async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, lab
         bannerMsg = `FINAL ${chosenQs.length} UNSEEN QUESTIONS IN ${matchedSub.name.toUpperCase()} — ZERO REPEATS!`;
       }
     } else {
-      // Daily Mix / Speed Blitz / Accuracy (or graceful fallback if a special subject JSON isn't uploaded yet!)
       if (wantsSingleSubject && !matchedSub) {
         bannerMsg = `${subjectId.toUpperCase()} pack not uploaded yet — auto-switched to All-Subject Daily Mix!`;
         finalLabel = "All Subjects Mix";
       }
       chosenQs = await collectUnseenAllSubjectsMix(count);
       if (chosenQs.length === 0) {
-        // Every single question across ALL subjects completed -> reset all cycles cleanly!
         let cyc = 2;
         for (const s of activeSubjects) cyc = resetSeenForSubject(s.id);
         chosenQs = await collectUnseenAllSubjectsMix(count);
@@ -1005,7 +1070,6 @@ function renderQuestion() {
   document.getElementById("hudSubject").textContent = (q.subName || runningModeLabel).toUpperCase();
   document.getElementById("hudCounter").textContent = `Q ${currentIdx + 1} / ${quizQuestions.length}`;
 
-  // Question Navigator Progress Dots
   const dotsRow = document.getElementById("dotsRow");
   dotsRow.innerHTML = "";
   for (let i = 0; i < quizQuestions.length; i++) {
@@ -1046,7 +1110,7 @@ function renderQuestion() {
 
   const btnNext = document.getElementById("btnNext");
   btnNext.disabled = userAnswers[currentIdx] === -1;
-  btnNext.textContent = currentIdx === quizQuestions.length - 1 ? "SUBMIT & SYNC TO SYSTEM" : "NEXT QUESTION";
+  btnNext.textContent = currentIdx === quizQuestions.length - 1 ? "FINISH & AUTO-SYNC" : "NEXT QUESTION";
 }
 
 document.getElementById("btnNext").onclick = () => {
@@ -1080,7 +1144,6 @@ async function finishQuiz() {
   resPct.className = "score-pct " + (passed ? "pass" : "fail");
   document.getElementById("resFrac").textContent = `${score} / ${total} CORRECT`;
 
-  // Animate circular SVG ring
   const ring = document.getElementById("ringArc");
   const circumference = 364.4;
   ring.setAttribute("stroke", passed ? (pct >= 80 ? "#FDE047" : "#34D399") : "#FB7185");
@@ -1092,7 +1155,7 @@ async function finishQuiz() {
     ? (pct >= 80
         ? `[ S-CLEAR ] ${runningModeLabel} Conquered! XP + Bonus Coins Unlocked`
         : `[ GATE CLEARED ] ${runningModeLabel} Passed (${runningPassPct}%+ req)!`)
-    : `[ GATE FAILED ] Need ${runningPassPct}%+ for today's Quest — Try Next Unseen Set!`;
+    : `[ GATE FAILED ] Scored ${pct}% (Need ${runningPassPct}%+) — Retry Gate!`;
 
   const syncParams = new URLSearchParams({
     quiz_sync: "1",
@@ -1105,8 +1168,13 @@ async function finishQuiz() {
   if (runningQuestId) syncParams.set("qid", runningQuestId);
   document.getElementById("btnOpenAppSync").href = `https://getnovapulse.vercel.app/?${syncParams.toString()}`;
 
+  // Instant Solo Leveling [ NOTIFICATION ] Popup right on finish!
   const syncEl = document.getElementById("syncStatus");
+  syncEl.className = "sync-box mono";
+  let syncedOk = false;
+
   if (USER_UID && FIREBASE_DB) {
+    syncEl.textContent = `Auto-syncing ID ${uidShort} to THE SYSTEM...`;
     try {
       const payload = {
         uid: USER_UID,
@@ -1125,17 +1193,39 @@ async function finishQuiz() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      syncEl.textContent = putRes.ok
-        ? `ID ${uidShort} AUTO-SYNCED TO FIREBASE! Tap golden button below (or open NovaPulse System tab) to claim XP.`
-        : `ID ${uidShort} Ready — Tap the golden button below to sync score directly into NovaPulse App!`;
+      if (putRes.ok) {
+        syncedOk = true;
+        syncEl.className = "sync-box ok mono";
+        syncEl.textContent = `AUTO-SYNCED TO NOVAPULSE (${uidShort})! XP & Coins updated automatically.`;
+      } else {
+        syncEl.textContent = `ID ${uidShort} Ready — Tap RETURN TO NOVAPULSE APP to complete sync.`;
+      }
     } catch {
-      syncEl.textContent = `ID ${uidShort} Ready — Tap the golden button below to sync score directly into NovaPulse App!`;
+      syncEl.textContent = `ID ${uidShort} Ready — Tap RETURN TO NOVAPULSE APP to complete sync.`;
     }
   } else {
-    syncEl.textContent = "Tap the golden button below to return & sync this score into NovaPulse App!";
+    syncEl.textContent = "Practice completed! Tap RETURN TO NOVAPULSE APP anytime.";
   }
 
-  // Detailed Solution Review (with subject tag + full LaTeX!)
+  if (passed) {
+    showSlNotif(
+      pct >= 80 ? "[ ! SYSTEM NOTIFICATION • S-CLEAR ]" : "[ ! SYSTEM NOTIFICATION ]",
+      FROM_QUEST ? "QUEST CLEARED!" : "PRACTICE GATE CLEARED!",
+      `${runningModeLabel}: ${score}/${total} (${pct}%)${syncedOk ? " • Auto-Synced to NovaPulse!" : ""}`,
+      pct >= 80 ? "gold" : "cyan",
+      6200
+    );
+  } else {
+    showSlNotif(
+      "[ ! SYSTEM WARNING ]",
+      "QUEST FAILED — RETRY GATE",
+      `${runningModeLabel}: ${score}/${total} (${pct}%). Need ${runningPassPct}%+ to claim XP!`,
+      "warn",
+      5500
+    );
+  }
+
+  // Detailed Solution Review
   const rev = document.getElementById("reviewList");
   rev.innerHTML = "";
   quizQuestions.forEach((q, idx) => {
@@ -1181,8 +1271,14 @@ async function finishQuiz() {
 document.getElementById("btnRetry").onclick = () => {
   playSfx("tap");
   elResult.classList.add("hidden");
-  elLobby.classList.remove("hidden");
-  if (FROM_QUEST && USER_UID) elAssignedCard.classList.remove("hidden");
+  if (FROM_QUEST) {
+    // Stay strictly locked to Quest Gate — NEVER reveal Practice Lobby!
+    elLobby.classList.add("hidden");
+    elAssignedCard.classList.remove("hidden");
+  } else {
+    elAssignedCard.classList.add("hidden");
+    elLobby.classList.remove("hidden");
+  }
   renderLobby();
 };
 

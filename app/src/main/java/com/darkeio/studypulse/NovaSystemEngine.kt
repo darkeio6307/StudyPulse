@@ -166,6 +166,20 @@ object NovaSystemEngine {
         val dungeonMaxXpToday: Int
     )
 
+    data class DailyQuizQuestSpec(
+        val questId: String,
+        val mode: String, // "daily_mix", "special", "speed_blitz", "accuracy"
+        val badgeLabel: String,
+        val title: String,
+        val targetSubjectId: String, // "ALL" or "physics", "chemistry", "maths", "english"
+        val targetSubjectName: String,
+        val questionCount: Int,
+        val minPassPct: Int,
+        val secsPerQ: Int,
+        val xpReward: Int,
+        val coinBonus80: Int
+    )
+
     data class SystemSnapshot(
         val playerName: String,
         val totalXp: Int,
@@ -214,7 +228,9 @@ object NovaSystemEngine {
         val ignoredGamesCount: Int,
         val canEditIgnoredGamesNow: Boolean,
         val daysToBoard: Int,
-        // v2.0 New Fields: Quiz, Buffs, Winter Snow Pack, Achievements
+        // v2.0 New Fields: Daily Random Quiz Quest, UID Tracking, Buffs, Winter Snow Pack, Achievements
+        val dailyQuizQuest: DailyQuizQuestSpec,
+        val linkedUidShort: String,
         val todayQuizDone: Boolean,
         val todayQuizScore: Int,
         val todayQuizTotal: Int,
@@ -364,7 +380,7 @@ object NovaSystemEngine {
             name = "Ascended Monarch",
             rarity = RarityTier.MYTHIC,
             iconKind = "mythic_crown",
-            unlockHint = "MYTHIC GRAND REWARD: Reach S-Rank (5000 XP) + 85%+ Board Result (or 5 Quiz 85%+ Mastery)",
+            unlockHint = "MYTHIC GRAND REWARD: Reach S-Rank (5000 XP) — Board 85%+ Guaranteed!",
             isPaid = false,
             costCoins = 0,
             tempBuffPct = 15,
@@ -807,11 +823,7 @@ object NovaSystemEngine {
                 "title_quiz_hunter" -> quiz80.coerceAtMost(10) to 10
                 "title_iron_monk" -> streak.coerceAtMost(14) to 14
                 "title_dungeon_sovereign" -> dunMin.coerceAtMost(1800) to 1800
-                "title_ascended_monarch" -> {
-                    val sDone = if (totalXp >= 5000) 1 else 0
-                    val bDone = if (board85 || quiz85 >= 5) 1 else 0
-                    (sDone + bDone) to 2
-                }
+                "title_ascended_monarch" -> totalXp.coerceAtMost(5000) to 5000
                 else -> (if (isOwned) 1 else 0) to 1
             }
             TitleProgress(
@@ -865,7 +877,7 @@ object NovaSystemEngine {
         tryUnlock("title_quiz_hunter", quiz80 >= 10)
         tryUnlock("title_iron_monk", streak >= 14 && penalties == 0)
         tryUnlock("title_dungeon_sovereign", dunMin >= 1800)
-        tryUnlock("title_ascended_monarch", totalXp >= 5000 && (board85 || quiz85 >= 5))
+        tryUnlock("title_ascended_monarch", totalXp >= 5000)
 
         if (newlyUnlocked.isNotEmpty()) {
             p.edit().putStringSet("owned_cosmetics", owned).apply()
@@ -882,45 +894,119 @@ object NovaSystemEngine {
         return newlyUnlocked
     }
 
-    fun claimMythicBoardResult(ctx: Context, boardPct: Float, rollOrNote: String): Pair<Boolean, String> {
-        ensureDayAndWeekRollover(ctx)
+    // ================= DAILY RANDOM QUIZ QUEST ENGINE + UID TRACKING =================
+
+    fun resolveTrackedUserId(ctx: Context): String {
+        val cloudUid = NovaCloudHub.getCurrentUser()?.uid?.trim().orEmpty()
+        if (cloudUid.isNotBlank()) return cloudUid
         val p = prefs(ctx)
-        val totalXp = p.getInt("total_xp", 0)
-        if (boardPct < 85f || boardPct > 100f) {
-            return false to "Minimum 85.0% Board score is required to unlock Ascended Monarch!"
+        var localId = p.getString("local_player_uid", "") ?: ""
+        if (localId.isBlank()) {
+            localId = "np_${p.getLong("first_init_ms", System.currentTimeMillis()).toString(36)}"
+            p.edit().putString("local_player_uid", localId).apply()
         }
-        p.edit()
-            .putBoolean("board_85_verified", true)
-            .putFloat("board_verified_pct", boardPct)
-            .putString("board_verified_note", rollOrNote.trim())
-            .apply()
-
-        if (totalXp < 5000 && !isDeveloperAccount()) {
-            notifyStateChanged(ctx)
-            return true to "Board ${String.format(Locale.ENGLISH, "%.1f", boardPct)}% saved! Reach S-Rank (5000 XP) to claim [Ascended Monarch]!"
-        }
-
-        val owned = getOwnedItems(ctx).toMutableSet()
-        val def = TITLES.first { it.id == "title_ascended_monarch" }
-        owned.add(def.id)
-        p.edit()
-            .putStringSet("owned_cosmetics", owned)
-            .putString("equipped_title_id", def.id)
-            .putString("equipped_title", def.name)
-            .apply()
-        activateTempBuff(ctx, def.tempBuffPct, 48, "MYTHIC ASCENSION BUFF")
-        playSystemSound(ctx, SoundKind.RANK_UP)
-        backupToFirebaseQuietly(ctx)
-        notifyStateChanged(ctx)
-        return true to "MYTHIC GRAND REWARD UNLOCKED! [Ascended Monarch] equipped (+6% PERM XP + Fire-Gold Aura)!"
+        return localId
     }
 
-    // ================= DAILY QUIZ QUEST (SITE + MULTI-FILE JSON + FIREBASE SYNC) =================
+    /**
+     * Generates ONE exciting Random Daily Quiz Quest each day (deterministic per day + user):
+     * - Daily Mix (All Subjects combined!)
+     * - Special Subject Gate (Physics / Chemistry / Maths / English)
+     * - Speed Blitz Trial (All-Subject fast 20s/Q!)
+     * - Sniper Accuracy Gate (Daily Mix 80%+!)
+     */
+    fun getTodayRandomQuizQuest(ctx: Context): DailyQuizQuestSpec {
+        val tKey = todayKey()
+        val uid = resolveTrackedUserId(ctx)
+        val seed = kotlin.math.abs("$tKey::$uid::v3".hashCode())
+        val roll = seed % 7
 
-    fun buildQuizLaunchUrl(ctx: Context): String {
-        val user = NovaCloudHub.getCurrentUser()
-        val uid = user?.uid ?: "guest_${prefs(ctx).getLong("first_init_ms", 1001L)}"
+        return when (roll) {
+            0, 3 -> DailyQuizQuestSpec(
+                questId = "dq_${tKey}_daily_mix",
+                mode = "daily_mix",
+                badgeLabel = "DAILY MIX",
+                title = "All-Subject Daily Mix Gate",
+                targetSubjectId = "ALL",
+                targetSubjectName = "All Subjects Mix",
+                questionCount = 10,
+                minPassPct = 70,
+                secsPerQ = 30,
+                xpReward = 20,
+                coinBonus80 = 2
+            )
+            1 -> DailyQuizQuestSpec(
+                questId = "dq_${tKey}_special_phy",
+                mode = "special",
+                badgeLabel = "SPECIAL: PHYSICS",
+                title = "Physics Special Subject Raid",
+                targetSubjectId = "physics",
+                targetSubjectName = "Physics",
+                questionCount = 10,
+                minPassPct = 70,
+                secsPerQ = 30,
+                xpReward = 22,
+                coinBonus80 = 2
+            )
+            2 -> DailyQuizQuestSpec(
+                questId = "dq_${tKey}_special_chem",
+                mode = "special",
+                badgeLabel = "SPECIAL: CHEMISTRY",
+                title = "Chemistry Special Subject Raid",
+                targetSubjectId = "chemistry",
+                targetSubjectName = "Chemistry",
+                questionCount = 10,
+                minPassPct = 70,
+                secsPerQ = 30,
+                xpReward = 22,
+                coinBonus80 = 2
+            )
+            4 -> DailyQuizQuestSpec(
+                questId = "dq_${tKey}_speed_blitz",
+                mode = "speed_blitz",
+                badgeLabel = "SPEED BLITZ",
+                title = "Speed Blitz — All Subjects (20s/Q)",
+                targetSubjectId = "ALL",
+                targetSubjectName = "Speed Blitz Mix",
+                questionCount = 8,
+                minPassPct = 75,
+                secsPerQ = 20,
+                xpReward = 22,
+                coinBonus80 = 2
+            )
+            5 -> DailyQuizQuestSpec(
+                questId = "dq_${tKey}_special_math",
+                mode = "special",
+                badgeLabel = "SPECIAL: MATHS",
+                title = "Maths Special Subject Raid",
+                targetSubjectId = "maths",
+                targetSubjectName = "Maths",
+                questionCount = 10,
+                minPassPct = 70,
+                secsPerQ = 35,
+                xpReward = 22,
+                coinBonus80 = 2
+            )
+            else -> DailyQuizQuestSpec(
+                questId = "dq_${tKey}_accuracy_mix",
+                mode = "accuracy",
+                badgeLabel = "SNIPER 80%",
+                title = "High-Accuracy Mix Trial (80%+)",
+                targetSubjectId = "ALL",
+                targetSubjectName = "Accuracy Daily Mix",
+                questionCount = 10,
+                minPassPct = 80,
+                secsPerQ = 30,
+                xpReward = 25,
+                coinBonus80 = 3
+            )
+        }
+    }
+
+    fun buildQuizLaunchUrl(ctx: Context, asQuest: Boolean = true): String {
+        val uid = resolveTrackedUserId(ctx)
         val snap = getSnapshot(ctx)
+        val q = snap.dailyQuizQuest
         val dbUrl = try {
             FirebaseDatabase.getInstance().reference.toString().trimEnd('/')
         } catch (_: Throwable) {
@@ -930,6 +1016,15 @@ object NovaSystemEngine {
             .appendQueryParameter("uid", uid)
             .appendQueryParameter("name", snap.playerName)
             .appendQueryParameter("date", todayKey())
+            .appendQueryParameter("from", if (asQuest) "quest" else "practice")
+            .appendQueryParameter("qid", q.questId)
+            .appendQueryParameter("mode", q.mode)
+            .appendQueryParameter("subject", q.targetSubjectId)
+            .appendQueryParameter("qtitle", q.title)
+            .appendQueryParameter("qbadge", q.badgeLabel)
+            .appendQueryParameter("count", q.questionCount.toString())
+            .appendQueryParameter("passPct", q.minPassPct.toString())
+            .appendQueryParameter("secPerQ", q.secsPerQ.toString())
             .apply { if (dbUrl.isNotBlank()) appendQueryParameter("db", dbUrl) }
             .build()
             .toString()
@@ -940,32 +1035,40 @@ object NovaSystemEngine {
         subject: String,
         score: Int,
         total: Int,
-        dateKey: String = todayKey()
+        dateKey: String = todayKey(),
+        incomingUid: String = "",
+        incomingQuestId: String = ""
     ): Pair<Boolean, String> {
         ensureDayAndWeekRollover(ctx)
+        val myUid = resolveTrackedUserId(ctx)
+        if (incomingUid.isNotBlank() && incomingUid != myUid) {
+            return false to "UID Mismatch! This quiz result belongs to a different account."
+        }
         val safeTotal = total.coerceAtLeast(1)
         val safeScore = score.coerceIn(0, safeTotal)
         val pct = (safeScore * 100) / safeTotal
         val p = prefs(ctx)
-        val cleanSub = subject.trim().ifBlank { "Random Mix" }
+        val quest = getTodayRandomQuizQuest(ctx)
+        val cleanSub = subject.trim().ifBlank { quest.targetSubjectName }
 
         if (dateKey != todayKey()) {
-            return false to "Quiz result is from $dateKey (only today's quiz counts for Daily Quest)."
+            return false to "Quiz result is from $dateKey (only today's quest counts)."
         }
         if (p.getBoolean("today_quiz_done", false)) {
             val prevS = p.getInt("today_quiz_score", 0)
-            val prevT = p.getInt("today_quiz_total", 10)
-            return false to "Today's Daily Quiz already synced ($prevS/$prevT). Play again tomorrow!"
+            val prevT = p.getInt("today_quiz_total", quest.questionCount)
+            return false to "Today's Quest [${quest.badgeLabel}] already cleared ($prevS/$prevT)!"
         }
 
-        if (pct < 70) {
+        val reqPct = quest.minPassPct
+        if (pct < reqPct) {
             p.edit()
                 .putInt("today_quiz_score", safeScore)
                 .putInt("today_quiz_total", safeTotal)
                 .putString("today_quiz_subject", cleanSub)
                 .apply()
             notifyStateChanged(ctx)
-            return false to "Scored $safeScore/$safeTotal ($pct%) in $cleanSub. Need 70%+ to clear Daily Quiz Quest — retry on site!"
+            return false to "Scored $safeScore/$safeTotal ($pct%) in $cleanSub. Need $reqPct%+ to clear [${quest.badgeLabel}] — try again!"
         }
 
         val prev80 = p.getInt("total_quiz_80_passes", 0)
@@ -973,10 +1076,10 @@ object NovaSystemEngine {
         val new80 = if (pct >= 80) prev80 + 1 else prev80
         val new85 = if (pct >= 85) prev85 + 1 else prev85
 
-        val xpAdded = if (p.getBoolean("penalty_active", false)) 0 else addXpInternal(ctx, 20, respectWeeklyCap = true)
+        val xpAdded = if (p.getBoolean("penalty_active", false)) 0 else addXpInternal(ctx, quest.xpReward, respectWeeklyCap = true)
         val coinsAdded = if (pct >= 80) {
-            addCoinsInternal(ctx, 2)
-            2
+            addCoinsInternal(ctx, quest.coinBonus80)
+            quest.coinBonus80
         } else 0
         incrementStat(ctx, "stat_int", 2)
 
@@ -985,6 +1088,7 @@ object NovaSystemEngine {
             .putInt("today_quiz_score", safeScore)
             .putInt("today_quiz_total", safeTotal)
             .putString("today_quiz_subject", cleanSub)
+            .putString("today_quiz_qid", incomingQuestId.ifBlank { quest.questId })
             .putInt("total_quiz_80_passes", new80)
             .putInt("total_quiz_85_mastery", new85)
             .apply()
@@ -994,12 +1098,12 @@ object NovaSystemEngine {
         backupToFirebaseQuietly(ctx)
         notifyStateChanged(ctx)
         val coinNote = if (coinsAdded > 0) " • +$coinsAdded Coins" else ""
-        return true to "DAILY QUIZ CLEARED ($cleanSub: $safeScore/$safeTotal • $pct%)! +$xpAdded XP$coinNote"
+        return true to "QUEST CLEARED [${quest.badgeLabel}] ($cleanSub: $safeScore/$safeTotal • $pct%)! +$xpAdded XP$coinNote"
     }
 
     fun syncQuizResultFromFirebase(ctx: Context, onResult: ((Boolean, String) -> Unit)? = null) {
-        val uid = NovaCloudHub.getCurrentUser()?.uid
-        if (uid.isNullOrBlank()) {
+        val uid = resolveTrackedUserId(ctx)
+        if (uid.isBlank()) {
             onResult?.invoke(false, "Sign in with Google to auto-sync Quiz from Firebase.")
             return
         }
@@ -1012,13 +1116,15 @@ object NovaSystemEngine {
                 .get()
                 .addOnSuccessListener { snap ->
                     if (!snap.exists()) {
-                        onResult?.invoke(false, "No submitted quiz found for today yet.")
+                        onResult?.invoke(false, "No submitted quiz found for your ID today yet.")
                         return@addOnSuccessListener
                     }
                     val score = (snap.child("score").getValue(Long::class.java) ?: 0L).toInt()
                     val total = (snap.child("total").getValue(Long::class.java) ?: 10L).toInt()
-                    val subject = snap.child("subject").getValue(String::class.java) ?: "Random Mix"
-                    val (ok, msg) = recordDailyQuizResult(ctx, subject, score, total, tKey)
+                    val subject = snap.child("subject").getValue(String::class.java) ?: "Daily Mix"
+                    val qid = snap.child("qid").getValue(String::class.java) ?: ""
+                    val rUid = snap.child("uid").getValue(String::class.java) ?: uid
+                    val (ok, msg) = recordDailyQuizResult(ctx, subject, score, total, tKey, rUid, qid)
                     onResult?.invoke(ok, msg)
                 }
                 .addOnFailureListener {
@@ -2168,6 +2274,8 @@ object NovaSystemEngine {
             ignoredGamesCount = getIgnoredGamePackages(ctx).size,
             canEditIgnoredGamesNow = canEditIgnoredGamesNow(ctx),
             daysToBoard = daysToBoard,
+            dailyQuizQuest = getTodayRandomQuizQuest(ctx),
+            linkedUidShort = resolveTrackedUserId(ctx).take(8).uppercase(Locale.ENGLISH),
             todayQuizDone = p.getBoolean("today_quiz_done", false),
             todayQuizScore = p.getInt("today_quiz_score", 0),
             todayQuizTotal = p.getInt("today_quiz_total", 10),

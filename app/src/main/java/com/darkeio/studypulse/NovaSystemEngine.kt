@@ -249,7 +249,13 @@ object NovaSystemEngine {
         val tempBuffRemainingMs: Long,
         val tempBuffLabel: String,
         val ownedTitlesCount: Int,
-        val totalTitlesCount: Int
+        val totalTitlesCount: Int,
+        val equippedNameGlowId: String,
+        val equippedPfpAnimId: String,
+        val weeklyTop1Active: Boolean,
+        val weeklyTop1RemainingMs: Long,
+        val activeWidgetEffectId: String,
+        val customEffectPhotoUri: String
     )
 
     data class WeeklyReport(
@@ -264,6 +270,21 @@ object NovaSystemEngine {
         val weeklyXp: Int,
         val cleanWeekEligible: Boolean,
         val projectedRankByBoard: String
+    )
+
+    data class LeaderboardEntry(
+        val uid: String,
+        val name: String,
+        val rankCode: String,
+        val weeklyXp: Int,
+        val totalXp: Int,
+        val streakDays: Int,
+        val nameGlowId: String,
+        val pfpAnimId: String,
+        val isBot: Boolean,
+        val isHidden: Boolean,
+        val isCurrentUser: Boolean,
+        val isWeeklyTop1: Boolean
     )
 
     private val RANKS = listOf(
@@ -394,18 +415,29 @@ object NovaSystemEngine {
     )
 
     val SHOP_ITEMS = listOf(
-        ShopItem("extra_snowy_pack", "Extra Snowy + White Frost", "Unlocks Fluffy Snowdrift, Icicles & Snow-White Glass Theme on ALL widgets! (Free on Dev account)", 30, "WINTER", true, RarityTier.RARE),
-        ShopItem("title_winter_grinder", "Title: Winter Grinder", "Rare Winter badge with 24h +8% XP unlock buff", 40, "TITLE", true, RarityTier.RARE),
+        // === BUFF SECTION ===
         ShopItem("offline_boost", "Offline Quota +1h", "Adds +60 min to this week's 30% offline quota (max 1/week)", 45, "WEEKLY", false, RarityTier.RARE),
         ShopItem("game_pass", "+1h Game Quota Pass", "Adds +60 min legal BGMI/game time this week (max 1/week)", 65, "WEEKLY", false, RarityTier.RARE),
-        ShopItem("title_frost_sovereign", "Title: Frost Sovereign", "Epic Title (>60C) with PERM +3% Study XP buff + 24h boost", 65, "TITLE", true, RarityTier.EPIC),
-        ShopItem("skin_shadow", "Shadow Violet Skin", "Unlocks Arise Shadow Monarch purple hologram theme", 70, "SKIN", true, RarityTier.EPIC),
         ShopItem("streak_shield", "Streak Shield", "Auto-protects streak & blocks 1 Penalty Zone (max 1 in bag)", 85, "DEFENSE", false, RarityTier.EPIC),
-        ShopItem("skin_ice", "Ice Monarch Skin", "Unlocks Winter Frost crystal hologram theme", 90, "SKIN", true, RarityTier.EPIC),
+        ShopItem("mercy_scroll", "Penalty Mercy Scroll", "Instantly clears active Penalty Zone (max 1/month)", 130, "RARE", false, RarityTier.LEGENDARY),
+
+        // === TITLE SECTION ===
+        ShopItem("title_winter_grinder", "Title: Winter Grinder", "Rare Winter badge with 24h +8% XP unlock buff", 40, "TITLE", true, RarityTier.RARE),
+        ShopItem("title_frost_sovereign", "Title: Frost Sovereign", "Epic Title (>60C) with PERM +3% Study XP buff + 24h boost", 65, "TITLE", true, RarityTier.EPIC),
         ShopItem("title_monarch", "Title: Board Monarch", "Epic Title (>60C): PERM +4% Study XP + 15m extra weekly offline quota", 100, "TITLE", true, RarityTier.EPIC),
         ShopItem("title_shadow_strategist", "Title: Shadow Strategist", "Epic Title (>60C): PERM +5% Study XP + 1 extra Boss Raid Coin", 120, "TITLE", true, RarityTier.EPIC),
-        ShopItem("skin_redgate", "Red Gate Crimson Skin", "Unlocks elite Red Gate glowing crimson theme", 120, "SKIN", true, RarityTier.LEGENDARY),
-        ShopItem("mercy_scroll", "Penalty Mercy Scroll", "Instantly clears active Penalty Zone (max 1/month)", 130, "RARE", false, RarityTier.LEGENDARY)
+
+        // === ITEM SECTION (Name Glows, PFP Animations, Winter Pack & Skins) ===
+        ShopItem("extra_snowy_pack", "Extra Snowy + White Frost", "Unlocks Fluffy Snowdrift, Icicles & Snow-White Glass Theme on ALL widgets! (Free on Dev account)", 30, "WINTER", true, RarityTier.RARE),
+        ShopItem("glow_cyan", "Name Glow: Cyber Cyan", "Makes your name glow in neon Electric Cyan on Leaderboard & Status!", 35, "NAME_GLOW", true, RarityTier.RARE),
+        ShopItem("pfp_halo_cyan", "PFP Anim: Cyber Halo", "Animated rotating neon Cyan halo ring around your Leaderboard avatar!", 50, "PFP_ANIM", true, RarityTier.RARE),
+        ShopItem("glow_violet", "Name Glow: Shadow Violet", "Makes your name glow in Shadow Monarch Violet on Leaderboard & Status!", 55, "NAME_GLOW", true, RarityTier.EPIC),
+        ShopItem("skin_shadow", "Shadow Violet Skin", "Unlocks Arise Shadow Monarch purple hologram theme", 70, "SKIN", true, RarityTier.EPIC),
+        ShopItem("pfp_halo_frost", "PFP Anim: Frost Pulse", "Pulsing Ice-Crystal aura animation around your Leaderboard avatar!", 75, "PFP_ANIM", true, RarityTier.EPIC),
+        ShopItem("glow_crimson", "Name Glow: Crimson Flame", "Fiery Crimson-Gold name glow on Leaderboard & Status!", 80, "NAME_GLOW", true, RarityTier.LEGENDARY),
+        ShopItem("skin_ice", "Ice Monarch Skin", "Unlocks Winter Frost crystal hologram theme", 90, "SKIN", true, RarityTier.EPIC),
+        ShopItem("pfp_halo_monarch", "PFP Anim: Monarch Fire", "Spinning Gold-Red fire ring animation around your Leaderboard avatar!", 110, "PFP_ANIM", true, RarityTier.LEGENDARY),
+        ShopItem("skin_redgate", "Red Gate Crimson Skin", "Unlocks elite Red Gate glowing crimson theme", 120, "SKIN", true, RarityTier.LEGENDARY)
     )
 
     private val SOCIAL_PACKAGES = setOf(
@@ -533,45 +565,119 @@ object NovaSystemEngine {
         }
     }
 
-    // ================= EXTRA SNOWY + SNOW WHITE FROST THEME (30 COINS / FREE ON DEV) =================
+    // ================= FREE SNOW FOR ALL + BUYABLE WIDGET EFFECTS (30-80 COINS) + PHOTO PREVIEW =================
 
-    fun isSnowPackOwned(ctx: Context): Boolean {
-        if (isDeveloperAccount()) return true
-        return getOwnedItems(ctx).contains("extra_snowy_pack")
-    }
+    data class WidgetEffectDef(
+        val id: String,
+        val name: String,
+        val tag: String,
+        val desc: String,
+        val accentHex: String,
+        val coinCost: Int,
+        val isFreeForAll: Boolean
+    )
+
+    val WIDGET_EFFECTS = listOf(
+        WidgetEffectDef("none", "Clean Minimal", "NONE", "Zero extra snow or particles — pure crisp hologram.", "#94A3B8", 0, true),
+        WidgetEffectDef("snow_free", "Winter Snow (Free)", "FREE", "Soft snow crystals & frost mist across widget (Free for all!).", "#BAE6FD", 0, true),
+        WidgetEffectDef("extra_snow_drifts", "Heavy Snow (Free)", "FREE", "Fluffy snowdrifts + hanging icicles + dense flakes (Free for all!).", "#38BDF8", 0, true),
+        WidgetEffectDef("snow_white_frost", "White Frost (Free)", "FREE", "Translucent snow-white glass surface across widget (Free for all!).", "#E0F2FE", 0, true),
+        WidgetEffectDef("eff_cyber_grid", "Cyber Grid Scan", "35 C", "Precision cyber-scanlines & electric cyan corner pulses.", "#00E5FF", 35, false),
+        WidgetEffectDef("eff_aurora_wave", "Aurora Neon Wave", "45 C", "Northern-light cyan & violet glow wave across widget.", "#38BDF8", 45, false),
+        WidgetEffectDef("eff_frost_shard", "Frost Shard Aura", "55 C", "Sharp crystalline ice shards & frosted rim accents.", "#7DD3FC", 55, false),
+        WidgetEffectDef("eff_monarch_spark", "Monarch Ember Sparks", "65 C", "Golden & crimson floating spark particles.", "#FDE047", 65, false),
+        WidgetEffectDef("eff_shadow_mist", "Shadow Mist Veil", "75 C", "Deep shadow-monarch violet mist & glowing rim.", "#C084FC", 75, false),
+        WidgetEffectDef("eff_crimson_pulse", "Crimson Gate Pulse", "80 C", "High-energy crimson-gold pulse aura on widget.", "#FB7185", 80, false)
+    )
+
+    fun isSnowPackOwned(ctx: Context): Boolean = true
 
     fun isExtraSnowyEnabled(ctx: Context): Boolean {
-        if (!isSnowPackOwned(ctx)) return false
-        return prefs(ctx).getBoolean("extra_snowy_enabled", true)
+        val eff = getActiveWidgetEffectId(ctx)
+        return eff == "snow_free" || eff == "extra_snow_drifts"
     }
 
     fun isSnowWhiteThemeEnabled(ctx: Context): Boolean {
-        if (!isSnowPackOwned(ctx)) return false
-        return prefs(ctx).getBoolean("snow_white_theme_enabled", false)
+        return getActiveWidgetEffectId(ctx) == "snow_white_frost"
+    }
+
+    fun getActiveWidgetEffectId(ctx: Context): String {
+        val p = prefs(ctx)
+        if (!p.contains("widget_effect_id")) return "none"
+        return p.getString("widget_effect_id", "none") ?: "none"
+    }
+
+    fun getOwnedEffectIds(ctx: Context): Set<String> {
+        val base = setOf("none", "snow_free", "extra_snow_drifts", "snow_white_frost")
+        val saved = prefs(ctx).getStringSet("owned_widget_effects", emptySet()) ?: emptySet()
+        return base + saved
+    }
+
+    fun getCustomEffectPhotoUri(ctx: Context, effectId: String): String {
+        return prefs(ctx).getString("effect_photo_$effectId", "") ?: ""
+    }
+
+    fun setCustomEffectPhotoUri(ctx: Context, effectId: String, uriStr: String) {
+        prefs(ctx).edit().putString("effect_photo_$effectId", uriStr).apply()
+        try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
+        notifyStateChanged(ctx)
+    }
+
+    fun selectOrBuyWidgetEffect(ctx: Context, effectId: String): Pair<Boolean, String> {
+        ensureDayAndWeekRollover(ctx)
+        val def = WIDGET_EFFECTS.firstOrNull { it.id == effectId } ?: return false to "Effect not found"
+        val p = prefs(ctx)
+        val owned = getOwnedEffectIds(ctx).toMutableSet()
+
+        // Free effects or already owned -> equip directly!
+        if (def.isFreeForAll || def.coinCost <= 0 || owned.contains(def.id)) {
+            p.edit()
+                .putString("widget_effect_id", def.id)
+                .putBoolean("extra_snowy_enabled", def.id == "snow_free" || def.id == "extra_snow_drifts")
+                .putBoolean("snow_white_theme_enabled", def.id == "snow_white_frost")
+                .apply()
+            playSystemSound(ctx, SoundKind.NOTIFY)
+            try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
+            notifyStateChanged(ctx)
+            return true to "Equipped effect: ${def.name}!"
+        }
+
+        val coins = p.getInt("coins", 0)
+        if (coins < def.coinCost) {
+            return false to "Need ${def.coinCost} Coins for ${def.name} (You have $coins Coins)."
+        }
+
+        owned.add(def.id)
+        p.edit()
+            .putInt("coins", coins - def.coinCost)
+            .putStringSet("owned_widget_effects", owned)
+            .putString("widget_effect_id", def.id)
+            .putBoolean("extra_snowy_enabled", false)
+            .putBoolean("snow_white_theme_enabled", false)
+            .apply()
+        playSystemSound(ctx, SoundKind.RANK_UP)
+        backupToFirebaseQuietly(ctx)
+        try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
+        notifyStateChanged(ctx)
+        return true to "Unlocked & Equipped ${def.name} (-${def.coinCost} Coins)!"
+    }
+
+    fun setWidgetEffect(ctx: Context, effectId: String): Pair<Boolean, String> {
+        return selectOrBuyWidgetEffect(ctx, effectId)
     }
 
     fun toggleExtraSnowy(ctx: Context): Pair<Boolean, String> {
-        if (!isSnowPackOwned(ctx)) {
-            return false to "Unlock 'Extra Snowy + White Frost' in Shop for just 30 Coins!"
-        }
-        val next = !prefs(ctx).getBoolean("extra_snowy_enabled", true)
-        prefs(ctx).edit().putBoolean("extra_snowy_enabled", next).apply()
-        playSystemSound(ctx, SoundKind.NOTIFY)
-        try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
-        notifyStateChanged(ctx)
-        return true to if (next) "Extra Snowy Mode ON (Fluffy snow + icicles on all widgets!)" else "Extra Snowy Mode OFF (Standard Winter Frost)"
+        val cur = getActiveWidgetEffectId(ctx)
+        val nextId = if (cur == "extra_snow_drifts") "snow_free" else "extra_snow_drifts"
+        val (_, msg) = setWidgetEffect(ctx, nextId)
+        return true to msg
     }
 
     fun toggleSnowWhiteTheme(ctx: Context): Pair<Boolean, String> {
-        if (!isSnowPackOwned(ctx)) {
-            return false to "Unlock 'Extra Snowy + White Frost' in Shop for just 30 Coins!"
-        }
-        val next = !prefs(ctx).getBoolean("snow_white_theme_enabled", false)
-        prefs(ctx).edit().putBoolean("snow_white_theme_enabled", next).apply()
-        playSystemSound(ctx, SoundKind.OPEN)
-        try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
-        notifyStateChanged(ctx)
-        return true to if (next) "Snow-White Frost Theme ON across all widgets!" else "Switched back to Dark Obsidian Frost Theme"
+        val cur = getActiveWidgetEffectId(ctx)
+        val nextId = if (cur == "snow_white_frost") "none" else "snow_white_frost"
+        val (_, msg) = setWidgetEffect(ctx, nextId)
+        return true to msg
     }
 
     // ================= PURE NATIVE SOLO LEVELING SOUND SYNTHESIZER =================
@@ -1085,8 +1191,9 @@ object NovaSystemEngine {
 
         val xpAdded = if (p.getBoolean("penalty_active", false)) 0 else addXpInternal(ctx, quest.xpReward, respectWeeklyCap = true)
         val coinsAdded = if (pct >= 80) {
-            addCoinsInternal(ctx, quest.coinBonus80)
-            quest.coinBonus80
+            val boostedCoins = kotlin.math.round(quest.coinBonus80 * 1.15f).toInt().coerceAtLeast(quest.coinBonus80 + 1)
+            addCoinsInternal(ctx, boostedCoins)
+            boostedCoins
         } else 0
         incrementStat(ctx, "stat_int", 2)
 
@@ -1338,7 +1445,7 @@ object NovaSystemEngine {
             addXpInternal(ctx, 15, respectWeeklyCap = true)
             if (pct <= 10) {
                 addXpInternal(ctx, 10, respectWeeklyCap = true)
-                addCoinsInternal(ctx, 2)
+                addCoinsInternal(ctx, 3) // +15% boosted from 2
                 incrementStat(ctx, "stat_dis", 2)
             } else if (pct <= 20) {
                 addXpInternal(ctx, 5, respectWeeklyCap = true)
@@ -1379,7 +1486,7 @@ object NovaSystemEngine {
         if (penalties == 0 && gameMin <= gameLimit && totalStudied >= 900) {
             addXpInternal(ctx, 40, respectWeeklyCap = false)
             val monkBonus = if (getOwnedItems(ctx).contains("title_iron_monk")) 2 else 0
-            addCoinsInternal(ctx, 10 + monkBonus)
+            addCoinsInternal(ctx, 12 + monkBonus) // +15% boosted from 10
             incrementStat(ctx, "stat_dis", 2)
         }
     }
@@ -2058,15 +2165,35 @@ object NovaSystemEngine {
             return toggleSnowWhiteTheme(ctx)
         }
 
-        // Cosmetic Skin / Title already owned -> equip directly!
+        // Cosmetic Skin / Title / Name Glow / PFP Anim already owned -> equip directly!
         if (item.isCosmetic && owned.contains(item.id)) {
-            if (item.tag == "SKIN") {
-                p.edit().putString("equipped_skin", item.id).apply()
-                playSystemSound(ctx, SoundKind.OPEN)
-                notifyStateChanged(ctx)
-                return true to "Equipped ${item.name}!"
-            } else if (item.tag == "TITLE") {
-                return equipTitle(ctx, item.id)
+            when (item.tag) {
+                "SKIN" -> {
+                    p.edit().putString("equipped_skin", item.id).apply()
+                    playSystemSound(ctx, SoundKind.OPEN)
+                    backupToFirebaseQuietly(ctx)
+                    notifyStateChanged(ctx)
+                    return true to "Equipped ${item.name}!"
+                }
+                "TITLE" -> return equipTitle(ctx, item.id)
+                "NAME_GLOW" -> {
+                    val cur = p.getString("equipped_name_glow", "") ?: ""
+                    val next = if (cur == item.id) "" else item.id
+                    p.edit().putString("equipped_name_glow", next).apply()
+                    playSystemSound(ctx, SoundKind.OPEN)
+                    backupToFirebaseQuietly(ctx)
+                    notifyStateChanged(ctx)
+                    return true to if (next.isNotBlank()) "Equipped ${item.name}!" else "Name Glow turned off"
+                }
+                "PFP_ANIM" -> {
+                    val cur = p.getString("equipped_pfp_anim", "") ?: ""
+                    val next = if (cur == item.id) "" else item.id
+                    p.edit().putString("equipped_pfp_anim", next).apply()
+                    playSystemSound(ctx, SoundKind.OPEN)
+                    backupToFirebaseQuietly(ctx)
+                    notifyStateChanged(ctx)
+                    return true to if (next.isNotBlank()) "Equipped ${item.name}!" else "PFP Animation turned off"
+                }
             }
         }
 
@@ -2148,6 +2275,22 @@ object NovaSystemEngine {
                     activateTempBuff(ctx, tDef.tempBuffPct, 24, "${tDef.name} Unlock Boost")
                 }
                 "Unlocked & Equipped [${tDef?.name ?: item.name}]! ${tDef?.permExtraNote ?: ""}"
+            }
+            item.tag == "NAME_GLOW" -> {
+                owned.add(item.id)
+                p.edit()
+                    .putStringSet("owned_cosmetics", owned)
+                    .putString("equipped_name_glow", item.id)
+                    .apply()
+                "Unlocked & Equipped ${item.name} on Leaderboard & Status!"
+            }
+            item.tag == "PFP_ANIM" -> {
+                owned.add(item.id)
+                p.edit()
+                    .putStringSet("owned_cosmetics", owned)
+                    .putString("equipped_pfp_anim", item.id)
+                    .apply()
+                "Unlocked & Equipped ${item.name} on your Avatar!"
             }
             else -> {
                 owned.add(item.id)
@@ -2427,7 +2570,13 @@ object NovaSystemEngine {
             tempBuffRemainingMs = tempRem,
             tempBuffLabel = tempLbl,
             ownedTitlesCount = ownedTitlesCnt,
-            totalTitlesCount = TITLES.size
+            totalTitlesCount = TITLES.size,
+            equippedNameGlowId = getEffectiveNameGlowId(ctx),
+            equippedPfpAnimId = p.getString("equipped_pfp_anim", "") ?: "",
+            weeklyTop1Active = isWeeklyTop1Active(ctx),
+            weeklyTop1RemainingMs = (p.getLong("weekly_top1_until_ms", 0L) - System.currentTimeMillis()).coerceAtLeast(0L),
+            activeWidgetEffectId = getActiveWidgetEffectId(ctx),
+            customEffectPhotoUri = getCustomEffectPhotoUri(ctx, getActiveWidgetEffectId(ctx))
         )
     }
 
@@ -2445,13 +2594,59 @@ object NovaSystemEngine {
         return if (h > 0) "${h}h ${m}m" else "${m}m"
     }
 
+    fun isWeeklyTop1Active(ctx: Context): Boolean {
+        return prefs(ctx).getLong("weekly_top1_until_ms", 0L) > System.currentTimeMillis()
+    }
+
+    fun getEffectiveNameGlowId(ctx: Context): String {
+        val p = prefs(ctx)
+        val manual = p.getString("equipped_name_glow", "") ?: ""
+        if (manual.isNotBlank()) return manual
+        if (isWeeklyTop1Active(ctx)) return "glow_top1_gold"
+        return ""
+    }
+
+    fun claimWeeklyTop1RewardIfEligible(ctx: Context, topUid: String): String? {
+        val myUid = resolveTrackedUserId(ctx)
+        if (myUid.isBlank() || topUid != myUid) return null
+        val p = prefs(ctx)
+        val wKey = weekKey()
+        if (p.getString("weekly_top1_claimed_week", "") == wKey) return null
+        val myWeeklyXp = p.getInt("weekly_xp_earned", 0)
+        if (myWeeklyXp < 50) return null
+
+        val sevenDaysMs = 7L * 24L * 3_600_000L
+        p.edit()
+            .putString("weekly_top1_claimed_week", wKey)
+            .putLong("weekly_top1_until_ms", System.currentTimeMillis() + sevenDaysMs)
+            .apply()
+        activateTempBuff(ctx, 10, 24 * 7, "#1 Weekly Monarch (+10% XP)")
+        addCoinsInternal(ctx, 20)
+        playSystemSound(ctx, SoundKind.RANK_UP)
+        backupToFirebaseQuietly(ctx)
+        notifyStateChanged(ctx)
+        return "WEEKLY #1 CROWNED! Unlocked FREE #1 Gold Name Glow (7d) + 10% XP Buff (7d) + 20 Coins!"
+    }
+
     fun backupToFirebaseQuietly(ctx: Context) {
         val uid = NovaCloudHub.getCurrentUser()?.uid ?: return
         ioExecutor.execute {
             try {
                 val p = prefs(ctx)
+                val user = NovaCloudHub.getCurrentUser()
+                val pName = WidgetRefreshHelper.getCustomDisplayName(ctx).ifBlank {
+                    user?.displayName ?: PrefsManager(ctx).devName.ifBlank { "Player" }
+                }
+                val totalXp = p.getInt("total_xp", 0)
+                val weeklyXp = p.getInt("weekly_xp_earned", 0)
+                val participated = weeklyXp > 0 || p.getBoolean("today_quiz_done", false) || p.getInt("today_total_study_min", 0) > 0
                 val map = hashMapOf<String, Any>(
-                    "totalXp" to p.getInt("total_xp", 0),
+                    "playerName" to pName,
+                    "rankCode" to getRankForXp(totalXp).code,
+                    "totalXp" to totalXp,
+                    "weeklyXp" to weeklyXp,
+                    "weekKey" to weekKey(),
+                    "participated" to participated,
                     "coins" to p.getInt("coins", 0),
                     "streakDays" to p.getInt("streak_days", 0),
                     "streakShields" to p.getInt("streak_shields", 0),
@@ -2462,12 +2657,220 @@ object NovaSystemEngine {
                     "equippedSkin" to (p.getString("equipped_skin", "skin_blue") ?: "skin_blue"),
                     "equippedTitle" to (p.getString("equipped_title", "") ?: ""),
                     "equippedTitleId" to (p.getString("equipped_title_id", "") ?: ""),
+                    "equippedNameGlow" to getEffectiveNameGlowId(ctx),
+                    "equippedPfpAnim" to (p.getString("equipped_pfp_anim", "") ?: ""),
                     "ownedCsv" to getOwnedItems(ctx).joinToString(","),
                     "updatedAtMs" to System.currentTimeMillis()
                 )
                 FirebaseDatabase.getInstance().getReference("system_profiles").child(uid).updateChildren(map)
             } catch (_: Throwable) {
             }
+        }
+    }
+
+    // ================= WEEKLY HUNTER LEADERBOARD + BOTS + ADMIN VISIBILITY CONTROL =================
+
+    fun fetchWeeklyLeaderboard(
+        ctx: Context,
+        onResult: (List<LeaderboardEntry>, Boolean) -> Unit
+    ) {
+        val myUid = resolveTrackedUserId(ctx)
+        val isAdmin = isDeveloperAccount()
+        val curWeek = weekKey()
+        val db = try { FirebaseDatabase.getInstance() } catch (_: Throwable) {
+            onResult(emptyList(), true); return
+        }
+
+        // Push latest local stats first so current user is always fresh
+        backupToFirebaseQuietly(ctx)
+
+        db.getReference("system_leaderboard_config").get().addOnCompleteListener { cfgTask ->
+            val botsEnabled = cfgTask.result?.child("botsEnabled")?.getValue(Boolean::class.java) ?: true
+
+            db.getReference("system_leaderboard_hidden").get().addOnCompleteListener { hidTask ->
+                val hiddenSet = HashSet<String>()
+                hidTask.result?.children?.forEach { ch ->
+                    val k = ch.key
+                    val v = ch.getValue(Boolean::class.java) ?: false
+                    if (!k.isNullOrBlank() && v) hiddenSet.add(k)
+                }
+
+                db.getReference("system_profiles").get().addOnCompleteListener { profTask ->
+                    val rows = mutableListOf<LeaderboardEntry>()
+                    profTask.result?.children?.forEach { ch ->
+                        val uId = ch.key ?: return@forEach
+                        val pWeek = ch.child("weekKey").getValue(String::class.java) ?: ""
+                        val wXp = if (pWeek == curWeek || pWeek.isBlank()) {
+                            (ch.child("weeklyXp").getValue(Long::class.java) ?: 0L).toInt()
+                        } else 0
+                        val tXp = (ch.child("totalXp").getValue(Long::class.java) ?: 0L).toInt()
+                        val part = ch.child("participated").getValue(Boolean::class.java) ?: (wXp > 0)
+                        // Strict participation rule: ONLY users who participated in Quiz or System this week!
+                        if (!part && wXp <= 0) return@forEach
+
+                        val isHid = hiddenSet.contains(uId)
+                        if (isHid && !isAdmin) return@forEach
+
+                        val name = ch.child("playerName").getValue(String::class.java)?.takeIf { it.isNotBlank() } ?: "Hunter"
+                        val rCode = ch.child("rankCode").getValue(String::class.java)?.takeIf { it.isNotBlank() } ?: getRankForXp(tXp).code
+                        val streak = (ch.child("streakDays").getValue(Long::class.java) ?: 0L).toInt()
+                        val glow = ch.child("equippedNameGlow").getValue(String::class.java) ?: ""
+                        val pfp = ch.child("equippedPfpAnim").getValue(String::class.java) ?: ""
+
+                        rows.add(
+                            LeaderboardEntry(
+                                uid = uId,
+                                name = name,
+                                rankCode = rCode,
+                                weeklyXp = wXp,
+                                totalXp = tXp,
+                                streakDays = streak,
+                                nameGlowId = glow,
+                                pfpAnimId = pfp,
+                                isBot = false,
+                                isHidden = isHid,
+                                isCurrentUser = (uId == myUid),
+                                isWeeklyTop1 = false
+                            )
+                        )
+                    }
+
+                    db.getReference("system_leaderboard_bots").get().addOnCompleteListener { botTask ->
+                        if (botsEnabled) {
+                            botTask.result?.children?.forEach { bCh ->
+                                val bId = bCh.key ?: return@forEach
+                                val bName = bCh.child("name").getValue(String::class.java)?.takeIf { it.isNotBlank() } ?: return@forEach
+                                val bWxp = (bCh.child("weeklyXp").getValue(Long::class.java) ?: 0L).toInt()
+                                val bTxp = (bCh.child("totalXp").getValue(Long::class.java) ?: (bWxp * 3L)).toInt()
+                                val bGlow = bCh.child("nameGlowId").getValue(String::class.java) ?: ""
+                                val bPfp = bCh.child("pfpAnimId").getValue(String::class.java) ?: ""
+                                val bStreak = (bCh.child("streakDays").getValue(Long::class.java) ?: 3L).toInt()
+                                rows.add(
+                                    LeaderboardEntry(
+                                        uid = bId,
+                                        name = bName,
+                                        rankCode = getRankForXp(bTxp).code,
+                                        weeklyXp = bWxp,
+                                        totalXp = bTxp,
+                                        streakDays = bStreak,
+                                        nameGlowId = bGlow,
+                                        pfpAnimId = bPfp,
+                                        isBot = true,
+                                        isHidden = false,
+                                        isCurrentUser = false,
+                                        isWeeklyTop1 = false
+                                    )
+                                )
+                            }
+                        }
+
+                        val visibleSorted = rows.filter { !it.isHidden }.sortedWith(
+                            compareByDescending<LeaderboardEntry> { it.weeklyXp }.thenByDescending { it.totalXp }
+                        ).mapIndexed { idx, e ->
+                            if (idx == 0) e.copy(isWeeklyTop1 = true, nameGlowId = e.nameGlowId.ifBlank { "glow_top1_gold" }) else e
+                        }
+                        val hiddenRows = rows.filter { it.isHidden }.sortedByDescending { it.weeklyXp }
+                        val finalRows = visibleSorted + hiddenRows
+
+                        // Auto-grant Weekly #1 reward if current user is #1!
+                        visibleSorted.firstOrNull()?.let { top ->
+                            if (top.isCurrentUser) {
+                                val rewardMsg = claimWeeklyTop1RewardIfEligible(ctx, top.uid)
+                                if (rewardMsg != null) {
+                                    NovaSystemUi.showFloatingSystemAlert(ctx, "WEEKLY #1 MONARCH!", rewardMsg, isWarning = false, autoDismissMs = 6500L)
+                                }
+                            }
+                        }
+
+                        mainHandler.post { onResult(finalRows, botsEnabled) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun setLeaderboardUserHidden(ctx: Context, targetUid: String, hidden: Boolean, onDone: (Boolean, String) -> Unit) {
+        if (!isDeveloperAccount()) { onDone(false, "Admin only!"); return }
+        try {
+            val ref = FirebaseDatabase.getInstance().getReference("system_leaderboard_hidden").child(targetUid)
+            val task = if (hidden) ref.setValue(true) else ref.removeValue()
+            task.addOnSuccessListener {
+                onDone(true, if (hidden) "User hidden from Leaderboard!" else "User restored to Leaderboard!")
+            }.addOnFailureListener {
+                onDone(false, "Failed to update visibility.")
+            }
+        } catch (_: Throwable) {
+            onDone(false, "Firebase unavailable.")
+        }
+    }
+
+    fun setLeaderboardBotsEnabled(ctx: Context, enabled: Boolean, onDone: (Boolean, String) -> Unit) {
+        if (!isDeveloperAccount()) { onDone(false, "Admin only!"); return }
+        try {
+            FirebaseDatabase.getInstance().getReference("system_leaderboard_config").child("botsEnabled")
+                .setValue(enabled)
+                .addOnSuccessListener {
+                    onDone(true, if (enabled) "Leaderboard Bots ENABLED!" else "All Leaderboard Bots HIDDEN!")
+                }
+                .addOnFailureListener { onDone(false, "Failed to update bot toggle.") }
+        } catch (_: Throwable) {
+            onDone(false, "Firebase unavailable.")
+        }
+    }
+
+    fun addOrUpdateLeaderboardBot(ctx: Context, name: String, weeklyXp: Int, onDone: (Boolean, String) -> Unit) {
+        if (!isDeveloperAccount()) { onDone(false, "Admin only!"); return }
+        val clean = name.trim()
+        if (clean.length < 2) { onDone(false, "Enter a valid Bot name."); return }
+        val botId = "bot_${System.currentTimeMillis().toString(36)}"
+        val safeXp = weeklyXp.coerceIn(10, 780)
+        val payload = hashMapOf<String, Any>(
+            "name" to clean,
+            "weeklyXp" to safeXp,
+            "totalXp" to (safeXp * 4),
+            "streakDays" to (2..9).random(),
+            "nameGlowId" to if (safeXp >= 250) "glow_cyan" else "",
+            "pfpAnimId" to if (safeXp >= 200) "pfp_halo_cyan" else ""
+        )
+        try {
+            FirebaseDatabase.getInstance().getReference("system_leaderboard_bots").child(botId)
+                .setValue(payload)
+                .addOnSuccessListener { onDone(true, "Added Bot '$clean' ($safeXp XP)!") }
+                .addOnFailureListener { onDone(false, "Failed to add bot.") }
+        } catch (_: Throwable) {
+            onDone(false, "Firebase unavailable.")
+        }
+    }
+
+    fun deleteLeaderboardBot(ctx: Context, botId: String, onDone: (Boolean, String) -> Unit) {
+        if (!isDeveloperAccount()) { onDone(false, "Admin only!"); return }
+        try {
+            FirebaseDatabase.getInstance().getReference("system_leaderboard_bots").child(botId)
+                .removeValue()
+                .addOnSuccessListener { onDone(true, "Bot removed from Leaderboard!") }
+                .addOnFailureListener { onDone(false, "Failed to delete bot.") }
+        } catch (_: Throwable) {
+            onDone(false, "Firebase unavailable.")
+        }
+    }
+
+    fun seedDefaultLeaderboardBots(ctx: Context, onDone: (Boolean, String) -> Unit) {
+        if (!isDeveloperAccount()) { onDone(false, "Admin only!"); return }
+        val defaults = mapOf(
+            "bot_aarav" to mapOf("name" to "Aarav Sharma", "weeklyXp" to 285, "totalXp" to 1140, "streakDays" to 6, "nameGlowId" to "glow_cyan", "pfpAnimId" to "pfp_halo_cyan"),
+            "bot_rohit" to mapOf("name" to "Rohit Verma", "weeklyXp" to 210, "totalXp" to 890, "streakDays" to 5, "nameGlowId" to "glow_violet", "pfpAnimId" to ""),
+            "bot_ananya" to mapOf("name" to "Ananya Tiwari", "weeklyXp" to 165, "totalXp" to 720, "streakDays" to 4, "nameGlowId" to "", "pfpAnimId" to "pfp_halo_frost"),
+            "bot_kabir" to mapOf("name" to "Kabir Singh", "weeklyXp" to 120, "totalXp" to 540, "streakDays" to 3, "nameGlowId" to "", "pfpAnimId" to ""),
+            "bot_priya" to mapOf("name" to "Priya Yadav", "weeklyXp" to 85, "totalXp" to 380, "streakDays" to 2, "nameGlowId" to "", "pfpAnimId" to "")
+        )
+        try {
+            val db = FirebaseDatabase.getInstance()
+            db.getReference("system_leaderboard_config").child("botsEnabled").setValue(true)
+            db.getReference("system_leaderboard_bots").updateChildren(defaults)
+                .addOnSuccessListener { onDone(true, "Seeded 5 active Bots on Leaderboard!") }
+                .addOnFailureListener { onDone(false, "Failed to seed bots.") }
+        } catch (_: Throwable) {
+            onDone(false, "Firebase unavailable.")
         }
     }
 
@@ -2594,8 +2997,10 @@ object NovaSystemEngine {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
 
-        val isWhite = snap.snowWhiteThemeActive && !snap.penaltyActive
-        val isExtraSnow = snap.extraSnowyActive
+        val effId = getActiveWidgetEffectId(ctx)
+        val isWhite = (effId == "snow_white_frost" || snap.snowWhiteThemeActive) && !snap.penaltyActive
+        val isSnowBasic = effId == "snow_free" || effId == "extra_snow_drifts"
+        val isExtraSnow = effId == "extra_snow_drifts"
         val isMythicEquipped = snap.equippedTitleRarity == RarityTier.MYTHIC && !snap.penaltyActive
 
         val accentHex = when {
@@ -2685,19 +3090,48 @@ object NovaSystemEngine {
             }
         }
 
-        // Snowflakes placed ONLY in clean empty zones (never behind pills or text!)
-        val crystalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.0f
-            strokeCap = Paint.Cap.ROUND
-            color = if (isWhite) Color.argb(120, 2, 132, 199) else Color.argb(if (isExtraSnow) 140 else 95, 224, 242, 254)
-        }
-        drawCrystalSnowflake(c, 456f, 52f, 11f, crystalPaint)
-        drawCrystalSnowflake(c, 818f, 136f, 15f, crystalPaint)
-        drawCrystalSnowflake(c, 58f, 212f, 11f, crystalPaint)
-        if (isExtraSnow) {
-            drawCrystalSnowflake(c, 742f, 166f, 10f, crystalPaint)
-            drawCrystalSnowflake(c, 558f, 344f, 11f, crystalPaint)
+        if (isSnowBasic || isExtraSnow) {
+            val crystalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.0f
+                strokeCap = Paint.Cap.ROUND
+                color = if (isWhite) Color.argb(120, 2, 132, 199) else Color.argb(if (isExtraSnow) 145 else 105, 224, 242, 254)
+            }
+            drawCrystalSnowflake(c, 456f, 52f, 11f, crystalPaint)
+            drawCrystalSnowflake(c, 818f, 136f, 15f, crystalPaint)
+            drawCrystalSnowflake(c, 58f, 212f, 11f, crystalPaint)
+            if (isExtraSnow) {
+                drawCrystalSnowflake(c, 742f, 166f, 10f, crystalPaint)
+                drawCrystalSnowflake(c, 558f, 344f, 11f, crystalPaint)
+            }
+        } else if (effId == "eff_cyber_grid") {
+            val gP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f; color = Color.argb(46, 0, 229, 255) }
+            var gx = 240f
+            while (gx < w - 40f) { c.drawLine(gx, 24f, gx, h - 24f, gP); gx += 56f }
+        } else if (effId == "eff_aurora_wave") {
+            c.drawCircle(w * 0.68f, 44f, 175f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(w * 0.68f, 44f, 175f, Color.argb(85, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+            c.drawCircle(w * 0.84f, 220f, 140f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(w * 0.84f, 220f, 140f, Color.argb(70, 168, 85, 247), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+        } else if (effId == "eff_frost_shard") {
+            val sP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.0f; color = Color.argb(120, 186, 230, 253) }
+            drawCrystalSnowflake(c, 460f, 54f, 12f, sP)
+            drawCrystalSnowflake(c, 816f, 138f, 14f, sP)
+        } else if (effId == "eff_monarch_spark") {
+            val spP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(185, 253, 224, 71) }
+            for ((sx0, sy0, sr0) in listOf(Triple(462f, 54f, 4.5f), Triple(816f, 138f, 5.5f), Triple(740f, 174f, 4f), Triple(562f, 342f, 4.5f), Triple(640f, 96f, 3.5f))) {
+                c.drawCircle(sx0, sy0, sr0, spP)
+            }
+        } else if (effId == "eff_shadow_mist") {
+            c.drawCircle(w * 0.72f, 150f, 180f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(w * 0.72f, 150f, 180f, Color.argb(82, 192, 132, 252), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+        } else if (effId == "eff_crimson_pulse") {
+            c.drawCircle(w * 0.76f, 80f, 165f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(w * 0.76f, 80f, 165f, Color.argb(85, 251, 113, 133), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
         }
 
         val scanPaint = Paint().apply {

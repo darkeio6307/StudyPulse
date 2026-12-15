@@ -2321,6 +2321,24 @@ object NovaSystemUi {
                         }
                     }
 
+                    // Informative Quest Overview Banner (XP + 25:2 Coin Rules clearly visible!)
+                    val qGuideCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = holoBg(16)
+                        setPadding(dp(15), dp(12), dp(15), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+                    }
+                    qGuideCard.addView(TextView(activity).apply {
+                        text = "[ QUEST REWARD SYSTEM ]"
+                        setTextColor(Color.parseColor("#FDE047")); textSize = 10.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    })
+                    qGuideCard.addView(TextView(activity).apply {
+                        text = "• Study Target & Dungeon: XP + Coins on goal completion\n• Quiz Quest: Gives XP on pass + 2 Coins per 25 correct (Max 6/day, 40/week)\n• Wake-Up (3:50–7:00 AM) & Boss Raid: Bonus XP & Coins"
+                        setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.2f; setLineSpacing(dp(2).toFloat(), 1.15f)
+                        setPadding(0, dp(5), 0, 0)
+                    })
+                    bodyContainer.addView(qGuideCard)
+
                     // 1. WAKE-UP QUEST CARD (Clean header + status pill)
                     val wakeCard = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL; background = holoBg(16); setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -2875,9 +2893,18 @@ object NovaSystemUi {
                                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                             }
+                            val itemKindTag = when {
+                                item.id.startsWith("eff_") -> "WIDGET EFFECT"
+                                item.tag == "SKIN" -> "WIDGET SKIN"
+                                item.tag == "NAME_GLOW" -> "NAME GLOW"
+                                item.tag == "PFP_ANIM" -> "PFP ANIM"
+                                item.tag == "WINTER" -> "FROST PACK"
+                                else -> item.rarity.label
+                            }
                             badgeRow.addView(TextView(activity).apply {
-                                text = item.rarity.label
-                                setTextColor(rStart); textSize = 8.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                text = "$itemKindTag • ${item.rarity.label}"
+                                setTextColor(rStart); textSize = 7.8f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                             })
                             val ownedText = when {
@@ -2944,10 +2971,12 @@ object NovaSystemUi {
                                     layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(5) }
                                 })
                             }
+                            val isDevFreeNow = NovaSystemEngine.isFreeForDevItem(item)
                             val pillLbl = when {
                                 item.id == "extra_snowy_pack" && isOwnedCosmetic -> if (snap.snowWhiteThemeActive) "WHITE ON" else "TOGGLE WHITE"
                                 isEquipped -> "ACTIVE"
                                 canUseMercyNow -> "USE SCROLL"
+                                isDevFreeNow && !isEquipped -> "FREE (EQUIP)"
                                 isOwnedCosmetic -> "EQUIP"
                                 else -> "${item.cost} C"
                             }
@@ -3003,7 +3032,7 @@ object NovaSystemUi {
 
                     // Grand MYTHIC Showcase Banner (Reach S-Rank 5000 XP = Board 85%+ Guaranteed!)
                     val mythicEntry = allTitles.first { it.def.rarity == NovaSystemEngine.RarityTier.MYTHIC }
-                    val mythicPct = ((snap.totalXp * 100) / 5000).coerceIn(0, 100)
+                    val mythicPct = ((snap.totalXp * 100) / 9500).coerceIn(0, 100)
                     val mythicCard = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         background = ShopCardFrameDrawable(
@@ -3041,7 +3070,7 @@ object NovaSystemUi {
                         when {
                             mythicEntry.equipped -> "EQUIPPED — MYTHIC MONARCH (BOARD 85%+)"
                             mythicEntry.owned -> "EQUIP ASCENDED MONARCH"
-                            else -> "S-RANK PROGRESS: ${snap.totalXp} / 5000 XP ($mythicPct%)"
+                            else -> "S-RANK PROGRESS: ${snap.totalXp} / 9500 XP ($mythicPct%)"
                         },
                         if (mythicEntry.owned) "#F59E0B" else "#3B1219",
                         if (mythicEntry.owned) "#DC2626" else "#1F090E",
@@ -3055,7 +3084,7 @@ object NovaSystemUi {
                             showFloatingSystemAlert(
                                 activity,
                                 "ASCENDED MONARCH (MYTHIC)",
-                                "Grind to S-Rank (5000 XP) before 5 Feb 2027! Auto-unlocks immediately on reaching S-Rank — Board 85%+ Guaranteed!",
+                                "Grind to S-Rank (9500 XP) before 5 Feb 2027! Auto-unlocks immediately on reaching S-Rank — Board 85%+ Guaranteed!",
                                 isWarning = false
                             )
                         }

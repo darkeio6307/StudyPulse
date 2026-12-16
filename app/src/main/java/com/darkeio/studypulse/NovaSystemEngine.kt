@@ -1318,10 +1318,11 @@ object NovaSystemEngine {
         snap: DataSnapshot,
         fallbackUid: String,
         tKey: String,
-        isLiveAutoSync: Boolean
+        isLiveAutoSync: Boolean,
+        forceManual: Boolean = false
     ): Pair<Boolean, String> {
         if (!snap.exists()) {
-            return false to "No submitted quiz found for your ID today yet."
+            return false to if (forceManual) "No submitted quiz found for your ID today yet." else ""
         }
         val score = (snap.child("score").getValue(Long::class.java) ?: 0L).toInt()
         val total = (snap.child("total").getValue(Long::class.java) ?: 10L).toInt()
@@ -1332,16 +1333,21 @@ object NovaSystemEngine {
 
         val p = prefs(ctx)
         val lastTs = p.getLong("last_synced_quiz_ts", 0L)
+        val sig = "$tKey|$score|$total|$subject|$ts"
+        val lastSig = p.getString("last_synced_quiz_sig", "") ?: ""
         val alreadyDone = p.getBoolean("today_quiz_done", false)
 
-        if (isLiveAutoSync && ts > 0L && ts <= lastTs) {
-            return false to ""
+        // STRICT DEDUP: Never re-sync or re-pop notification for an already-synced quiz result!
+        val isAlreadySynced = (ts > 0L && ts <= lastTs) || (sig == lastSig)
+        if (isAlreadySynced) {
+            return false to if (forceManual) "Already synced! Finish a new quiz to sync fresh XP." else ""
         }
 
         val (ok, msg) = recordDailyQuizResult(ctx, subject, score, total, tKey, rUid, qid)
-        if (ts > lastTs) {
-            p.edit().putLong("last_synced_quiz_ts", ts).apply()
-        }
+        p.edit()
+            .putLong("last_synced_quiz_ts", maxOf(ts, lastTs))
+            .putString("last_synced_quiz_sig", sig)
+            .apply()
 
         if (isLiveAutoSync) {
             if (ok) {
@@ -1410,10 +1416,14 @@ object NovaSystemEngine {
         quizSyncWatchKey = ""
     }
 
-    fun syncQuizResultFromFirebase(ctx: Context, onResult: ((Boolean, String) -> Unit)? = null) {
+    fun syncQuizResultFromFirebase(
+        ctx: Context,
+        forceManual: Boolean = false,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
         val uid = resolveTrackedUserId(ctx)
         if (uid.isBlank()) {
-            onResult?.invoke(false, "Sign in with Google to auto-sync Quiz from Firebase.")
+            onResult?.invoke(false, if (forceManual) "Sign in with Google to auto-sync Quiz from Firebase." else "")
             return
         }
         val tKey = todayKey()
@@ -1424,7 +1434,7 @@ object NovaSystemEngine {
                 .child(tKey)
                 .get()
                 .addOnSuccessListener { snap ->
-                    val (ok, msg) = handleRemoteQuizSnapshot(ctx, snap, uid, tKey, isLiveAutoSync = false)
+                    val (ok, msg) = handleRemoteQuizSnapshot(ctx, snap, uid, tKey, isLiveAutoSync = false, forceManual = forceManual)
                     onResult?.invoke(ok, msg)
                 }
                 .addOnFailureListener {

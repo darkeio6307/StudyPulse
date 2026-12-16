@@ -40,6 +40,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.CheckBox
@@ -478,7 +479,7 @@ object NovaSystemUi {
             canvas.scale(scale, scale)
 
             when (kind) {
-                "extra_snowy_pack", "skin_ice", "snowflake" -> {
+                "extra_snowy_pack", "skin_ice", "snowflake", "eff_frost_shard", "eff_aurora_wave" -> {
                     canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 50f, 45f, Color.argb(135, 186, 230, 253), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     })
@@ -543,7 +544,7 @@ object NovaSystemUi {
                         shader = LinearGradient(40f, 26f, 60f, 75f, Color.WHITE, Color.parseColor(if (isCrimson) "#FDE047" else "#7DD3FC"), Shader.TileMode.CLAMP)
                     })
                 }
-                "skin_shadow", "shadow_eye", "title_shadow_strategist" -> {
+                "skin_shadow", "shadow_eye", "title_shadow_strategist", "eff_shadow_mist" -> {
                     canvas.drawCircle(50f, 52f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 52f, 46f, Color.argb(135, 139, 92, 246), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     })
@@ -573,7 +574,7 @@ object NovaSystemUi {
                     canvas.drawLine(24f, 26f, 33f, 35f, rayP)
                     canvas.drawLine(76f, 26f, 67f, 35f, rayP)
                 }
-                "bolt_book" -> {
+                "bolt_book", "eff_cyber_grid" -> {
                     canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 50f, 45f, Color.argb(120, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     })
@@ -626,7 +627,7 @@ object NovaSystemUi {
                     canvas.drawRoundRect(RectF(45f, 70f, 55f, 88f), 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FDE047") })
                     drawSparkle(canvas, 76f, 28f, 7f, Color.parseColor("#FCA5A5"))
                 }
-                "skin_redgate", "mythic_crown" -> {
+                "skin_redgate", "mythic_crown", "eff_monarch_spark", "eff_crimson_pulse" -> {
                     val isMythic = kind == "mythic_crown"
                     canvas.drawCircle(50f, 50f, 48f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 50f, 48f, if (isMythic) Color.argb(150, 253, 224, 71) else Color.argb(120, 239, 68, 68), Color.TRANSPARENT, Shader.TileMode.CLAMP)
@@ -970,6 +971,191 @@ object NovaSystemUi {
         )
     }
 
+    // ================= ADMIN COIN MANAGER DIALOG (SELF + ANY USER) =================
+
+    fun showAdminCoinManagerDialog(activity: Activity, onCoinsChanged: (() -> Unit)? = null) {
+        if (!NovaSystemEngine.isDeveloperAccount()) {
+            Toast.makeText(activity, "Admin access restricted!", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val gold = Color.parseColor("#FDE047")
+        val cyan = Color.parseColor("#00E5FF")
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = HologramBoxDrawable(
+                gold, cyan,
+                Color.parseColor("#F6071936"), Color.parseColor("#FA030916"),
+                dp(20).toFloat(), d, frostSheen = true
+            )
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+
+        val topRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val headCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        headCol.addView(TextView(activity).apply {
+            text = "[ ADMIN • COIN VAULT MANAGER ]"
+            setTextColor(gold); textSize = 10f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.12f
+        })
+        val tvOwnBal = TextView(activity).apply {
+            text = "Your Balance: ${NovaSystemEngine.getSnapshot(activity).coins} Coins"
+            setTextColor(Color.WHITE); textSize = 16f; setTypeface(null, Typeface.BOLD)
+        }
+        headCol.addView(tvOwnBal)
+        val btnClose = TextView(activity).apply {
+            text = "CLOSE"; setTextColor(Color.parseColor("#94A3B8")); textSize = 10f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#241E293B")); setStroke(dp(1), Color.parseColor("#4494A3B8")) }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { dlg.dismiss() }
+        }
+        topRow.addView(headCol); topRow.addView(btnClose)
+        root.addView(topRow)
+
+        // Quick Self Coin Buttons
+        root.addView(TextView(activity).apply {
+            text = "QUICK ADD / REMOVE (YOUR ACCOUNT)"
+            setTextColor(cyan); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(0, dp(12), 0, dp(6))
+        })
+        val selfRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        for (amt in listOf(50, 100, 500, -50)) {
+            val isNeg = amt < 0
+            val b = TextView(activity).apply {
+                text = if (isNeg) "$amt C" else "+$amt C"
+                setTextColor(Color.parseColor(if (isNeg) "#FCA5A5" else "#030917"))
+                textSize = 11f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor(if (isNeg) "#38EF4444" else "#FDE047"))
+                    if (isNeg) setStroke(dp(1), Color.parseColor("#88F87171"))
+                }
+                setPadding(dp(6), dp(9), dp(6), dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    val (ok, msg) = NovaSystemEngine.adminAdjustOwnCoins(activity, amt, "Quick Admin Vault")
+                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    if (ok) {
+                        tvOwnBal.text = "Your Balance: ${NovaSystemEngine.getSnapshot(activity).coins} Coins"
+                        onCoinsChanged?.invoke()
+                    }
+                }
+            }
+            selfRow.addView(b)
+        }
+        root.addView(selfRow)
+
+        // Target User Section (Tap from Registered Users list OR paste UID)
+        root.addView(TextView(activity).apply {
+            text = "SEND COINS TO ANY USER (OR SELF)"
+            setTextColor(cyan); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(0, dp(14), 0, dp(6))
+        })
+
+        val etTargetUid = makeHoloInput(activity, "Target User UID (tap user below to auto-fill)", NovaSystemEngine.resolveTrackedUserId(activity), InputType.TYPE_CLASS_TEXT, d)
+        val etAmount = makeHoloInput(activity, "Coins Amount (e.g. 100 or -20)", "100", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED, d)
+        val etNote = makeHoloInput(activity, "Message / Reason (e.g. Topper Reward)", "Reward from Admin", InputType.TYPE_CLASS_TEXT, d)
+        root.addView(etTargetUid)
+        root.addView(etAmount)
+        root.addView(etNote)
+
+        val btnSend = TextView(activity).apply {
+            text = "SEND COINS NOW"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 12f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            background = HoloButtonDrawable(gold, cyan, Color.parseColor("#E0F2FE"), d, 10f)
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            setOnClickListener {
+                val uidVal = etTargetUid.text.toString().trim()
+                val amtVal = etAmount.text.toString().trim().toIntOrNull() ?: 0
+                val noteVal = etNote.text.toString().trim()
+                NovaSystemEngine.adminSendCoinsToUser(activity, uidVal, amtVal, noteVal) { ok, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        tvOwnBal.text = "Your Balance: ${NovaSystemEngine.getSnapshot(activity).coins} Coins"
+                        onCoinsChanged?.invoke()
+                    }
+                }
+            }
+        }
+        root.addView(btnSend)
+
+        root.addView(TextView(activity).apply {
+            text = "REGISTERED USERS (TAP TO SELECT)"
+            setTextColor(Color.parseColor("#94A3B8")); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(0, dp(2), 0, dp(6))
+        })
+
+        val userScroll = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(190))
+            isVerticalScrollBarEnabled = false
+        }
+        val userListBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        userListBox.addView(TextView(activity).apply {
+            text = "Loading users from Firebase..."
+            setTextColor(Color.parseColor("#7DD3FC")); textSize = 11.5f; setPadding(dp(4), dp(14), dp(4), dp(14))
+        })
+        userScroll.addView(userListBox)
+        root.addView(userScroll)
+
+        NovaSystemEngine.adminFetchRegisteredUsers(activity) { users ->
+            userListBox.removeAllViews()
+            if (users.isEmpty()) {
+                userListBox.addView(TextView(activity).apply {
+                    text = "No cloud profiles synced yet. Paste any UID above."
+                    setTextColor(Color.parseColor("#94A3B8")); textSize = 11.5f; setPadding(dp(4), dp(10), dp(4), dp(10))
+                })
+                return@adminFetchRegisteredUsers
+            }
+            for (u in users) {
+                val uRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(Color.parseColor("#B5071429"))
+                        setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                    }
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        etTargetUid.setText(u.uid)
+                        Toast.makeText(activity, "Selected ${u.name}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                val uCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                uCol.addView(TextView(activity).apply {
+                    text = "${u.name} (${u.rankCode}-RANK)"
+                    setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                uCol.addView(TextView(activity).apply {
+                    text = "UID: ${u.uid.take(14)}... • ${u.totalXp} XP"
+                    setTextColor(Color.parseColor("#94A3B8")); textSize = 9.5f
+                })
+                uRow.addView(uCol)
+                uRow.addView(TextView(activity).apply {
+                    text = "${u.coins} C"
+                    setTextColor(gold); textSize = 11.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                })
+                userListBox.addView(uRow)
+            }
+        }
+
+        dlg.setContentView(root)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setDimAmount(0.66f)
+            val widthPx = (activity.resources.displayMetrics.widthPixels - dp(24)).coerceAtLeast(dp(290))
+            setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        NovaSystemEngine.playSystemSound(activity, NovaSystemEngine.SoundKind.OPEN)
+        dlg.show()
+    }
+
     fun showFloatingSystemAlert(
         context: Context,
         title: String,
@@ -1060,15 +1246,36 @@ object NovaSystemUi {
                             try { wm.removeView(card) } catch (_: Throwable) {}
                         }
                     }
-                    card.setOnClickListener { removeSafely() }
-                    card.alpha = 0f; card.scaleX = 0.90f; card.scaleY = 0.90f
-                    wm.addView(card, lp)
-                    card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(OvershootInterpolator(1.6f)).start()
-                    mainHandler.postDelayed({
+                    card.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    val dismissAnimated = {
                         if (!removed) {
-                            card.animate().alpha(0f).translationY(-dp(18).toFloat()).setDuration(180L).withEndAction { removeSafely() }.start()
+                            card.animate().cancel()
+                            card.animate()
+                                .alpha(0f)
+                                .translationY(-dp(28).toFloat())
+                                .scaleX(0.95f)
+                                .scaleY(0.95f)
+                                .setDuration(240L)
+                                .setInterpolator(DecelerateInterpolator(1.6f))
+                                .withEndAction { removeSafely() }
+                                .start()
                         }
-                    }, autoDismissMs)
+                    }
+                    card.setOnClickListener { dismissAnimated() }
+                    card.alpha = 0f
+                    card.translationY = -dp(34).toFloat()
+                    card.scaleX = 0.94f
+                    card.scaleY = 0.94f
+                    wm.addView(card, lp)
+                    card.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(300L)
+                        .setInterpolator(DecelerateInterpolator(2.0f))
+                        .start()
+                    mainHandler.postDelayed({ dismissAnimated() }, autoDismissMs)
                     return@post
                 } catch (_: Throwable) {
                 }
@@ -1086,9 +1293,31 @@ object NovaSystemUi {
                         val widthPx = (context.resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(260))
                         setLayout(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
                     }
+                    card.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    card.alpha = 0f
+                    card.translationY = -dp(26).toFloat()
+                    card.scaleX = 0.94f
+                    card.scaleY = 0.94f
                     dlg.show()
+                    card.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(280L)
+                        .setInterpolator(DecelerateInterpolator(2.0f))
+                        .start()
                     mainHandler.postDelayed({
-                        try { if (dlg.isShowing) dlg.dismiss() } catch (_: Throwable) {}
+                        try {
+                            if (dlg.isShowing) {
+                                card.animate()
+                                    .alpha(0f)
+                                    .translationY(-dp(20).toFloat())
+                                    .setDuration(200L)
+                                    .withEndAction { try { if (dlg.isShowing) dlg.dismiss() } catch (_: Throwable) {} }
+                                    .start()
+                            }
+                        } catch (_: Throwable) {}
                     }, autoDismissMs)
                 } catch (_: Throwable) {
                     Toast.makeText(appCtx, "$title — $message", Toast.LENGTH_LONG).show()
@@ -1479,8 +1708,8 @@ object NovaSystemUi {
                     .append(" / ").append(NovaSystemEngine.formatMinShort(rep.offlineQuotaMin)).append("\n")
                 append("• Weekly Games: ").append(NovaSystemEngine.formatMinShort(rep.gameUsedMin))
                     .append(" / ").append(rep.gameLimitMin / 60).append("h\n")
-                append("• Weekly XP: ").append(rep.weeklyXp).append(" / 780 XP cap\n")
-                append("• Clean Week Bonus: ").append(if (rep.cleanWeekEligible) "ELIGIBLE (+40 XP, +10 Coins)" else "NOT ELIGIBLE").append("\n\n")
+                append("• Weekly XP: ").append(rep.weeklyXp).append(" / ${NovaSystemEngine.WEEKLY_XP_CAP} XP cap\n")
+                append("• Clean Week Bonus: ").append(if (rep.cleanWeekEligible) "ELIGIBLE (+100 XP, +25 Coins)" else "NOT ELIGIBLE").append("\n\n")
                 append("BOARD PROJECTION (").append(snap.daysToBoard).append("d left):\n")
                 append("Projected Rank by 5 Feb: ").append(rep.projectedRankByBoard)
             }
@@ -1539,7 +1768,7 @@ object NovaSystemUi {
                 positiveText = "ADD BOT",
                 buildBody = { box, den ->
                     etName = makeHoloInput(activity, "Bot Name (e.g. Rohan Gupta)", "", InputType.TYPE_CLASS_TEXT, den)
-                    etXp = makeHoloInput(activity, "Weekly XP (10 - 780)", "180", InputType.TYPE_CLASS_NUMBER, den)
+                    etXp = makeHoloInput(activity, "Weekly XP (10 - ${NovaSystemEngine.WEEKLY_XP_CAP})", "180", InputType.TYPE_CLASS_NUMBER, den)
                     box.addView(etName)
                     box.addView(etXp)
                 },
@@ -1996,7 +2225,7 @@ object NovaSystemUi {
                     val xpSpan = (snap.rank.nextXp - snap.rank.minXp).coerceAtLeast(1)
                     val xpPct = (((snap.totalXp - snap.rank.minXp) * 100) / xpSpan).coerceIn(0, 100)
                     heroCard.addView(TextView(activity).apply {
-                        text = "TOTAL XP: ${snap.totalXp} / ${snap.rank.nextXp}  (Week Cap: ${snap.weeklyXpEarned}/780)"
+                        text = "TOTAL XP: ${snap.totalXp} / ${snap.rank.nextXp}  (Week Cap: ${snap.weeklyXpEarned}/${NovaSystemEngine.WEEKLY_XP_CAP})"
                         setTextColor(Color.parseColor("#CBD5E1")); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setPadding(0, dp(10), 0, 0)
                     })
                     heroCard.addView(makeHoloProgressBar(xpPct, accent))
@@ -2281,7 +2510,7 @@ object NovaSystemUi {
                         setTextColor(Color.WHITE); textSize = 20f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setPadding(0, dp(4), 0, dp(2))
                     })
                     todayCard.addView(TextView(activity).apply {
-                        text = "Pass: ${snap.todayPassPctReq}% (${NovaSystemEngine.formatMinShort(snap.todayPassStudyMin)}) • 100% Bonus: +${if (snap.isHolidayToday) 10 else 5} Coins"
+                        text = "Pass: ${snap.todayPassPctReq}% (${NovaSystemEngine.formatMinShort(snap.todayPassStudyMin)}) • 50%: +3C • 100%: +${if (snap.isHolidayToday) 15 else 10} Coins"
                         setTextColor(Color.parseColor("#CBD5E1")); textSize = 11f
                     })
                     todayCard.addView(makeHoloProgressBar(studyPct, Color.parseColor("#38BDF8")))
@@ -2333,7 +2562,7 @@ object NovaSystemUi {
                         setTextColor(Color.parseColor("#FDE047")); textSize = 10.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     })
                     qGuideCard.addView(TextView(activity).apply {
-                        text = "• Study Target & Dungeon: XP + Coins on goal completion\n• Quiz Quest: Gives XP on pass + 2 Coins per 25 correct (Max 6/day, 40/week)\n• Wake-Up (3:50–7:00 AM) & Boss Raid: Bonus XP & Coins"
+                        text = "• Live Study: +15 XP every 30 min • 50% (+3C) & 100% (+10C / +15C) bonuses\n• Quiz: Daily Quest (40–65 XP) + Practice (+1 XP/right, 30/day) • 25:2 Coins (10/day, 60/wk)\n• Dungeon: +15 XP & +3C/hr • Wake-Up: +25–35 XP & +2C • Rank-Up: +25 to +150C"
                         setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.2f; setLineSpacing(dp(2).toFloat(), 1.15f)
                         setPadding(0, dp(5), 0, 0)
                     })
@@ -2508,7 +2737,7 @@ object NovaSystemUi {
                             setTextColor(Color.WHITE); textSize = 16f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(6), 0, dp(8))
                         })
                         val dChips = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-                        dChips.addView(makeMiniTag("+5 XP / HR", "#34D399", "#2410B981", "#5534D399").apply {
+                        dChips.addView(makeMiniTag("+15 XP • +3C / HR", "#34D399", "#2410B981", "#5534D399").apply {
                             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                         })
                         dChips.addView(makeMiniTag("40M CHECK", "#7DD3FC", "#240EA5E9", "#5538BDF8").apply {
@@ -2630,7 +2859,7 @@ object NovaSystemUi {
                     })
                     bossTop.addView(
                         if (snap.bossRaidDoneThisWeek) makeMiniTag("CONQUERED", "#34D399", "#2410B981", "#6634D399")
-                        else makeMiniTag("+40 XP • +10C", "#030917", "#FDE047", "#FEF08A")
+                        else makeMiniTag("+100 XP • +20C", "#030917", "#FDE047", "#FEF08A")
                     )
                     bossCard.addView(bossTop)
 
@@ -2721,7 +2950,7 @@ object NovaSystemUi {
                         setTextColor(Color.WHITE); textSize = 14.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); setPadding(0, dp(5), 0, dp(2))
                     })
                     gameCard.addView(TextView(activity).apply {
-                        text = if (snap.weeklyGameMin > snap.weeklyGameLimitMin) "LIMIT BREACHED! -20 XP per extra 15 min" else if (gameLeft <= 120) "CAUTION: Less than 2 hours left this week!" else "Under control • Stay within ${snap.weeklyGameLimitMin / 60}h for Sunday +40 XP & +10 Coins"
+                        text = if (snap.weeklyGameMin > snap.weeklyGameLimitMin) "LIMIT BREACHED! -20 XP per extra 15 min" else if (gameLeft <= 120) "CAUTION: Less than 2 hours left this week!" else "Under control • Stay within ${snap.weeklyGameLimitMin / 60}h for Sunday +100 XP & +25 Coins"
                         setTextColor(Color.parseColor(gameCol)); textSize = 11f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     })
                     gameCard.addView(makeHoloProgressBar(gamePct.coerceAtMost(100), Color.parseColor(gameCol)))
@@ -2819,7 +3048,7 @@ object NovaSystemUi {
                         when (activeShopSection) {
                             "BUFF" -> it.tag in setOf("WEEKLY", "DEFENSE", "RARE")
                             "TITLE" -> it.tag == "TITLE"
-                            else -> it.tag in setOf("NAME_GLOW", "PFP_ANIM", "SKIN", "WINTER")
+                            else -> it.tag in setOf("NAME_GLOW", "PFP_ANIM", "SKIN", "WINTER", "ITEM")
                         }
                     }
                     var idxItem = 0
@@ -2840,6 +3069,7 @@ object NovaSystemUi {
                             val isOwnedCosmetic = isSnowDevFree || (item.isCosmetic && ownedSet.contains(item.id))
                             val isEquipped = when {
                                 item.id == "extra_snowy_pack" -> snap.snowWhiteThemeActive
+                                item.id.startsWith("eff_") -> snap.activeWidgetEffectId == item.id
                                 item.tag == "SKIN" -> snap.equippedSkin.id == item.id
                                 item.tag == "TITLE" -> snap.equippedTitleId == item.id
                                 item.tag == "NAME_GLOW" -> snap.equippedNameGlowId == item.id
@@ -3030,9 +3260,9 @@ object NovaSystemUi {
                     hallCard.addView(legendRow)
                     bodyContainer.addView(hallCard)
 
-                    // Grand MYTHIC Showcase Banner (Reach S-Rank 5000 XP = Board 85%+ Guaranteed!)
+                    // Grand MYTHIC Showcase Banner (Reach S-Rank 10000 XP = Board 85%+ Guaranteed!)
                     val mythicEntry = allTitles.first { it.def.rarity == NovaSystemEngine.RarityTier.MYTHIC }
-                    val mythicPct = ((snap.totalXp * 100) / 9500).coerceIn(0, 100)
+                    val mythicPct = ((snap.totalXp * 100) / 10000).coerceIn(0, 100)
                     val mythicCard = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         background = ShopCardFrameDrawable(
@@ -3060,7 +3290,7 @@ object NovaSystemUi {
                         text = mythicEntry.def.name; setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
                     })
                     mCol.addView(TextView(activity).apply {
-                        text = "Auto-unlocks the moment you hit S-Rank (5000 XP) — Board 85%+ Guaranteed! PERM +6% XP + Fire-Gold Widget Aura."
+                        text = "Auto-unlocks the moment you hit S-Rank (10,000 XP) — Board 85%+ Guaranteed! PERM +6% XP + Fire-Gold Widget Aura."
                         setTextColor(Color.parseColor("#FECACA")); textSize = 10.5f; setPadding(0, dp(3), 0, 0)
                     })
                     mRow.addView(mCol)
@@ -3070,7 +3300,7 @@ object NovaSystemUi {
                         when {
                             mythicEntry.equipped -> "EQUIPPED — MYTHIC MONARCH (BOARD 85%+)"
                             mythicEntry.owned -> "EQUIP ASCENDED MONARCH"
-                            else -> "S-RANK PROGRESS: ${snap.totalXp} / 9500 XP ($mythicPct%)"
+                            else -> "S-RANK PROGRESS: ${snap.totalXp} / 10000 XP ($mythicPct%)"
                         },
                         if (mythicEntry.owned) "#F59E0B" else "#3B1219",
                         if (mythicEntry.owned) "#DC2626" else "#1F090E",
@@ -3084,7 +3314,7 @@ object NovaSystemUi {
                             showFloatingSystemAlert(
                                 activity,
                                 "ASCENDED MONARCH (MYTHIC)",
-                                "Grind to S-Rank (9500 XP) before 5 Feb 2027! Auto-unlocks immediately on reaching S-Rank — Board 85%+ Guaranteed!",
+                                "Grind to S-Rank (10,000 XP) before 5 Feb 2027! Auto-unlocks immediately on reaching S-Rank — Board 85%+ Guaranteed!",
                                 isWarning = false
                             )
                         }

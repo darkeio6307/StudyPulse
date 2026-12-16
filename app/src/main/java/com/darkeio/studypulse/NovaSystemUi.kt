@@ -574,7 +574,7 @@ object NovaSystemUi {
                     canvas.drawLine(24f, 26f, 33f, 35f, rayP)
                     canvas.drawLine(76f, 26f, 67f, 35f, rayP)
                 }
-                "bolt_book" -> {
+                "bolt_book", "wid_cyber_flip", "wid_orbital_sky", "wid_weekly_calendar", "wid_exam_hourglass", "wid_device_monitor", "wid_battery_pulse", "wid_photo_folder", "wid_quote_photo", "wid_royal_greeting", "wid_profile_rank" -> {
                     canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 50f, 45f, Color.argb(120, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     })
@@ -1091,6 +1091,58 @@ object NovaSystemUi {
                 if (ok) showFloatingSystemAlert(activity, "WIDGET EFFECT", msg, isWarning = false)
                 else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                 onApplied()
+            }
+        )
+    }
+
+    fun showPremiumWidgetShopPreviewDialog(
+        activity: Activity,
+        item: NovaSystemEngine.ShopItem,
+        secondaryAccent: Int,
+        alreadyOwned: Boolean,
+        onChanged: () -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val rCol = Color.parseColor(item.rarity.primaryHex)
+        val isFreeDev = NovaSystemEngine.isFreeForDevItem(item)
+        val btnLbl = if (alreadyOwned || isFreeDev) "UNLOCKED (CLOSE)" else "BUY WIDGET (${item.cost} C)"
+
+        showHoloModalDialog(
+            activity = activity,
+            headerTag = "[ PREMIUM WIDGET PREVIEW • ${item.rarity.label} ]",
+            title = item.name.uppercase(Locale.ENGLISH),
+            accentColor = rCol,
+            secondaryColor = secondaryAccent,
+            positiveText = btnLbl,
+            buildBody = { box, _ ->
+                val previewBmp = NovaPremiumWidgetsHub.renderPreviewOrWidgetBitmap(activity, item.id)
+                box.addView(ImageView(activity).apply {
+                    setImageBitmap(previewBmp)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    adjustViewBounds = true
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(164)).apply { bottomMargin = dp(10) }
+                })
+                box.addView(TextView(activity).apply {
+                    text = item.desc
+                    setTextColor(Color.parseColor("#E2E8F0")); textSize = 12f
+                })
+                box.addView(TextView(activity).apply {
+                    text = if (isFreeDev) "DEV ACCOUNT: Unlocked FREE! Pin anytime from Widgets & Style Studio."
+                    else if (alreadyOwned) "OWNED! Open Widgets & Style Studio to customize photo & pin to Home Screen."
+                    else "Cost: ${item.cost} Coins • Supports your Custom Colour/Gradient & Particle Effects!"
+                    setTextColor(rCol); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    setPadding(0, dp(7), 0, 0)
+                })
+            },
+            onConfirm = { dlg ->
+                dlg.dismiss()
+                if (!alreadyOwned && !isFreeDev) {
+                    val (ok, msg) = NovaSystemEngine.buyOrEquipShopItem(activity, item.id)
+                    if (ok) showFloatingSystemAlert(activity, "WIDGET UNLOCKED!", msg, isWarning = false)
+                    else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                    onChanged()
+                }
             }
         )
     }
@@ -3029,7 +3081,7 @@ object NovaSystemUi {
                         when (activeShopSection) {
                             "BUFF" -> it.tag in setOf("WEEKLY", "DEFENSE", "RARE")
                             "TITLE" -> it.tag == "TITLE"
-                            else -> it.tag in setOf("NAME_GLOW", "PFP_ANIM", "SKIN", "WINTER", "ITEM")
+                            else -> it.tag in setOf("NAME_GLOW", "PFP_ANIM", "SKIN", "WINTER", "ITEM", "WIDGET")
                         }
                     }
                     var idxItem = 0
@@ -3092,6 +3144,8 @@ object NovaSystemUi {
                                         if (efDef != null) {
                                             showWidgetEffectLivePreviewDialog(activity, efDef, snap.playerName, snap.rank.code, accent) { renderSystemUi() }
                                         }
+                                    } else if (item.tag == "WIDGET") {
+                                        showPremiumWidgetShopPreviewDialog(activity, item, accent, isOwnedCosmetic) { renderSystemUi() }
                                     } else {
                                         showFloatingSystemAlert(
                                             activity,
@@ -3111,6 +3165,7 @@ object NovaSystemUi {
                             }
                             val itemKindTag = when {
                                 item.id.startsWith("eff_") -> "WIDGET EFFECT"
+                                item.tag == "WIDGET" -> "PAID WIDGET"
                                 item.tag == "SKIN" -> "WIDGET SKIN"
                                 item.tag == "NAME_GLOW" -> "NAME GLOW"
                                 item.tag == "PFP_ANIM" -> "PFP ANIM"
@@ -3193,6 +3248,7 @@ object NovaSystemUi {
                                 isEquipped -> "ACTIVE"
                                 canUseMercyNow -> "USE SCROLL"
                                 isDevFreeNow && !isEquipped -> "FREE (EQUIP)"
+                                item.tag == "WIDGET" && isOwnedCosmetic -> "UNLOCKED"
                                 isOwnedCosmetic -> "EQUIP"
                                 else -> "${item.cost} C"
                             }

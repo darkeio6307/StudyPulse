@@ -454,7 +454,18 @@ object NovaSystemEngine {
         ShopItem("eff_sakura", "Effect: Sakura Petals", "Drifting pink cherry-blossom flowers & soft sakura petals across widgets", 45, "ITEM", true, RarityTier.RARE),
         ShopItem("eff_fireflies", "Effect: Mystic Fireflies", "Glowing warm golden-emerald firefly orbs & delicate light wisps", 50, "ITEM", true, RarityTier.RARE),
         ShopItem("eff_galaxy", "Effect: Galaxy Cosmos", "Twinkling 4-point stars, diagonal shooting comets & cosmic stardust", 55, "ITEM", true, RarityTier.EPIC),
-        ShopItem("eff_magical_glow", "Effect: Magical Glow", "Glowing butterflies with fluttering wings, fairy light & neon trails", 65, "ITEM", true, RarityTier.LEGENDARY)
+        ShopItem("eff_magical_glow", "Effect: Magical Glow", "Glowing butterflies with fluttering wings, fairy light & neon trails", 65, "ITEM", true, RarityTier.LEGENDARY),
+        // === 10 PAID PREMIUM WIDGETS (Shop Unlock — FREE on Developer account!) ===
+        ShopItem("wid_battery_pulse", "Widget: Battery Pulse Ring", "2x2 luminous battery ring with charging bolt & wave bars", 45, "WIDGET", true, RarityTier.RARE),
+        ShopItem("wid_weekly_calendar", "Widget: Weekly Calendar", "4x1 full 7-day calendar strip + today glow + photo backdrop", 50, "WIDGET", true, RarityTier.RARE),
+        ShopItem("wid_cyber_flip", "Widget: Cyber Flip Clock", "4x2 retro split flip clock tiles + date & live weather", 55, "WIDGET", true, RarityTier.RARE),
+        ShopItem("wid_exam_hourglass", "Widget: Exam Hourglass HUD", "4x1 neon hourglass ring + next exam target & progress %", 60, "WIDGET", true, RarityTier.EPIC),
+        ShopItem("wid_quote_photo", "Widget: Quote & Photo Card", "2x2 stylish quote card with custom photo behind text", 60, "WIDGET", true, RarityTier.RARE),
+        ShopItem("wid_orbital_sky", "Widget: Orbital Sky Clock", "4x2 dual-orbit neon time ring + weather + custom photo", 65, "WIDGET", true, RarityTier.RARE),
+        ShopItem("wid_royal_greeting", "Widget: Royal Greeting", "4x2 crown greeting + your name + photo-over-text banner", 70, "WIDGET", true, RarityTier.EPIC),
+        ShopItem("wid_device_monitor", "Widget: Device Monitor HUD", "4x1 live Battery, Storage, RAM & 5G/Wi-Fi HUD strip", 75, "WIDGET", true, RarityTier.EPIC),
+        ShopItem("wid_photo_folder", "Widget: Stacked Photo Folder", "2x2 multi-photo stacked deck — tap widget to flip photos!", 85, "WIDGET", true, RarityTier.EPIC),
+        ShopItem("wid_profile_rank", "Widget: Hunter Profile & Rank", "2x2 circular DP + Crown + live Solo Leveling Rank + BG photo", 95, "WIDGET", true, RarityTier.LEGENDARY)
     )
 
     private val SOCIAL_PACKAGES = setOf(
@@ -899,7 +910,7 @@ object NovaSystemEngine {
 
     fun isFreeForDevItem(item: ShopItem): Boolean {
         if (!isDeveloperAccount()) return false
-        return item.tag == "SKIN" || item.id.startsWith("eff_") || item.id == "extra_snowy_pack"
+        return item.tag == "SKIN" || item.tag == "WIDGET" || item.id.startsWith("eff_") || item.id == "extra_snowy_pack"
     }
 
     fun getOwnedItems(ctx: Context): Set<String> {
@@ -2333,6 +2344,9 @@ object NovaSystemEngine {
                     notifyStateChanged(ctx)
                     return true to if (next.isNotBlank()) "Equipped ${item.name}!" else "PFP Animation turned off"
                 }
+                "WIDGET" -> {
+                    return true to "${item.name} is UNLOCKED! Open Widgets & Style Studio to pin or customize it."
+                }
             }
         }
 
@@ -2430,6 +2444,12 @@ object NovaSystemEngine {
                     .putString("equipped_pfp_anim", item.id)
                     .apply()
                 "Unlocked & Equipped ${item.name} on your Avatar!"
+            }
+            item.tag == "WIDGET" -> {
+                owned.add(item.id)
+                p.edit().putStringSet("owned_cosmetics", owned).apply()
+                try { WidgetRefreshHelper.refreshAllWidgets(ctx.applicationContext) } catch (_: Throwable) {}
+                "Unlocked ${item.name}! Open Widgets & Style Studio to pin it to Home Screen."
             }
             item.id.startsWith("eff_") -> {
                 val ownedEffs = getOwnedEffectIds(ctx).toMutableSet().apply { add(item.id) }

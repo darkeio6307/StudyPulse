@@ -22,7 +22,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 9
-        versionName = "9.7"
+        versionName = "9.8"
     }
 
     buildTypes {

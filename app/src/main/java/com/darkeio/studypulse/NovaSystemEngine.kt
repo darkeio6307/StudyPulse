@@ -73,9 +73,14 @@ object NovaSystemEngine {
 
     private const val PREFS_NAME = "novapulse_solo_system_v1"
     private const val WAKE_CHANNEL_ID = "novapulse_system_wake_v1"
-    private const val WEEKLY_XP_CAP = 780
-    private const val DUNGEON_XP_PER_HOUR = 5
-    private const val BASE_DUNGEON_MAX_XP_PER_DAY = 15
+    const val WEEKLY_XP_CAP = 1850
+    private const val DUNGEON_XP_PER_HOUR = 15
+    private const val BASE_DUNGEON_MAX_XP_PER_DAY = 45
+    private const val DUNGEON_COINS_PER_HOUR = 3
+    private const val DUNGEON_MAX_COINS_PER_DAY = 9
+    private const val DAILY_PRACTICE_QUIZ_XP_CAP = 30
+    private const val DAILY_QUIZ_COIN_CAP = 10
+    private const val WEEKLY_QUIZ_COIN_CAP = 60
     private const val BASE_WEEKLY_GAME_LIMIT_MIN = 540 // 9 hours
     private const val AWAKE_CHECK_INTERVAL_MS = 40L * 60L * 1000L
     private const val AWAKE_CHECK_WINDOW_MS = 2L * 60L * 1000L
@@ -272,6 +277,14 @@ object NovaSystemEngine {
         val projectedRankByBoard: String
     )
 
+    data class RegisteredUserSummary(
+        val uid: String,
+        val name: String,
+        val rankCode: String,
+        val totalXp: Int,
+        val coins: Int
+    )
+
     data class LeaderboardEntry(
         val uid: String,
         val name: String,
@@ -288,12 +301,12 @@ object NovaSystemEngine {
     )
 
     private val RANKS = listOf(
-        RankInfo("E", "E-RANK", "Awakened Student", 0, 900, "#38BDF8", "#0EA5E9"),
-        RankInfo("D", "D-RANK", "Consistent Learner", 900, 2200, "#22D3EE", "#06B6D4"),
-        RankInfo("C", "C-RANK", "Deep Focus Hunter", 2200, 4000, "#34D399", "#10B981"),
-        RankInfo("B", "B-RANK", "Board Challenger", 4000, 6500, "#818CF8", "#6366F1"),
-        RankInfo("A", "A-RANK", "Topper Contender", 6500, 9500, "#F59E0B", "#D97706"),
-        RankInfo("S", "S-RANK", "Shadow Monarch", 9500, 13000, "#FDE047", "#F59E0B")
+        RankInfo("E", "E-RANK", "Awakened Student", 0, 1000, "#38BDF8", "#0EA5E9"),
+        RankInfo("D", "D-RANK", "Consistent Learner", 1000, 2500, "#22D3EE", "#06B6D4"),
+        RankInfo("C", "C-RANK", "Deep Focus Hunter", 2500, 4500, "#34D399", "#10B981"),
+        RankInfo("B", "B-RANK", "Board Challenger", 4500, 7000, "#818CF8", "#6366F1"),
+        RankInfo("A", "A-RANK", "Topper Contender", 7000, 10000, "#F59E0B", "#D97706"),
+        RankInfo("S", "S-RANK", "Shadow Monarch", 10000, 14000, "#FDE047", "#F59E0B")
     )
 
     val SKINS = listOf(
@@ -398,14 +411,14 @@ object NovaSystemEngine {
             costCoins = 0,
             tempBuffPct = 12,
             permXpBonusPct = 4,
-            permExtraNote = "PERM +4% XP & Dungeon Cap 15 -> 18 XP/day"
+            permExtraNote = "PERM +4% XP & Dungeon Cap 45 -> 54 XP/day"
         ),
         TitleAchievementDef(
             id = "title_ascended_monarch",
             name = "Ascended Monarch",
             rarity = RarityTier.MYTHIC,
             iconKind = "mythic_crown",
-            unlockHint = "MYTHIC GRAND REWARD: Reach S-Rank (5000 XP) — Board 85%+ Guaranteed!",
+            unlockHint = "MYTHIC GRAND REWARD: Reach S-Rank (10,000 XP) — Board 85%+ Guaranteed!",
             isPaid = false,
             costCoins = 0,
             tempBuffPct = 15,
@@ -549,7 +562,10 @@ object NovaSystemEngine {
     private var stateChangeListener: (() -> Unit)? = null
     private var quizSyncRef: DatabaseReference? = null
     private var quizSyncListener: ValueEventListener? = null
-    private var quizSyncWatchKey: String = "" 
+    private var quizSyncWatchKey: String = ""
+    private var coinGiftRef: DatabaseReference? = null
+    private var coinGiftListener: ValueEventListener? = null
+    private var coinGiftWatchUid: String = "" 
 
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -929,7 +945,7 @@ object NovaSystemEngine {
     }
 
     fun getDungeonDailyXpCap(ctx: Context): Int {
-        return if (getOwnedItems(ctx).contains("title_dungeon_sovereign")) 18 else BASE_DUNGEON_MAX_XP_PER_DAY
+        return if (getOwnedItems(ctx).contains("title_dungeon_sovereign")) 54 else BASE_DUNGEON_MAX_XP_PER_DAY
     }
 
     fun getAllTitleProgressList(ctx: Context): List<TitleProgress> {
@@ -951,7 +967,7 @@ object NovaSystemEngine {
                 "title_quiz_hunter" -> quiz80.coerceAtMost(10) to 10
                 "title_iron_monk" -> streak.coerceAtMost(14) to 14
                 "title_dungeon_sovereign" -> dunMin.coerceAtMost(1800) to 1800
-                "title_ascended_monarch" -> totalXp.coerceAtMost(9500) to 9500
+                "title_ascended_monarch" -> totalXp.coerceAtMost(10000) to 10000
                 else -> (if (isOwned) 1 else 0) to 1
             }
             TitleProgress(
@@ -1005,7 +1021,7 @@ object NovaSystemEngine {
         tryUnlock("title_quiz_hunter", quiz80 >= 10)
         tryUnlock("title_iron_monk", streak >= 14 && penalties == 0)
         tryUnlock("title_dungeon_sovereign", dunMin >= 1800)
-        tryUnlock("title_ascended_monarch", totalXp >= 9500)
+        tryUnlock("title_ascended_monarch", totalXp >= 10000)
 
         if (newlyUnlocked.isNotEmpty()) {
             p.edit().putStringSet("owned_cosmetics", owned).apply()
@@ -1060,7 +1076,7 @@ object NovaSystemEngine {
                 questionCount = 10,
                 minPassPct = 70,
                 secsPerQ = 30,
-                xpReward = 20,
+                xpReward = 35,
                 coinBonus80 = 2
             )
             1 -> DailyQuizQuestSpec(
@@ -1073,7 +1089,7 @@ object NovaSystemEngine {
                 questionCount = 10,
                 minPassPct = 70,
                 secsPerQ = 30,
-                xpReward = 22,
+                xpReward = 38,
                 coinBonus80 = 2
             )
             2 -> DailyQuizQuestSpec(
@@ -1086,7 +1102,7 @@ object NovaSystemEngine {
                 questionCount = 10,
                 minPassPct = 70,
                 secsPerQ = 30,
-                xpReward = 22,
+                xpReward = 38,
                 coinBonus80 = 2
             )
             4 -> DailyQuizQuestSpec(
@@ -1099,7 +1115,7 @@ object NovaSystemEngine {
                 questionCount = 8,
                 minPassPct = 75,
                 secsPerQ = 20,
-                xpReward = 22,
+                xpReward = 38,
                 coinBonus80 = 2
             )
             5 -> DailyQuizQuestSpec(
@@ -1112,7 +1128,7 @@ object NovaSystemEngine {
                 questionCount = 10,
                 minPassPct = 70,
                 secsPerQ = 35,
-                xpReward = 22,
+                xpReward = 38,
                 coinBonus80 = 2
             )
             else -> DailyQuizQuestSpec(
@@ -1125,7 +1141,7 @@ object NovaSystemEngine {
                 questionCount = 10,
                 minPassPct = 80,
                 secsPerQ = 30,
-                xpReward = 25,
+                xpReward = 45,
                 coinBonus80 = 3
             )
         }
@@ -1158,6 +1174,38 @@ object NovaSystemEngine {
             .toString()
     }
 
+    private fun awardQuizCoinsWithCarry(ctx: Context, correctCount: Int, pct: Int, isFirstQuestClear: Boolean): Int {
+        val p = prefs(ctx)
+        val curDay = todayKey()
+        val curWeek = weekKey()
+        val dayCoinKey = "quiz_coins_day_$curDay"
+        val weekCoinKey = "quiz_coins_week_$curWeek"
+        val dayCoinsUsed = p.getInt(dayCoinKey, 0)
+        val weekCoinsUsed = p.getInt(weekCoinKey, 0)
+
+        // 25:2 carry ratio: every 25 correct answers across quizzes awards 2 coins!
+        val totalCarry = p.getInt("quiz_correct_carry", 0) + correctCount.coerceAtLeast(0)
+        val packsOf25 = totalCarry / 25
+        val remCarry = totalCarry % 25
+        p.edit().putInt("quiz_correct_carry", remCarry).apply()
+
+        var desiredCoins = packsOf25 * 2
+        if (isFirstQuestClear && pct >= 80 && desiredCoins == 0 && correctCount >= 8) {
+            desiredCoins = 1
+        }
+        val remDayCap = (DAILY_QUIZ_COIN_CAP - dayCoinsUsed).coerceAtLeast(0)
+        val remWeekCap = (WEEKLY_QUIZ_COIN_CAP - weekCoinsUsed).coerceAtLeast(0)
+        val coinsAdded = desiredCoins.coerceAtMost(remDayCap).coerceAtMost(remWeekCap).coerceAtLeast(0)
+        if (coinsAdded > 0) {
+            addCoinsInternal(ctx, coinsAdded)
+            p.edit()
+                .putInt(dayCoinKey, dayCoinsUsed + coinsAdded)
+                .putInt(weekCoinKey, weekCoinsUsed + coinsAdded)
+                .apply()
+        }
+        return coinsAdded
+    }
+
     fun recordDailyQuizResult(
         ctx: Context,
         subject: String,
@@ -1180,23 +1228,52 @@ object NovaSystemEngine {
         val cleanSub = subject.trim().ifBlank { quest.targetSubjectName }
 
         if (dateKey != todayKey()) {
-            return false to "Quiz result is from $dateKey (only today's quest counts)."
+            return false to "Quiz result is from $dateKey (only today's quiz counts)."
         }
+
+        // If today's main Daily Quest is already cleared, still reward Practice Quiz XP (+1 XP/correct, cap 30/day) + 25:2 Coins!
         if (p.getBoolean("today_quiz_done", false)) {
-            val prevS = p.getInt("today_quiz_score", 0)
-            val prevT = p.getInt("today_quiz_total", quest.questionCount)
-            return false to "Today's Quest [${quest.badgeLabel}] already cleared ($prevS/$prevT)!"
+            val usedPracXp = p.getInt("today_practice_quiz_xp", 0)
+            val remPracXp = (DAILY_PRACTICE_QUIZ_XP_CAP - usedPracXp).coerceAtLeast(0)
+            val rawPracXp = safeScore.coerceAtMost(remPracXp)
+            val xpAdded = if (rawPracXp > 0 && !p.getBoolean("penalty_active", false)) {
+                addXpInternal(ctx, rawPracXp, respectWeeklyCap = true)
+            } else 0
+            if (xpAdded > 0) {
+                p.edit().putInt("today_practice_quiz_xp", usedPracXp + xpAdded).apply()
+            }
+            val coinsAdded = awardQuizCoinsWithCarry(ctx, safeScore, pct, isFirstQuestClear = false)
+            if (xpAdded > 0 || coinsAdded > 0) {
+                incrementStat(ctx, "stat_int", 1)
+                playSystemSound(ctx, SoundKind.CLEAR)
+                backupToFirebaseQuietly(ctx)
+                notifyStateChanged(ctx)
+                val cNote = if (coinsAdded > 0) " • +$coinsAdded Coins" else ""
+                return true to "PRACTICE QUIZ SYNCED ($cleanSub: $safeScore/$safeTotal)! +$xpAdded XP$cNote"
+            }
+            return true to "Practice Quiz logged ($safeScore/$safeTotal). Daily Practice XP cap ($DAILY_PRACTICE_QUIZ_XP_CAP XP) reached!"
         }
 
         val reqPct = quest.minPassPct
         if (pct < reqPct) {
+            // Even if main quest not passed yet, give small practice effort XP if >= 50% so effort isn't wasted
+            val effortXp = if (pct >= 50 && !p.getBoolean("penalty_active", false)) {
+                val usedPracXp = p.getInt("today_practice_quiz_xp", 0)
+                val remPracXp = (DAILY_PRACTICE_QUIZ_XP_CAP - usedPracXp).coerceAtLeast(0)
+                val grant = (safeScore / 2).coerceAtMost(remPracXp)
+                if (grant > 0) {
+                    p.edit().putInt("today_practice_quiz_xp", usedPracXp + grant).apply()
+                    addXpInternal(ctx, grant, respectWeeklyCap = true)
+                } else 0
+            } else 0
             p.edit()
                 .putInt("today_quiz_score", safeScore)
                 .putInt("today_quiz_total", safeTotal)
                 .putString("today_quiz_subject", cleanSub)
                 .apply()
             notifyStateChanged(ctx)
-            return false to "Scored $safeScore/$safeTotal ($pct%) in $cleanSub. Need $reqPct%+ to clear [${quest.badgeLabel}] — try again!"
+            val effNote = if (effortXp > 0) " (+$effortXp effort XP)" else ""
+            return false to "Scored $safeScore/$safeTotal ($pct%) in $cleanSub$effNote. Need $reqPct%+ to clear [${quest.badgeLabel}] — try again!"
         }
 
         val prev80 = p.getInt("total_quiz_80_passes", 0)
@@ -1204,30 +1281,10 @@ object NovaSystemEngine {
         val new80 = if (pct >= 80) prev80 + 1 else prev80
         val new85 = if (pct >= 85) prev85 + 1 else prev85
 
-        // Balanced Quiz XP: rewards effort + accuracy (e.g., 12-32 XP depending on score & quest tier)
-        val baseQuizXp = quest.xpReward + ((safeScore * 8) / safeTotal) + (if (pct >= 85) 6 else 0)
+        // Balanced Quiz XP: ~40 to 65+ XP based on quest tier + accuracy
+        val baseQuizXp = quest.xpReward + ((safeScore * 12) / safeTotal) + (if (pct >= 85) 10 else 0)
         val xpAdded = if (p.getBoolean("penalty_active", false)) 0 else addXpInternal(ctx, baseQuizXp, respectWeeklyCap = true)
-
-        // Coin Drop Rule: 25:2 ratio (2 coins per 25 correct answers), daily cap 6 coins, weekly cap 40 coins!
-        val curDay = todayKey()
-        val curWeek = weekKey()
-        val dayCoinKey = "quiz_coins_day_$curDay"
-        val weekCoinKey = "quiz_coins_week_$curWeek"
-        val dayCoinsUsed = p.getInt(dayCoinKey, 0)
-        val weekCoinsUsed = p.getInt(weekCoinKey, 0)
-        val rawRatioCoins = kotlin.math.floor((safeScore * 2.0) / 25.0).toInt()
-        val milestoneCoin = if (pct >= 80 && rawRatioCoins == 0 && safeScore >= 8) 1 else 0
-        val desiredCoins = (rawRatioCoins + milestoneCoin).coerceAtLeast(0)
-        val remDayCap = (6 - dayCoinsUsed).coerceAtLeast(0)
-        val remWeekCap = (40 - weekCoinsUsed).coerceAtLeast(0)
-        val coinsAdded = desiredCoins.coerceAtMost(remDayCap).coerceAtMost(remWeekCap)
-        if (coinsAdded > 0) {
-            addCoinsInternal(ctx, coinsAdded)
-            p.edit()
-                .putInt(dayCoinKey, dayCoinsUsed + coinsAdded)
-                .putInt(weekCoinKey, weekCoinsUsed + coinsAdded)
-                .apply()
-        }
+        val coinsAdded = awardQuizCoinsWithCarry(ctx, safeScore, pct, isFirstQuestClear = true)
         incrementStat(ctx, "stat_int", 2)
 
         p.edit()
@@ -1269,7 +1326,7 @@ object NovaSystemEngine {
         val lastTs = p.getLong("last_synced_quiz_ts", 0L)
         val alreadyDone = p.getBoolean("today_quiz_done", false)
 
-        if (isLiveAutoSync && ts > 0L && ts <= lastTs && alreadyDone) {
+        if (isLiveAutoSync && ts > 0L && ts <= lastTs) {
             return false to ""
         }
 
@@ -1435,7 +1492,10 @@ object NovaSystemEngine {
                 .putInt("today_app_study_min", 0)
                 .putBoolean("today_wake_done", false)
                 .putBoolean("today_100_claimed", false)
+                .putBoolean("today_50_coin_claimed", false)
                 .putBoolean("today_pass_xp_claimed", false)
+                .putInt("today_dungeon_coins", 0)
+                .putInt("today_practice_quiz_xp", 0)
                 .putInt("today_social_penalty_buckets", 0)
                 .putBoolean("today_quiz_done", false)
                 .putInt("today_quiz_score", 0)
@@ -1475,35 +1535,36 @@ object NovaSystemEngine {
 
         if (socialMin <= socialLimit && studiedMin >= 30) {
             val pct = (socialMin * 100) / socialLimit.coerceAtLeast(1)
-            addXpInternal(ctx, 15, respectWeeklyCap = true)
+            addXpInternal(ctx, 20, respectWeeklyCap = true)
             if (pct <= 10) {
-                addXpInternal(ctx, 10, respectWeeklyCap = true)
-                addCoinsInternal(ctx, 3) // +15% boosted from 2
+                addXpInternal(ctx, 20, respectWeeklyCap = true)
+                addCoinsInternal(ctx, 5)
                 incrementStat(ctx, "stat_dis", 2)
             } else if (pct <= 20) {
-                addXpInternal(ctx, 5, respectWeeklyCap = true)
+                addXpInternal(ctx, 10, respectWeeklyCap = true)
                 incrementStat(ctx, "stat_dis", 1)
             }
         }
 
+        val curXpCheck = p.getInt("total_xp", 0)
         if (studiedMin >= passReqMin) {
             val nextStreak = p.getInt("streak_days", 0) + 1
             p.edit().putInt("streak_days", nextStreak).apply()
             incrementStat(ctx, "stat_con", 1)
             checkAndUnlockAutoAchievements(ctx)
-        } else {
+        } else if (curXpCheck > 0 || studiedMin >= 15) {
+            // Grace for brand-new day-0 accounts so they don't immediately hit a penalty lock
             val shields = p.getInt("streak_shields", 0)
             if (shields > 0) {
                 p.edit().putInt("streak_shields", shields - 1).apply()
             } else {
-                val curXp = p.getInt("total_xp", 0)
-                val newXp = (curXp - 60).coerceAtLeast(0)
+                val newXp = (curXpCheck - 60).coerceAtLeast(0)
                 val penCount = p.getInt("weekly_penalty_count", 0) + 1
                 p.edit()
                     .putInt("total_xp", newXp)
                     .putInt("streak_days", 0)
                     .putBoolean("penalty_active", true)
-                    .putInt("penalty_remaining_min", 45)
+                    .putInt("penalty_remaining_min", 30)
                     .putInt("weekly_penalty_count", penCount)
                     .apply()
             }
@@ -1517,9 +1578,9 @@ object NovaSystemEngine {
         val gameLimit = BASE_WEEKLY_GAME_LIMIT_MIN + if (p.getString("game_pass_week", "") == finishedWeekKey) 60 else 0
         val totalStudied = p.getInt("weekly_total_study_min", 0)
         if (penalties == 0 && gameMin <= gameLimit && totalStudied >= 900) {
-            addXpInternal(ctx, 40, respectWeeklyCap = false)
+            addXpInternal(ctx, 100, respectWeeklyCap = false)
             val monkBonus = if (getOwnedItems(ctx).contains("title_iron_monk")) 2 else 0
-            addCoinsInternal(ctx, 12 + monkBonus) // +15% boosted from 10
+            addCoinsInternal(ctx, 25 + monkBonus)
             incrementStat(ctx, "stat_dis", 2)
         }
     }
@@ -1550,9 +1611,32 @@ object NovaSystemEngine {
             .putInt("weekly_xp_earned", newWeekEarned)
             .apply()
 
-        val newRank = getRankForXp(newXp).code
-        if (newRank != oldRank && newXp > oldXp) {
+        val newRankInfo = getRankForXp(newXp)
+        if (newRankInfo.code != oldRank && newXp > oldXp) {
             playSystemSound(ctx, SoundKind.RANK_UP)
+            val claimedRanks = (p.getStringSet("claimed_rank_bonuses", emptySet()) ?: emptySet()).toMutableSet()
+            if (!claimedRanks.contains(newRankInfo.code)) {
+                val rankCoinBonus = when (newRankInfo.code) {
+                    "D" -> 25
+                    "C" -> 40
+                    "B" -> 60
+                    "A" -> 80
+                    "S" -> 150
+                    else -> 0
+                }
+                if (rankCoinBonus > 0) {
+                    claimedRanks.add(newRankInfo.code)
+                    p.edit().putStringSet("claimed_rank_bonuses", claimedRanks).apply()
+                    addCoinsInternal(ctx, rankCoinBonus)
+                    NovaSystemUi.showFloatingSystemAlert(
+                        ctx.applicationContext,
+                        "RANK UP -> ${newRankInfo.label}!",
+                        "Congratulations! You reached ${newRankInfo.label} (${newRankInfo.title}) • Milestone Reward: +$rankCoinBonus Coins!",
+                        isWarning = false,
+                        autoDismissMs = 6200L
+                    )
+                }
+            }
         }
         backupToFirebaseQuietly(ctx)
         return allowedDelta
@@ -1653,6 +1737,18 @@ object NovaSystemEngine {
         } else {
             p.edit().putInt("int_min_carry", intCarry).apply()
         }
+
+        // Live Study XP: Every 30 minutes of verified study immediately grants +15 XP!
+        if (!p.getBoolean("penalty_active", false)) {
+            val xpCarry = p.getInt("live_study_xp_min_carry", 0) + addedMinutes
+            if (xpCarry >= 30) {
+                val blocks = xpCarry / 30
+                p.edit().putInt("live_study_xp_min_carry", xpCarry % 30).apply()
+                addXpInternal(ctx, blocks * 15, respectWeeklyCap = true)
+            } else {
+                p.edit().putInt("live_study_xp_min_carry", xpCarry).apply()
+            }
+        }
     }
 
     private fun checkDailyStudyMilestones(ctx: Context) {
@@ -1665,16 +1761,19 @@ object NovaSystemEngine {
             p.getInt("today_dungeon_min", 0) +
             p.getInt("today_offline_min", 0)
 
+        val halfTargetMin = (targetMin / 2).coerceAtLeast(60)
+        if (totalToday >= halfTargetMin && !p.getBoolean("today_50_coin_claimed", false)) {
+            addCoinsInternal(ctx, 3)
+            p.edit().putBoolean("today_50_coin_claimed", true).apply()
+        }
         if (totalToday >= passMin && !p.getBoolean("today_pass_xp_claimed", false)) {
-            val passXp = if (holiday) 45 else 35
-            addXpInternal(ctx, passXp, respectWeeklyCap = true)
+            addXpInternal(ctx, 30, respectWeeklyCap = true)
             p.edit().putBoolean("today_pass_xp_claimed", true).apply()
             playSystemSound(ctx, SoundKind.CLEAR)
         }
         if (totalToday >= targetMin && !p.getBoolean("today_100_claimed", false)) {
-            val bonusXp = if (holiday) 20 else 15
-            val coinsEarned = if (holiday) 10 else 5
-            addXpInternal(ctx, bonusXp, respectWeeklyCap = true)
+            val coinsEarned = if (holiday) 15 else 10
+            addXpInternal(ctx, 30, respectWeeklyCap = true)
             addCoinsInternal(ctx, coinsEarned)
             incrementStat(ctx, "stat_int", 1)
             p.edit().putBoolean("today_100_claimed", true).apply()
@@ -1753,19 +1852,21 @@ object NovaSystemEngine {
 
         val msg = when {
             isEarly -> {
-                val xp = addXpInternal(ctx, 20, respectWeeklyCap = true)
+                val xp = addXpInternal(ctx, 35, respectWeeklyCap = true)
+                addCoinsInternal(ctx, 2)
                 incrementStat(ctx, "stat_dis", 2)
                 playSystemSound(ctx, SoundKind.CLEAR)
-                "EARLY BIRD AWAKENING! +$xp XP & +2 DIS (Alarm auto-cancelled)"
+                "EARLY BIRD AWAKENING! +$xp XP • +2 Coins • +2 DIS (Alarm auto-cancelled)"
             }
             onTime -> {
-                val xp = addXpInternal(ctx, 15, respectWeeklyCap = true)
+                val xp = addXpInternal(ctx, 25, respectWeeklyCap = true)
+                addCoinsInternal(ctx, 2)
                 incrementStat(ctx, "stat_dis", 1)
                 playSystemSound(ctx, SoundKind.CLEAR)
-                "WAKE-UP QUEST CLEARED! +$xp XP & +1 DIS"
+                "WAKE-UP QUEST CLEARED! +$xp XP • +2 Coins • +1 DIS"
             }
             else -> {
-                val xp = addXpInternal(ctx, 5, respectWeeklyCap = true)
+                val xp = addXpInternal(ctx, 10, respectWeeklyCap = true)
                 playSystemSound(ctx, SoundKind.NOTIFY)
                 "Late Check-in logged (+$xp XP). Aim before 5:30 AM tomorrow!"
             }
@@ -1937,7 +2038,7 @@ object NovaSystemEngine {
             .apply()
         playSystemSound(ctx, SoundKind.OPEN)
         notifyStateChanged(ctx)
-        return true to "DUNGEON ENTERED! Lock phone & study. Rate: 5 XP/hr (max ${getDungeonDailyXpCap(ctx)} XP/day)."
+        return true to "DUNGEON ENTERED! Lock phone & study. Rate: 15 XP & 3 Coins/hr (max ${getDungeonDailyXpCap(ctx)} XP/day)."
     }
 
     fun pauseDungeon(ctx: Context, reason: String = "Parent / Safe Pause"): Pair<Boolean, String> {
@@ -2029,6 +2130,12 @@ object NovaSystemEngine {
         val grantedDungeonXp = if (p.getBoolean("penalty_active", false)) 0 else rawXp.coerceAtMost(remainingCap)
 
         val actualAddedXp = if (grantedDungeonXp > 0) addXpInternal(ctx, grantedDungeonXp, respectWeeklyCap = true) else 0
+        val prevDunCoins = p.getInt("today_dungeon_coins", 0)
+        val rawDunCoins = ((totalMin * DUNGEON_COINS_PER_HOUR) / 60).coerceAtLeast(if (totalMin >= 25) 1 else 0)
+        val dunCoinsAdded = rawDunCoins.coerceAtMost((DUNGEON_MAX_COINS_PER_DAY - prevDunCoins).coerceAtLeast(0))
+        if (dunCoinsAdded > 0) {
+            addCoinsInternal(ctx, dunCoinsAdded)
+        }
         val newTodayDungeonMin = p.getInt("today_dungeon_min", 0) + totalMin
         val newWeekStudy = p.getInt("weekly_total_study_min", 0) + totalMin
         val newLifetimeDun = p.getInt("total_lifetime_dungeon_min", 0) + totalMin
@@ -2036,6 +2143,7 @@ object NovaSystemEngine {
         p.edit()
             .putInt("today_dungeon_min", newTodayDungeonMin)
             .putInt("today_dungeon_xp", xpAlreadyToday + actualAddedXp)
+            .putInt("today_dungeon_coins", prevDunCoins + dunCoinsAdded)
             .putInt("weekly_total_study_min", newWeekStudy)
             .putInt("total_lifetime_dungeon_min", newLifetimeDun)
             .apply()
@@ -2050,7 +2158,8 @@ object NovaSystemEngine {
         notifyStateChanged(ctx)
 
         val capNote = if (xpAlreadyToday + actualAddedXp >= maxCap) " ($maxCap XP/day Dungeon cap hit)" else ""
-        return true to "DUNGEON CLEARED! +$totalMin min study • +$actualAddedXp XP$capNote"
+        val coinNote = if (dunCoinsAdded > 0) " • +$dunCoinsAdded Coins" else ""
+        return true to "DUNGEON CLEARED! +$totalMin min study • +$actualAddedXp XP$coinNote$capNote"
     }
 
     fun tickDungeonWatchdog(ctx: Context): String? {
@@ -2121,9 +2230,9 @@ object NovaSystemEngine {
             return false to "Weekly Boss Raid already conquered! Next Boss Raid unlocks Monday."
         }
         val clean = raidTitle.trim().ifEmpty { "3-Hour Full PYQ Paper Raid" }
-        val xp = addXpInternal(ctx, 40, respectWeeklyCap = true)
+        val xp = addXpInternal(ctx, 100, respectWeeklyCap = true)
         val extraBossCoin = if (getOwnedItems(ctx).contains("title_shadow_strategist")) 1 else 0
-        val totalCoins = 10 + extraBossCoin
+        val totalCoins = 20 + extraBossCoin
         addCoinsInternal(ctx, totalCoins)
         incrementStat(ctx, "stat_int", 2)
         incrementStat(ctx, "stat_foc", 2)
@@ -2144,7 +2253,7 @@ object NovaSystemEngine {
         val clean = penalties == 0 && snap.weeklyGameMin <= snap.weeklyGameLimitMin
 
         val weeksLeft = (snap.daysToBoard / 7.0).coerceAtLeast(1.0)
-        val weeklyPace = snap.weeklyXpEarned.coerceAtLeast(350)
+        val weeklyPace = snap.weeklyXpEarned.coerceAtLeast(1450)
         val projectedTotal = snap.totalXp + (weeklyPace * weeksLeft).toInt()
         val projectedRank = getRankForXp(projectedTotal).label
 
@@ -2673,6 +2782,179 @@ object NovaSystemEngine {
         return "WEEKLY #1 CROWNED! Unlocked FREE #1 Gold Name Glow (7d) + 10% XP Buff (7d) + 20 Coins!"
     }
 
+
+    // ================= ADMIN COIN MANAGER (SELF + ANY USER + AUTO-CREDIT LISTENER) =================
+
+    fun adminAdjustOwnCoins(ctx: Context, delta: Int, note: String = "Admin Adjustment"): Pair<Boolean, String> {
+        if (!isDeveloperAccount()) return false to "Admin access only!"
+        if (delta == 0) return false to "Enter a non-zero coin amount."
+        ensureDayAndWeekRollover(ctx)
+        addCoinsInternal(ctx, delta)
+        val newBal = prefs(ctx).getInt("coins", 0)
+        playSystemSound(ctx, if (delta > 0) SoundKind.RANK_UP else SoundKind.NOTIFY)
+        backupToFirebaseQuietly(ctx)
+        notifyStateChanged(ctx)
+        val sign = if (delta > 0) "+$delta" else "$delta"
+        val cleanNote = note.trim().ifBlank { "Admin Vault Update" }
+        return true to "$sign Coins applied ($cleanNote)! New Balance: $newBal C"
+    }
+
+    fun adminFetchRegisteredUsers(ctx: Context, onResult: (List<RegisteredUserSummary>) -> Unit) {
+        if (!isDeveloperAccount()) {
+            mainHandler.post { onResult(emptyList()) }
+            return
+        }
+        try {
+            FirebaseDatabase.getInstance().getReference("system_profiles").get()
+                .addOnSuccessListener { snap ->
+                    val list = mutableListOf<RegisteredUserSummary>()
+                    snap.children.forEach { ch ->
+                        val uid = ch.key ?: return@forEach
+                        val name = ch.child("playerName").getValue(String::class.java)?.takeIf { it.isNotBlank() } ?: "Student"
+                        val rCode = ch.child("rankCode").getValue(String::class.java)?.takeIf { it.isNotBlank() } ?: "E"
+                        val xp = (ch.child("totalXp").getValue(Long::class.java) ?: 0L).toInt()
+                        val coins = (ch.child("coins").getValue(Long::class.java) ?: 0L).toInt()
+                        list.add(RegisteredUserSummary(uid, name, rCode, xp, coins))
+                    }
+                    val sorted = list.sortedByDescending { it.totalXp }
+                    mainHandler.post { onResult(sorted) }
+                }
+                .addOnFailureListener {
+                    mainHandler.post { onResult(emptyList()) }
+                }
+        } catch (_: Throwable) {
+            mainHandler.post { onResult(emptyList()) }
+        }
+    }
+
+    fun adminSendCoinsToUser(
+        ctx: Context,
+        targetUid: String,
+        amount: Int,
+        note: String,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        if (!isDeveloperAccount()) {
+            onDone(false, "Admin access only!")
+            return
+        }
+        val cleanUid = targetUid.trim()
+        if (cleanUid.length < 4) {
+            onDone(false, "Select a user or enter a valid UID.")
+            return
+        }
+        if (amount == 0) {
+            onDone(false, "Coin amount cannot be 0.")
+            return
+        }
+        val cleanNote = note.trim().ifBlank { if (amount > 0) "Reward from Admin" else "Admin Balance Adjustment" }
+        val myUid = resolveTrackedUserId(ctx)
+        if (cleanUid == myUid) {
+            val (ok, msg) = adminAdjustOwnCoins(ctx, amount, cleanNote)
+            onDone(ok, msg)
+            return
+        }
+
+        val giftId = "gift_${System.currentTimeMillis().toString(36)}"
+        val payload = hashMapOf<String, Any>(
+            "amount" to amount,
+            "note" to cleanNote,
+            "sender" to "Admin",
+            "ts" to System.currentTimeMillis(),
+            "claimed" to false
+        )
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("system_coin_gifts")
+                .child(cleanUid)
+                .child(giftId)
+                .setValue(payload)
+                .addOnSuccessListener {
+                    val sign = if (amount > 0) "+$amount" else "$amount"
+                    mainHandler.post {
+                        onDone(true, "Sent $sign Coins to user (${cleanUid.take(8)})! Will auto-credit on their app.")
+                    }
+                }
+                .addOnFailureListener { e ->
+                    mainHandler.post { onDone(false, "Failed to send coins: ${e.message}") }
+                }
+        } catch (t: Throwable) {
+            onDone(false, "Firebase error: ${t.message}")
+        }
+    }
+
+    fun startListeningForAdminCoinGifts(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        val uid = NovaCloudHub.getCurrentUser()?.uid?.trim().orEmpty()
+        if (uid.isBlank()) return
+        if (coinGiftWatchUid == uid && coinGiftListener != null) return
+
+        stopListeningForAdminCoinGifts()
+        try {
+            val ref = FirebaseDatabase.getInstance()
+                .getReference("system_coin_gifts")
+                .child(uid)
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    if (!snapshot.exists()) return
+                    var totalAdded = 0
+                    var lastNote = ""
+                    val claimedKeys = mutableListOf<String>()
+                    snapshot.children.forEach { ch ->
+                        val gKey = ch.key ?: return@forEach
+                        val claimed = ch.child("claimed").getValue(Boolean::class.java) ?: false
+                        if (claimed) return@forEach
+                        val amt = (ch.child("amount").getValue(Long::class.java) ?: 0L).toInt()
+                        val note = ch.child("note").getValue(String::class.java) ?: "Admin Reward"
+                        if (amt != 0) {
+                            totalAdded += amt
+                            lastNote = note
+                        }
+                        claimedKeys.add(gKey)
+                    }
+                    if (claimedKeys.isNotEmpty()) {
+                        for (k in claimedKeys) {
+                            ref.child(k).child("claimed").setValue(true)
+                        }
+                        if (totalAdded != 0) {
+                            addCoinsInternal(appCtx, totalAdded)
+                            backupToFirebaseQuietly(appCtx)
+                            notifyStateChanged(appCtx)
+                            val sign = if (totalAdded > 0) "+$totalAdded" else "$totalAdded"
+                            val bal = prefs(appCtx).getInt("coins", 0)
+                            val msg = "$sign Coins credited ($lastNote) • Balance: $bal C"
+                            NovaSystemUi.showFloatingSystemAlert(
+                                appCtx,
+                                if (totalAdded > 0) "ADMIN GIFT RECEIVED!" else "COIN BALANCE UPDATED",
+                                msg,
+                                isWarning = totalAdded < 0,
+                                autoDismissMs = 6000L
+                            )
+                            postQuizResultSystemNotification(appCtx, "[SYSTEM] COIN WALLET", msg)
+                        }
+                    }
+                }
+                override fun onCancelled(error: DatabaseError) {}
+            }
+            ref.addValueEventListener(listener)
+            coinGiftRef = ref
+            coinGiftListener = listener
+            coinGiftWatchUid = uid
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun stopListeningForAdminCoinGifts() {
+        try {
+            val l = coinGiftListener
+            if (l != null) coinGiftRef?.removeEventListener(l)
+        } catch (_: Throwable) {
+        }
+        coinGiftListener = null
+        coinGiftRef = null
+        coinGiftWatchUid = ""
+    }
+
     fun backupToFirebaseQuietly(ctx: Context) {
         val uid = NovaCloudHub.getCurrentUser()?.uid ?: return
         ioExecutor.execute {
@@ -2868,7 +3150,7 @@ object NovaSystemEngine {
         val clean = name.trim()
         if (clean.length < 2) { onDone(false, "Enter a valid Bot name."); return }
         val botId = "bot_${System.currentTimeMillis().toString(36)}"
-        val safeXp = weeklyXp.coerceIn(10, 780)
+        val safeXp = weeklyXp.coerceIn(10, WEEKLY_XP_CAP)
         val payload = hashMapOf<String, Any>(
             "name" to clean,
             "weeklyXp" to safeXp,
@@ -3327,7 +3609,7 @@ object NovaSystemEngine {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         })
 
-        c.drawText("XP ${snap.totalXp} / ${snap.rank.nextXp}   (WEEK ${snap.weeklyXpEarned}/780)", 228f, 182f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawText("XP ${snap.totalXp} / ${snap.rank.nextXp}   (WEEK ${snap.weeklyXpEarned}/$WEEKLY_XP_CAP)", 228f, 182f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textSub
             textSize = 17.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)

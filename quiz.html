@@ -3,10 +3,9 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<meta name="theme-color" content="#060913" />
-<title>NovaPulse — Board Ascension Quiz</title>
+<meta name="theme-color" content="#050814" />
+<title>NovaPulse Quiz — Glassmorphism Pro</title>
 
-<!-- Crisp Modern Typography -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -19,31 +18,23 @@
 
 <style>
   :root {
-    --bg: #050811;
-    --surface: rgba(15, 23, 42, 0.62);
-    --surface-strong: rgba(15, 23, 42, 0.86);
-    --surface-soft: rgba(255, 255, 255, 0.04);
-    --border: rgba(255, 255, 255, 0.085);
-    --border-hi: rgba(255, 255, 255, 0.16);
+    --bg: #050814;
+    --glass: rgba(255, 255, 255, 0.055);
+    --glass-strong: rgba(15, 23, 42, 0.72);
+    --glass-inner: rgba(255, 255, 255, 0.04);
+    --rim: rgba(255, 255, 255, 0.13);
+    --rim-top: rgba(255, 255, 255, 0.24);
     --accent: #38BDF8;
-    --accent-2: #818CF8;
+    --accent-2: #A78BFA;
     --gold: #FACC15;
-    --emerald: #10B981;
-    --rose: #F43F5E;
+    --emerald: #34D399;
+    --rose: #FB7185;
     --text: #F8FAFC;
     --text-2: #CBD5E1;
-    --muted: #64748B;
-    --radius-lg: 24px;
-    --radius-md: 16px;
-    --radius-sm: 12px;
+    --muted: #94A3B8;
   }
 
-  * {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    -webkit-tap-highlight-color: transparent;
-  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
   html, body {
     min-height: 100%;
@@ -54,713 +45,400 @@
     overflow-x: hidden;
   }
 
-  /* Restrained, luxury ambient mesh backdrop (NO cheap wireframe grid!) */
+  /* Animated Ethereal Glassmorphism Aurora Backdrop */
+  .aurora-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: #050814;
+  }
+  .orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(88px);
+    opacity: 0.45;
+    animation: floatOrb 18s ease-in-out infinite alternate;
+  }
+  .orb.o1 { width: 340px; height: 340px; top: -90px; left: -80px; background: #0EA5E9; }
+  .orb.o2 { width: 320px; height: 320px; top: 18%; right: -100px; background: #7C3AED; animation-delay: -6s; }
+  .orb.o3 { width: 300px; height: 300px; bottom: -100px; left: 22%; background: #06B6D4; opacity: 0.30; animation-delay: -11s; }
+  @keyframes floatOrb {
+    0% { transform: translate(0, 0) scale(1); }
+    100% { transform: translate(28px, 22px) scale(1.12); }
+  }
+
   body {
-    padding: 16px 14px 48px;
+    padding: 16px 14px 56px;
     display: flex;
     justify-content: center;
-    background:
-      radial-gradient(600px circle at 10% -5%, rgba(56, 189, 248, 0.14), transparent 55%),
-      radial-gradient(520px circle at 95% 8%, rgba(129, 140, 248, 0.14), transparent 55%),
-      radial-gradient(480px circle at 50% 105%, rgba(250, 204, 21, 0.06), transparent 55%),
-      #050811;
   }
 
-  .mono {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
+  .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
 
   .wrap {
+    position: relative;
+    z-index: 1;
     width: 100%;
-    max-width: 520px;
+    max-width: 540px;
     display: flex;
     flex-direction: column;
     gap: 14px;
   }
 
-  /* ================= FLOATING TOAST / NOTIFICATION ================= */
+  /* Pure Frosted Glass Card Surface (iOS 18 / visionOS Glassmorphism) */
+  .glass {
+    background: var(--glass);
+    backdrop-filter: blur(28px) saturate(150%);
+    -webkit-backdrop-filter: blur(28px) saturate(150%);
+    border: 1px solid var(--rim);
+    border-top-color: var(--rim-top);
+    border-radius: 26px;
+    padding: 20px 18px;
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+  .glass.gold-tint {
+    background: linear-gradient(155deg, rgba(250, 204, 21, 0.10), rgba(15, 23, 42, 0.52));
+    border-color: rgba(250, 204, 21, 0.34);
+  }
+
+  /* Floating Glass Toast */
   .sl-notif {
     position: fixed;
     top: 14px;
     left: 50%;
     transform: translate(-50%, -140%);
     width: calc(100% - 28px);
-    max-width: 492px;
+    max-width: 500px;
     z-index: 9999;
-    background: rgba(10, 15, 30, 0.94);
-    backdrop-filter: blur(22px);
-    -webkit-backdrop-filter: blur(22px);
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    border-radius: 18px;
+    background: rgba(10, 16, 32, 0.88);
+    backdrop-filter: blur(26px) saturate(160%);
+    -webkit-backdrop-filter: blur(26px) saturate(160%);
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    border-radius: 20px;
     padding: 14px 16px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-    transition: transform 0.36s cubic-bezier(.22, 1.25, .36, 1), opacity 0.25s ease;
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6);
+    transition: transform 0.35s cubic-bezier(.22, 1.25, .36, 1), opacity 0.25s ease;
     opacity: 0;
     pointer-events: none;
   }
   .sl-notif.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
-  .sl-notif.warn { border-color: rgba(244, 63, 94, 0.55); }
-  .sl-notif.gold { border-color: rgba(250, 204, 21, 0.5); }
-  .sl-notif-head {
-    display: flex; justify-content: space-between; align-items: center;
-    font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--accent);
-    margin-bottom: 4px;
-  }
-  .sl-notif.warn .sl-notif-head { color: #FDA4AF; }
+  .sl-notif.warn { border-color: rgba(251, 113, 133, 0.55); }
+  .sl-notif.gold { border-color: rgba(250, 204, 21, 0.55); }
+  .sl-notif-head { display: flex; justify-content: space-between; font-size: 10px; font-weight: 800; letter-spacing: 0.08em; color: var(--accent); margin-bottom: 4px; }
   .sl-notif.gold .sl-notif-head { color: var(--gold); }
+  .sl-notif.warn .sl-notif-head { color: var(--rose); }
   .sl-notif-title { font-size: 14.5px; font-weight: 800; color: #fff; }
-  .sl-notif-body { font-size: 12.2px; color: var(--text-2); margin-top: 3px; line-height: 1.45; }
+  .sl-notif-body { font-size: 12px; color: var(--text-2); margin-top: 3px; line-height: 1.45; }
 
-  /* ================= CLEAN FLOATING TOP BAR ================= */
+  /* Floating Glass Header Capsule */
   .top-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 8px 10px 8px 12px;
-    border-radius: 18px;
-    background: var(--surface);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid var(--border);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  }
-
-  .brand-trigger {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-    background: none;
-    border: none;
-    color: inherit;
-    text-align: left;
-    cursor: pointer;
-    padding: 2px 4px 2px 0;
-  }
-
-  .rank-orb {
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(129, 140, 248, 0.28));
-    border: 1px solid rgba(56, 189, 248, 0.45);
-    color: #fff;
-    font-weight: 800;
-    font-size: 14px;
-    box-shadow: 0 4px 16px rgba(56, 189, 248, 0.16);
-  }
-
-  .brand-text { min-width: 0; }
-  .brand-name {
-    font-size: 14px;
-    font-weight: 800;
-    color: #fff;
-    letter-spacing: -0.01em;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--muted);
-    display: inline-block;
-    flex-shrink: 0;
-  }
-  .status-dot.online {
-    background: var(--emerald);
-    box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
-  }
-  .brand-sub {
-    font-size: 11px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-top: 1px;
-  }
-
-  .top-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .pill-stat {
-    height: 34px;
-    padding: 0 11px;
-    border-radius: 11px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid var(--border);
-    color: var(--text-2);
-    font-size: 11px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-
-  .icon-btn {
-    width: 34px;
-    height: 34px;
-    border-radius: 11px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid var(--border);
-    color: var(--text-2);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: background 0.15s, color 0.15s, border-color 0.15s;
-  }
-  .icon-btn.active {
-    background: rgba(56, 189, 248, 0.14);
-    border-color: rgba(56, 189, 248, 0.35);
-    color: var(--accent);
-  }
-  .icon-btn:active { transform: scale(0.94); }
-
-  /* ================= COMPACT PROFILE POPOVER (ONLY ON TAP AFTER LINKED!) ================= */
-  .profile-sheet {
-    padding: 14px 16px;
+    padding: 9px 10px 9px 12px;
     border-radius: 20px;
-    background: var(--surface-strong);
-    backdrop-filter: blur(22px);
-    -webkit-backdrop-filter: blur(22px);
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-    animation: fadeSlide 0.2s ease;
+    background: rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(26px) saturate(150%);
+    -webkit-backdrop-filter: blur(26px) saturate(150%);
+    border: 1px solid var(--rim);
+    border-top-color: var(--rim-top);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
   }
-  @keyframes fadeSlide {
-    from { opacity: 0; transform: translateY(-6px); }
-    to { opacity: 1; transform: translateY(0); }
+  .brand-trigger {
+    display: flex; align-items: center; gap: 10px; min-width: 0;
+    background: none; border: none; color: inherit; text-align: left; cursor: pointer;
   }
-  .ps-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+  .rank-orb {
+    width: 38px; height: 38px; border-radius: 13px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.32), rgba(167, 139, 250, 0.32));
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    color: #fff; font-weight: 800; font-size: 15px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
   }
-  .ps-metrics {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    margin-top: 12px;
+  .brand-text { min-width: 0; }
+  .brand-name { font-size: 14.2px; font-weight: 800; color: #fff; display: flex; align-items: center; gap: 6px; }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .status-dot.online { background: var(--emerald); box-shadow: 0 0 10px var(--emerald); }
+  .brand-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+
+  .top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .pill-stat {
+    height: 34px; padding: 0 11px; border-radius: 12px;
+    background: rgba(255, 255, 255, 0.06); border: 1px solid var(--rim);
+    color: var(--text-2); font-size: 11px; font-weight: 700;
+    display: inline-flex; align-items: center;
   }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 12px;
+    background: rgba(255, 255, 255, 0.06); border: 1px solid var(--rim);
+    color: var(--text-2); display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .icon-btn.active { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.45); color: #fff; }
+  .icon-btn:active { transform: scale(0.93); }
+
+  /* Expandable Profile Glass Popover */
+  .profile-sheet {
+    padding: 15px 16px;
+    border-radius: 22px;
+    animation: fadeIn 0.2s ease;
+  }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+  .ps-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .ps-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
   .ps-metric {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 9px 8px;
-    text-align: center;
+    background: rgba(255, 255, 255, 0.05); border: 1px solid var(--rim);
+    border-radius: 14px; padding: 10px 6px; text-align: center;
   }
-  .ps-val { font-size: 14px; font-weight: 800; color: #fff; }
+  .ps-val { font-size: 14.5px; font-weight: 800; color: #fff; }
   .ps-lbl { font-size: 9.5px; color: var(--muted); margin-top: 2px; font-weight: 600; }
 
-  /* ================= GLASS CARD BASE ================= */
-  .glass-card {
-    background: var(--surface);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 20px 18px;
-    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  }
-  .glass-card.quest-gold {
-    background: linear-gradient(165deg, rgba(30, 27, 15, 0.72), rgba(12, 18, 34, 0.85));
-    border-color: rgba(250, 204, 21, 0.34);
-  }
-
-  /* ================= ONE-TIME REGISTER BANNER (DISAPPEARS 100% AFTER LINKING!) ================= */
+  /* One-Time Register Glass Card (AUTO-HIDES 100% AFTER LINKING!) */
   .reg-banner {
-    padding: 14px 16px;
-    border-radius: 20px;
-    background: linear-gradient(145deg, rgba(20, 34, 62, 0.78), rgba(11, 18, 36, 0.88));
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    padding: 15px 16px;
+    border-radius: 22px;
+    background: linear-gradient(145deg, rgba(56, 189, 248, 0.12), rgba(255, 255, 255, 0.04));
+    border-color: rgba(56, 189, 248, 0.30);
   }
-  .reg-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
+  .reg-row { display: flex; align-items: center; gap: 12px; }
   .reg-icon {
-    width: 40px;
-    height: 40px;
-    border-radius: 13px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(56, 189, 248, 0.14);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    color: var(--accent);
+    width: 42px; height: 42px; border-radius: 14px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(56, 189, 248, 0.18); border: 1px solid rgba(56, 189, 248, 0.35); color: #fff;
   }
-  .reg-copy { flex: 1; min-width: 0; }
-  .reg-title { font-size: 13.8px; font-weight: 800; color: #fff; }
-  .reg-sub { font-size: 11.5px; color: var(--text-2); margin-top: 2px; line-height: 1.4; }
-  .reg-btns {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 12px;
+  .reg-title { font-size: 14px; font-weight: 800; color: #fff; }
+  .reg-sub { font-size: 11.5px; color: var(--text-2); margin-top: 2px; line-height: 1.42; }
+  .reg-btns { display: flex; gap: 8px; margin-top: 12px; }
+  .btn-white {
+    flex: 1; height: 42px; border-radius: 14px; border: none; text-decoration: none;
+    background: #FFFFFF; color: #050814; font-weight: 800; font-size: 12.8px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    cursor: pointer; box-shadow: 0 8px 24px rgba(255, 255, 255, 0.16);
+    transition: transform 0.12s;
   }
-  .btn-primary-sm {
-    flex: 1;
-    height: 42px;
-    border-radius: 13px;
-    border: none;
-    text-decoration: none;
-    background: #F8FAFC;
-    color: #050811;
-    font-weight: 800;
-    font-size: 12.8px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    cursor: pointer;
-    box-shadow: 0 6px 20px rgba(255, 255, 255, 0.14);
-    transition: transform 0.12s ease, opacity 0.15s;
+  .btn-white:active { transform: scale(0.97); }
+  .btn-glass {
+    height: 42px; padding: 0 14px; border-radius: 14px;
+    background: rgba(255, 255, 255, 0.07); border: 1px solid var(--rim);
+    color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
   }
-  .btn-primary-sm:active { transform: scale(0.97); }
-  .btn-ghost-sm {
-    height: 42px;
-    padding: 0 13px;
-    border-radius: 13px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid var(--border-hi);
-    color: var(--text-2);
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-    white-space: nowrap;
+  .btn-glass:active { transform: scale(0.97); }
+  .manual-drawer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rim); display: flex; flex-direction: column; gap: 8px; }
+  .input-glass {
+    width: 100%; height: 42px; padding: 0 14px; border-radius: 13px;
+    background: rgba(5, 8, 20, 0.55); border: 1px solid var(--rim);
+    color: #fff; font-size: 13px; font-family: inherit; outline: none;
   }
-  .btn-ghost-sm:active { transform: scale(0.97); }
+  .input-glass:focus { border-color: var(--accent); }
 
-  .manual-drawer {
-    margin-top: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .input-clean {
-    width: 100%;
-    height: 42px;
-    padding: 0 13px;
-    border-radius: 12px;
-    background: rgba(5, 8, 17, 0.72);
-    border: 1px solid var(--border-hi);
-    color: #fff;
-    font-size: 13px;
-    font-family: inherit;
-    outline: none;
-    transition: border-color 0.15s;
-  }
-  .input-clean:focus { border-color: var(--accent); }
-  .input-clean::placeholder { color: var(--muted); }
-
-  /* ================= LOBBY & MODE SEGMENTED CONTROL ================= */
+  /* Typography & Section Controls */
   .eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--accent);
-    padding: 4px 10px;
-    border-radius: 999px;
-    background: rgba(56, 189, 248, 0.1);
-    border: 1px solid rgba(56, 189, 248, 0.22);
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 700; color: #BAE6FD;
+    padding: 5px 11px; border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.28);
   }
-  .eyebrow.gold {
-    color: var(--gold);
-    background: rgba(250, 204, 21, 0.12);
-    border-color: rgba(250, 204, 21, 0.3);
-  }
-
-  .hero-title {
-    font-size: 24px;
-    font-weight: 800;
-    letter-spacing: -0.025em;
-    color: #fff;
-    margin-top: 12px;
-    line-height: 1.2;
-  }
-  .hero-desc {
-    font-size: 13px;
-    color: var(--text-2);
-    margin-top: 6px;
-    line-height: 1.5;
-  }
-
+  .eyebrow.gold { color: var(--gold); background: rgba(250, 204, 21, 0.14); border-color: rgba(250, 204, 21, 0.35); }
+  .hero-title { font-size: 25px; font-weight: 800; letter-spacing: -0.025em; margin-top: 12px; line-height: 1.18; }
+  .hero-desc { font-size: 13px; color: var(--text-2); margin-top: 6px; line-height: 1.5; }
   .section-lbl {
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--muted);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    margin-top: 18px;
-    margin-bottom: 8px;
+    font-size: 10.5px; font-weight: 800; color: var(--muted);
+    letter-spacing: 0.08em; text-transform: uppercase; margin: 18px 0 8px;
   }
 
-  /* Apple-style Segmented Mode Bar */
+  /* Segmented Glass Switcher */
   .seg-control {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    padding: 4px;
-    border-radius: 15px;
-    background: rgba(5, 8, 17, 0.65);
-    border: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    padding: 4px; border-radius: 16px;
+    background: rgba(5, 8, 20, 0.5); border: 1px solid var(--rim);
   }
-  .mode-pill {
-    border: none;
-    background: transparent;
-    color: var(--text-2);
-    border-radius: 11px;
-    padding: 10px 6px;
-    font-family: inherit;
-    font-size: 12.2px;
-    font-weight: 700;
-    cursor: pointer;
-    text-align: center;
+  .seg-btn {
+    border: none; background: transparent; color: var(--text-2);
+    border-radius: 12px; padding: 10px 6px; font-family: inherit;
+    font-size: 12.2px; font-weight: 700; cursor: pointer; text-align: center;
     transition: all 0.18s ease;
   }
-  .mode-pill .m-sub {
-    display: block;
-    font-size: 10px;
-    font-weight: 500;
-    color: var(--muted);
-    margin-top: 2px;
+  .seg-btn .m-sub { display: block; font-size: 10px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+  .seg-btn.active {
+    background: rgba(255, 255, 255, 0.13); color: #fff;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   }
-  .mode-pill.active {
-    background: rgba(255, 255, 255, 0.11);
-    color: #fff;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  }
-  .mode-pill.active .m-sub { color: var(--accent); }
+  .seg-btn.active .m-sub { color: #BAE6FD; }
 
-  /* Subject Grid */
-  .grid-sub {
+  /* Advanced Practice Options Row (Question Count + Feedback Mode) */
+  .adv-row {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 9px;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 14px;
   }
-  .sub-btn {
+  .adv-box {
     background: rgba(255, 255, 255, 0.035);
-    border: 1px solid var(--border);
-    color: #fff;
-    border-radius: 15px;
-    padding: 12px 13px;
-    font-family: inherit;
-    font-weight: 700;
-    font-size: 13.5px;
-    cursor: pointer;
-    text-align: left;
-    transition: all 0.15s ease;
+    border: 1px solid var(--rim);
+    border-radius: 16px;
+    padding: 10px 10px;
+  }
+  .adv-lbl { font-size: 10px; font-weight: 800; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 7px; }
+  .mini-seg { display: flex; gap: 4px; }
+  .mini-seg-btn {
+    flex: 1; height: 32px; border-radius: 9px; border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.04); color: var(--text-2);
+    font-family: inherit; font-size: 11.2px; font-weight: 700; cursor: pointer;
+    transition: all 0.15s;
+  }
+  .mini-seg-btn.active {
+    background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.5); color: #fff;
+  }
+
+  /* Subject Cards */
+  .grid-sub { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
+  .sub-btn {
+    background: rgba(255, 255, 255, 0.045); border: 1px solid var(--rim);
+    color: #fff; border-radius: 16px; padding: 12px 13px;
+    font-family: inherit; font-weight: 700; font-size: 13.5px;
+    cursor: pointer; text-align: left; transition: all 0.15s;
   }
   .sub-btn:active { transform: scale(0.97); }
-  .sub-btn .sub-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .sub-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--accent);
-    flex-shrink: 0;
-  }
-  .sub-btn .sub-meta {
-    display: block;
-    font-size: 11px;
-    color: var(--muted);
-    margin-top: 4px;
-    font-weight: 500;
-  }
+  .sub-top { display: flex; justify-content: space-between; align-items: center; }
+  .sub-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .sub-meta { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; font-weight: 500; }
   .sub-btn.active {
-    background: rgba(56, 189, 248, 0.12);
-    border-color: rgba(56, 189, 248, 0.55);
-    box-shadow: 0 6px 20px rgba(56, 189, 248, 0.12);
+    background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.6);
+    box-shadow: 0 8px 22px rgba(56, 189, 248, 0.14);
   }
   .sub-btn.active .sub-meta { color: #BAE6FD; }
 
-  /* Subtle Bank Status Footer Strip */
   .bank-meta-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 16px;
-    padding: 10px 12px;
-    border-radius: 13px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid var(--border);
-    font-size: 11.5px;
-    color: var(--text-2);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 15px; padding: 11px 13px; border-radius: 14px;
+    background: rgba(255, 255, 255, 0.035); border: 1px solid var(--rim);
+    font-size: 11.8px; color: var(--text-2);
   }
 
-  /* Primary Flagship CTA Button */
   .cta {
-    width: 100%;
-    height: 50px;
-    border: none;
-    border-radius: 15px;
+    width: 100%; height: 52px; border: none; border-radius: 16px;
     background: linear-gradient(135deg, #38BDF8, #6366F1);
-    color: #fff;
-    font-family: inherit;
-    font-weight: 800;
-    font-size: 14px;
-    letter-spacing: 0.01em;
-    cursor: pointer;
-    margin-top: 14px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
+    color: #fff; font-family: inherit; font-weight: 800; font-size: 14.5px;
+    cursor: pointer; margin-top: 14px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
     text-decoration: none;
-    box-shadow: 0 10px 26px rgba(56, 189, 248, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-    transition: transform 0.12s ease, opacity 0.15s ease;
+    box-shadow: 0 12px 30px rgba(56, 189, 248, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    transition: transform 0.12s, opacity 0.15s;
   }
   .cta:active { transform: scale(0.975); }
-  .cta:disabled {
-    opacity: 0.38;
-    cursor: not-allowed;
-    box-shadow: none;
-  }
-  .cta.gold {
-    background: linear-gradient(135deg, #FDE047, #F59E0B);
-    color: #090D16;
-    box-shadow: 0 10px 26px rgba(245, 158, 11, 0.28);
-  }
-  .cta.ghost {
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid var(--border-hi);
-    color: var(--text);
-    box-shadow: none;
-  }
+  .cta:disabled { opacity: 0.38; cursor: not-allowed; box-shadow: none; }
+  .cta.gold { background: linear-gradient(135deg, #FDE047, #F59E0B); color: #050814; box-shadow: 0 12px 30px rgba(245, 158, 11, 0.30); }
+  .cta.ghost { background: rgba(255, 255, 255, 0.07); border: 1px solid var(--rim); color: #fff; box-shadow: none; }
 
-  .quest-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 7px;
-    margin-top: 14px;
-  }
-  .q-meta-pill {
-    padding: 6px 11px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid var(--border);
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--text-2);
-  }
+  .quest-pills { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+  .q-meta-pill { padding: 6px 11px; border-radius: 11px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--rim); font-size: 11.5px; font-weight: 700; }
+  .reset-link { display: inline-block; margin-top: 14px; font-size: 11.5px; font-weight: 600; color: var(--muted); background: none; border: none; cursor: pointer; }
 
-  .reset-link {
-    display: inline-block;
-    margin-top: 14px;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--muted);
-    background: none;
-    border: none;
-    cursor: pointer;
-  }
-  .reset-link:hover { color: var(--text-2); }
-
-  /* ================= LIVE QUIZ FOCUS SCREEN ================= */
-  .quiz-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-  .q-sub-chip {
-    padding: 5px 11px;
-    border-radius: 999px;
-    background: rgba(56, 189, 248, 0.13);
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    color: var(--accent);
-    font-size: 11px;
-    font-weight: 700;
-  }
-  .timer-pill {
-    padding: 5px 11px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid var(--border-hi);
-    color: #fff;
-    font-size: 12px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-  .timer-pill.urgent {
-    background: rgba(244, 63, 94, 0.18);
-    border-color: rgba(244, 63, 94, 0.55);
-    color: #FDA4AF;
-    animation: pulseWarn 0.9s infinite;
-  }
+  /* ================= ADVANCED LIVE QUIZ SCREEN ================= */
+  .quiz-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 12px; }
+  .q-sub-chip { padding: 5px 11px; border-radius: 999px; background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.38); color: #BAE6FD; font-size: 11px; font-weight: 700; }
+  .combo-pill { padding: 5px 10px; border-radius: 999px; background: rgba(250, 204, 21, 0.16); border: 1px solid rgba(250, 204, 21, 0.4); color: var(--gold); font-size: 11px; font-weight: 800; }
+  .timer-pill { padding: 5px 11px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--rim); color: #fff; font-size: 12px; font-weight: 700; }
+  .timer-pill.urgent { background: rgba(251, 113, 133, 0.22); border-color: var(--rose); color: #FDA4AF; animation: pulseWarn 0.9s infinite; }
   @keyframes pulseWarn { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
 
-  .progress-track {
-    width: 100%;
-    height: 5px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    overflow: hidden;
-    margin-bottom: 16px;
-  }
-  .progress-fill {
-    height: 100%;
-    width: 10%;
-    border-radius: 999px;
-    background: linear-gradient(90deg, var(--accent), var(--accent-2));
-    transition: width 0.28s cubic-bezier(.22, 1, .36, 1);
-  }
+  .progress-track { width: 100%; height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin-bottom: 14px; }
+  .progress-fill { height: 100%; width: 10%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.28s cubic-bezier(.22, 1, .36, 1); }
 
-  .cycle-banner {
-    background: rgba(250, 204, 21, 0.12);
-    border: 1px solid rgba(250, 204, 21, 0.35);
-    color: var(--gold);
-    border-radius: 12px;
-    padding: 9px 12px;
-    margin-bottom: 12px;
-    font-size: 11.5px;
-    font-weight: 600;
-  }
+  .cycle-banner { background: rgba(250, 204, 21, 0.12); border: 1px solid rgba(250, 204, 21, 0.35); color: var(--gold); border-radius: 13px; padding: 9px 12px; margin-bottom: 12px; font-size: 11.5px; font-weight: 600; }
 
   .q-box {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid var(--border);
-    border-radius: 18px;
+    position: relative;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--rim);
+    border-radius: 20px;
     padding: 18px 16px;
     margin-bottom: 14px;
   }
-  .q-text {
-    font-size: 16.5px;
-    font-weight: 600;
-    line-height: 1.72;
-    color: #fff;
-    overflow-x: auto;
-    word-wrap: break-word;
+  .q-head-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .flag-btn {
+    border: 1px solid var(--rim); background: rgba(255, 255, 255, 0.05); color: var(--muted);
+    border-radius: 10px; padding: 5px 10px; font-size: 11px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
   }
+  .flag-btn.flagged { background: rgba(250, 204, 21, 0.16); border-color: rgba(250, 204, 21, 0.5); color: var(--gold); }
+  .q-text { font-size: 16.5px; font-weight: 600; line-height: 1.72; color: #fff; overflow-x: auto; word-wrap: break-word; }
 
   .opt {
-    width: 100%;
-    text-align: left;
-    background: rgba(255, 255, 255, 0.035);
-    border: 1.2px solid var(--border);
-    color: var(--text);
-    border-radius: 15px;
-    padding: 13px 14px;
-    margin-bottom: 9px;
-    font-family: inherit;
-    font-size: 14.5px;
-    font-weight: 500;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    transition: transform 0.1s ease, border-color 0.16s ease, background 0.16s ease;
+    width: 100%; text-align: left;
+    background: rgba(255, 255, 255, 0.045); border: 1.2px solid var(--rim);
+    color: var(--text); border-radius: 16px; padding: 13px 14px; margin-bottom: 9px;
+    font-family: inherit; font-size: 14.5px; font-weight: 500; cursor: pointer;
+    display: flex; align-items: center; gap: 12px; transition: all 0.16s ease;
   }
   .opt:active { transform: scale(0.985); }
   .opt-key {
-    width: 30px;
-    height: 30px;
-    border-radius: 10px;
-    flex-shrink: 0;
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--text-2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12px;
-    font-weight: 800;
-    transition: all 0.16s ease;
+    width: 30px; height: 30px; border-radius: 10px; flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.07); color: var(--text-2);
+    display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800;
   }
   .opt-body { flex: 1; overflow-x: auto; line-height: 1.5; }
-  .opt.selected {
-    background: rgba(56, 189, 248, 0.12);
-    border-color: var(--accent);
-    box-shadow: 0 6px 20px rgba(56, 189, 248, 0.12);
-  }
-  .opt.selected .opt-key {
-    background: var(--accent);
-    color: #050811;
+  .opt.selected { background: rgba(56, 189, 248, 0.15); border-color: var(--accent); }
+  .opt.selected .opt-key { background: var(--accent); color: #050814; }
+  .opt.correct { background: rgba(52, 211, 153, 0.16); border-color: var(--emerald); }
+  .opt.correct .opt-key { background: var(--emerald); color: #050814; }
+  .opt.wrong { background: rgba(251, 113, 133, 0.16); border-color: var(--rose); }
+  .opt.wrong .opt-key { background: var(--rose); color: #050814; }
+
+  .instant-exp {
+    margin-top: 10px; padding: 12px 14px; border-radius: 14px;
+    background: rgba(56, 189, 248, 0.10); border: 1px solid rgba(56, 189, 248, 0.30);
+    font-size: 12.8px; color: #E2E8F0; line-height: 1.55;
   }
 
-  /* ================= RESULT & REVIEW SCREEN ================= */
-  .ring-wrap {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    margin: 10px 0 12px;
+  .quiz-nav-row { display: flex; gap: 8px; margin-top: 12px; }
+  .btn-skip {
+    width: 84px; height: 52px; border-radius: 16px; border: 1px solid var(--rim);
+    background: rgba(255, 255, 255, 0.06); color: var(--text-2);
+    font-family: inherit; font-weight: 700; font-size: 13px; cursor: pointer;
   }
-  .score-ring {
-    position: relative;
-    width: 142px;
-    height: 142px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
+
+  /* ================= RESULT & ANALYTICS SCREEN ================= */
+  .ring-wrap { display: flex; flex-direction: column; align-items: center; margin: 10px 0 12px; }
+  .score-ring { position: relative; width: 144px; height: 144px; display: flex; align-items: center; justify-content: center; }
   .score-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
   .score-center { text-align: center; z-index: 2; }
-  .score-pct { font-size: 32px; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
+  .score-pct { font-size: 33px; font-weight: 800; line-height: 1; }
   .score-frac { font-size: 11.5px; color: var(--muted); margin-top: 5px; font-weight: 700; }
   .pass { color: var(--emerald); }
   .fail { color: var(--rose); }
+  .verdict-text { text-align: center; font-weight: 700; font-size: 15px; line-height: 1.45; }
 
-  .verdict-text {
-    text-align: center;
-    font-weight: 700;
-    font-size: 15px;
-    line-height: 1.45;
-    color: #fff;
-  }
+  .res-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+  .res-stat-box { background: rgba(255, 255, 255, 0.045); border: 1px solid var(--rim); border-radius: 14px; padding: 10px 6px; text-align: center; }
+  .res-stat-v { font-size: 15px; font-weight: 800; color: #fff; }
+  .res-stat-l { font-size: 9.5px; color: var(--muted); margin-top: 2px; font-weight: 600; }
+
   .sync-box {
-    margin-top: 12px;
-    padding: 11px 13px;
-    border-radius: 13px;
-    font-size: 12px;
-    font-weight: 600;
-    background: rgba(56, 189, 248, 0.08);
-    border: 1px solid rgba(56, 189, 248, 0.24);
-    color: #BAE6FD;
-    text-align: center;
-    line-height: 1.45;
+    margin-top: 12px; padding: 11px 13px; border-radius: 14px; font-size: 12px; font-weight: 600;
+    background: rgba(56, 189, 248, 0.10); border: 1px solid rgba(56, 189, 248, 0.28);
+    color: #BAE6FD; text-align: center; line-height: 1.45;
   }
-  .sync-box.ok {
-    background: rgba(16, 185, 129, 0.12);
-    border-color: rgba(16, 185, 129, 0.35);
-    color: #A7F3D0;
+  .sync-box.ok { background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.42); color: #A7F3D0; }
+
+  .rev-filters { display: flex; gap: 6px; margin-top: 10px; overflow-x: auto; }
+  .rev-f-btn {
+    padding: 6px 12px; border-radius: 999px; border: 1px solid var(--rim);
+    background: rgba(255, 255, 255, 0.05); color: var(--text-2);
+    font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
   }
+  .rev-f-btn.active { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: #fff; }
 
   .rev-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--emerald);
-    border-radius: 15px;
-    padding: 13px 14px;
-    margin-top: 10px;
-    font-size: 13.5px;
-    line-height: 1.58;
+    background: rgba(255, 255, 255, 0.04); border: 1px solid var(--rim);
+    border-left: 3.5px solid var(--emerald); border-radius: 16px;
+    padding: 13px 14px; margin-top: 10px; font-size: 13.5px; line-height: 1.58;
   }
   .rev-card.bad { border-left-color: var(--rose); }
 
@@ -771,18 +449,24 @@
 </head>
 <body>
 
-<!-- FLOATING SYSTEM TOAST -->
+<div class="aurora-bg">
+  <div class="orb o1"></div>
+  <div class="orb o2"></div>
+  <div class="orb o3"></div>
+</div>
+
+<!-- FLOATING GLASS TOAST -->
 <div id="slNotif" class="sl-notif" onclick="hideSlNotif()">
   <div class="sl-notif-head mono">
-    <span id="slNotifTag">NOVAPULSE SYSTEM</span>
+    <span id="slNotifTag">NOVAPULSE</span>
     <span style="opacity:0.6;">TAP TO CLOSE</span>
   </div>
   <div id="slNotifTitle" class="sl-notif-title">Synced</div>
-  <div id="slNotifBody" class="sl-notif-body">Score saved cleanly.</div>
+  <div id="slNotifBody" class="sl-notif-body">Saved permanently.</div>
 </div>
 
 <div class="wrap">
-  <!-- SLEEK MINIMAL TOP HEADER -->
+  <!-- GLASS HEADER -->
   <header class="top-bar">
     <button id="btnProfileToggle" type="button" class="brand-trigger">
       <div id="topRankOrb" class="rank-orb mono">N</div>
@@ -791,7 +475,7 @@
           <span id="topPlayerName">NovaPulse Quiz</span>
           <span id="topOnlineDot" class="status-dot"></span>
         </div>
-        <div id="hudUserLine" class="brand-sub">Tap Register below to sync XP</div>
+        <div id="hudUserLine" class="brand-sub">Guest Mode • Link once below</div>
       </div>
     </button>
     <div class="top-actions">
@@ -806,33 +490,24 @@
     </div>
   </header>
 
-  <!-- EXPANDABLE PROFILE SHEET (ONLY WHEN USER TAPS TOP NAME AFTER REGISTERING) -->
-  <div id="profileSheet" class="profile-sheet hidden">
+  <!-- EXPANDABLE PROFILE SHEET (ONLY ON TAP AFTER LINKED!) -->
+  <div id="profileSheet" class="glass profile-sheet hidden">
     <div class="ps-top">
       <div>
-        <div id="hpName" style="font-size:15px;font-weight:800;color:#fff;">Player</div>
-        <div id="hpSub" class="mono" style="font-size:10.5px;color:var(--muted);margin-top:2px;">Linked permanently in this browser</div>
+        <div id="hpName" style="font-size:15px;font-weight:800;">Player</div>
+        <div id="hpSub" class="mono" style="font-size:10.5px;color:var(--muted);margin-top:2px;">Saved permanently in browser</div>
       </div>
-      <button id="btnUnlinkAccount" type="button" class="btn-ghost-sm" style="height:32px;padding:0 11px;font-size:11px;color:#FDA4AF;border-color:rgba(244,63,94,0.35);">Unlink</button>
+      <button id="btnUnlinkAccount" type="button" class="btn-glass" style="height:32px;padding:0 11px;font-size:11px;color:#FDA4AF;border-color:rgba(251,113,133,0.4);">Unlink</button>
     </div>
     <div class="ps-metrics mono">
-      <div class="ps-metric">
-        <div id="hpXp" class="ps-val" style="color:var(--accent);">--</div>
-        <div class="ps-lbl">TOTAL XP</div>
-      </div>
-      <div class="ps-metric">
-        <div id="hpCoins" class="ps-val" style="color:var(--gold);">--</div>
-        <div class="ps-lbl">COINS</div>
-      </div>
-      <div class="ps-metric">
-        <div id="hpStreak" class="ps-val" style="color:var(--emerald);">--</div>
-        <div class="ps-lbl">STREAK</div>
-      </div>
+      <div class="ps-metric"><div id="hpXp" class="ps-val" style="color:var(--accent);">--</div><div class="ps-lbl">TOTAL XP</div></div>
+      <div class="ps-metric"><div id="hpCoins" class="ps-val" style="color:var(--gold);">--</div><div class="ps-lbl">COINS</div></div>
+      <div class="ps-metric"><div id="hpStreak" class="ps-val" style="color:var(--emerald);">--</div><div class="ps-lbl">STREAK</div></div>
     </div>
   </div>
 
-  <!-- ONE-TIME REGISTER THROUGH APP BANNER (COMPLETELY HIDDEN ONCE REGISTERED!) -->
-  <section id="appRegCard" class="reg-banner">
+  <!-- 1-TIME REGISTER THROUGH APP CARD (DISAPPEARS 100% AFTER LINKING!) -->
+  <section id="appRegCard" class="glass reg-banner">
     <div class="reg-row">
       <div class="reg-icon">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -840,38 +515,38 @@
           <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
         </svg>
       </div>
-      <div class="reg-copy">
-        <div class="reg-title">Link NovaPulse App (1-Time)</div>
-        <div class="reg-sub">Save your profile once in this browser—this card disappears after linking and XP auto-syncs forever.</div>
+      <div>
+        <div class="reg-title">Link NovaPulse App Once</div>
+        <div class="reg-sub">Saves permanently in this browser and hides this box forever.</div>
       </div>
     </div>
     <div class="reg-btns">
-      <a id="btnRegisterViaApp" href="novapulse://quiz?action=register" class="btn-primary-sm">
+      <a id="btnRegisterViaApp" href="novapulse://quiz?action=register" class="btn-white">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
         </svg>
         Register Through App
       </a>
-      <button id="btnToggleManualLink" type="button" class="btn-ghost-sm">Sync Key</button>
+      <button id="btnToggleManualLink" type="button" class="btn-glass">Sync Key</button>
     </div>
     <div id="manualLinkBox" class="manual-drawer hidden">
-      <input id="inpManualName" class="input-clean" type="text" placeholder="Your Name (e.g. Arshad)" maxlength="28" />
-      <input id="inpManualUid" class="input-clean mono" type="text" placeholder="Paste App UID (optional)" />
+      <input id="inpManualName" class="input-glass" type="text" placeholder="Your Name (e.g. Arshad)" maxlength="28" />
+      <input id="inpManualUid" class="input-glass mono" type="text" placeholder="App UID (optional)" />
       <div style="display:flex;gap:8px;">
-        <button id="btnSaveManualLink" type="button" class="btn-primary-sm" style="height:38px;font-size:12px;">Save Permanently</button>
-        <button id="btnCancelManualLink" type="button" class="btn-ghost-sm" style="height:38px;">Cancel</button>
+        <button id="btnSaveManualLink" type="button" class="btn-white" style="height:38px;font-size:12px;">Save Permanently</button>
+        <button id="btnCancelManualLink" type="button" class="btn-glass" style="height:38px;">Cancel</button>
       </div>
     </div>
   </section>
 
-  <!-- QUEST-LOCKED GATE SCREEN (ONLY SHOWN WHEN OPENED FROM APP DAILY QUEST) -->
-  <section id="assignedQuestCard" class="glass-card quest-gold hidden">
+  <!-- QUEST-LOCKED GATE SCREEN -->
+  <section id="assignedQuestCard" class="glass gold-tint hidden">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
       <span class="eyebrow gold">Active Daily Quest</span>
       <span id="aqBadge" class="mono" style="font-size:10.5px;font-weight:800;color:var(--gold);">DAILY MIX</span>
     </div>
     <h2 id="aqTitle" class="hero-title" style="font-size:22px;">All-Subject Daily Mix</h2>
-    <p id="aqDesc" class="hero-desc">Clear today's quest gate to earn XP &amp; Coins. Your result syncs straight to NovaPulse.</p>
+    <p id="aqDesc" class="hero-desc">Clear today's quest gate to earn XP &amp; Coins. Auto-syncs to NovaPulse.</p>
 
     <div class="quest-pills mono">
       <span id="aqStatQ" class="q-meta-pill" style="color:var(--accent);">10 MCQs • 30s</span>
@@ -880,23 +555,39 @@
     </div>
 
     <div id="aqScanNote" class="bank-meta-bar">Scanning quiz packs...</div>
-    <button id="btnStartAssigned" type="button" class="cta gold" disabled>
-      Enter Quest Gate
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
-    </button>
+    <button id="btnStartAssigned" type="button" class="cta gold" disabled>Enter Quest Gate</button>
   </section>
 
-  <!-- SCREEN 1: CLEAN PRACTICE LOBBY -->
-  <section id="screenLobby" class="glass-card">
-    <span class="eyebrow">UP Board Class 12 • Zero Repeat</span>
+  <!-- SCREEN 1: GLASSMORPHISM ADVANCED PRACTICE LOBBY -->
+  <section id="screenLobby" class="glass">
+    <span class="eyebrow">UP Board Class 12 • Smart Quiz</span>
     <h1 class="hero-title">Board Ascension Quiz</h1>
-    <p class="hero-desc">Fresh NCERT MCQs with crisp Math &amp; Chemistry formulas—no repeated questions until you finish the bank.</p>
+    <p class="hero-desc">Crisp Math &amp; Chemistry LaTeX, instant explanations, combo tracking, and zero repeated questions.</p>
 
     <div class="section-lbl">Mode</div>
     <div class="seg-control">
-      <button type="button" class="mode-pill active" data-mode="daily_mix">Daily Mix<span class="m-sub">All Subjects</span></button>
-      <button type="button" class="mode-pill" data-mode="special">Subject<span class="m-sub">Pick 1 Topic</span></button>
-      <button type="button" class="mode-pill" data-mode="speed_blitz">Speed Blitz<span class="m-sub">20s / Q</span></button>
+      <button type="button" class="seg-btn mode-pill active" data-mode="daily_mix">Daily Mix<span class="m-sub">All Subjects</span></button>
+      <button type="button" class="seg-btn mode-pill" data-mode="special">Subject<span class="m-sub">Pick 1 Topic</span></button>
+      <button type="button" class="seg-btn mode-pill" data-mode="speed_blitz">Speed Blitz<span class="m-sub">20s / Q</span></button>
+    </div>
+
+    <!-- Advanced Practice Controls: Question Count + Instant/Exam Feedback -->
+    <div class="adv-row">
+      <div class="adv-box">
+        <div class="adv-lbl">Questions</div>
+        <div class="mini-seg">
+          <button type="button" class="mini-seg-btn cnt-pill active" data-cnt="10">10</button>
+          <button type="button" class="mini-seg-btn cnt-pill" data-cnt="15">15</button>
+          <button type="button" class="mini-seg-btn cnt-pill" data-cnt="20">20</button>
+        </div>
+      </div>
+      <div class="adv-box">
+        <div class="adv-lbl">Feedback</div>
+        <div class="mini-seg">
+          <button type="button" class="mini-seg-btn fb-pill active" data-fb="instant">Instant</button>
+          <button type="button" class="mini-seg-btn fb-pill" data-fb="exam">Exam</button>
+        </div>
+      </div>
     </div>
 
     <div id="specialSubjectWrap" class="hidden">
@@ -911,7 +602,6 @@
 
     <button id="btnStart" type="button" class="cta" disabled>
       <span id="btnStartText">Loading Quiz Bank...</span>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
     </button>
 
     <div style="text-align:center;">
@@ -919,11 +609,11 @@
     </div>
   </section>
 
-  <!-- SCREEN 2: DISTRACTION-FREE LIVE QUIZ -->
-  <section id="screenQuiz" class="glass-card hidden">
+  <!-- SCREEN 2: ADVANCED FOCUS QUIZ -->
+  <section id="screenQuiz" class="glass hidden">
     <div class="quiz-top">
       <span id="hudSubject" class="q-sub-chip">Daily Mix</span>
-      <span id="hudCounter" class="mono" style="font-size:12px;font-weight:700;color:var(--text-2);">1 / 10</span>
+      <span id="hudCombo" class="combo-pill mono hidden">0x Streak</span>
       <span id="hudTimer" class="timer-pill mono">05:00</span>
     </div>
 
@@ -934,25 +624,31 @@
     <div id="cycleBanner" class="cycle-banner hidden"></div>
 
     <div class="q-box">
+      <div class="q-head-row">
+        <span id="hudCounter" class="mono" style="font-size:11.5px;font-weight:800;color:var(--muted);">Q 1 / 10</span>
+        <button id="btnFlagQ" type="button" class="flag-btn">Flag</button>
+      </div>
       <div id="qText" class="q-text">Loading question...</div>
     </div>
 
     <div id="optList"></div>
+    <div id="instantExpBox" class="instant-exp hidden"></div>
 
-    <button id="btnNext" type="button" class="cta" disabled>Next Question</button>
+    <div class="quiz-nav-row">
+      <button id="btnSkip" type="button" class="btn-skip">Skip</button>
+      <button id="btnNext" type="button" class="cta" style="margin-top:0;flex:1;" disabled>Next Question</button>
+    </div>
   </section>
 
-  <!-- SCREEN 3: RESULT & SOLUTION REVIEW -->
-  <section id="screenResult" class="glass-card hidden">
-    <div style="text-align:center;">
-      <span class="eyebrow">Evaluation Complete</span>
-    </div>
+  <!-- SCREEN 3: RESULTS, ANALYTICS & FILTERABLE REVIEW -->
+  <section id="screenResult" class="glass hidden">
+    <div style="text-align:center;"><span class="eyebrow">Evaluation Complete</span></div>
 
     <div class="ring-wrap">
       <div class="score-ring">
-        <svg width="142" height="142" viewBox="0 0 142 142">
-          <circle cx="71" cy="71" r="60" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="10" />
-          <circle id="ringArc" cx="71" cy="71" r="60" fill="none" stroke="#38BDF8" stroke-width="10"
+        <svg width="144" height="144" viewBox="0 0 144 144">
+          <circle cx="72" cy="72" r="60" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="10" />
+          <circle id="ringArc" cx="72" cy="72" r="60" fill="none" stroke="#38BDF8" stroke-width="10"
             stroke-linecap="round" stroke-dasharray="377" stroke-dashoffset="377"
             style="transition: stroke-dashoffset 0.8s cubic-bezier(.22,1,.36,1);" />
         </svg>
@@ -964,12 +660,26 @@
     </div>
 
     <div id="resVerdict" class="verdict-text"></div>
+
+    <div class="res-stats mono">
+      <div class="res-stat-box"><div id="resBestStreak" class="res-stat-v" style="color:var(--gold);">0x</div><div class="res-stat-l">BEST COMBO</div></div>
+      <div class="res-stat-box"><div id="resAvgSec" class="res-stat-v" style="color:var(--accent);">0s</div><div class="res-stat-l">AVG / Q</div></div>
+      <div class="res-stat-box"><div id="resWrongCnt" class="res-stat-v" style="color:var(--rose);">0</div><div class="res-stat-l">MISTAKES</div></div>
+    </div>
+
     <div id="syncStatus" class="sync-box">Syncing result...</div>
 
-    <a id="btnOpenAppSync" href="#" class="cta gold">Return to NovaPulse App</a>
+    <!-- ALWAYS opens the native NovaPulse App directly via custom deep-link! -->
+    <a id="btnOpenAppSync" href="novapulse://quiz?quiz_sync=1" class="cta gold">Return to NovaPulse App</a>
     <button id="btnRetry" type="button" class="cta ghost">Play Next Gate</button>
 
-    <div class="section-lbl" style="margin-top:22px;">Answer Review</div>
+    <div class="section-lbl" style="margin-top:20px;">Answer Review</div>
+    <div class="rev-filters">
+      <button type="button" class="rev-f-btn active" data-rf="all">All</button>
+      <button type="button" class="rev-f-btn" data-rf="wrong">Wrong Only</button>
+      <button type="button" class="rev-f-btn" data-rf="correct">Correct</button>
+      <button type="button" class="rev-f-btn" data-rf="flagged">Flagged</button>
+    </div>
     <div id="reviewList"></div>
   </section>
 </div>
@@ -1037,13 +747,21 @@ let manifest = null;
 let activeSubjects = [];
 const fileJsonCache = new Map();
 let chosenMode = "daily_mix";
+let chosenCount = 10;
+let feedbackMode = "instant"; // "instant" | "exam"
 let selectedSpecialSubId = "";
 let runningPassPct = 70;
 let runningModeLabel = "Daily Mix";
 let runningQuestId = "";
+let runningFeedbackMode = "instant";
 let quizQuestions = [];
 let currentIdx = 0;
 let userAnswers = [];
+let flaggedSet = new Set();
+let quizStartMs = 0;
+let curStreak = 0;
+let bestStreak = 0;
+let activeReviewFilter = "all";
 let timerSec = 300;
 let timerHandle = null;
 let sfxEnabled = true;
@@ -1074,8 +792,7 @@ const SUB_COLORS = {
   biology: "#F472B6"
 };
 
-// ================= FLOATING NOTIFICATION =================
-function showSlNotif(tag, title, body, variant = "cyan", durationMs = 4600) {
+function showSlNotif(tag, title, body, variant = "cyan", durationMs = 4400) {
   const box = document.getElementById("slNotif");
   clearTimeout(slNotifTimer);
   box.className = "sl-notif" + (variant === "warn" ? " warn" : variant === "gold" ? " gold" : "");
@@ -1090,7 +807,6 @@ function hideSlNotif() {
   document.getElementById("slNotif").classList.remove("show");
 }
 
-// ================= SUBTLE WEB AUDIO SFX =================
 function playSfx(kind) {
   if (!sfxEnabled) return;
   try {
@@ -1101,24 +817,22 @@ function playSfx(kind) {
     const gain = audioCtx.createGain();
     osc.connect(gain); gain.connect(audioCtx.destination);
     if (kind === "tap") {
-      osc.type = "sine"; osc.frequency.setValueAtTime(780, now); osc.frequency.exponentialRampToValueAtTime(1120, now + 0.06);
-      gain.gain.setValueAtTime(0.06, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.type = "sine"; osc.frequency.setValueAtTime(760, now); osc.frequency.exponentialRampToValueAtTime(1080, now + 0.06);
+      gain.gain.setValueAtTime(0.055, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
       osc.start(now); osc.stop(now + 0.08);
     } else if (kind === "open") {
       osc.type = "triangle"; osc.frequency.setValueAtTime(440, now); osc.frequency.exponentialRampToValueAtTime(980, now + 0.16);
-      gain.gain.setValueAtTime(0.09, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.20);
-      osc.start(now); osc.stop(now + 0.22);
+      gain.gain.setValueAtTime(0.085, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      osc.start(now); osc.stop(now + 0.21);
     } else if (kind === "clear") {
       osc.type = "triangle";
-      osc.frequency.setValueAtTime(587, now);
-      osc.frequency.setValueAtTime(880, now + 0.09);
-      osc.frequency.setValueAtTime(1174, now + 0.18);
-      gain.gain.setValueAtTime(0.11, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.frequency.setValueAtTime(587, now); osc.frequency.setValueAtTime(880, now + 0.09); osc.frequency.setValueAtTime(1174, now + 0.18);
+      gain.gain.setValueAtTime(0.10, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
       osc.start(now); osc.stop(now + 0.44);
     } else {
-      osc.type = "sawtooth"; osc.frequency.setValueAtTime(220, now); osc.frequency.linearRampToValueAtTime(155, now + 0.22);
-      gain.gain.setValueAtTime(0.07, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
-      osc.start(now); osc.stop(now + 0.28);
+      osc.type = "sawtooth"; osc.frequency.setValueAtTime(210, now); osc.frequency.linearRampToValueAtTime(150, now + 0.22);
+      gain.gain.setValueAtTime(0.065, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.start(now); osc.stop(now + 0.27);
     }
   } catch {}
 }
@@ -1133,13 +847,12 @@ document.getElementById("btnSfx").onclick = () => {
   if (sfxEnabled) playSfx("tap");
 };
 
-// ================= REGISTRATION STATE (CARD VANISHES COMPLETELY AFTER LINK!) =================
+// ================= REGISTRATION (AUTO-HIDES CARD ONCE LINKED!) =================
 let uidShort = USER_UID ? `#${USER_UID.slice(0, 8).toUpperCase()}` : "GUEST";
 
 function refreshRegistrationUi() {
   uidShort = USER_UID ? `#${USER_UID.slice(0, 8).toUpperCase()}` : "GUEST";
   if (typeof updateSolvedPill === "function") updateSolvedPill();
-
   const regCard = document.getElementById("appRegCard");
   const topName = document.getElementById("topPlayerName");
   const topSub = document.getElementById("hudUserLine");
@@ -1148,23 +861,21 @@ function refreshRegistrationUi() {
   const aqUidEl = document.getElementById("aqStatUid");
 
   if (USER_UID) {
-    // COMPLETELY HIDE THE REGISTRATION CARD ONCE REGISTERED!
     regCard.classList.add("hidden");
     topName.textContent = USER_NAME;
     topDot.classList.add("online");
-    topSub.textContent = `Linked ${uidShort} • Tap for stats`;
+    topSub.textContent = `Linked ${uidShort} • Tap for profile`;
     if (aqUidEl) aqUidEl.textContent = `ID ${uidShort}`;
     document.getElementById("hpName").textContent = USER_NAME;
     document.getElementById("hpSub").textContent = `ID ${uidShort} • Saved permanently`;
     fetchLiveHunterProfile();
   } else {
-    // Show 1-time registration banner only when NOT registered
     regCard.classList.remove("hidden");
     elProfileSheet.classList.add("hidden");
     topName.textContent = "NovaPulse Quiz";
     topDot.classList.remove("online");
     topOrb.textContent = "N";
-    topSub.textContent = "Not linked • Guest mode";
+    topSub.textContent = "Guest Mode • Link once below";
     if (aqUidEl) aqUidEl.textContent = "Guest Mode";
   }
 }
@@ -1217,7 +928,7 @@ document.getElementById("btnSaveManualLink").onclick = () => {
   document.getElementById("manualLinkBox").classList.add("hidden");
   refreshRegistrationUi();
   playSfx("clear");
-  showSlNotif("PROFILE SAVED", `Welcome, ${USER_NAME}!`, "Saved permanently in this browser. Registration card hidden.", "cyan", 4200);
+  showSlNotif("SAVED", `Welcome, ${USER_NAME}!`, "Saved permanently in browser. Link card hidden.", "cyan", 4000);
 };
 document.getElementById("btnUnlinkAccount").onclick = () => {
   if (confirm("Unlink this NovaPulse account from this browser?")) {
@@ -1234,13 +945,7 @@ refreshRegistrationUi();
 
 if (JUST_REGISTERED && USER_UID) {
   playSfx("clear");
-  showSlNotif(
-    "APP LINKED",
-    `${USER_NAME} Registered!`,
-    "Saved permanently in this browser—no need to register again.",
-    "gold",
-    4800
-  );
+  showSlNotif("APP LINKED", `${USER_NAME} Registered!`, "Saved permanently in this browser—no need to register again.", "gold", 4500);
   try { window.history.replaceState({}, "", window.location.pathname); } catch {}
 }
 
@@ -1258,7 +963,7 @@ if (FROM_QUEST) {
   document.getElementById("btnRetry").textContent = "Play Next Unseen Gate";
 }
 
-// ================= KATEX + MHCHEM LATEX RENDERER =================
+// ================= KATEX + MHCHEM LATEX =================
 function renderLatex(el) {
   if (!el) return;
   if (typeof renderMathInElement === "function") {
@@ -1316,18 +1021,15 @@ function advanceGlobalCycle() {
   const nextCyc = getCurrentCycleNumber() + 1;
   try {
     localStorage.setItem(getGlobalCycleKey(), String(nextCyc));
-    const seen = loadGlobalSeenSet();
-    saveGlobalSeenSet(new Set(Array.from(seen).slice(-3)));
+    saveGlobalSeenSet(new Set(Array.from(loadGlobalSeenSet()).slice(-3)));
   } catch {}
   updateSolvedPill();
   return nextCyc;
 }
 function getTotalUniqueSolved() { return loadGlobalSeenSet().size; }
-function updateSolvedPill() {
-  document.getElementById("solvedPill").textContent = `${getTotalUniqueSolved()} solved`;
-}
+function updateSolvedPill() { document.getElementById("solvedPill").textContent = `${getTotalUniqueSolved()} solved`; }
 
-// ================= AUTO 01–20 MULTI-FILE DISCOVERY =================
+// ================= MULTI-FILE DISCOVERY =================
 function pad2(n) { return String(n).padStart(2, "0"); }
 
 async function probeFileExists(path) {
@@ -1350,7 +1052,7 @@ async function loadQuestionsFromFile(subObj, path) {
     if (ct.includes("text/html")) return [];
     const data = await res.json();
     const raw = Array.isArray(data.questions) ? data.questions : (Array.isArray(data) ? data : []);
-    const localSeenKeys = new Set();
+    const localSeen = new Set();
     const normalized = [];
     raw.forEach((q, idx) => {
       if (!q || !q.q || !Array.isArray(q.options) || q.options.length < 2) return;
@@ -1364,8 +1066,8 @@ async function loadQuestionsFromFile(subObj, path) {
         subName: subObj.name
       };
       const ck = canonicalQuestionKey(item);
-      if (localSeenKeys.has(ck)) return;
-      localSeenKeys.add(ck);
+      if (localSeen.has(ck)) return;
+      localSeen.add(ck);
       ALL_LOADED_QUESTIONS.set(ck, item);
       normalized.push(item);
     });
@@ -1393,7 +1095,6 @@ async function initManifestAndScan() {
     { id: "hindi", name: "Hindi", prefixes: ["quiz/hindi_", "quiz/hin_"], from: 1, to: 20 },
     { id: "biology", name: "Biology", prefixes: ["quiz/biology_", "quiz/bio_"], from: 1, to: 20 }
   ];
-
   try {
     const res = await fetch("quiz/manifest.json?v=" + Date.now());
     if (res.ok) manifest = await res.json();
@@ -1401,20 +1102,12 @@ async function initManifestAndScan() {
   } catch {
     manifest = { defaultQuestionsPerQuiz: 10, subjects: fallbackSubjects };
   }
-
-  const rawSubjects = Array.isArray(manifest.subjects) && manifest.subjects.length > 0
-    ? manifest.subjects
-    : fallbackSubjects;
-
+  const rawSubjects = Array.isArray(manifest.subjects) && manifest.subjects.length > 0 ? manifest.subjects : fallbackSubjects;
   const subjects = rawSubjects.map(sub => {
     const fb = fallbackSubjects.find(x => x.id === sub.id);
     const extraPrefs = Array.isArray(sub.prefixes) ? [...sub.prefixes] : [];
     if (sub.prefix) extraPrefs.push(sub.prefix);
-    if (fb && Array.isArray(fb.prefixes)) {
-      for (const ep of fb.prefixes) {
-        if (!extraPrefs.includes(ep)) extraPrefs.push(ep);
-      }
-    }
+    if (fb && Array.isArray(fb.prefixes)) for (const ep of fb.prefixes) if (!extraPrefs.includes(ep)) extraPrefs.push(ep);
     return { ...sub, prefixes: extraPrefs };
   });
 
@@ -1426,12 +1119,8 @@ async function initManifestAndScan() {
     if (Array.isArray(sub.files)) for (const f of sub.files) addCand(f);
     const fromIdx = Number.isInteger(sub.from) ? sub.from : 1;
     const toIdx = Number.isInteger(sub.to) ? sub.to : DEFAULT_MAX_FILE_INDEX;
-    const prefList = (Array.isArray(sub.prefixes) && sub.prefixes.length > 0)
-      ? sub.prefixes
-      : [sub.prefix || `quiz/${sub.id}_`];
-    for (const pref of prefList) {
-      for (let i = fromIdx; i <= toIdx; i++) addCand(`${pref}${pad2(i)}.json`);
-    }
+    const prefList = (Array.isArray(sub.prefixes) && sub.prefixes.length > 0) ? sub.prefixes : [sub.prefix || `quiz/${sub.id}_`];
+    for (const pref of prefList) for (let i = fromIdx; i <= toIdx; i++) addCand(`${pref}${pad2(i)}.json`);
     const checks = await Promise.all(candidates.map(async (p) => (await probeFileExists(p)) ? p : null));
     const found = checks.filter(Boolean);
     if (found.length > 0) activeSubjects.push({ id: sub.id, name: sub.name, availableFiles: found });
@@ -1439,10 +1128,7 @@ async function initManifestAndScan() {
 
   const orderMap = new Map(subjects.map((s, i) => [s.id, i]));
   activeSubjects.sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99));
-
-  if (activeSubjects.length > 0 && !selectedSpecialSubId) {
-    selectedSpecialSubId = activeSubjects[0].id;
-  }
+  if (activeSubjects.length > 0 && !selectedSpecialSubId) selectedSpecialSubId = activeSubjects[0].id;
   renderLobby();
 }
 
@@ -1457,7 +1143,6 @@ function isAlreadySolved(q, seenSet, pickedSet) {
 function renderLobby() {
   const totalFiles = activeSubjects.reduce((acc, s) => acc + s.availableFiles.length, 0);
   const globalSeen = loadGlobalSeenSet();
-
   elSubGrid.innerHTML = "";
   for (const s of activeSubjects) {
     const subSolved = Array.from(ALL_LOADED_QUESTIONS.values())
@@ -1467,19 +1152,13 @@ function renderLobby() {
     b.type = "button";
     b.className = "sub-btn" + (selectedSpecialSubId === s.id ? " active" : "");
     b.innerHTML = `<span class="sub-top"><span>${s.name}</span><span class="sub-dot" style="background:${dotCol};"></span></span><span class="sub-meta">${s.availableFiles.length} pack${s.availableFiles.length > 1 ? "s" : ""}${subSolved > 0 ? ` • ${subSolved} done` : ""}</span>`;
-    b.onclick = () => {
-      playSfx("tap");
-      selectedSpecialSubId = s.id;
-      renderLobby();
-    };
+    b.onclick = () => { playSfx("tap"); selectedSpecialSubId = s.id; renderLobby(); };
     elSubGrid.appendChild(b);
   }
 
   if (activeSubjects.length === 0) {
     const isLocalFile = window.location.protocol === "file:";
-    elBankStats.textContent = isLocalFile
-      ? "Local preview mode — deploy on Vercel to load quiz JSON packs."
-      : "No quiz packs found yet on server.";
+    elBankStats.textContent = isLocalFile ? "Local preview — deploy on Vercel to load quiz JSONs." : "No quiz packs found on server.";
     elBankCounts.textContent = "0 packs";
     elAqScanNote.textContent = elBankStats.textContent;
     btnStartText.textContent = "Waiting for Quiz Packs";
@@ -1488,16 +1167,17 @@ function renderLobby() {
     return;
   }
 
-  elBankStats.textContent = "Question bank synced • Zero-repeat active";
+  elBankStats.textContent = "Zero-repeat bank ready";
   elBankCounts.textContent = `${activeSubjects.length} sub • ${totalFiles} packs`;
   elAqScanNote.textContent = `Ready • ${totalFiles} pack(s) loaded`;
   btnStart.disabled = false;
   btnStartAssigned.disabled = false;
+  const cntTag = chosenMode === "speed_blitz" ? 8 : chosenCount;
   btnStartText.textContent = chosenMode === "daily_mix"
-    ? "Start Daily Mix"
+    ? `Start Daily Mix (${cntTag} Qs)`
     : chosenMode === "speed_blitz"
-      ? "Start Speed Blitz"
-      : `Start ${activeSubjects.find(s => s.id === selectedSpecialSubId)?.name || "Subject"} Quiz`;
+      ? "Start Speed Blitz (8 Qs)"
+      : `Start ${activeSubjects.find(s => s.id === selectedSpecialSubId)?.name || "Subject"} (${cntTag} Qs)`;
 }
 
 document.querySelectorAll(".mode-pill").forEach(btn => {
@@ -1508,6 +1188,23 @@ document.querySelectorAll(".mode-pill").forEach(btn => {
     btn.classList.add("active");
     elSpecWrap.classList.toggle("hidden", chosenMode !== "special");
     renderLobby();
+  };
+});
+document.querySelectorAll(".cnt-pill").forEach(btn => {
+  btn.onclick = () => {
+    playSfx("tap");
+    chosenCount = parseInt(btn.dataset.cnt || "10", 10);
+    document.querySelectorAll(".cnt-pill").forEach(x => x.classList.remove("active"));
+    btn.classList.add("active");
+    renderLobby();
+  };
+});
+document.querySelectorAll(".fb-pill").forEach(btn => {
+  btn.onclick = () => {
+    playSfx("tap");
+    feedbackMode = btn.dataset.fb || "instant";
+    document.querySelectorAll(".fb-pill").forEach(x => x.classList.remove("active"));
+    btn.classList.add("active");
   };
 });
 
@@ -1538,22 +1235,19 @@ async function collectUnseenAllSubjectsMix(neededCount, seenSet, globalPickedSet
   const mixed = [];
   let cursor = 0;
   while (mixed.length < neededCount && buckets.some(b => cursor < b.length)) {
-    for (const b of buckets) {
-      if (cursor < b.length && mixed.length < neededCount) mixed.push(b[cursor]);
-    }
+    for (const b of buckets) if (cursor < b.length && mixed.length < neededCount) mixed.push(b[cursor]);
     cursor++;
   }
   return shuffle(mixed);
 }
 
-async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, label, qid }) {
+async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, label, qid, fbMode }) {
   if (activeSubjects.length === 0) return;
   playSfx("open");
   btnStart.disabled = true;
   btnStartAssigned.disabled = true;
   elProfileSheet.classList.add("hidden");
   elCycleBanner.classList.add("hidden");
-  elCycleBanner.textContent = "";
 
   try {
     let seenSet = loadGlobalSeenSet();
@@ -1562,55 +1256,44 @@ async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, lab
     let bannerMsg = "";
     let finalLabel = label;
 
-    const wantsSingleSubject = (mode === "special" && subjectId && subjectId !== "ALL");
-    const matchedSub = wantsSingleSubject ? activeSubjects.find(s => s.id === subjectId) : null;
+    const wantsSingle = (mode === "special" && subjectId && subjectId !== "ALL");
+    const matchedSub = wantsSingle ? activeSubjects.find(s => s.id === subjectId) : null;
 
-    if (wantsSingleSubject && matchedSub) {
+    if (wantsSingle && matchedSub) {
       finalLabel = matchedSub.name;
       chosenQs = await collectUnseenForSingleSubject(matchedSub, count, seenSet, globalPicked);
       if (chosenQs.length === 0) {
         const nextCyc = advanceGlobalCycle();
         seenSet = loadGlobalSeenSet();
         chosenQs = await collectUnseenForSingleSubject(matchedSub, count, seenSet, globalPicked);
-        bannerMsg = `All questions completed! Starting fresh Cycle #${nextCyc}.`;
-      } else if (chosenQs.length < count) {
-        bannerMsg = `Final ${chosenQs.length} unseen question(s) in ${matchedSub.name}.`;
+        bannerMsg = `All questions solved! Starting Cycle #${nextCyc}.`;
       }
     } else {
-      if (wantsSingleSubject && !matchedSub) {
-        bannerMsg = `${subjectId.toUpperCase()} pack not found — switched to All-Subject Mix.`;
-        finalLabel = "All Subjects Mix";
-      }
       chosenQs = await collectUnseenAllSubjectsMix(count, seenSet, globalPicked);
       if (chosenQs.length === 0) {
         const nextCyc = advanceGlobalCycle();
         seenSet = loadGlobalSeenSet();
         chosenQs = await collectUnseenAllSubjectsMix(count, seenSet, globalPicked);
-        bannerMsg = `All bank questions completed! Starting fresh Cycle #${nextCyc}.`;
-      } else if (chosenQs.length < count && !bannerMsg) {
-        bannerMsg = `Final ${chosenQs.length} unseen question(s) in this cycle.`;
+        bannerMsg = `All bank questions solved! Starting Cycle #${nextCyc}.`;
       }
     }
 
-    if (chosenQs.length === 0) {
-      alert("No valid questions found in uploaded JSON files.");
-      renderLobby();
-      return;
-    }
+    if (chosenQs.length === 0) { alert("No valid questions found."); renderLobby(); return; }
 
     quizQuestions = chosenQs;
     userAnswers = new Array(quizQuestions.length).fill(-1);
+    flaggedSet = new Set();
     currentIdx = 0;
+    curStreak = 0;
+    bestStreak = 0;
+    quizStartMs = Date.now();
     runningPassPct = passPct;
     runningModeLabel = finalLabel;
     runningQuestId = qid || "";
+    runningFeedbackMode = fbMode || "exam";
     timerSec = quizQuestions.length * secPerQ;
 
-    if (bannerMsg) {
-      elCycleBanner.textContent = bannerMsg;
-      elCycleBanner.classList.remove("hidden");
-    }
-
+    if (bannerMsg) { elCycleBanner.textContent = bannerMsg; elCycleBanner.classList.remove("hidden"); }
     elAssignedCard.classList.add("hidden");
     elLobby.classList.add("hidden");
     elResult.classList.add("hidden");
@@ -1625,25 +1308,20 @@ async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, lab
 
 btnStartAssigned.onclick = () => {
   launchQuizSession({
-    mode: QUEST_MODE,
-    subjectId: QUEST_SUBJECT,
-    count: QUEST_COUNT,
-    passPct: QUEST_PASS_PCT,
-    secPerQ: QUEST_SEC_PER_Q,
-    label: QUEST_TITLE,
-    qid: QUEST_ID
+    mode: QUEST_MODE, subjectId: QUEST_SUBJECT, count: QUEST_COUNT,
+    passPct: QUEST_PASS_PCT, secPerQ: QUEST_SEC_PER_Q, label: QUEST_TITLE,
+    qid: QUEST_ID, fbMode: "exam"
   });
 };
 
 btnStart.onclick = () => {
-  const defaultCnt = (manifest && manifest.defaultQuestionsPerQuiz) || 10;
   if (chosenMode === "speed_blitz") {
-    launchQuizSession({ mode: "speed_blitz", subjectId: "ALL", count: 8, passPct: 75, secPerQ: 20, label: "Speed Blitz", qid: QUEST_ID });
+    launchQuizSession({ mode: "speed_blitz", subjectId: "ALL", count: 8, passPct: 75, secPerQ: 20, label: "Speed Blitz", qid: QUEST_ID, fbMode: "exam" });
   } else if (chosenMode === "special") {
     const sub = activeSubjects.find(s => s.id === selectedSpecialSubId) || activeSubjects[0];
-    launchQuizSession({ mode: "special", subjectId: sub.id, count: defaultCnt, passPct: 70, secPerQ: 30, label: sub.name, qid: QUEST_ID });
+    launchQuizSession({ mode: "special", subjectId: sub.id, count: chosenCount, passPct: 70, secPerQ: 30, label: sub.name, qid: QUEST_ID, fbMode: feedbackMode });
   } else {
-    launchQuizSession({ mode: "daily_mix", subjectId: "ALL", count: defaultCnt, passPct: 70, secPerQ: 30, label: "Daily Mix", qid: QUEST_ID });
+    launchQuizSession({ mode: "daily_mix", subjectId: "ALL", count: chosenCount, passPct: 70, secPerQ: 30, label: "Daily Mix", qid: QUEST_ID, fbMode: feedbackMode });
   }
 };
 
@@ -1653,10 +1331,7 @@ function startTimer() {
   timerHandle = setInterval(() => {
     timerSec--;
     updateTimerLabel();
-    if (timerSec <= 0) {
-      clearInterval(timerHandle);
-      finishQuiz();
-    }
+    if (timerSec <= 0) { clearInterval(timerHandle); finishQuiz(); }
   }, 1000);
 }
 
@@ -1668,13 +1343,34 @@ function updateTimerLabel() {
   el.classList.toggle("urgent", timerSec <= 30);
 }
 
+document.getElementById("btnFlagQ").onclick = () => {
+  playSfx("tap");
+  if (flaggedSet.has(currentIdx)) flaggedSet.delete(currentIdx);
+  else flaggedSet.add(currentIdx);
+  renderQuestion();
+};
+
 function renderQuestion() {
   const q = quizQuestions[currentIdx];
-  document.getElementById("hudSubject").textContent = q.subName || runningModeLabel;
-  document.getElementById("hudCounter").textContent = `${currentIdx + 1} / ${quizQuestions.length}`;
+  const answered = userAnswers[currentIdx] !== -1;
+  const isInstantRevealed = answered && runningFeedbackMode === "instant";
 
-  const pctBar = Math.round(((currentIdx + 1) * 100) / Math.max(1, quizQuestions.length));
-  document.getElementById("quizProgressFill").style.width = `${pctBar}%`;
+  document.getElementById("hudSubject").textContent = q.subName || runningModeLabel;
+  document.getElementById("hudCounter").textContent = `Q ${currentIdx + 1} / ${quizQuestions.length}`;
+  document.getElementById("quizProgressFill").style.width = `${Math.round(((currentIdx + 1) * 100) / Math.max(1, quizQuestions.length))}%`;
+
+  const comboEl = document.getElementById("hudCombo");
+  if (runningFeedbackMode === "instant" && curStreak >= 2) {
+    comboEl.textContent = `${curStreak}x Streak`;
+    comboEl.classList.remove("hidden");
+  } else {
+    comboEl.classList.add("hidden");
+  }
+
+  const flagBtn = document.getElementById("btnFlagQ");
+  const isFlagged = flaggedSet.has(currentIdx);
+  flagBtn.classList.toggle("flagged", isFlagged);
+  flagBtn.textContent = isFlagged ? "Flagged" : "Flag";
 
   const qEl = document.getElementById("qText");
   qEl.textContent = q.q;
@@ -1686,7 +1382,14 @@ function renderQuestion() {
   (q.options || []).forEach((optText, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "opt" + (userAnswers[currentIdx] === idx ? " selected" : "");
+    let cls = "opt";
+    if (isInstantRevealed) {
+      if (idx === q.ans) cls += " correct";
+      else if (idx === userAnswers[currentIdx]) cls += " wrong";
+    } else if (userAnswers[currentIdx] === idx) {
+      cls += " selected";
+    }
+    btn.className = cls;
 
     const keySpan = document.createElement("span");
     keySpan.className = "opt-key mono";
@@ -1699,128 +1402,74 @@ function renderQuestion() {
     btn.appendChild(keySpan);
     btn.appendChild(bodySpan);
     btn.onclick = () => {
-      playSfx("tap");
+      if (isInstantRevealed) return; // Lock answer once revealed in Instant mode
       userAnswers[currentIdx] = idx;
+      if (runningFeedbackMode === "instant") {
+        if (idx === q.ans) {
+          curStreak++;
+          if (curStreak > bestStreak) bestStreak = curStreak;
+          playSfx("clear");
+        } else {
+          curStreak = 0;
+          playSfx("fail");
+        }
+      } else {
+        playSfx("tap");
+      }
       renderQuestion();
     };
     optList.appendChild(btn);
     renderLatex(bodySpan);
   });
 
+  const expBox = document.getElementById("instantExpBox");
+  if (isInstantRevealed) {
+    const isOk = userAnswers[currentIdx] === q.ans;
+    expBox.innerHTML = `<b style="color:${isOk ? "#34D399" : "#FB7185"};">${isOk ? "Correct!" : "Incorrect."}</b> ${q.exp ? q.exp : ("Correct Answer: " + q.options[q.ans])}`;
+    expBox.classList.remove("hidden");
+    renderLatex(expBox);
+  } else {
+    expBox.classList.add("hidden");
+  }
+
   const btnNext = document.getElementById("btnNext");
-  btnNext.disabled = userAnswers[currentIdx] === -1;
+  btnNext.disabled = !answered;
   btnNext.textContent = currentIdx === quizQuestions.length - 1 ? "Finish & Sync Score" : "Next Question";
 }
 
-document.getElementById("btnNext").onclick = () => {
+document.getElementById("btnSkip").onclick = () => {
   playSfx("tap");
-  if (currentIdx < quizQuestions.length - 1) {
-    currentIdx++;
-    renderQuestion();
-  } else {
-    finishQuiz();
-  }
+  curStreak = 0;
+  if (currentIdx < quizQuestions.length - 1) { currentIdx++; renderQuestion(); }
+  else finishQuiz();
 };
 
-async function finishQuiz() {
-  clearInterval(timerHandle);
-  let score = 0;
-  quizQuestions.forEach((q, idx) => {
-    if (userAnswers[idx] === q.ans) score++;
-  });
-  markQuestionsSolved(quizQuestions);
+document.getElementById("btnNext").onclick = () => {
+  playSfx("tap");
+  if (currentIdx < quizQuestions.length - 1) { currentIdx++; renderQuestion(); }
+  else finishQuiz();
+};
 
-  const total = quizQuestions.length;
-  const pct = Math.round((score * 100) / Math.max(1, total));
-  const passed = pct >= runningPassPct;
-  playSfx(passed ? "clear" : "fail");
-
-  elQuiz.classList.add("hidden");
-  elResult.classList.remove("hidden");
-
-  const resPct = document.getElementById("resPct");
-  resPct.textContent = `${pct}%`;
-  resPct.className = "score-pct " + (passed ? "pass" : "fail");
-  document.getElementById("resFrac").textContent = `${score} / ${total} CORRECT`;
-
-  const ring = document.getElementById("ringArc");
-  const circumference = 377;
-  ring.setAttribute("stroke", passed ? (pct >= 80 ? "#FACC15" : "#10B981") : "#F43F5E");
-  requestAnimationFrame(() => {
-    ring.style.strokeDashoffset = String(circumference * (1 - pct / 100));
-  });
-
-  document.getElementById("resVerdict").textContent = passed
-    ? (pct >= 80
-        ? `S-Clear! ${runningModeLabel} mastered with bonus rewards.`
-        : `Gate Cleared! Passed ${runningModeLabel} (${runningPassPct}%+ req).`)
-    : `Scored ${pct}% — need ${runningPassPct}%+ to clear. Try once more!`;
-
-  const syncParams = new URLSearchParams({
-    quiz_sync: "1",
-    score: String(score),
-    total: String(total),
-    subject: runningModeLabel,
-    date: TODAY_KEY
-  });
-  if (USER_UID) syncParams.set("uid", USER_UID);
-  if (runningQuestId) syncParams.set("qid", runningQuestId);
-  document.getElementById("btnOpenAppSync").href = `https://getnovapulse.vercel.app/?${syncParams.toString()}`;
-
-  const syncEl = document.getElementById("syncStatus");
-  syncEl.className = "sync-box";
-  let syncedOk = false;
-
-  if (USER_UID && FIREBASE_DB) {
-    syncEl.textContent = `Auto-syncing to NovaPulse (${uidShort})...`;
-    try {
-      const payload = {
-        uid: USER_UID,
-        name: USER_NAME,
-        qid: runningQuestId || QUEST_ID,
-        mode: QUEST_MODE,
-        subject: runningModeLabel,
-        score,
-        total,
-        percent: pct,
-        date: TODAY_KEY,
-        ts: Date.now()
-      };
-      const putRes = await fetch(`${FIREBASE_DB}/system_quiz_results/${encodeURIComponent(USER_UID)}/${encodeURIComponent(TODAY_KEY)}.json`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      if (putRes.ok) {
-        syncedOk = true;
-        syncEl.className = "sync-box ok";
-        syncEl.textContent = `Auto-synced to NovaPulse (${uidShort})! XP & Coins updated.`;
-        setTimeout(fetchLiveHunterProfile, 1200);
-      } else {
-        syncEl.textContent = `Ready to sync — tap Return to NovaPulse App below.`;
-      }
-    } catch {
-      syncEl.textContent = `Ready to sync — tap Return to NovaPulse App below.`;
-    }
-  } else {
-    syncEl.textContent = USER_UID
-      ? "Completed! Tap Return to NovaPulse App to sync your XP."
-      : "Practice complete! Link NovaPulse App once to save XP & Coins.";
-  }
-
-  // Detailed Solution Review
+function renderReviewCards() {
   const rev = document.getElementById("reviewList");
   rev.innerHTML = "";
+  let shown = 0;
   quizQuestions.forEach((q, idx) => {
     const picked = userAnswers[idx];
     const ok = picked === q.ans;
+    const isFlg = flaggedSet.has(idx);
+    if (activeReviewFilter === "wrong" && ok) return;
+    if (activeReviewFilter === "correct" && !ok) return;
+    if (activeReviewFilter === "flagged" && !isFlg) return;
+    shown++;
+
     const card = document.createElement("div");
     card.className = "rev-card" + (ok ? "" : " bad");
 
     const head = document.createElement("div");
     head.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11px;font-weight:700;";
     head.className = "mono";
-    head.innerHTML = `<span style="color:${ok ? "#10B981" : "#F43F5E"};">Q${idx + 1} • ${ok ? "Correct" : "Wrong"}</span><span style="color:#94A3B8;">${q.subName || ""}</span>`;
+    head.innerHTML = `<span style="color:${ok ? "#34D399" : "#FB7185"};">Q${idx + 1} • ${ok ? "Correct" : "Wrong"}${isFlg ? " • Flagged" : ""}</span><span style="color:#94A3B8;">${q.subName || ""}</span>`;
 
     const qLine = document.createElement("div");
     qLine.style.fontWeight = "600";
@@ -1834,33 +1483,126 @@ async function finishQuiz() {
     corrLine.style.cssText = "color:#34D399;font-weight:700;margin-top:2px;font-size:12.5px;";
     corrLine.textContent = `Correct Answer: ${q.options[q.ans]}`;
 
-    card.appendChild(head);
-    card.appendChild(qLine);
-    card.appendChild(yourLine);
-    card.appendChild(corrLine);
-
+    card.appendChild(head); card.appendChild(qLine); card.appendChild(yourLine); card.appendChild(corrLine);
     if (q.exp) {
       const expLine = document.createElement("div");
       expLine.style.cssText = "color:#CBD5E1;font-size:12.2px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);";
       expLine.textContent = q.exp;
       card.appendChild(expLine);
     }
-
     rev.appendChild(card);
     renderLatex(card);
   });
+  if (shown === 0) {
+    rev.innerHTML = `<div style="text-align:center;color:var(--muted);font-size:12.5px;padding:18px 0;">No questions in this filter.</div>`;
+  }
+}
+
+document.querySelectorAll(".rev-f-btn").forEach(btn => {
+  btn.onclick = () => {
+    playSfx("tap");
+    activeReviewFilter = btn.dataset.rf || "all";
+    document.querySelectorAll(".rev-f-btn").forEach(x => x.classList.remove("active"));
+    btn.classList.add("active");
+    renderReviewCards();
+  };
+});
+
+async function finishQuiz() {
+  clearInterval(timerHandle);
+  let score = 0;
+  let runS = 0;
+  let calcBest = 0;
+  quizQuestions.forEach((q, idx) => {
+    if (userAnswers[idx] === q.ans) {
+      score++; runS++;
+      if (runS > calcBest) calcBest = runS;
+    } else {
+      runS = 0;
+    }
+  });
+  bestStreak = Math.max(bestStreak, calcBest);
+  markQuestionsSolved(quizQuestions);
+
+  const total = quizQuestions.length;
+  const pct = Math.round((score * 100) / Math.max(1, total));
+  const passed = pct >= runningPassPct;
+  const elapsedSec = Math.max(1, Math.round((Date.now() - quizStartMs) / 1000));
+  const avgSec = Math.max(1, Math.round(elapsedSec / Math.max(1, total)));
+  const finishTs = Date.now();
+  playSfx(passed ? "clear" : "fail");
+
+  elQuiz.classList.add("hidden");
+  elResult.classList.remove("hidden");
+
+  const resPct = document.getElementById("resPct");
+  resPct.textContent = `${pct}%`;
+  resPct.className = "score-pct " + (passed ? "pass" : "fail");
+  document.getElementById("resFrac").textContent = `${score} / ${total} CORRECT`;
+  document.getElementById("resBestStreak").textContent = `${bestStreak}x`;
+  document.getElementById("resAvgSec").textContent = `${avgSec}s`;
+  document.getElementById("resWrongCnt").textContent = String(total - score);
+
+  const ring = document.getElementById("ringArc");
+  ring.setAttribute("stroke", passed ? (pct >= 80 ? "#FACC15" : "#34D399") : "#FB7185");
+  requestAnimationFrame(() => { ring.style.strokeDashoffset = String(377 * (1 - pct / 100)); });
+
+  document.getElementById("resVerdict").textContent = passed
+    ? (pct >= 80 ? `S-Clear! ${runningModeLabel} mastered with bonus rewards.` : `Gate Cleared! Passed ${runningModeLabel}.`)
+    : `Scored ${pct}% — need ${runningPassPct}%+ to clear.`;
+
+  // CRITICAL FIX: Use `novapulse://quiz?quiz_sync=1&...` custom scheme so Chrome ALWAYS opens the native NovaPulse App directly!
+  const syncParams = new URLSearchParams({
+    quiz_sync: "1",
+    score: String(score),
+    total: String(total),
+    subject: runningModeLabel,
+    date: TODAY_KEY,
+    ts: String(finishTs)
+  });
+  if (USER_UID) syncParams.set("uid", USER_UID);
+  if (runningQuestId) syncParams.set("qid", runningQuestId);
+  document.getElementById("btnOpenAppSync").href = `novapulse://quiz?${syncParams.toString()}`;
+
+  const syncEl = document.getElementById("syncStatus");
+  syncEl.className = "sync-box";
+
+  if (USER_UID && FIREBASE_DB) {
+    syncEl.textContent = `Auto-syncing to NovaPulse (${uidShort})...`;
+    try {
+      const payload = {
+        uid: USER_UID, name: USER_NAME, qid: runningQuestId || QUEST_ID, mode: QUEST_MODE,
+        subject: runningModeLabel, score, total, percent: pct, date: TODAY_KEY, ts: finishTs
+      };
+      const putRes = await fetch(`${FIREBASE_DB}/system_quiz_results/${encodeURIComponent(USER_UID)}/${encodeURIComponent(TODAY_KEY)}.json`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+      });
+      if (putRes.ok) {
+        syncEl.className = "sync-box ok";
+        syncEl.textContent = `Auto-synced to NovaPulse (${uidShort})! Tap below to return to app.`;
+        setTimeout(fetchLiveHunterProfile, 1200);
+      } else {
+        syncEl.textContent = `Tap Return to NovaPulse App below to sync your score.`;
+      }
+    } catch {
+      syncEl.textContent = `Tap Return to NovaPulse App below to sync your score.`;
+    }
+  } else {
+    syncEl.textContent = USER_UID
+      ? "Completed! Tap Return to NovaPulse App below."
+      : "Practice complete! Link NovaPulse App once to save XP & Coins.";
+  }
+
+  activeReviewFilter = "all";
+  document.querySelectorAll(".rev-f-btn").forEach((x, idx) => x.classList.toggle("active", idx === 0));
+  renderReviewCards();
 }
 
 document.getElementById("btnRetry").onclick = () => {
   playSfx("tap");
   elResult.classList.add("hidden");
-  if (FROM_QUEST) {
-    elLobby.classList.add("hidden");
-    elAssignedCard.classList.remove("hidden");
-  } else {
-    elAssignedCard.classList.add("hidden");
-    elLobby.classList.remove("hidden");
-  }
+  if (FROM_QUEST) { elLobby.classList.add("hidden"); elAssignedCard.classList.remove("hidden"); }
+  else { elAssignedCard.classList.add("hidden"); elLobby.classList.remove("hidden"); }
   renderLobby();
 };
 

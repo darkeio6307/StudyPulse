@@ -479,7 +479,7 @@ object NovaSystemUi {
             canvas.scale(scale, scale)
 
             when (kind) {
-                "extra_snowy_pack", "skin_ice", "snowflake", "eff_frost_shard", "eff_aurora_wave" -> {
+                "extra_snowy_pack", "skin_ice", "snowflake" -> {
                     canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 50f, 45f, Color.argb(135, 186, 230, 253), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     })
@@ -544,7 +544,7 @@ object NovaSystemUi {
                         shader = LinearGradient(40f, 26f, 60f, 75f, Color.WHITE, Color.parseColor(if (isCrimson) "#FDE047" else "#7DD3FC"), Shader.TileMode.CLAMP)
                     })
                 }
-                "skin_shadow", "shadow_eye", "title_shadow_strategist", "eff_shadow_mist" -> {
+                "skin_shadow", "shadow_eye", "title_shadow_strategist" -> {
                     canvas.drawCircle(50f, 52f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 52f, 46f, Color.argb(135, 139, 92, 246), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     })
@@ -574,7 +574,7 @@ object NovaSystemUi {
                     canvas.drawLine(24f, 26f, 33f, 35f, rayP)
                     canvas.drawLine(76f, 26f, 67f, 35f, rayP)
                 }
-                "bolt_book", "eff_cyber_grid" -> {
+                "bolt_book" -> {
                     canvas.drawCircle(50f, 50f, 45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 50f, 45f, Color.argb(120, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     })
@@ -627,7 +627,7 @@ object NovaSystemUi {
                     canvas.drawRoundRect(RectF(45f, 70f, 55f, 88f), 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FDE047") })
                     drawSparkle(canvas, 76f, 28f, 7f, Color.parseColor("#FCA5A5"))
                 }
-                "skin_redgate", "mythic_crown", "eff_monarch_spark", "eff_crimson_pulse" -> {
+                "skin_redgate", "mythic_crown" -> {
                     val isMythic = kind == "mythic_crown"
                     canvas.drawCircle(50f, 50f, 48f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         shader = RadialGradient(50f, 50f, 48f, if (isMythic) Color.argb(150, 253, 224, 71) else Color.argb(120, 239, 68, 68), Color.TRANSPARENT, Shader.TileMode.CLAMP)
@@ -649,6 +649,75 @@ object NovaSystemUi {
                     })
                     canvas.drawPath(crown, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; color = Color.WHITE })
                     drawSparkle(canvas, 50f, 68f, 8f, Color.parseColor("#FEF08A"))
+                }
+                "eff_sakura" -> {
+                    canvas.drawCircle(50f, 50f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 46f, Color.argb(140, 244, 114, 182), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    for (i in 0 until 5) {
+                        canvas.save(); canvas.rotate(i * 72f, 50f, 50f)
+                        val pet = Path().apply {
+                            moveTo(50f, 16f)
+                            cubicTo(64f, 24f, 64f, 42f, 50f, 49f)
+                            cubicTo(36f, 42f, 36f, 24f, 50f, 16f)
+                            close()
+                        }
+                        canvas.drawPath(pet, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = LinearGradient(50f, 16f, 50f, 49f, Color.parseColor("#FCE7F3"), Color.parseColor("#F472B6"), Shader.TileMode.CLAMP)
+                        })
+                        canvas.drawPath(pet, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f; color = Color.WHITE })
+                        canvas.restore()
+                    }
+                    canvas.drawCircle(50f, 50f, 7f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FDE047") })
+                    drawSparkle(canvas, 82f, 22f, 6.5f, Color.parseColor("#FBCFE8"))
+                }
+                "eff_galaxy" -> {
+                    canvas.drawCircle(50f, 50f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 46f, Color.argb(150, 99, 102, 241), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    canvas.drawLine(18f, 24f, 68f, 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        strokeWidth = 4.2f; strokeCap = Paint.Cap.ROUND
+                        shader = LinearGradient(18f, 24f, 68f, 54f, Color.TRANSPARENT, Color.WHITE, Shader.TileMode.CLAMP)
+                    })
+                    drawSparkle(canvas, 68f, 54f, 15f, Color.WHITE)
+                    drawSparkle(canvas, 34f, 68f, 11f, Color.parseColor("#7DD3FC"))
+                    drawSparkle(canvas, 72f, 24f, 9f, Color.parseColor("#FDE047"))
+                    canvas.drawCircle(24f, 46f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                    canvas.drawCircle(56f, 80f, 2.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#BAE6FD") })
+                }
+                "eff_fireflies" -> {
+                    canvas.drawCircle(50f, 50f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 46f, Color.argb(135, 253, 224, 71), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    for ((fx, fy, fr, fc) in listOf(
+                        floatArrayOf(34f, 38f, 18f, 1f),
+                        floatArrayOf(66f, 46f, 15f, 0f),
+                        floatArrayOf(48f, 70f, 17f, 1f),
+                        floatArrayOf(72f, 24f, 11f, 0f)
+                    )) {
+                        val col = if (fc > 0.5f) Color.parseColor("#FDE047") else Color.parseColor("#34D399")
+                        canvas.drawCircle(fx, fy, fr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = RadialGradient(fx, fy, fr, Color.argb(190, Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                        })
+                        canvas.drawCircle(fx, fy, fr * 0.28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                    }
+                }
+                "eff_magical_glow" -> {
+                    canvas.drawCircle(50f, 50f, 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(50f, 50f, 46f, Color.argb(145, 0, 229, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                    val wf = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(16f, 20f, 84f, 80f, Color.parseColor("#00E5FF"), Color.parseColor("#E879F9"), Shader.TileMode.CLAMP)
+                    }
+                    val ws = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f; color = Color.WHITE }
+                    val lu = Path().apply { moveTo(50f, 48f); cubicTo(36f, 18f, 10f, 24f, 18f, 50f); cubicTo(26f, 58f, 42f, 54f, 50f, 50f); close() }
+                    val ru = Path().apply { moveTo(50f, 48f); cubicTo(64f, 18f, 90f, 24f, 82f, 50f); cubicTo(74f, 58f, 58f, 54f, 50f, 50f); close() }
+                    val ld = Path().apply { moveTo(50f, 52f); cubicTo(28f, 56f, 22f, 78f, 38f, 80f); cubicTo(46f, 78f, 48f, 64f, 50f, 56f); close() }
+                    val rd = Path().apply { moveTo(50f, 52f); cubicTo(72f, 56f, 78f, 78f, 62f, 80f); cubicTo(54f, 78f, 52f, 64f, 50f, 56f); close() }
+                    for (wp in arrayOf(lu, ru, ld, rd)) { canvas.drawPath(wp, wf); canvas.drawPath(wp, ws) }
+                    canvas.drawLine(50f, 36f, 50f, 68f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 3.2f; strokeCap = Paint.Cap.ROUND })
+                    drawSparkle(canvas, 22f, 22f, 7f, Color.parseColor("#FDE047"))
+                    drawSparkle(canvas, 80f, 76f, 7f, Color.parseColor("#7DD3FC"))
                 }
                 "glow_cyan", "glow_violet", "glow_crimson", "glow_top1_gold" -> {
                     val cMain = when (kind) {
@@ -967,6 +1036,61 @@ object NovaSystemUi {
             onConfirm = { dlg ->
                 dlg.dismiss()
                 onApply()
+            }
+        )
+    }
+
+    // Live 60fps Animated Widget Effect Preview Dialog (Snowfall, Sakura, Galaxy, Fireflies, Magical Glow!)
+    fun showWidgetEffectLivePreviewDialog(
+        activity: Activity,
+        eff: NovaSystemEngine.WidgetEffectDef,
+        playerName: String,
+        rankCode: String,
+        secondaryAccent: Int,
+        onApplied: () -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val effAccent = Color.parseColor(eff.accentHex)
+        val ownedEffs = NovaSystemEngine.getOwnedEffectIds(activity)
+        val isOwned = eff.isFreeForAll || eff.coinCost <= 0 || ownedEffs.contains(eff.id)
+        val btnLabel = if (isOwned) "EQUIP EFFECT" else "BUY (${eff.coinCost} COINS)"
+
+        showHoloModalDialog(
+            activity = activity,
+            headerTag = "[ LIVE WIDGET EFFECT • ${eff.tag} ]",
+            title = eff.name.uppercase(Locale.ENGLISH),
+            accentColor = effAccent,
+            secondaryColor = secondaryAccent,
+            positiveText = btnLabel,
+            buildBody = { box, _ ->
+                val liveStage = NovaWidgetEffectsEngine.WidgetEffectPreviewView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(156)).apply { bottomMargin = dp(10) }
+                    previewEffectId = eff.id
+                    previewColorConfig = NovaWidgetEffectsEngine.getWidgetColorConfig(activity)
+                    previewPlayerName = playerName
+                    previewRankCode = rankCode
+                }
+                box.addView(liveStage)
+
+                box.addView(TextView(activity).apply {
+                    text = eff.desc
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    textSize = 11.8f; setLineSpacing(dp(2).toFloat(), 1.15f)
+                })
+                box.addView(TextView(activity).apply {
+                    text = if (isOwned) "Status: Unlocked • Applies cleanly across your widgets!" else "Price: ${eff.coinCost} Coins • Pure visual particle effect (keeps your widget colour!)"
+                    setTextColor(effAccent)
+                    textSize = 10.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    setPadding(0, dp(7), 0, 0)
+                })
+            },
+            onConfirm = { dlg ->
+                dlg.dismiss()
+                val (ok, msg) = NovaSystemEngine.selectOrBuyWidgetEffect(activity, eff.id)
+                if (ok) showFloatingSystemAlert(activity, "WIDGET EFFECT", msg, isWarning = false)
+                else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                onApplied()
             }
         )
     }
@@ -2254,149 +2378,6 @@ object NovaSystemUi {
                     val curEffId = NovaSystemEngine.getActiveWidgetEffectId(activity)
                     val curEffDef = NovaSystemEngine.WIDGET_EFFECTS.firstOrNull { it.id == curEffId } ?: NovaSystemEngine.WIDGET_EFFECTS.first()
 
-                    fun showEffectPreviewDialog(eff: NovaSystemEngine.WidgetEffectDef) {
-                        val effAccent = Color.parseColor(eff.accentHex)
-                        val ownedEffs = NovaSystemEngine.getOwnedEffectIds(activity)
-                        val isOwned = eff.isFreeForAll || eff.coinCost <= 0 || ownedEffs.contains(eff.id)
-                        val btnLabel = if (isOwned) "EQUIP EFFECT" else "BUY (${eff.coinCost} COINS)"
-
-                        showHoloModalDialog(
-                            activity = activity,
-                            headerTag = "[ WIDGET EFFECT PREVIEW • ${eff.tag} ]",
-                            title = eff.name.uppercase(Locale.ENGLISH),
-                            accentColor = effAccent,
-                            secondaryColor = accent,
-                            positiveText = btnLabel,
-                            buildBody = { box, den ->
-                                val isWhitePreview = eff.id == "snow_white_frost"
-                                val stage = FrameLayout(activity).apply {
-                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(156)).apply { bottomMargin = dp(10) }
-                                    background = if (isWhitePreview) {
-                                        GradientDrawable(
-                                            GradientDrawable.Orientation.TL_BR,
-                                            intArrayOf(Color.parseColor("#EEF8FCFF"), Color.parseColor("#E6E6F4FF"), Color.parseColor("#ECDBEFFE"))
-                                        ).apply {
-                                            cornerRadius = dp(16).toFloat()
-                                            setStroke(dp(2), Color.parseColor("#0284C7"))
-                                        }
-                                    } else {
-                                        val g1 = when (eff.id) {
-                                            "eff_shadow_mist" -> Color.parseColor("#180C32")
-                                            "eff_crimson_pulse" -> Color.parseColor("#2B0914")
-                                            else -> Color.parseColor("#091B3A")
-                                        }
-                                        val g2 = Color.parseColor("#030917")
-                                        GradientDrawable(
-                                            GradientDrawable.Orientation.TL_BR,
-                                            intArrayOf(g1, g2)
-                                        ).apply {
-                                            cornerRadius = dp(16).toFloat()
-                                            setStroke(dp(2), effAccent)
-                                        }
-                                    }
-                                }
-
-                                // Realistic 4x2 Mini-Widget Preview inside the stage (no photo needed!)
-                                val miniWidgetRow = LinearLayout(activity).apply {
-                                    orientation = LinearLayout.HORIZONTAL
-                                    gravity = Gravity.CENTER_VERTICAL
-                                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                                }
-                                val hexBadge = ImageView(activity).apply {
-                                    layoutParams = LinearLayout.LayoutParams(dp(58), dp(58)).apply { marginEnd = dp(12) }
-                                    setImageDrawable(RankHexDrawable(snap.rank.code, effAccent, den))
-                                }
-                                val infoCol = LinearLayout(activity).apply {
-                                    orientation = LinearLayout.VERTICAL
-                                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                                }
-                                val fgTextCol = if (isWhitePreview) Color.parseColor("#0B1E3D") else Color.WHITE
-                                val subTextCol = if (isWhitePreview) Color.parseColor("#334155") else Color.parseColor("#CBD5E1")
-                                infoCol.addView(TextView(activity).apply {
-                                    text = "[THE SYSTEM] • ${snap.daysToBoard}D"
-                                    setTextColor(effAccent); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                                })
-                                infoCol.addView(TextView(activity).apply {
-                                    text = snap.playerName
-                                    setTextColor(fgTextCol); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
-                                })
-                                infoCol.addView(TextView(activity).apply {
-                                    text = "XP ${snap.totalXp}/${snap.rank.nextXp} • ${snap.coins} C"
-                                    setTextColor(subTextCol); textSize = 10.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                                })
-                                infoCol.addView(makeHoloProgressBar(68, effAccent))
-                                miniWidgetRow.addView(hexBadge)
-                                miniWidgetRow.addView(infoCol)
-                                stage.addView(miniWidgetRow)
-
-                                // Effect Overlay Visuals on top of mini-widget preview!
-                                when (eff.id) {
-                                    "snow_free", "extra_snow_drifts", "eff_frost_shard" -> {
-                                        val flakeArt = ImageView(activity).apply {
-                                            layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
-                                                topMargin = dp(8); marginEnd = dp(10)
-                                            }
-                                            setImageDrawable(EmblemArtDrawable("snowflake", locked = false))
-                                        }
-                                        stage.addView(flakeArt)
-                                        ObjectAnimator.ofFloat(flakeArt, "rotation", 0f, 360f).apply {
-                                            duration = if (eff.id == "extra_snow_drifts") 4200L else 6500L
-                                            repeatCount = ValueAnimator.INFINITE
-                                            interpolator = LinearInterpolator()
-                                            start()
-                                        }
-                                    }
-                                    "eff_monarch_spark", "eff_crimson_pulse" -> {
-                                        val sparkArt = ImageView(activity).apply {
-                                            layoutParams = FrameLayout.LayoutParams(dp(42), dp(42), Gravity.TOP or Gravity.END).apply {
-                                                topMargin = dp(8); marginEnd = dp(10)
-                                            }
-                                            setImageDrawable(EmblemArtDrawable("mythic_crown", locked = false))
-                                        }
-                                        stage.addView(sparkArt)
-                                        ObjectAnimator.ofFloat(sparkArt, "scaleX", 0.92f, 1.08f).apply {
-                                            duration = 850L
-                                            repeatCount = ValueAnimator.INFINITE
-                                            repeatMode = ValueAnimator.REVERSE
-                                            addUpdateListener { sparkArt.scaleY = it.animatedValue as Float }
-                                            start()
-                                        }
-                                    }
-                                    "eff_aurora_wave", "eff_cyber_grid", "eff_shadow_mist" -> {
-                                        val waveArt = ImageView(activity).apply {
-                                            layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END).apply {
-                                                topMargin = dp(8); marginEnd = dp(10)
-                                            }
-                                            setImageDrawable(EmblemArtDrawable("skin_ice", locked = false))
-                                        }
-                                        stage.addView(waveArt)
-                                        ObjectAnimator.ofFloat(waveArt, "alpha", 0.65f, 1.0f).apply {
-                                            duration = 900L
-                                            repeatCount = ValueAnimator.INFINITE
-                                            repeatMode = ValueAnimator.REVERSE
-                                            start()
-                                        }
-                                    }
-                                }
-
-                                box.addView(stage)
-                                box.addView(TextView(activity).apply {
-                                    text = eff.desc
-                                    setTextColor(Color.parseColor("#E2E8F0"))
-                                    textSize = 11.8f; setLineSpacing(dp(2).toFloat(), 1.14f)
-                                })
-                            },
-                            onConfirm = { dlg ->
-                                dlg.dismiss()
-                                val (ok, msg) = NovaSystemEngine.selectOrBuyWidgetEffect(activity, eff.id)
-                                if (ok) showFloatingSystemAlert(activity, "WIDGET EFFECT", msg, isWarning = false)
-                                else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                                renderSystemUi()
-                            }
-                        )
-                    }
-
                     val effCard = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         background = holoBg(18)
@@ -2418,7 +2399,7 @@ object NovaSystemUi {
                     effCard.addView(effTop)
 
                     effCard.addView(TextView(activity).apply {
-                        text = "Active: ${curEffDef.name} • Tap any effect for live preview (35–80 Coins)"
+                        text = "Active: ${curEffDef.name} • Tap for live animated preview (Snow Free, Sakura/Galaxy/Magic 45–65 C)"
                         setTextColor(Color.parseColor("#94A3B8")); textSize = 11f; setPadding(0, dp(5), 0, dp(8))
                     })
 
@@ -2458,7 +2439,7 @@ object NovaSystemUi {
                                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                                     if (cSlot == 0) marginEnd = dp(6) else marginStart = dp(6)
                                 }
-                                setOnClickListener { showEffectPreviewDialog(ef) }
+                                setOnClickListener { showWidgetEffectLivePreviewDialog(activity, ef, snap.playerName, snap.rank.code, accent) { renderSystemUi() } }
                             }
                             applySpring(chipBtn)
                             rEff.addView(chipBtn)
@@ -3105,6 +3086,11 @@ object NovaSystemUi {
                                             if (ok) showFloatingSystemAlert(activity, "SYSTEM SHOP", msg, isWarning = false)
                                             else Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                                             renderSystemUi()
+                                        }
+                                    } else if (item.id.startsWith("eff_")) {
+                                        val efDef = NovaSystemEngine.WIDGET_EFFECTS.firstOrNull { it.id == item.id }
+                                        if (efDef != null) {
+                                            showWidgetEffectLivePreviewDialog(activity, efDef, snap.playerName, snap.rank.code, accent) { renderSystemUi() }
                                         }
                                     } else {
                                         showFloatingSystemAlert(

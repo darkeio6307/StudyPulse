@@ -3,7 +3,13 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>THE SYSTEM — Board Ascension Quiz Gate | NovaPulse</title>
+<meta name="theme-color" content="#060913" />
+<title>NovaPulse — Board Ascension Quiz</title>
+
+<!-- Crisp Modern Typography -->
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 
 <!-- KaTeX + mhchem (Physics, Maths & Chemistry LaTeX Engine) -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
@@ -13,270 +19,512 @@
 
 <style>
   :root {
-    --bg: #020816;
-    --panel-top: rgba(11, 31, 64, 0.92);
-    --panel-bot: rgba(3, 10, 24, 0.97);
-    --cyan: #00E5FF;
-    --blue: #38BDF8;
-    --indigo: #6366F1;
-    --gold: #FDE047;
-    --amber: #F59E0B;
-    --green: #34D399;
-    --red: #FB7185;
-    --danger: #EF4444;
+    --bg: #050811;
+    --surface: rgba(15, 23, 42, 0.62);
+    --surface-strong: rgba(15, 23, 42, 0.86);
+    --surface-soft: rgba(255, 255, 255, 0.04);
+    --border: rgba(255, 255, 255, 0.085);
+    --border-hi: rgba(255, 255, 255, 0.16);
+    --accent: #38BDF8;
+    --accent-2: #818CF8;
+    --gold: #FACC15;
+    --emerald: #10B981;
+    --rose: #F43F5E;
     --text: #F8FAFC;
-    --muted: #94A3B8;
+    --text-2: #CBD5E1;
+    --muted: #64748B;
+    --radius-lg: 24px;
+    --radius-md: 16px;
+    --radius-sm: 12px;
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
-  body {
-    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    background:
-      radial-gradient(circle at 18% 8%, rgba(0, 229, 255, 0.16) 0%, transparent 40%),
-      radial-gradient(circle at 86% 14%, rgba(99, 102, 241, 0.16) 0%, transparent 42%),
-      radial-gradient(circle at 50% 90%, rgba(253, 224, 71, 0.08) 0%, transparent 45%),
-      linear-gradient(180deg, #040d21 0%, #020714 55%, #01040c 100%);
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    min-height: 100%;
+    background: var(--bg);
     color: var(--text);
-    min-height: 100vh;
-    padding: 14px 12px 54px;
-    display: flex;
-    justify-content: center;
+    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
     overflow-x: hidden;
   }
 
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    background-image:
-      linear-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(56, 189, 248, 0.045) 1px, transparent 1px);
-    background-size: 32px 32px;
-    z-index: 0;
+  /* Restrained, luxury ambient mesh backdrop (NO cheap wireframe grid!) */
+  body {
+    padding: 16px 14px 48px;
+    display: flex;
+    justify-content: center;
+    background:
+      radial-gradient(600px circle at 10% -5%, rgba(56, 189, 248, 0.14), transparent 55%),
+      radial-gradient(520px circle at 95% 8%, rgba(129, 140, 248, 0.14), transparent 55%),
+      radial-gradient(480px circle at 50% 105%, rgba(250, 204, 21, 0.06), transparent 55%),
+      #050811;
+  }
+
+  .mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
   .wrap {
-    position: relative;
-    z-index: 1;
     width: 100%;
-    max-width: 580px;
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
   }
 
-  /* ================= SOLO LEVELING FLOATING [ NOTIFICATION ] HOLOGRAM ================= */
+  /* ================= FLOATING TOAST / NOTIFICATION ================= */
   .sl-notif {
     position: fixed;
     top: 14px;
     left: 50%;
     transform: translate(-50%, -140%);
-    width: calc(100% - 24px);
-    max-width: 540px;
+    width: calc(100% - 28px);
+    max-width: 492px;
     z-index: 9999;
-    background: linear-gradient(155deg, rgba(8, 28, 60, 0.97), rgba(3, 10, 24, 0.98));
-    border: 1.8px solid var(--cyan);
-    border-radius: 14px;
-    padding: 15px 16px;
-    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), 0 0 32px rgba(0, 229, 255, 0.32), inset 0 1px 0 rgba(224, 242, 254, 0.35);
-    transition: transform 0.38s cubic-bezier(.22, 1.28, .36, 1), opacity 0.28s ease;
+    background: rgba(10, 15, 30, 0.94);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 18px;
+    padding: 14px 16px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    transition: transform 0.36s cubic-bezier(.22, 1.25, .36, 1), opacity 0.25s ease;
     opacity: 0;
     pointer-events: none;
   }
-  .sl-notif.show {
-    transform: translate(-50%, 0);
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .sl-notif.warn {
-    border-color: var(--danger);
-    background: linear-gradient(155deg, rgba(50, 10, 20, 0.97), rgba(16, 4, 9, 0.98));
-    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), 0 0 32px rgba(239, 68, 68, 0.35);
-  }
-  .sl-notif.gold {
-    border-color: var(--gold);
-    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.72), 0 0 32px rgba(253, 224, 71, 0.34);
-  }
+  .sl-notif.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+  .sl-notif.warn { border-color: rgba(244, 63, 94, 0.55); }
+  .sl-notif.gold { border-color: rgba(250, 204, 21, 0.5); }
   .sl-notif-head {
     display: flex; justify-content: space-between; align-items: center;
-    font-size: 10.5px; font-weight: 900; letter-spacing: 0.14em; color: var(--cyan);
-    padding-bottom: 7px; margin-bottom: 8px;
-    border-bottom: 1px solid rgba(56, 189, 248, 0.35);
+    font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--accent);
+    margin-bottom: 4px;
   }
-  .sl-notif.warn .sl-notif-head { color: #FCA5A5; border-bottom-color: rgba(239, 68, 68, 0.4); }
-  .sl-notif.gold .sl-notif-head { color: var(--gold); border-bottom-color: rgba(253, 224, 71, 0.4); }
-  .sl-notif-title { font-size: 16px; font-weight: 900; color: #fff; letter-spacing: 0.03em; }
-  .sl-notif-body { font-size: 12.2px; color: #CBD5E1; margin-top: 4px; line-height: 1.48; }
+  .sl-notif.warn .sl-notif-head { color: #FDA4AF; }
+  .sl-notif.gold .sl-notif-head { color: var(--gold); }
+  .sl-notif-title { font-size: 14.5px; font-weight: 800; color: #fff; }
+  .sl-notif-body { font-size: 12.2px; color: var(--text-2); margin-top: 3px; line-height: 1.45; }
 
-  /* Top Floating System HUD Header */
-  .top-hud {
+  /* ================= CLEAN FLOATING TOP BAR ================= */
+  .top-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 10px 14px;
-    margin-bottom: 12px;
-    border-radius: 14px;
-    background: rgba(5, 16, 36, 0.88);
-    border: 1px solid rgba(0, 229, 255, 0.36);
-    backdrop-filter: blur(14px);
+    gap: 10px;
+    padding: 8px 10px 8px 12px;
+    border-radius: 18px;
+    background: var(--surface);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   }
-  .brand-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .hex-badge {
-    width: 34px; height: 34px; flex-shrink: 0;
-    display: flex; align-items: center; justify-content: center;
-    background: linear-gradient(135deg, rgba(0, 229, 255, 0.25), rgba(37, 99, 235, 0.35));
-    border: 1.5px solid var(--cyan);
-    clip-path: polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%);
-    font-weight: 900; font-size: 13px; color: #fff;
-    text-shadow: 0 0 10px var(--cyan);
-  }
-  .brand-title { font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: var(--cyan); }
-  .brand-sub { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .hud-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .mini-chip {
-    padding: 5px 9px;
-    border-radius: 999px;
-    font-size: 10px;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    border: 1px solid rgba(56, 189, 248, 0.45);
-    background: rgba(56, 189, 248, 0.12);
-    color: #BAE6FD;
+
+  .brand-trigger {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    background: none;
+    border: none;
+    color: inherit;
+    text-align: left;
     cursor: pointer;
-  }
-  .mini-chip.gold {
-    border-color: rgba(253, 224, 71, 0.55);
-    background: rgba(253, 224, 71, 0.14);
-    color: var(--gold);
-  }
-  .mini-chip.green {
-    border-color: rgba(52, 211, 153, 0.55);
-    background: rgba(52, 211, 153, 0.14);
-    color: var(--green);
+    padding: 2px 4px 2px 0;
   }
 
-  /* Authentic Solo Leveling Chamfered Hologram Card */
-  .holo {
-    position: relative;
-    background: linear-gradient(155deg, var(--panel-top), var(--panel-bot));
-    border: 1.5px solid rgba(0, 229, 255, 0.58);
-    border-radius: 14px;
-    padding: 18px;
-    box-shadow:
-      0 12px 34px rgba(0, 0, 0, 0.58),
-      0 0 26px rgba(0, 229, 255, 0.14),
-      inset 0 1px 0 rgba(224, 242, 254, 0.25);
-    margin-bottom: 14px;
-    overflow: hidden;
-  }
-  .holo::before {
-    content: "";
-    position: absolute;
-    inset: 5px;
-    border-radius: 10px;
-    border: 1px solid rgba(0, 229, 255, 0.16);
-    pointer-events: none;
-  }
-  .holo.gold-frame {
-    border-color: rgba(253, 224, 71, 0.78);
-    box-shadow:
-      0 12px 34px rgba(0, 0, 0, 0.58),
-      0 0 30px rgba(253, 224, 71, 0.18),
-      inset 0 1px 0 rgba(254, 240, 138, 0.35);
-  }
-  .holo.gold-frame::before { border-color: rgba(253, 224, 71, 0.22); }
-
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  .tag {
-    color: var(--cyan);
-    font-size: 10.5px;
+  .rank-orb {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(129, 140, 248, 0.28));
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #fff;
     font-weight: 800;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    font-size: 14px;
+    box-shadow: 0 4px 16px rgba(56, 189, 248, 0.16);
   }
-  .tag.gold { color: var(--gold); }
-  h1 { font-size: 21px; font-weight: 800; margin-top: 5px; letter-spacing: 0.01em; }
-  h2 { font-size: 19px; font-weight: 800; margin-top: 6px; }
-  .sub { color: var(--muted); font-size: 12.2px; margin-top: 6px; line-height: 1.5; }
 
-  .stat-strip {
+  .brand-text { min-width: 0; }
+  .brand-name {
+    font-size: 14px;
+    font-weight: 800;
+    color: #fff;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .status-dot.online {
+    background: var(--emerald);
+    box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
+  }
+  .brand-sub {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 1px;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .pill-stat {
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .icon-btn.active {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: var(--accent);
+  }
+  .icon-btn:active { transform: scale(0.94); }
+
+  /* ================= COMPACT PROFILE POPOVER (ONLY ON TAP AFTER LINKED!) ================= */
+  .profile-sheet {
+    padding: 14px 16px;
+    border-radius: 20px;
+    background: var(--surface-strong);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    animation: fadeSlide 0.2s ease;
+  }
+  @keyframes fadeSlide {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .ps-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .ps-metrics {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 8px;
-    margin-top: 14px;
-  }
-  .stat-box {
-    background: rgba(3, 10, 24, 0.75);
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    border-radius: 11px;
-    padding: 9px 6px;
-    text-align: center;
-  }
-  .stat-val { font-size: 14px; font-weight: 900; color: #fff; }
-  .stat-lbl { font-size: 9px; color: var(--muted); margin-top: 2px; letter-spacing: 0.08em; }
-
-  .mode-tabs {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 7px;
     margin-top: 12px;
   }
-  .mode-pill {
-    background: rgba(4, 14, 32, 0.88);
-    border: 1px solid rgba(56, 189, 248, 0.30);
-    color: #CBD5E1;
+  .ps-metric {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
     border-radius: 12px;
-    padding: 10px 6px;
-    font-size: 11px;
+    padding: 9px 8px;
+    text-align: center;
+  }
+  .ps-val { font-size: 14px; font-weight: 800; color: #fff; }
+  .ps-lbl { font-size: 9.5px; color: var(--muted); margin-top: 2px; font-weight: 600; }
+
+  /* ================= GLASS CARD BASE ================= */
+  .glass-card {
+    background: var(--surface);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 20px 18px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  .glass-card.quest-gold {
+    background: linear-gradient(165deg, rgba(30, 27, 15, 0.72), rgba(12, 18, 34, 0.85));
+    border-color: rgba(250, 204, 21, 0.34);
+  }
+
+  /* ================= ONE-TIME REGISTER BANNER (DISAPPEARS 100% AFTER LINKING!) ================= */
+  .reg-banner {
+    padding: 14px 16px;
+    border-radius: 20px;
+    background: linear-gradient(145deg, rgba(20, 34, 62, 0.78), rgba(11, 18, 36, 0.88));
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  .reg-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .reg-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 13px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: var(--accent);
+  }
+  .reg-copy { flex: 1; min-width: 0; }
+  .reg-title { font-size: 13.8px; font-weight: 800; color: #fff; }
+  .reg-sub { font-size: 11.5px; color: var(--text-2); margin-top: 2px; line-height: 1.4; }
+  .reg-btns {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .btn-primary-sm {
+    flex: 1;
+    height: 42px;
+    border-radius: 13px;
+    border: none;
+    text-decoration: none;
+    background: #F8FAFC;
+    color: #050811;
     font-weight: 800;
+    font-size: 12.8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(255, 255, 255, 0.14);
+    transition: transform 0.12s ease, opacity 0.15s;
+  }
+  .btn-primary-sm:active { transform: scale(0.97); }
+  .btn-ghost-sm {
+    height: 42px;
+    padding: 0 13px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-hi);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-ghost-sm:active { transform: scale(0.97); }
+
+  .manual-drawer {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .input-clean {
+    width: 100%;
+    height: 42px;
+    padding: 0 13px;
+    border-radius: 12px;
+    background: rgba(5, 8, 17, 0.72);
+    border: 1px solid var(--border-hi);
+    color: #fff;
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .input-clean:focus { border-color: var(--accent); }
+  .input-clean::placeholder { color: var(--muted); }
+
+  /* ================= LOBBY & MODE SEGMENTED CONTROL ================= */
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+  }
+  .eyebrow.gold {
+    color: var(--gold);
+    background: rgba(250, 204, 21, 0.12);
+    border-color: rgba(250, 204, 21, 0.3);
+  }
+
+  .hero-title {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    color: #fff;
+    margin-top: 12px;
+    line-height: 1.2;
+  }
+  .hero-desc {
+    font-size: 13px;
+    color: var(--text-2);
+    margin-top: 6px;
+    line-height: 1.5;
+  }
+
+  .section-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-top: 18px;
+    margin-bottom: 8px;
+  }
+
+  /* Apple-style Segmented Mode Bar */
+  .seg-control {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 4px;
+    border-radius: 15px;
+    background: rgba(5, 8, 17, 0.65);
+    border: 1px solid var(--border);
+  }
+  .mode-pill {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    border-radius: 11px;
+    padding: 10px 6px;
+    font-family: inherit;
+    font-size: 12.2px;
+    font-weight: 700;
     cursor: pointer;
     text-align: center;
-    transition: all .15s ease;
+    transition: all 0.18s ease;
   }
-  .mode-pill .m-sub { display: block; font-size: 9.2px; color: var(--muted); margin-top: 2px; font-weight: 600; }
+  .mode-pill .m-sub {
+    display: block;
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--muted);
+    margin-top: 2px;
+  }
   .mode-pill.active {
-    background: linear-gradient(135deg, rgba(0, 229, 255, 0.24), rgba(37, 99, 235, 0.36));
-    border-color: var(--cyan);
+    background: rgba(255, 255, 255, 0.11);
     color: #fff;
-    box-shadow: 0 0 14px rgba(0, 229, 255, 0.2);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   }
-  .mode-pill.active .m-sub { color: #BAE6FD; }
+  .mode-pill.active .m-sub { color: var(--accent); }
 
+  /* Subject Grid */
   .grid-sub {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 9px;
-    margin-top: 10px;
   }
   .sub-btn {
-    background: rgba(5, 16, 36, 0.88);
-    border: 1px solid rgba(56, 189, 248, 0.30);
-    color: var(--text);
-    border-radius: 12px;
-    padding: 11px 10px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid var(--border);
+    color: #fff;
+    border-radius: 15px;
+    padding: 12px 13px;
+    font-family: inherit;
     font-weight: 700;
-    font-size: 12.8px;
+    font-size: 13.5px;
     cursor: pointer;
-    transition: transform .12s, border-color .15s, background .15s;
     text-align: left;
+    transition: all 0.15s ease;
   }
-  .sub-btn .sub-meta { display: block; font-size: 10px; color: var(--muted); margin-top: 3px; font-weight: 600; }
+  .sub-btn:active { transform: scale(0.97); }
+  .sub-btn .sub-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .sub-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+  .sub-btn .sub-meta {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 4px;
+    font-weight: 500;
+  }
   .sub-btn.active {
-    background: linear-gradient(135deg, rgba(0, 229, 255, 0.22), rgba(37, 99, 235, 0.35));
-    border-color: var(--cyan);
-    box-shadow: 0 0 16px rgba(0, 229, 255, 0.20);
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.55);
+    box-shadow: 0 6px 20px rgba(56, 189, 248, 0.12);
   }
   .sub-btn.active .sub-meta { color: #BAE6FD; }
 
+  /* Subtle Bank Status Footer Strip */
+  .bank-meta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 16px;
+    padding: 10px 12px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+
+  /* Primary Flagship CTA Button */
   .cta {
     width: 100%;
-    border: 1px solid rgba(224, 242, 254, 0.72);
-    background: linear-gradient(95deg, #00E5FF, #2563EB);
-    color: #030917;
-    font-weight: 900;
-    font-size: 13px;
-    letter-spacing: 0.08em;
-    padding: 14px 16px;
-    border-radius: 12px;
+    height: 50px;
+    border: none;
+    border-radius: 15px;
+    background: linear-gradient(135deg, #38BDF8, #6366F1);
+    color: #fff;
+    font-family: inherit;
+    font-weight: 800;
+    font-size: 14px;
+    letter-spacing: 0.01em;
     cursor: pointer;
     margin-top: 14px;
     display: inline-flex;
@@ -284,302 +532,506 @@
     justify-content: center;
     gap: 8px;
     text-decoration: none;
-    box-shadow: 0 6px 20px rgba(0, 229, 255, 0.24);
-    transition: transform .12s;
+    box-shadow: 0 10px 26px rgba(56, 189, 248, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    transition: transform 0.12s ease, opacity 0.15s ease;
   }
   .cta:active { transform: scale(0.975); }
-  .cta:disabled { opacity: 0.42; cursor: not-allowed; box-shadow: none; }
+  .cta:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
   .cta.gold {
-    background: linear-gradient(95deg, #FEF08A, #F59E0B);
-    color: #030917;
-    box-shadow: 0 6px 20px rgba(245, 158, 11, 0.28);
+    background: linear-gradient(135deg, #FDE047, #F59E0B);
+    color: #090D16;
+    box-shadow: 0 10px 26px rgba(245, 158, 11, 0.28);
   }
   .cta.ghost {
-    background: rgba(12, 30, 58, 0.80);
-    color: #7DD3FC;
-    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-hi);
+    color: var(--text);
     box-shadow: none;
   }
 
-  /* Live Quiz Screen */
-  .hud-bar {
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    margin-bottom: 10px; font-size: 11.5px; font-weight: 800;
+  .quest-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 14px;
+  }
+  .q-meta-pill {
+    padding: 6px 11px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-2);
+  }
+
+  .reset-link {
+    display: inline-block;
+    margin-top: 14px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  .reset-link:hover { color: var(--text-2); }
+
+  /* ================= LIVE QUIZ FOCUS SCREEN ================= */
+  .quiz-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
   }
   .q-sub-chip {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 4px 10px; border-radius: 8px;
-    background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.48);
-    color: var(--cyan); font-size: 10.5px; font-weight: 800;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.13);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 700;
   }
   .timer-pill {
-    padding: 5px 11px; border-radius: 999px;
-    background: rgba(253, 224, 71, 0.14); border: 1px solid rgba(253, 224, 71, 0.6);
-    color: var(--gold); font-size: 12px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-hi);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .timer-pill.urgent {
-    background: rgba(239, 68, 68, 0.2); border-color: var(--danger);
-    color: #FCA5A5; animation: pulseWarn 0.9s infinite;
+    background: rgba(244, 63, 94, 0.18);
+    border-color: rgba(244, 63, 94, 0.55);
+    color: #FDA4AF;
+    animation: pulseWarn 0.9s infinite;
   }
-  @keyframes pulseWarn { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+  @keyframes pulseWarn { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
 
-  .dots-row { display: flex; gap: 5px; margin-bottom: 12px; flex-wrap: wrap; }
-  .q-dot {
-    height: 6px; flex: 1; min-width: 14px; border-radius: 999px;
-    background: rgba(148, 163, 184, 0.22);
-    transition: background .2s, box-shadow .2s;
+  .progress-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+    margin-bottom: 16px;
   }
-  .q-dot.done { background: var(--blue); }
-  .q-dot.current { background: var(--gold); box-shadow: 0 0 10px rgba(253, 224, 71, 0.7); }
+  .progress-fill {
+    height: 100%;
+    width: 10%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    transition: width 0.28s cubic-bezier(.22, 1, .36, 1);
+  }
 
   .cycle-banner {
-    background: rgba(253, 224, 71, 0.14);
-    border: 1px solid rgba(253, 224, 71, 0.55);
+    background: rgba(250, 204, 21, 0.12);
+    border: 1px solid rgba(250, 204, 21, 0.35);
     color: var(--gold);
-    border-radius: 10px; padding: 8px 11px; margin-bottom: 12px;
-    font-size: 11px; font-weight: 700; line-height: 1.4;
+    border-radius: 12px;
+    padding: 9px 12px;
+    margin-bottom: 12px;
+    font-size: 11.5px;
+    font-weight: 600;
   }
 
   .q-box {
-    background: rgba(3, 10, 24, 0.72);
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    border-radius: 12px;
-    padding: 15px 14px;
-    margin-bottom: 13px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 18px 16px;
+    margin-bottom: 14px;
   }
   .q-text {
-    font-size: 16px; font-weight: 700; line-height: 1.65;
-    overflow-x: auto; word-wrap: break-word;
+    font-size: 16.5px;
+    font-weight: 600;
+    line-height: 1.72;
+    color: #fff;
+    overflow-x: auto;
+    word-wrap: break-word;
   }
 
   .opt {
-    width: 100%; text-align: left;
-    background: rgba(5, 16, 36, 0.92);
-    border: 1.2px solid rgba(148, 163, 184, 0.28);
-    color: var(--text); border-radius: 12px;
-    padding: 13px 13px; margin-bottom: 9px;
-    font-size: 14px; font-weight: 600; cursor: pointer;
-    display: flex; align-items: center; gap: 11px;
-    transition: transform .1s, border-color .15s, background .15s, box-shadow .15s;
+    width: 100%;
+    text-align: left;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1.2px solid var(--border);
+    color: var(--text);
+    border-radius: 15px;
+    padding: 13px 14px;
+    margin-bottom: 9px;
+    font-family: inherit;
+    font-size: 14.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    transition: transform 0.1s ease, border-color 0.16s ease, background 0.16s ease;
   }
   .opt:active { transform: scale(0.985); }
-  .opt-body { flex: 1; overflow-x: auto; line-height: 1.48; }
-  .opt.selected {
-    border-color: var(--cyan);
-    background: linear-gradient(90deg, rgba(0, 229, 255, 0.18), rgba(37, 99, 235, 0.14));
-    box-shadow: 0 0 16px rgba(0, 229, 255, 0.18);
-  }
   .opt-key {
-    width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
-    background: rgba(56, 189, 248, 0.16); color: var(--blue);
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 12px; font-weight: 900;
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
+    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 800;
+    transition: all 0.16s ease;
   }
-  .opt.selected .opt-key { background: var(--cyan); color: #030917; border-color: #fff; }
+  .opt-body { flex: 1; overflow-x: auto; line-height: 1.5; }
+  .opt.selected {
+    background: rgba(56, 189, 248, 0.12);
+    border-color: var(--accent);
+    box-shadow: 0 6px 20px rgba(56, 189, 248, 0.12);
+  }
+  .opt.selected .opt-key {
+    background: var(--accent);
+    color: #050811;
+  }
 
-  /* Result Screen Ring & Review */
-  .ring-wrap { display: flex; flex-direction: column; align-items: center; margin: 12px 0 8px; }
-  .score-ring { position: relative; width: 136px; height: 136px; display: flex; align-items: center; justify-content: center; }
+  /* ================= RESULT & REVIEW SCREEN ================= */
+  .ring-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin: 10px 0 12px;
+  }
+  .score-ring {
+    position: relative;
+    width: 142px;
+    height: 142px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
   .score-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
   .score-center { text-align: center; z-index: 2; }
-  .score-pct { font-size: 30px; font-weight: 900; line-height: 1; }
-  .score-frac { font-size: 12px; color: var(--muted); margin-top: 4px; font-weight: 700; }
-  .pass { color: var(--green); }
-  .fail { color: var(--red); }
+  .score-pct { font-size: 32px; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
+  .score-frac { font-size: 11.5px; color: var(--muted); margin-top: 5px; font-weight: 700; }
+  .pass { color: var(--emerald); }
+  .fail { color: var(--rose); }
 
+  .verdict-text {
+    text-align: center;
+    font-weight: 700;
+    font-size: 15px;
+    line-height: 1.45;
+    color: #fff;
+  }
   .sync-box {
-    margin-top: 12px; padding: 11px 13px; border-radius: 11px; font-size: 11.8px;
-    background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.38);
-    color: #BAE6FD; line-height: 1.5;
+    margin-top: 12px;
+    padding: 11px 13px;
+    border-radius: 13px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    color: #BAE6FD;
+    text-align: center;
+    line-height: 1.45;
   }
   .sync-box.ok {
-    background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.55);
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.35);
     color: #A7F3D0;
   }
-  .rev-card {
-    background: rgba(4, 13, 30, 0.85);
-    border: 1px solid rgba(148, 163, 184, 0.20);
-    border-left: 3.5px solid var(--green);
-    border-radius: 12px;
-    padding: 12px 13px;
-    margin-top: 10px;
-    font-size: 13px;
-    line-height: 1.55;
-  }
-  .rev-card.bad { border-left-color: var(--red); }
-  .reset-link {
-    display: inline-block; margin-top: 12px; font-size: 11px; color: #64748B;
-    text-decoration: underline; cursor: pointer; background: none; border: none;
-  }
 
-  .katex { font-size: 1.06em !important; color: #F8FAFC; }
+  .rev-card {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--emerald);
+    border-radius: 15px;
+    padding: 13px 14px;
+    margin-top: 10px;
+    font-size: 13.5px;
+    line-height: 1.58;
+  }
+  .rev-card.bad { border-left-color: var(--rose); }
+
+  .katex { font-size: 1.05em !important; color: #F8FAFC; }
   .katex-display { overflow-x: auto; overflow-y: hidden; padding: 6px 0; margin: 6px 0 !important; }
   .hidden { display: none !important; }
 </style>
 </head>
 <body>
-<!-- INSTANT SOLO LEVELING FLOATING [ NOTIFICATION ] POPUP -->
+
+<!-- FLOATING SYSTEM TOAST -->
 <div id="slNotif" class="sl-notif" onclick="hideSlNotif()">
   <div class="sl-notif-head mono">
-    <span id="slNotifTag">[ ! SYSTEM NOTIFICATION ]</span>
-    <span style="font-size:9px;opacity:0.75;">TAP TO CLOSE</span>
+    <span id="slNotifTag">NOVAPULSE SYSTEM</span>
+    <span style="opacity:0.6;">TAP TO CLOSE</span>
   </div>
-  <div id="slNotifTitle" class="sl-notif-title mono">QUEST CLEARED!</div>
-  <div id="slNotifBody" class="sl-notif-body">Score auto-synced to NovaPulse!</div>
+  <div id="slNotifTitle" class="sl-notif-title">Synced</div>
+  <div id="slNotifBody" class="sl-notif-body">Score saved cleanly.</div>
 </div>
 
 <div class="wrap">
-  <!-- PERSISTENT TOP HUD BAR -->
-  <div class="top-hud">
-    <div class="brand-left">
-      <div class="hex-badge mono">S</div>
-      <div style="min-width:0;">
-        <div class="brand-title mono">THE SYSTEM • QUIZ</div>
-        <div id="hudUserLine" class="brand-sub mono">PLAYER: Guest • WEB MODE</div>
+  <!-- SLEEK MINIMAL TOP HEADER -->
+  <header class="top-bar">
+    <button id="btnProfileToggle" type="button" class="brand-trigger">
+      <div id="topRankOrb" class="rank-orb mono">N</div>
+      <div class="brand-text">
+        <div class="brand-name">
+          <span id="topPlayerName">NovaPulse Quiz</span>
+          <span id="topOnlineDot" class="status-dot"></span>
+        </div>
+        <div id="hudUserLine" class="brand-sub">Tap Register below to sync XP</div>
       </div>
+    </button>
+    <div class="top-actions">
+      <span id="solvedPill" class="pill-stat mono">0 solved</span>
+      <button id="btnSfx" type="button" class="icon-btn active" aria-label="Toggle Sound">
+        <svg id="sfxIconSvg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+      </button>
     </div>
-    <div class="hud-right">
-      <span id="solvedPill" class="mini-chip gold mono">0 SOLVED</span>
-      <button id="btnSfx" class="mini-chip green mono">SFX: ON</button>
+  </header>
+
+  <!-- EXPANDABLE PROFILE SHEET (ONLY WHEN USER TAPS TOP NAME AFTER REGISTERING) -->
+  <div id="profileSheet" class="profile-sheet hidden">
+    <div class="ps-top">
+      <div>
+        <div id="hpName" style="font-size:15px;font-weight:800;color:#fff;">Player</div>
+        <div id="hpSub" class="mono" style="font-size:10.5px;color:var(--muted);margin-top:2px;">Linked permanently in this browser</div>
+      </div>
+      <button id="btnUnlinkAccount" type="button" class="btn-ghost-sm" style="height:32px;padding:0 11px;font-size:11px;color:#FDA4AF;border-color:rgba(244,63,94,0.35);">Unlink</button>
+    </div>
+    <div class="ps-metrics mono">
+      <div class="ps-metric">
+        <div id="hpXp" class="ps-val" style="color:var(--accent);">--</div>
+        <div class="ps-lbl">TOTAL XP</div>
+      </div>
+      <div class="ps-metric">
+        <div id="hpCoins" class="ps-val" style="color:var(--gold);">--</div>
+        <div class="ps-lbl">COINS</div>
+      </div>
+      <div class="ps-metric">
+        <div id="hpStreak" class="ps-val" style="color:var(--emerald);">--</div>
+        <div class="ps-lbl">STREAK</div>
+      </div>
     </div>
   </div>
 
-  <!-- QUEST-LOCKED GATE SCREEN (ONLY THIS SHOWS WHEN LAUNCHED FROM DAILY/SPECIAL QUEST — NO PRACTICE BELOW!) -->
-  <div id="assignedQuestCard" class="holo gold-frame hidden">
+  <!-- ONE-TIME REGISTER THROUGH APP BANNER (COMPLETELY HIDDEN ONCE REGISTERED!) -->
+  <section id="appRegCard" class="reg-banner">
+    <div class="reg-row">
+      <div class="reg-icon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+        </svg>
+      </div>
+      <div class="reg-copy">
+        <div class="reg-title">Link NovaPulse App (1-Time)</div>
+        <div class="reg-sub">Save your profile once in this browser—this card disappears after linking and XP auto-syncs forever.</div>
+      </div>
+    </div>
+    <div class="reg-btns">
+      <a id="btnRegisterViaApp" href="novapulse://quiz?action=register" class="btn-primary-sm">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+        </svg>
+        Register Through App
+      </a>
+      <button id="btnToggleManualLink" type="button" class="btn-ghost-sm">Sync Key</button>
+    </div>
+    <div id="manualLinkBox" class="manual-drawer hidden">
+      <input id="inpManualName" class="input-clean" type="text" placeholder="Your Name (e.g. Arshad)" maxlength="28" />
+      <input id="inpManualUid" class="input-clean mono" type="text" placeholder="Paste App UID (optional)" />
+      <div style="display:flex;gap:8px;">
+        <button id="btnSaveManualLink" type="button" class="btn-primary-sm" style="height:38px;font-size:12px;">Save Permanently</button>
+        <button id="btnCancelManualLink" type="button" class="btn-ghost-sm" style="height:38px;">Cancel</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- QUEST-LOCKED GATE SCREEN (ONLY SHOWN WHEN OPENED FROM APP DAILY QUEST) -->
+  <section id="assignedQuestCard" class="glass-card quest-gold hidden">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-      <span class="tag gold mono">[ ACTIVE QUEST GATE ]</span>
-      <span id="aqBadge" class="mini-chip gold mono">DAILY MIX</span>
+      <span class="eyebrow gold">Active Daily Quest</span>
+      <span id="aqBadge" class="mono" style="font-size:10.5px;font-weight:800;color:var(--gold);">DAILY MIX</span>
     </div>
-    <h2 id="aqTitle">All-Subject Daily Mix Gate</h2>
-    <p id="aqDesc" class="sub">Complete today's assigned gate to earn XP & Coins. Your score auto-syncs to NovaPulse the instant you finish.</p>
+    <h2 id="aqTitle" class="hero-title" style="font-size:22px;">All-Subject Daily Mix</h2>
+    <p id="aqDesc" class="hero-desc">Clear today's quest gate to earn XP &amp; Coins. Your result syncs straight to NovaPulse.</p>
 
-    <div class="stat-strip mono">
-      <div class="stat-box">
-        <div id="aqStatQ" class="stat-val" style="color:var(--cyan);">10 MCQs</div>
-        <div class="stat-lbl">QUESTIONS</div>
-      </div>
-      <div class="stat-box">
-        <div id="aqStatPass" class="stat-val" style="color:var(--gold);">70%+</div>
-        <div class="stat-lbl">TO CLEAR</div>
-      </div>
-      <div class="stat-box">
-        <div id="aqStatUid" class="stat-val" style="color:var(--green);">AUTO</div>
-        <div class="stat-lbl">ID SYNC</div>
-      </div>
+    <div class="quest-pills mono">
+      <span id="aqStatQ" class="q-meta-pill" style="color:var(--accent);">10 MCQs • 30s</span>
+      <span id="aqStatPass" class="q-meta-pill" style="color:var(--gold);">70%+ to Pass</span>
+      <span id="aqStatUid" class="q-meta-pill" style="color:var(--emerald);">Auto Sync</span>
     </div>
 
-    <div id="aqScanNote" class="sub mono" style="margin-top:12px;">Loading question bank...</div>
-    <button id="btnStartAssigned" class="cta gold mono" disabled>ENTER QUEST GATE</button>
-  </div>
+    <div id="aqScanNote" class="bank-meta-bar">Scanning quiz packs...</div>
+    <button id="btnStartAssigned" type="button" class="cta gold" disabled>
+      Enter Quest Gate
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+    </button>
+  </section>
 
-  <!-- SCREEN 1: PRACTICE LOBBY (ONLY SHOWN IN PRACTICE / DIRECT WEB MODE — HIDDEN DURING QUEST MODE!) -->
-  <div id="screenLobby" class="holo">
-    <div class="tag mono">[ PRACTICE & CUSTOM GATES ]</div>
-    <h1>Board Ascension Quiz</h1>
-    <p class="sub">Full <b>KaTeX + mhchem LaTeX</b> rendering, auto-scans <b>01–20 JSON</b> packs per subject, and guarantees <b>ZERO repeats</b> until every question is solved.</p>
+  <!-- SCREEN 1: CLEAN PRACTICE LOBBY -->
+  <section id="screenLobby" class="glass-card">
+    <span class="eyebrow">UP Board Class 12 • Zero Repeat</span>
+    <h1 class="hero-title">Board Ascension Quiz</h1>
+    <p class="hero-desc">Fresh NCERT MCQs with crisp Math &amp; Chemistry formulas—no repeated questions until you finish the bank.</p>
 
-    <div class="stat-strip mono">
-      <div class="stat-box">
-        <div id="stSubjects" class="stat-val">--</div>
-        <div class="stat-lbl">SUBJECTS</div>
-      </div>
-      <div class="stat-box">
-        <div id="stFiles" class="stat-val" style="color:var(--cyan);">--</div>
-        <div class="stat-lbl">JSON FILES</div>
-      </div>
-      <div class="stat-box">
-        <div id="stUid" class="stat-val" style="color:var(--gold);">WEB</div>
-        <div class="stat-lbl">TRACKED ID</div>
-      </div>
-    </div>
-
-    <div class="tag mono" style="margin-top:16px;">1. CHOOSE PRACTICE MODE</div>
-    <div class="mode-tabs">
-      <button class="mode-pill active" data-mode="daily_mix">DAILY MIX<span class="m-sub">All Subjects</span></button>
-      <button class="mode-pill" data-mode="special">SPECIAL<span class="m-sub">1 Subject</span></button>
-      <button class="mode-pill" data-mode="speed_blitz">SPEED BLITZ<span class="m-sub">20s/Q Mix</span></button>
+    <div class="section-lbl">Mode</div>
+    <div class="seg-control">
+      <button type="button" class="mode-pill active" data-mode="daily_mix">Daily Mix<span class="m-sub">All Subjects</span></button>
+      <button type="button" class="mode-pill" data-mode="special">Subject<span class="m-sub">Pick 1 Topic</span></button>
+      <button type="button" class="mode-pill" data-mode="speed_blitz">Speed Blitz<span class="m-sub">20s / Q</span></button>
     </div>
 
     <div id="specialSubjectWrap" class="hidden">
-      <div class="tag mono" style="margin-top:14px;">2. PICK SUBJECT</div>
+      <div class="section-lbl">Choose Subject</div>
       <div id="subjectGrid" class="grid-sub"></div>
     </div>
 
-    <div id="bankStats" class="sub mono" style="margin-top:12px;">Auto-discovering JSON packs (01–20)...</div>
-    <button id="btnStart" class="cta mono" disabled>ENTER PRACTICE GATE</button>
-    <div style="text-align:center;">
-      <button id="btnResetSeen" class="reset-link mono">Reset Solved History</button>
+    <div class="bank-meta-bar">
+      <span id="bankStats">Loading question packs...</span>
+      <span id="bankCountsBadge" class="mono" style="color:var(--accent);font-weight:700;flex-shrink:0;">--</span>
     </div>
-  </div>
 
-  <!-- SCREEN 2: LIVE QUIZ -->
-  <div id="screenQuiz" class="holo hidden">
-    <div class="hud-bar mono">
-      <span id="hudSubject" class="q-sub-chip">DAILY MIX</span>
-      <span id="hudCounter" style="color:#E2E8F0;">Q 1 / 10</span>
-      <span id="hudTimer" class="timer-pill">05:00</span>
+    <button id="btnStart" type="button" class="cta" disabled>
+      <span id="btnStartText">Loading Quiz Bank...</span>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+    </button>
+
+    <div style="text-align:center;">
+      <button id="btnResetSeen" type="button" class="reset-link">Reset solved history</button>
     </div>
-    <div id="dotsRow" class="dots-row"></div>
-    <div id="cycleBanner" class="cycle-banner mono hidden"></div>
+  </section>
+
+  <!-- SCREEN 2: DISTRACTION-FREE LIVE QUIZ -->
+  <section id="screenQuiz" class="glass-card hidden">
+    <div class="quiz-top">
+      <span id="hudSubject" class="q-sub-chip">Daily Mix</span>
+      <span id="hudCounter" class="mono" style="font-size:12px;font-weight:700;color:var(--text-2);">1 / 10</span>
+      <span id="hudTimer" class="timer-pill mono">05:00</span>
+    </div>
+
+    <div class="progress-track">
+      <div id="quizProgressFill" class="progress-fill"></div>
+    </div>
+
+    <div id="cycleBanner" class="cycle-banner hidden"></div>
+
     <div class="q-box">
       <div id="qText" class="q-text">Loading question...</div>
     </div>
-    <div id="optList"></div>
-    <button id="btnNext" class="cta mono" disabled>NEXT QUESTION</button>
-  </div>
 
-  <!-- SCREEN 3: RESULT & AUTO-SYNC -->
-  <div id="screenResult" class="holo hidden">
-    <div class="tag mono" style="text-align:center;">[ GATE EVALUATION COMPLETE ]</div>
+    <div id="optList"></div>
+
+    <button id="btnNext" type="button" class="cta" disabled>Next Question</button>
+  </section>
+
+  <!-- SCREEN 3: RESULT & SOLUTION REVIEW -->
+  <section id="screenResult" class="glass-card hidden">
+    <div style="text-align:center;">
+      <span class="eyebrow">Evaluation Complete</span>
+    </div>
 
     <div class="ring-wrap">
       <div class="score-ring">
-        <svg width="136" height="136" viewBox="0 0 136 136">
-          <circle cx="68" cy="68" r="58" fill="none" stroke="rgba(148,163,184,0.2)" stroke-width="10" />
-          <circle id="ringArc" cx="68" cy="68" r="58" fill="none" stroke="#00E5FF" stroke-width="10"
-            stroke-linecap="round" stroke-dasharray="364.4" stroke-dashoffset="364.4"
+        <svg width="142" height="142" viewBox="0 0 142 142">
+          <circle cx="71" cy="71" r="60" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="10" />
+          <circle id="ringArc" cx="71" cy="71" r="60" fill="none" stroke="#38BDF8" stroke-width="10"
+            stroke-linecap="round" stroke-dasharray="377" stroke-dashoffset="377"
             style="transition: stroke-dashoffset 0.8s cubic-bezier(.22,1,.36,1);" />
         </svg>
-        <div class="score-center mono">
+        <div class="score-center">
           <div id="resPct" class="score-pct">0%</div>
-          <div id="resFrac" class="score-frac">0 / 10</div>
+          <div id="resFrac" class="score-frac mono">0 / 10</div>
         </div>
       </div>
     </div>
 
-    <div id="resVerdict" style="text-align:center;font-weight:800;font-size:14px;line-height:1.45;"></div>
-    <div id="syncStatus" class="sync-box mono">Auto-syncing result to THE SYSTEM...</div>
+    <div id="resVerdict" class="verdict-text"></div>
+    <div id="syncStatus" class="sync-box">Syncing result...</div>
 
-    <a id="btnOpenAppSync" href="#" class="cta gold mono">RETURN TO NOVAPULSE APP</a>
-    <button id="btnRetry" class="cta ghost mono">RETRY QUEST GATE</button>
+    <a id="btnOpenAppSync" href="#" class="cta gold">Return to NovaPulse App</a>
+    <button id="btnRetry" type="button" class="cta ghost">Play Next Gate</button>
 
-    <div class="tag mono" style="margin-top:20px;margin-bottom:4px;">DETAILED SOLUTION REVIEW</div>
+    <div class="section-lbl" style="margin-top:22px;">Answer Review</div>
     <div id="reviewList"></div>
-  </div>
+  </section>
 </div>
 
 <script>
 const DEFAULT_FIREBASE_DB_URL = "";
 const DEFAULT_MAX_FILE_INDEX = 20;
+const REG_STORAGE_KEY = "novapulse_app_registration_v4";
+
+function loadSavedRegistration() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REG_STORAGE_KEY) || "null");
+    if (raw && typeof raw === "object" && (raw.uid || raw.name)) return raw;
+  } catch {}
+  return null;
+}
+
+function saveRegistrationPermanent(uid, name, db) {
+  try {
+    const prev = loadSavedRegistration() || {};
+    const next = {
+      uid: (uid || prev.uid || "").trim(),
+      name: (name || prev.name || "Student").trim(),
+      db: (db || prev.db || DEFAULT_FIREBASE_DB_URL || "").replace(/\/+$/, ""),
+      linkedAt: prev.linkedAt || Date.now(),
+      updatedAt: Date.now()
+    };
+    localStorage.setItem(REG_STORAGE_KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return { uid: uid || "", name: name || "Student", db: db || "" };
+  }
+}
 
 const params = new URLSearchParams(window.location.search);
-const USER_UID = (params.get("uid") || "").trim();
-const USER_NAME = (params.get("name") || "Student").trim();
-const FIREBASE_DB = (params.get("db") || DEFAULT_FIREBASE_DB_URL || "").replace(/\/+$/, "");
+const paramUid = (params.get("uid") || "").trim();
+const paramName = (params.get("name") || "").trim();
+const paramDb = (params.get("db") || "").trim().replace(/\/+$/, "");
+const JUST_REGISTERED = params.get("registered") === "1";
+
+let activeReg = loadSavedRegistration();
+if (paramUid) {
+  activeReg = saveRegistrationPermanent(
+    paramUid,
+    paramName || (activeReg && activeReg.name) || "Student",
+    paramDb || (activeReg && activeReg.db) || DEFAULT_FIREBASE_DB_URL
+  );
+}
+
+let USER_UID = (activeReg && activeReg.uid) ? activeReg.uid : "";
+let USER_NAME = (activeReg && activeReg.name) ? activeReg.name : (paramName || "Student");
+let FIREBASE_DB = ((activeReg && activeReg.db) ? activeReg.db : (paramDb || DEFAULT_FIREBASE_DB_URL || "")).replace(/\/+$/, "");
 const TODAY_KEY = params.get("date") || new Date().toISOString().slice(0, 10);
 const FROM_QUEST = params.get("from") === "quest";
 const QUEST_ID = params.get("qid") || "";
 const QUEST_MODE = params.get("mode") || "daily_mix";
 const QUEST_SUBJECT = params.get("subject") || "ALL";
-const QUEST_TITLE = params.get("qtitle") || "All-Subject Daily Mix Gate";
+const QUEST_TITLE = params.get("qtitle") || "All-Subject Daily Mix";
 const QUEST_BADGE = params.get("qbadge") || "DAILY MIX";
 const QUEST_COUNT = Math.max(4, Math.min(25, parseInt(params.get("count") || "10", 10) || 10));
 const QUEST_PASS_PCT = Math.max(50, Math.min(95, parseInt(params.get("passPct") || "70", 10) || 70));
 const QUEST_SEC_PER_Q = Math.max(12, Math.min(60, parseInt(params.get("secPerQ") || "30", 10) || 30));
-
-const SEEN_STORAGE_KEY = USER_UID ? `novapulse_seen_by_sub_v2_${USER_UID}` : "novapulse_seen_by_sub_v2";
-const CYCLE_STORAGE_KEY = USER_UID ? `novapulse_cycle_by_sub_v2_${USER_UID}` : "novapulse_cycle_by_sub_v2";
 
 let manifest = null;
 let activeSubjects = [];
@@ -605,13 +1057,25 @@ const elResult = document.getElementById("screenResult");
 const elSubGrid = document.getElementById("subjectGrid");
 const elSpecWrap = document.getElementById("specialSubjectWrap");
 const elBankStats = document.getElementById("bankStats");
+const elBankCounts = document.getElementById("bankCountsBadge");
 const elAqScanNote = document.getElementById("aqScanNote");
 const elCycleBanner = document.getElementById("cycleBanner");
 const btnStart = document.getElementById("btnStart");
+const btnStartText = document.getElementById("btnStartText");
 const btnStartAssigned = document.getElementById("btnStartAssigned");
+const elProfileSheet = document.getElementById("profileSheet");
 
-// ================= SOLO LEVELING FLOATING [ NOTIFICATION ] =================
-function showSlNotif(tag, title, body, variant = "cyan", durationMs = 5600) {
+const SUB_COLORS = {
+  physics: "#38BDF8",
+  chemistry: "#34D399",
+  maths: "#FACC15",
+  english: "#A78BFA",
+  hindi: "#FB923C",
+  biology: "#F472B6"
+};
+
+// ================= FLOATING NOTIFICATION =================
+function showSlNotif(tag, title, body, variant = "cyan", durationMs = 4600) {
   const box = document.getElementById("slNotif");
   clearTimeout(slNotifTimer);
   box.className = "sl-notif" + (variant === "warn" ? " warn" : variant === "gold" ? " gold" : "");
@@ -626,7 +1090,7 @@ function hideSlNotif() {
   document.getElementById("slNotif").classList.remove("show");
 }
 
-// ================= WEB AUDIO SOLO LEVELING SFX =================
+// ================= SUBTLE WEB AUDIO SFX =================
 function playSfx(kind) {
   if (!sfxEnabled) return;
   try {
@@ -637,24 +1101,24 @@ function playSfx(kind) {
     const gain = audioCtx.createGain();
     osc.connect(gain); gain.connect(audioCtx.destination);
     if (kind === "tap") {
-      osc.type = "sine"; osc.frequency.setValueAtTime(860, now); osc.frequency.exponentialRampToValueAtTime(1240, now + 0.08);
-      gain.gain.setValueAtTime(0.08, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-      osc.start(now); osc.stop(now + 0.1);
+      osc.type = "sine"; osc.frequency.setValueAtTime(780, now); osc.frequency.exponentialRampToValueAtTime(1120, now + 0.06);
+      gain.gain.setValueAtTime(0.06, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.start(now); osc.stop(now + 0.08);
     } else if (kind === "open") {
-      osc.type = "triangle"; osc.frequency.setValueAtTime(440, now); osc.frequency.exponentialRampToValueAtTime(1080, now + 0.18);
-      gain.gain.setValueAtTime(0.11, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.start(now); osc.stop(now + 0.24);
+      osc.type = "triangle"; osc.frequency.setValueAtTime(440, now); osc.frequency.exponentialRampToValueAtTime(980, now + 0.16);
+      gain.gain.setValueAtTime(0.09, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.20);
+      osc.start(now); osc.stop(now + 0.22);
     } else if (kind === "clear") {
       osc.type = "triangle";
       osc.frequency.setValueAtTime(587, now);
-      osc.frequency.setValueAtTime(880, now + 0.10);
-      osc.frequency.setValueAtTime(1174, now + 0.20);
-      gain.gain.setValueAtTime(0.13, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-      osc.start(now); osc.stop(now + 0.47);
+      osc.frequency.setValueAtTime(880, now + 0.09);
+      osc.frequency.setValueAtTime(1174, now + 0.18);
+      gain.gain.setValueAtTime(0.11, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      osc.start(now); osc.stop(now + 0.44);
     } else {
-      osc.type = "sawtooth"; osc.frequency.setValueAtTime(220, now); osc.frequency.linearRampToValueAtTime(155, now + 0.24);
-      gain.gain.setValueAtTime(0.09, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-      osc.start(now); osc.stop(now + 0.30);
+      osc.type = "sawtooth"; osc.frequency.setValueAtTime(220, now); osc.frequency.linearRampToValueAtTime(155, now + 0.22);
+      gain.gain.setValueAtTime(0.07, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.start(now); osc.stop(now + 0.28);
     }
   } catch {}
 }
@@ -662,31 +1126,136 @@ function playSfx(kind) {
 document.getElementById("btnSfx").onclick = () => {
   sfxEnabled = !sfxEnabled;
   const b = document.getElementById("btnSfx");
-  b.textContent = sfxEnabled ? "SFX: ON" : "SFX: OFF";
-  b.className = sfxEnabled ? "mini-chip green mono" : "mini-chip mono";
+  b.classList.toggle("active", sfxEnabled);
+  document.getElementById("sfxIconSvg").innerHTML = sfxEnabled
+    ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>'
+    : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line>';
   if (sfxEnabled) playSfx("tap");
 };
 
-// ================= STRICT QUEST-MODE LOCK (NO PRACTICE CARD BELOW!) =================
-const uidShort = USER_UID ? `#${USER_UID.slice(0, 8).toUpperCase()}` : "WEB";
-document.getElementById("hudUserLine").textContent =
-  `PLAYER: ${USER_NAME} • ${USER_UID ? "ID " + uidShort : "WEB MODE"}`;
-document.getElementById("stUid").textContent = uidShort;
+// ================= REGISTRATION STATE (CARD VANISHES COMPLETELY AFTER LINK!) =================
+let uidShort = USER_UID ? `#${USER_UID.slice(0, 8).toUpperCase()}` : "GUEST";
+
+function refreshRegistrationUi() {
+  uidShort = USER_UID ? `#${USER_UID.slice(0, 8).toUpperCase()}` : "GUEST";
+  if (typeof updateSolvedPill === "function") updateSolvedPill();
+
+  const regCard = document.getElementById("appRegCard");
+  const topName = document.getElementById("topPlayerName");
+  const topSub = document.getElementById("hudUserLine");
+  const topDot = document.getElementById("topOnlineDot");
+  const topOrb = document.getElementById("topRankOrb");
+  const aqUidEl = document.getElementById("aqStatUid");
+
+  if (USER_UID) {
+    // COMPLETELY HIDE THE REGISTRATION CARD ONCE REGISTERED!
+    regCard.classList.add("hidden");
+    topName.textContent = USER_NAME;
+    topDot.classList.add("online");
+    topSub.textContent = `Linked ${uidShort} • Tap for stats`;
+    if (aqUidEl) aqUidEl.textContent = `ID ${uidShort}`;
+    document.getElementById("hpName").textContent = USER_NAME;
+    document.getElementById("hpSub").textContent = `ID ${uidShort} • Saved permanently`;
+    fetchLiveHunterProfile();
+  } else {
+    // Show 1-time registration banner only when NOT registered
+    regCard.classList.remove("hidden");
+    elProfileSheet.classList.add("hidden");
+    topName.textContent = "NovaPulse Quiz";
+    topDot.classList.remove("online");
+    topOrb.textContent = "N";
+    topSub.textContent = "Not linked • Guest mode";
+    if (aqUidEl) aqUidEl.textContent = "Guest Mode";
+  }
+}
+
+document.getElementById("btnProfileToggle").onclick = () => {
+  if (!USER_UID) return;
+  playSfx("tap");
+  elProfileSheet.classList.toggle("hidden");
+};
+
+async function fetchLiveHunterProfile() {
+  if (!USER_UID || !FIREBASE_DB) return;
+  try {
+    const res = await fetch(`${FIREBASE_DB}/system_profiles/${encodeURIComponent(USER_UID)}.json`, { cache: "no-cache" });
+    if (!res.ok) return;
+    const prof = await res.json();
+    if (!prof || typeof prof !== "object") return;
+    if (prof.playerName) {
+      USER_NAME = String(prof.playerName);
+      saveRegistrationPermanent(USER_UID, USER_NAME, FIREBASE_DB);
+      document.getElementById("topPlayerName").textContent = USER_NAME;
+      document.getElementById("hpName").textContent = USER_NAME;
+    }
+    const rCode = String(prof.rankCode || "E");
+    const xpVal = Number(prof.totalXp || 0);
+    const coinsVal = Number(prof.coins || 0);
+    const streakVal = Number(prof.streakDays || 0);
+    document.getElementById("topRankOrb").textContent = rCode;
+    document.getElementById("hudUserLine").textContent = `${rCode}-Rank • ${xpVal} XP • ${coinsVal} C`;
+    document.getElementById("hpXp").textContent = `${xpVal} XP`;
+    document.getElementById("hpCoins").textContent = `${coinsVal} C`;
+    document.getElementById("hpStreak").textContent = `${streakVal}d`;
+  } catch {}
+}
+
+document.getElementById("btnToggleManualLink").onclick = () => {
+  playSfx("tap");
+  document.getElementById("manualLinkBox").classList.toggle("hidden");
+};
+document.getElementById("btnCancelManualLink").onclick = () => {
+  document.getElementById("manualLinkBox").classList.add("hidden");
+};
+document.getElementById("btnSaveManualLink").onclick = () => {
+  const nm = (document.getElementById("inpManualName").value || "").trim() || "Student";
+  const rawUid = (document.getElementById("inpManualUid").value || "").trim();
+  const finalUid = rawUid || ("web_" + Date.now().toString(36));
+  const saved = saveRegistrationPermanent(finalUid, nm, FIREBASE_DB);
+  USER_UID = saved.uid;
+  USER_NAME = saved.name;
+  document.getElementById("manualLinkBox").classList.add("hidden");
+  refreshRegistrationUi();
+  playSfx("clear");
+  showSlNotif("PROFILE SAVED", `Welcome, ${USER_NAME}!`, "Saved permanently in this browser. Registration card hidden.", "cyan", 4200);
+};
+document.getElementById("btnUnlinkAccount").onclick = () => {
+  if (confirm("Unlink this NovaPulse account from this browser?")) {
+    localStorage.removeItem(REG_STORAGE_KEY);
+    USER_UID = "";
+    USER_NAME = "Student";
+    FIREBASE_DB = DEFAULT_FIREBASE_DB_URL;
+    refreshRegistrationUi();
+    try { window.history.replaceState({}, "", window.location.pathname); } catch {}
+  }
+};
+
+refreshRegistrationUi();
+
+if (JUST_REGISTERED && USER_UID) {
+  playSfx("clear");
+  showSlNotif(
+    "APP LINKED",
+    `${USER_NAME} Registered!`,
+    "Saved permanently in this browser—no need to register again.",
+    "gold",
+    4800
+  );
+  try { window.history.replaceState({}, "", window.location.pathname); } catch {}
+}
 
 if (FROM_QUEST) {
-  // Strictly hide Practice & Custom Gates card when coming from Daily / Special Quest!
   elLobby.classList.add("hidden");
   elAssignedCard.classList.remove("hidden");
   document.getElementById("aqBadge").textContent = QUEST_BADGE;
   document.getElementById("aqTitle").textContent = QUEST_TITLE;
-  document.getElementById("aqStatQ").textContent = `${QUEST_COUNT} • ${QUEST_SEC_PER_Q}s`;
-  document.getElementById("aqStatPass").textContent = `${QUEST_PASS_PCT}%+`;
-  document.getElementById("aqStatUid").textContent = uidShort;
-  document.getElementById("btnRetry").textContent = "RETRY QUEST GATE";
+  document.getElementById("aqStatQ").textContent = `${QUEST_COUNT} MCQs • ${QUEST_SEC_PER_Q}s`;
+  document.getElementById("aqStatPass").textContent = `${QUEST_PASS_PCT}%+ to Pass`;
+  document.getElementById("btnRetry").textContent = "Retry Quest Gate";
 } else {
   elAssignedCard.classList.add("hidden");
   elLobby.classList.remove("hidden");
-  document.getElementById("btnRetry").textContent = "PLAY NEXT UNSEEN GATE";
+  document.getElementById("btnRetry").textContent = "Play Next Unseen Gate";
 }
 
 // ================= KATEX + MHCHEM LATEX RENDERER =================
@@ -710,31 +1279,25 @@ function renderLatex(el) {
   }
 }
 
-// ================= GLOBAL ZERO-REPEAT ENGINE (ACROSS ALL FILES, MODES & CYCLES!) =================
-const GLOBAL_SEEN_KEY = USER_UID ? `novapulse_global_seen_v3_${USER_UID}` : "novapulse_global_seen_v3";
-const GLOBAL_CYCLE_KEY = USER_UID ? `novapulse_global_cycle_v3_${USER_UID}` : "novapulse_global_cycle_v3";
-const ALL_LOADED_QUESTIONS = new Map(); // canonicalKey -> normalized question object
+// ================= GLOBAL ZERO-REPEAT ENGINE =================
+function getGlobalSeenKey() { return USER_UID ? `novapulse_global_seen_v3_${USER_UID}` : "novapulse_global_seen_v3"; }
+function getGlobalCycleKey() { return USER_UID ? `novapulse_global_cycle_v3_${USER_UID}` : "novapulse_global_cycle_v3"; }
+const ALL_LOADED_QUESTIONS = new Map();
 
 function canonicalQuestionKey(q) {
-  // Normalize text (strip spaces/punctuation) so even re-indexed questions never repeat!
   const cleanQ = String(q.q || "").toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, "").slice(0, 120);
   if (cleanQ.length >= 16) return `q::${cleanQ}`;
   return String(q.id || "");
 }
-
 function loadGlobalSeenSet() {
   try {
-    const arr = JSON.parse(localStorage.getItem(GLOBAL_SEEN_KEY) || "[]");
+    const arr = JSON.parse(localStorage.getItem(getGlobalSeenKey()) || "[]");
     return new Set(Array.isArray(arr) ? arr.map(String) : []);
   } catch { return new Set(); }
 }
-
 function saveGlobalSeenSet(setObj) {
-  try {
-    localStorage.setItem(GLOBAL_SEEN_KEY, JSON.stringify(Array.from(setObj)));
-  } catch {}
+  try { localStorage.setItem(getGlobalSeenKey(), JSON.stringify(Array.from(setObj))); } catch {}
 }
-
 function markQuestionsSolved(qs) {
   const seen = loadGlobalSeenSet();
   for (const q of qs) {
@@ -745,48 +1308,27 @@ function markQuestionsSolved(qs) {
   saveGlobalSeenSet(seen);
   updateSolvedPill();
 }
-
 function getCurrentCycleNumber() {
-  try {
-    return Math.max(1, parseInt(localStorage.getItem(GLOBAL_CYCLE_KEY) || "1", 10) || 1);
-  } catch { return 1; }
+  try { return Math.max(1, parseInt(localStorage.getItem(getGlobalCycleKey()) || "1", 10) || 1); }
+  catch { return 1; }
 }
-
 function advanceGlobalCycle() {
   const nextCyc = getCurrentCycleNumber() + 1;
   try {
-    localStorage.setItem(GLOBAL_CYCLE_KEY, String(nextCyc));
-    // Keep only the last 3 questions so even when a full cycle finishes, immediate back-to-back repeats are minimized
+    localStorage.setItem(getGlobalCycleKey(), String(nextCyc));
     const seen = loadGlobalSeenSet();
-    const keepLast = Array.from(seen).slice(-3);
-    saveGlobalSeenSet(new Set(keepLast));
+    saveGlobalSeenSet(new Set(Array.from(seen).slice(-3)));
   } catch {}
   updateSolvedPill();
   return nextCyc;
 }
-
-function getTotalUniqueSolved() {
-  return loadGlobalSeenSet().size;
-}
-
+function getTotalUniqueSolved() { return loadGlobalSeenSet().size; }
 function updateSolvedPill() {
-  document.getElementById("solvedPill").textContent = `${getTotalUniqueSolved()} SOLVED`;
+  document.getElementById("solvedPill").textContent = `${getTotalUniqueSolved()} solved`;
 }
 
 // ================= AUTO 01–20 MULTI-FILE DISCOVERY =================
 function pad2(n) { return String(n).padStart(2, "0"); }
-
-function buildCandidatePaths(sub) {
-  const list = [];
-  const seenP = new Set();
-  const addP = (p) => { if (p && !seenP.has(p)) { seenP.add(p); list.push(p); } };
-  if (Array.isArray(sub.files)) for (const f of sub.files) addP(f);
-  const prefix = sub.prefix || `quiz/${sub.id}_`;
-  const fromIdx = Number.isInteger(sub.from) ? sub.from : 1;
-  const toIdx = Number.isInteger(sub.to) ? sub.to : DEFAULT_MAX_FILE_INDEX;
-  for (let i = fromIdx; i <= toIdx; i++) addP(`${prefix}${pad2(i)}.json`);
-  return list;
-}
 
 async function probeFileExists(path) {
   try {
@@ -822,7 +1364,7 @@ async function loadQuestionsFromFile(subObj, path) {
         subName: subObj.name
       };
       const ck = canonicalQuestionKey(item);
-      if (localSeenKeys.has(ck)) return; // Deduplicate inside the same file too!
+      if (localSeenKeys.has(ck)) return;
       localSeenKeys.add(ck);
       ALL_LOADED_QUESTIONS.set(ck, item);
       normalized.push(item);
@@ -864,7 +1406,6 @@ async function initManifestAndScan() {
     ? manifest.subjects
     : fallbackSubjects;
 
-  // Merge fallback short-prefix aliases (che_, phy_, math_, eng_, hin_, bio_) automatically so short names always get scanned!
   const subjects = rawSubjects.map(sub => {
     const fb = fallbackSubjects.find(x => x.id === sub.id);
     const extraPrefs = Array.isArray(sub.prefixes) ? [...sub.prefixes] : [];
@@ -889,9 +1430,7 @@ async function initManifestAndScan() {
       ? sub.prefixes
       : [sub.prefix || `quiz/${sub.id}_`];
     for (const pref of prefList) {
-      for (let i = fromIdx; i <= toIdx; i++) {
-        addCand(`${pref}${pad2(i)}.json`);
-      }
+      for (let i = fromIdx; i <= toIdx; i++) addCand(`${pref}${pad2(i)}.json`);
     }
     const checks = await Promise.all(candidates.map(async (p) => (await probeFileExists(p)) ? p : null));
     const found = checks.filter(Boolean);
@@ -917,17 +1456,17 @@ function isAlreadySolved(q, seenSet, pickedSet) {
 
 function renderLobby() {
   const totalFiles = activeSubjects.reduce((acc, s) => acc + s.availableFiles.length, 0);
-  document.getElementById("stSubjects").textContent = String(activeSubjects.length);
-  document.getElementById("stFiles").textContent = String(totalFiles);
-
   const globalSeen = loadGlobalSeenSet();
+
   elSubGrid.innerHTML = "";
   for (const s of activeSubjects) {
     const subSolved = Array.from(ALL_LOADED_QUESTIONS.values())
       .filter(q => q.subId === s.id && isAlreadySolved(q, globalSeen, null)).length;
+    const dotCol = SUB_COLORS[s.id] || "#38BDF8";
     const b = document.createElement("button");
+    b.type = "button";
     b.className = "sub-btn" + (selectedSpecialSubId === s.id ? " active" : "");
-    b.innerHTML = `${s.name}<span class="sub-meta">${s.availableFiles.length} pack${s.availableFiles.length > 1 ? "s" : ""} • ${subSolved} solved</span>`;
+    b.innerHTML = `<span class="sub-top"><span>${s.name}</span><span class="sub-dot" style="background:${dotCol};"></span></span><span class="sub-meta">${s.availableFiles.length} pack${s.availableFiles.length > 1 ? "s" : ""}${subSolved > 0 ? ` • ${subSolved} done` : ""}</span>`;
     b.onclick = () => {
       playSfx("tap");
       selectedSpecialSubId = s.id;
@@ -937,22 +1476,28 @@ function renderLobby() {
   }
 
   if (activeSubjects.length === 0) {
-    elBankStats.textContent = "No JSON quiz files found yet! Upload quiz/physics_01.json etc. to Vercel.";
-    elAqScanNote.textContent = "No JSON quiz packs found on server yet.";
+    const isLocalFile = window.location.protocol === "file:";
+    elBankStats.textContent = isLocalFile
+      ? "Local preview mode — deploy on Vercel to load quiz JSON packs."
+      : "No quiz packs found yet on server.";
+    elBankCounts.textContent = "0 packs";
+    elAqScanNote.textContent = elBankStats.textContent;
+    btnStartText.textContent = "Waiting for Quiz Packs";
     btnStart.disabled = true;
     btnStartAssigned.disabled = true;
     return;
   }
 
-  elBankStats.textContent = `Ready • ${activeSubjects.length} subject(s), ${totalFiles} JSON pack(s) active. Global Zero-Repeat ON.`;
-  elAqScanNote.textContent = `Gate Ready • ${totalFiles} JSON pack(s) • Global Zero-Repeat Active.`;
+  elBankStats.textContent = "Question bank synced • Zero-repeat active";
+  elBankCounts.textContent = `${activeSubjects.length} sub • ${totalFiles} packs`;
+  elAqScanNote.textContent = `Ready • ${totalFiles} pack(s) loaded`;
   btnStart.disabled = false;
   btnStartAssigned.disabled = false;
-  btnStart.textContent = chosenMode === "daily_mix"
-    ? "ENTER DAILY MIX (ALL SUBJECTS)"
+  btnStartText.textContent = chosenMode === "daily_mix"
+    ? "Start Daily Mix"
     : chosenMode === "speed_blitz"
-      ? "ENTER SPEED BLITZ (20s/Q)"
-      : `ENTER SPECIAL: ${(activeSubjects.find(s => s.id === selectedSpecialSubId)?.name || "SUBJECT").toUpperCase()}`;
+      ? "Start Speed Blitz"
+      : `Start ${activeSubjects.find(s => s.id === selectedSpecialSubId)?.name || "Subject"} Quiz`;
 }
 
 document.querySelectorAll(".mode-pill").forEach(btn => {
@@ -994,9 +1539,7 @@ async function collectUnseenAllSubjectsMix(neededCount, seenSet, globalPickedSet
   let cursor = 0;
   while (mixed.length < neededCount && buckets.some(b => cursor < b.length)) {
     for (const b of buckets) {
-      if (cursor < b.length && mixed.length < neededCount) {
-        mixed.push(b[cursor]);
-      }
+      if (cursor < b.length && mixed.length < neededCount) mixed.push(b[cursor]);
     }
     cursor++;
   }
@@ -1008,6 +1551,7 @@ async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, lab
   playSfx("open");
   btnStart.disabled = true;
   btnStartAssigned.disabled = true;
+  elProfileSheet.classList.add("hidden");
   elCycleBanner.classList.add("hidden");
   elCycleBanner.textContent = "";
 
@@ -1028,13 +1572,13 @@ async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, lab
         const nextCyc = advanceGlobalCycle();
         seenSet = loadGlobalSeenSet();
         chosenQs = await collectUnseenForSingleSubject(matchedSub, count, seenSet, globalPicked);
-        bannerMsg = `ALL QUESTIONS SOLVED! Starting Fresh Cycle #${nextCyc} — Zero Immediate Repeats.`;
+        bannerMsg = `All questions completed! Starting fresh Cycle #${nextCyc}.`;
       } else if (chosenQs.length < count) {
-        bannerMsg = `ONLY ${chosenQs.length} NEW QUESTIONS LEFT IN ${matchedSub.name.toUpperCase()} — NO REPEATS!`;
+        bannerMsg = `Final ${chosenQs.length} unseen question(s) in ${matchedSub.name}.`;
       }
     } else {
       if (wantsSingleSubject && !matchedSub) {
-        bannerMsg = `${subjectId.toUpperCase()} pack not uploaded yet — switched to All-Subject Mix.`;
+        bannerMsg = `${subjectId.toUpperCase()} pack not found — switched to All-Subject Mix.`;
         finalLabel = "All Subjects Mix";
       }
       chosenQs = await collectUnseenAllSubjectsMix(count, seenSet, globalPicked);
@@ -1042,9 +1586,9 @@ async function launchQuizSession({ mode, subjectId, count, passPct, secPerQ, lab
         const nextCyc = advanceGlobalCycle();
         seenSet = loadGlobalSeenSet();
         chosenQs = await collectUnseenAllSubjectsMix(count, seenSet, globalPicked);
-        bannerMsg = `ALL BANK QUESTIONS SOLVED! Starting Fresh Cycle #${nextCyc} — Zero Immediate Repeats.`;
+        bannerMsg = `All bank questions completed! Starting fresh Cycle #${nextCyc}.`;
       } else if (chosenQs.length < count && !bannerMsg) {
-        bannerMsg = `ONLY ${chosenQs.length} NEW QUESTIONS LEFT ACROSS BANK — NO REPEATS!`;
+        bannerMsg = `Final ${chosenQs.length} unseen question(s) in this cycle.`;
       }
     }
 
@@ -1094,12 +1638,12 @@ btnStartAssigned.onclick = () => {
 btnStart.onclick = () => {
   const defaultCnt = (manifest && manifest.defaultQuestionsPerQuiz) || 10;
   if (chosenMode === "speed_blitz") {
-    launchQuizSession({ mode: "speed_blitz", subjectId: "ALL", count: 8, passPct: 75, secPerQ: 20, label: "Speed Blitz Mix", qid: QUEST_ID });
+    launchQuizSession({ mode: "speed_blitz", subjectId: "ALL", count: 8, passPct: 75, secPerQ: 20, label: "Speed Blitz", qid: QUEST_ID });
   } else if (chosenMode === "special") {
     const sub = activeSubjects.find(s => s.id === selectedSpecialSubId) || activeSubjects[0];
     launchQuizSession({ mode: "special", subjectId: sub.id, count: defaultCnt, passPct: 70, secPerQ: 30, label: sub.name, qid: QUEST_ID });
   } else {
-    launchQuizSession({ mode: "daily_mix", subjectId: "ALL", count: defaultCnt, passPct: 70, secPerQ: 30, label: "All Subjects Mix", qid: QUEST_ID });
+    launchQuizSession({ mode: "daily_mix", subjectId: "ALL", count: defaultCnt, passPct: 70, secPerQ: 30, label: "Daily Mix", qid: QUEST_ID });
   }
 };
 
@@ -1126,16 +1670,11 @@ function updateTimerLabel() {
 
 function renderQuestion() {
   const q = quizQuestions[currentIdx];
-  document.getElementById("hudSubject").textContent = (q.subName || runningModeLabel).toUpperCase();
-  document.getElementById("hudCounter").textContent = `Q ${currentIdx + 1} / ${quizQuestions.length}`;
+  document.getElementById("hudSubject").textContent = q.subName || runningModeLabel;
+  document.getElementById("hudCounter").textContent = `${currentIdx + 1} / ${quizQuestions.length}`;
 
-  const dotsRow = document.getElementById("dotsRow");
-  dotsRow.innerHTML = "";
-  for (let i = 0; i < quizQuestions.length; i++) {
-    const d = document.createElement("div");
-    d.className = "q-dot" + (i === currentIdx ? " current" : (userAnswers[i] !== -1 ? " done" : ""));
-    dotsRow.appendChild(d);
-  }
+  const pctBar = Math.round(((currentIdx + 1) * 100) / Math.max(1, quizQuestions.length));
+  document.getElementById("quizProgressFill").style.width = `${pctBar}%`;
 
   const qEl = document.getElementById("qText");
   qEl.textContent = q.q;
@@ -1146,6 +1685,7 @@ function renderQuestion() {
   const letters = ["A", "B", "C", "D"];
   (q.options || []).forEach((optText, idx) => {
     const btn = document.createElement("button");
+    btn.type = "button";
     btn.className = "opt" + (userAnswers[currentIdx] === idx ? " selected" : "");
 
     const keySpan = document.createElement("span");
@@ -1169,7 +1709,7 @@ function renderQuestion() {
 
   const btnNext = document.getElementById("btnNext");
   btnNext.disabled = userAnswers[currentIdx] === -1;
-  btnNext.textContent = currentIdx === quizQuestions.length - 1 ? "FINISH & AUTO-SYNC" : "NEXT QUESTION";
+  btnNext.textContent = currentIdx === quizQuestions.length - 1 ? "Finish & Sync Score" : "Next Question";
 }
 
 document.getElementById("btnNext").onclick = () => {
@@ -1204,17 +1744,17 @@ async function finishQuiz() {
   document.getElementById("resFrac").textContent = `${score} / ${total} CORRECT`;
 
   const ring = document.getElementById("ringArc");
-  const circumference = 364.4;
-  ring.setAttribute("stroke", passed ? (pct >= 80 ? "#FDE047" : "#34D399") : "#FB7185");
+  const circumference = 377;
+  ring.setAttribute("stroke", passed ? (pct >= 80 ? "#FACC15" : "#10B981") : "#F43F5E");
   requestAnimationFrame(() => {
     ring.style.strokeDashoffset = String(circumference * (1 - pct / 100));
   });
 
   document.getElementById("resVerdict").textContent = passed
     ? (pct >= 80
-        ? `[ S-CLEAR ] ${runningModeLabel} Conquered! XP + Bonus Coins Unlocked`
-        : `[ GATE CLEARED ] ${runningModeLabel} Passed (${runningPassPct}%+ req)!`)
-    : `[ GATE FAILED ] Scored ${pct}% (Need ${runningPassPct}%+) — Retry Gate!`;
+        ? `S-Clear! ${runningModeLabel} mastered with bonus rewards.`
+        : `Gate Cleared! Passed ${runningModeLabel} (${runningPassPct}%+ req).`)
+    : `Scored ${pct}% — need ${runningPassPct}%+ to clear. Try once more!`;
 
   const syncParams = new URLSearchParams({
     quiz_sync: "1",
@@ -1227,13 +1767,12 @@ async function finishQuiz() {
   if (runningQuestId) syncParams.set("qid", runningQuestId);
   document.getElementById("btnOpenAppSync").href = `https://getnovapulse.vercel.app/?${syncParams.toString()}`;
 
-  // Instant Solo Leveling [ NOTIFICATION ] Popup right on finish!
   const syncEl = document.getElementById("syncStatus");
-  syncEl.className = "sync-box mono";
+  syncEl.className = "sync-box";
   let syncedOk = false;
 
   if (USER_UID && FIREBASE_DB) {
-    syncEl.textContent = `Auto-syncing ID ${uidShort} to THE SYSTEM...`;
+    syncEl.textContent = `Auto-syncing to NovaPulse (${uidShort})...`;
     try {
       const payload = {
         uid: USER_UID,
@@ -1254,21 +1793,19 @@ async function finishQuiz() {
       });
       if (putRes.ok) {
         syncedOk = true;
-        syncEl.className = "sync-box ok mono";
-        syncEl.textContent = `AUTO-SYNCED TO NOVAPULSE (${uidShort})! XP & Coins updated automatically.`;
+        syncEl.className = "sync-box ok";
+        syncEl.textContent = `Auto-synced to NovaPulse (${uidShort})! XP & Coins updated.`;
+        setTimeout(fetchLiveHunterProfile, 1200);
       } else {
-        syncEl.textContent = `ID ${uidShort} Ready — Tap RETURN TO NOVAPULSE APP to complete sync.`;
+        syncEl.textContent = `Ready to sync — tap Return to NovaPulse App below.`;
       }
     } catch {
-      syncEl.textContent = `ID ${uidShort} Ready — Tap RETURN TO NOVAPULSE APP to complete sync.`;
+      syncEl.textContent = `Ready to sync — tap Return to NovaPulse App below.`;
     }
   } else {
-    syncEl.textContent = "Practice completed! Tap RETURN TO NOVAPULSE APP anytime.";
-  }
-
-  // Notification is delivered in the NovaPulse app on auto-sync (no site overlay popup)
-  if (syncedOk) {
-    syncEl.textContent = `AUTO-SYNCED TO NOVAPULSE APP (${uidShort})! Check your System notification in the app.`;
+    syncEl.textContent = USER_UID
+      ? "Completed! Tap Return to NovaPulse App to sync your XP."
+      : "Practice complete! Link NovaPulse App once to save XP & Coins.";
   }
 
   // Detailed Solution Review
@@ -1281,16 +1818,16 @@ async function finishQuiz() {
     card.className = "rev-card" + (ok ? "" : " bad");
 
     const head = document.createElement("div");
-    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;font-size:10.5px;font-weight:800;";
+    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11px;font-weight:700;";
     head.className = "mono";
-    head.innerHTML = `<span style="color:${ok ? "#34D399" : "#FB7185"};">Q${idx + 1} • ${ok ? "CORRECT" : "WRONG"}</span><span style="color:#7DD3FC;">${(q.subName || "").toUpperCase()}</span>`;
+    head.innerHTML = `<span style="color:${ok ? "#10B981" : "#F43F5E"};">Q${idx + 1} • ${ok ? "Correct" : "Wrong"}</span><span style="color:#94A3B8;">${q.subName || ""}</span>`;
 
     const qLine = document.createElement("div");
-    qLine.style.fontWeight = "700";
+    qLine.style.fontWeight = "600";
     qLine.textContent = q.q;
 
     const yourLine = document.createElement("div");
-    yourLine.style.cssText = "color:#CBD5E1;margin-top:6px;font-size:12.5px;";
+    yourLine.style.cssText = "color:#94A3B8;margin-top:6px;font-size:12.5px;";
     yourLine.textContent = `Your Answer: ${picked >= 0 ? q.options[picked] : "Skipped"}`;
 
     const corrLine = document.createElement("div");
@@ -1304,7 +1841,7 @@ async function finishQuiz() {
 
     if (q.exp) {
       const expLine = document.createElement("div");
-      expLine.style.cssText = "color:#94A3B8;font-size:12px;margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);";
+      expLine.style.cssText = "color:#CBD5E1;font-size:12.2px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);";
       expLine.textContent = q.exp;
       card.appendChild(expLine);
     }
@@ -1318,7 +1855,6 @@ document.getElementById("btnRetry").onclick = () => {
   playSfx("tap");
   elResult.classList.add("hidden");
   if (FROM_QUEST) {
-    // Stay strictly locked to Quest Gate — NEVER reveal Practice Lobby!
     elLobby.classList.add("hidden");
     elAssignedCard.classList.remove("hidden");
   } else {
@@ -1330,12 +1866,24 @@ document.getElementById("btnRetry").onclick = () => {
 
 document.getElementById("btnResetSeen").onclick = () => {
   if (confirm("Reset your solved question history so old questions can appear again?")) {
-    localStorage.removeItem(GLOBAL_SEEN_KEY);
-    localStorage.removeItem(GLOBAL_CYCLE_KEY);
+    localStorage.removeItem(getGlobalSeenKey());
+    localStorage.removeItem(getGlobalCycleKey());
     updateSolvedPill();
     renderLobby();
   }
 };
+
+document.addEventListener("keydown", (ev) => {
+  if (elQuiz.classList.contains("hidden")) return;
+  if (ev.key >= "1" && ev.key <= "4") {
+    const idx = parseInt(ev.key, 10) - 1;
+    const btns = document.querySelectorAll("#optList .opt");
+    if (btns[idx]) btns[idx].click();
+  } else if (ev.key === "Enter") {
+    const btnN = document.getElementById("btnNext");
+    if (btnN && !btnN.disabled) btnN.click();
+  }
+});
 
 initManifestAndScan();
 </script>

@@ -254,370 +254,473 @@ object NovaWidgetEffectsEngine {
     }
 
     // 🌸 SAKURA: Curved 5-Petal Cherry Blossoms + Drifting Pink Petals
+    // ================= 1. LUSH SAKURA BLOSSOMS & CHERRY BRANCH (CINEMATIC ATMOSPHERIC!) =================
+
     private fun drawSakuraPetal(c: Canvas, cx: Float, cy: Float, size: Float, rotDeg: Float, alpha: Int) {
         c.save()
         c.translate(cx, cy)
         c.rotate(rotDeg)
-        val path = Path().apply {
+        val p = Path().apply {
             moveTo(0f, -size)
-            cubicTo(size * 0.78f, -size * 0.62f, size * 0.75f, size * 0.45f, 0f, size * 0.92f)
-            cubicTo(-size * 0.75f, size * 0.45f, -size * 0.78f, -size * 0.62f, 0f, -size)
+            cubicTo(size * 0.92f, -size * 0.55f, size * 0.78f, size * 0.62f, 0f, size)
+            cubicTo(-size * 0.78f, size * 0.62f, -size * 0.92f, -size * 0.55f, 0f, -size)
             close()
         }
-        val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val notch = Path().apply {
+            moveTo(-size * 0.14f, -size * 0.98f)
+            lineTo(0f, -size * 0.68f)
+            lineTo(size * 0.14f, -size * 0.98f)
+            close()
+        }
+        try { p.op(notch, Path.Op.DIFFERENCE) } catch (_: Throwable) {}
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, -size, 0f, size,
-                Color.argb(alpha, 255, 228, 242),
-                Color.argb(alpha, 244, 114, 182),
+                Color.argb(alpha.coerceIn(40, 255), 255, 232, 244),
+                Color.argb(alpha.coerceIn(40, 255), 244, 114, 182),
                 Shader.TileMode.CLAMP
             )
         }
-        val rimP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawPath(p, fill)
+        c.drawPath(p, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = (size * 0.09f).coerceAtLeast(1f)
-            color = Color.argb((alpha * 0.75f).toInt(), 255, 241, 248)
-        }
-        c.drawPath(path, fillP)
-        c.drawPath(path, rimP)
+            strokeWidth = (size * 0.08f).coerceAtLeast(0.8f)
+            color = Color.argb((alpha * 0.55f).toInt().coerceIn(20, 180), 255, 255, 255)
+        })
         c.restore()
     }
 
     private fun drawSakuraBlossom(c: Canvas, cx: Float, cy: Float, radius: Float, rotOffset: Float, alpha: Int) {
-        c.save()
-        c.translate(cx, cy)
-        c.rotate(rotOffset)
-        c.drawCircle(0f, 0f, radius * 1.45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(0f, 0f, radius * 1.45f, Color.argb(alpha / 3, 244, 114, 182), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(cx, cy, radius * 1.45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, cy, radius * 1.45f,
+                Color.argb((alpha * 0.42f).toInt().coerceIn(20, 120), 244, 114, 182),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
         })
         for (i in 0 until 5) {
-            c.save()
-            c.rotate(i * 72f)
-            drawSakuraPetal(c, 0f, -radius * 0.56f, radius * 0.50f, 0f, alpha)
-            c.restore()
+            val ang = rotOffset + i * 72f
+            val rad = Math.toRadians(ang.toDouble())
+            val px = cx + (radius * 0.56f * cos(rad)).toFloat()
+            val py = cy + (radius * 0.56f * sin(rad)).toFloat()
+            drawSakuraPetal(c, px, py, radius * 0.54f, ang + 90f, alpha)
         }
-        c.drawCircle(0f, 0f, radius * 0.22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(alpha, 253, 224, 71)
+        c.drawCircle(cx, cy, (radius * 0.24f).coerceAtLeast(2.4f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alpha.coerceIn(110, 255), 254, 240, 138)
         })
-        c.restore()
+        val stP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(alpha.coerceIn(120, 255), 251, 146, 60)
+        }
+        for (k in 0 until 6) {
+            val a = k * PI / 3.0
+            c.drawCircle(cx + (radius * 0.28f * cos(a)).toFloat(), cy + (radius * 0.28f * sin(a)).toFloat(), (radius * 0.07f).coerceAtLeast(1.1f), stP)
+        }
     }
 
     private fun drawSakuraEffect(c: Canvas, w: Float, h: Float, animPhase: Float) {
-        val scale = (minOf(w, h) / 440f).coerceAtLeast(0.45f)
-        // Soft sakura corner blush glow
-        c.drawCircle(w * 0.92f, h * 0.14f, w * 0.22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(w * 0.92f, h * 0.14f, w * 0.22f, Color.argb(56, 244, 114, 182), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        val m = minOf(w, h)
+        // Lush Blush-Sakura Top & Corner Atmospheric Glow Wash
+        c.drawRect(0f, 0f, w, h * 0.48f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, h * 0.48f,
+                intArrayOf(Color.argb(95, 251, 207, 232), Color.argb(38, 244, 114, 182), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+            )
         })
-        c.drawCircle(w * 0.08f, h * 0.88f, w * 0.18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(w * 0.08f, h * 0.88f, w * 0.18f, Color.argb(46, 249, 168, 212), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(w * 0.88f, h * 0.14f, m * 0.85f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.88f, h * 0.14f, m * 0.85f, Color.argb(92, 244, 114, 182), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+        c.drawCircle(w * 0.12f, h * 0.88f, m * 0.65f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.12f, h * 0.88f, m * 0.65f, Color.argb(56, 251, 182, 206), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         })
 
-        // Corner cherry blossoms (gentle rotation)
-        val spin = animPhase * 36f
-        drawSakuraBlossom(c, w * 0.92f, h * 0.24f, 18f * scale, 15f + spin, 220)
-        drawSakuraBlossom(c, w * 0.07f, h * 0.84f, 15f * scale, -22f - spin, 200)
-        drawSakuraBlossom(c, w * 0.52f, h * 0.11f, 12f * scale, 35f + spin * 0.7f, 185)
+        // Stylized Cherry Blossom Branch draping from top-right corner
+        val branch = Path().apply {
+            moveTo(w, h * 0.04f)
+            cubicTo(w * 0.86f, h * 0.14f, w * 0.78f, h * 0.08f, w * 0.64f, h * 0.22f)
+        }
+        val twig = Path().apply {
+            moveTo(w * 0.84f, h * 0.11f)
+            quadTo(w * 0.78f, h * 0.24f, w * 0.73f, h * 0.30f)
+        }
+        val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = (m * 0.016f).coerceIn(2.2f, 5.5f)
+            color = Color.argb(145, 92, 46, 72)
+        }
+        c.drawPath(branch, bPaint)
+        bPaint.strokeWidth *= 0.65f
+        c.drawPath(twig, bPaint)
 
-        // Drifting pink petals across the widget edges
-        val petals = listOf(
-            floatArrayOf(0.22f, 0.12f, 8.5f, 35f),
-            floatArrayOf(0.41f, 0.20f, 7.2f, -28f),
-            floatArrayOf(0.68f, 0.15f, 9.2f, 52f),
-            floatArrayOf(0.82f, 0.44f, 8.0f, -45f),
-            floatArrayOf(0.95f, 0.62f, 7.6f, 22f),
-            floatArrayOf(0.61f, 0.82f, 9.0f, -35f),
-            floatArrayOf(0.32f, 0.88f, 7.8f, 44f),
-            floatArrayOf(0.14f, 0.44f, 8.2f, -60f),
-            floatArrayOf(0.75f, 0.72f, 6.8f, 18f)
+        // Clustered 5-Petal Sakura Blooms along branch + corner
+        val br = (m * 0.095f).coerceIn(16f, 40f)
+        drawSakuraBlossom(c, w * 0.90f, h * 0.11f, br * 1.15f, animPhase * 22f, 230)
+        drawSakuraBlossom(c, w * 0.78f, h * 0.16f, br * 0.92f, -animPhase * 28f + 18f, 215)
+        drawSakuraBlossom(c, w * 0.68f, h * 0.22f, br * 0.74f, animPhase * 32f + 42f, 195)
+        drawSakuraBlossom(c, w * 0.85f, h * 0.27f, br * 0.68f, -animPhase * 20f + 70f, 185)
+        drawSakuraBlossom(c, w * 0.08f, h * 0.86f, br * 0.88f, animPhase * 18f + 12f, 175)
+
+        // 14 Drifting Layered Sakura Petals across full canvas
+        val petals = arrayOf(
+            floatArrayOf(0.10f, 0.16f, 1.05f, 28f, 195f),
+            floatArrayOf(0.24f, 0.28f, 0.78f, 115f, 165f),
+            floatArrayOf(0.38f, 0.12f, 0.92f, 62f, 185f),
+            floatArrayOf(0.52f, 0.22f, 0.72f, 155f, 160f),
+            floatArrayOf(0.61f, 0.42f, 0.86f, 45f, 175f),
+            floatArrayOf(0.82f, 0.56f, 1.00f, 130f, 190f),
+            floatArrayOf(0.92f, 0.74f, 0.84f, 210f, 170f),
+            floatArrayOf(0.72f, 0.82f, 0.95f, 18f, 185f),
+            floatArrayOf(0.46f, 0.86f, 0.80f, 92f, 160f),
+            floatArrayOf(0.28f, 0.72f, 0.88f, 165f, 175f),
+            floatArrayOf(0.16f, 0.52f, 0.70f, 240f, 150f),
+            floatArrayOf(0.42f, 0.58f, 0.62f, 80f, 130f),
+            floatArrayOf(0.58f, 0.70f, 0.68f, 195f, 145f),
+            floatArrayOf(0.94f, 0.42f, 0.74f, 310f, 165f)
         )
-        petals.forEachIndexed { idx, p ->
-            val driftY = (p[1] + animPhase * (0.55f + (idx % 3) * 0.15f)) % 1.0f
-            val driftX = (p[0] + sin((animPhase * 2.0 * PI + idx * 0.9).toDouble()).toFloat() * 0.032f + animPhase * 0.12f) % 1.0f
-            val rot = p[3] + animPhase * (if (idx % 2 == 0) 90f else -80f)
-            drawSakuraPetal(c, w * driftX, h * driftY, p[2] * scale, rot, 215)
+        val pBase = (m * 0.036f).coerceIn(7f, 17f)
+        for ((idx, pt) in petals.withIndex()) {
+            val fall = (pt[1] + animPhase * (0.45f + (idx % 3) * 0.18f)) % 1.14f - 0.07f
+            val sway = sin((animPhase * 2f * PI) + idx * 1.15).toFloat() * (w * 0.035f)
+            val px = (w * pt[0] + sway).coerceIn(-pBase, w + pBase)
+            val py = h * fall
+            drawSakuraPetal(c, px, py, pBase * pt[2], pt[3] + animPhase * 260f * (if (idx % 2 == 0) 1f else -1f), pt[4].toInt())
+        }
+
+        val bokehP = Paint(Paint.ANTI_ALIAS_FLAG)
+        for ((bx, by, brFrac) in arrayOf(
+            floatArrayOf(0.22f, 0.18f, 0.045f),
+            floatArrayOf(0.56f, 0.14f, 0.035f),
+            floatArrayOf(0.78f, 0.66f, 0.050f),
+            floatArrayOf(0.32f, 0.88f, 0.040f)
+        )) {
+            val r = m * brFrac
+            bokehP.shader = RadialGradient(w * bx, h * by, r, Color.argb(95, 255, 228, 242), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawCircle(w * bx, h * by, r, bokehP)
         }
     }
 
-    // ✨ GALAXY: Twinkling 4-Point Stars, Shooting Star Comets & Cosmic Dust
+    // ================= 2. DEEP GALAXY COSMOS & NEBULA (CINEMATIC ATMOSPHERIC!) =================
+
     private fun drawFourPointStar(c: Canvas, cx: Float, cy: Float, r: Float, paint: Paint) {
-        val path = Path().apply {
-            moveTo(cx, cy - r)
-            quadTo(cx + r * 0.15f, cy - r * 0.15f, cx + r, cy)
-            quadTo(cx + r * 0.15f, cy + r * 0.15f, cx, cy + r)
-            quadTo(cx - r * 0.15f, cy + r * 0.15f, cx - r, cy)
-            quadTo(cx - r * 0.15f, cy - r * 0.15f, cx, cy - r)
-            close()
+        val p = Path().apply {
+            moveTo(cx, cy - r); quadTo(cx, cy, cx + r, cy)
+            quadTo(cx, cy, cx, cy + r); quadTo(cx, cy, cx - r, cy)
+            quadTo(cx, cy, cx, cy - r); close()
         }
-        c.drawPath(path, paint)
+        c.drawPath(p, paint)
     }
 
     private fun drawGalaxyEffect(c: Canvas, w: Float, h: Float, animPhase: Float) {
-        val scale = (minOf(w, h) / 440f).coerceAtLeast(0.45f)
-
-        // Subtle cosmic nebula clouds in corners
-        c.drawCircle(w * 0.86f, h * 0.22f, w * 0.24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(w * 0.86f, h * 0.22f, w * 0.24f, Color.argb(66, 99, 102, 241), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        val m = minOf(w, h)
+        // Rich Multi-Color Cosmic Nebula Clouds
+        c.drawOval(RectF(-w * 0.15f, -h * 0.35f, w * 0.78f, h * 0.65f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.25f, h * 0.14f, maxOf(w, h) * 0.55f, Color.argb(105, 99, 102, 241), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         })
-        c.drawCircle(w * 0.14f, h * 0.84f, w * 0.20f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(w * 0.14f, h * 0.84f, w * 0.20f, Color.argb(56, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawOval(RectF(w * 0.32f, h * 0.18f, w * 1.15f, h * 1.18f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.78f, h * 0.72f, maxOf(w, h) * 0.55f, Color.argb(96, 168, 85, 247), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+        c.drawCircle(w * 0.86f, h * 0.18f, m * 0.68f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.86f, h * 0.18f, m * 0.68f, Color.argb(88, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         })
 
-        // Diagonal Shooting Star Comets!
-        val comets = listOf(
-            Triple(0.76f, 0.16f, 74f * scale),
-            Triple(0.48f, 0.78f, 56f * scale)
+        // Luminous Ringed Saturn Planet in Top-Right Corner
+        val plX = w * 0.88f
+        val plY = h * 0.22f
+        val plR = (m * 0.115f).coerceIn(18f, 44f)
+        c.drawCircle(plX, plY, plR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                plX - plR * 0.3f, plY - plR * 0.3f, plR * 1.3f,
+                intArrayOf(Color.argb(175, 196, 181, 253), Color.argb(145, 79, 70, 229), Color.argb(110, 15, 23, 42)),
+                floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP
+            )
+        })
+        c.save()
+        c.rotate(-24f, plX, plY)
+        c.drawOval(RectF(plX - plR * 1.95f, plY - plR * 0.42f, plX + plR * 1.95f, plY + plR * 0.42f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (plR * 0.16f).coerceIn(2.4f, 6.5f)
+            shader = LinearGradient(plX - plR * 1.95f, plY, plX + plR * 1.95f, plY, Color.argb(40, 56, 189, 248), Color.argb(195, 224, 242, 254), Shader.TileMode.CLAMP)
+        })
+        c.restore()
+
+        // Dramatic Shooting Star Comets
+        val comets = arrayOf(
+            floatArrayOf(0.68f, 0.14f, 0.22f, 0.18f),
+            floatArrayOf(0.34f, 0.72f, 0.17f, 0.14f),
+            floatArrayOf(0.86f, 0.62f, 0.14f, 0.11f)
         )
-        comets.forEachIndexed { idx, (cxF, cyF, len) ->
-            val shift = (animPhase * 0.26f) % 1.0f
-            val hx = w * ((cxF + shift) % 1.0f)
-            val hy = h * ((cyF + shift * 0.45f) % 1.0f)
-            val tx = hx - len
-            val ty = hy - len * 0.44f
+        for ((ci, cm) in comets.withIndex()) {
+            val shift = ((animPhase * 1.4f + ci * 0.33f) % 1f) * 0.18f
+            val hx = w * (cm[0] + shift)
+            val hy = h * (cm[1] + shift * 0.7f)
+            val tx = hx - w * cm[2]
+            val ty = hy - h * cm[3]
             c.drawLine(tx, ty, hx, hy, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                strokeWidth = 2.6f * scale
+                strokeWidth = (m * 0.014f).coerceIn(2.2f, 4.8f)
                 strokeCap = Paint.Cap.ROUND
-                shader = LinearGradient(tx, ty, hx, hy, Color.TRANSPARENT, Color.argb(235, 224, 242, 254), Shader.TileMode.CLAMP)
+                shader = LinearGradient(tx, ty, hx, hy, Color.TRANSPARENT, Color.argb(235, 240, 249, 255), Shader.TileMode.CLAMP)
             })
-            drawFourPointStar(c, hx, hy, 7.5f * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+            drawFourPointStar(c, hx, hy, (m * 0.042f).coerceIn(8f, 18f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
         }
 
-        // Twinkling 4-Point Cosmic Stars
-        val stars = listOf(
-            Triple(0.08f, 0.18f, 9.5f),
-            Triple(0.51f, 0.13f, 11.5f),
-            Triple(0.91f, 0.34f, 12.5f),
-            Triple(0.83f, 0.12f, 7.5f),
-            Triple(0.06f, 0.76f, 10.0f),
-            Triple(0.65f, 0.84f, 10.5f),
-            Triple(0.94f, 0.68f, 8.5f),
-            Triple(0.28f, 0.10f, 6.8f)
+        // Rich Starfield + Glowing 4-Point Starbursts
+        val stars = arrayOf(
+            floatArrayOf(0.08f, 0.14f, 1.35f), floatArrayOf(0.22f, 0.24f, 0.85f), floatArrayOf(0.42f, 0.12f, 1.15f),
+            floatArrayOf(0.58f, 0.28f, 0.90f), floatArrayOf(0.76f, 0.44f, 1.25f), floatArrayOf(0.92f, 0.82f, 1.10f),
+            floatArrayOf(0.14f, 0.78f, 1.30f), floatArrayOf(0.48f, 0.86f, 0.95f), floatArrayOf(0.68f, 0.88f, 1.15f),
+            floatArrayOf(0.28f, 0.56f, 0.80f)
         )
-        stars.forEachIndexed { idx, (sx, sy, sr) ->
-            val twinkle = 0.68f + 0.38f * sin((animPhase * 2.0 * PI * 2.0 + idx * 1.1).toDouble()).toFloat()
+        val starP = Paint(Paint.ANTI_ALIAS_FLAG)
+        val sBase = (m * 0.036f).coerceIn(7f, 16f)
+        for ((idx, st) in stars.withIndex()) {
+            val tw = 0.58f + 0.42f * sin((animPhase * 2f * PI) + idx * 1.3).toFloat()
+            val al = (245 * tw).toInt().coerceIn(80, 255)
+            val sx = w * st[0]; val sy = h * st[1]; val sr = sBase * st[2] * (0.82f + 0.22f * tw)
             val col = when (idx % 3) {
-                0 -> Color.parseColor("#FFFFFF")
-                1 -> Color.parseColor("#7DD3FC")
-                else -> Color.parseColor("#FDE047")
+                0 -> Color.argb(al, 255, 255, 255)
+                1 -> Color.argb(al, 125, 211, 252)
+                else -> Color.argb(al, 254, 240, 138)
             }
-            val glowP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(w * sx, h * sy, sr * 1.9f * scale, Color.argb(115, Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-            }
-            c.drawCircle(w * sx, h * sy, sr * 1.9f * scale * twinkle, glowP)
-            drawFourPointStar(c, w * sx, h * sy, sr * scale * twinkle, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
-        }
-
-        // Fine Cosmic Stardust Pinpoints
-        val dustP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 224, 242, 254) }
-        val dustCoords = floatArrayOf(
-            0.16f, 0.11f, 0.38f, 0.17f, 0.62f, 0.09f, 0.78f, 0.28f, 0.96f, 0.48f,
-            0.88f, 0.84f, 0.56f, 0.90f, 0.22f, 0.88f, 0.11f, 0.52f, 0.72f, 0.66f
-        )
-        var k = 0
-        while (k < dustCoords.size) {
-            c.drawCircle(w * dustCoords[k], h * dustCoords[k + 1], (1.8f + (k % 3) * 0.8f) * scale, dustP)
-            k += 2
-        }
-    }
-
-    // ✨ MYSTIC FIREFLIES: Glowing Warm Golden-Emerald Orbs + Light Wisps
-    private fun drawFirefliesEffect(c: Canvas, w: Float, h: Float, animPhase: Float) {
-        val scale = (minOf(w, h) / 440f).coerceAtLeast(0.45f)
-        val flies = listOf(
-            Triple(0.10f, 0.24f, true),
-            Triple(0.50f, 0.14f, false),
-            Triple(0.89f, 0.28f, true),
-            Triple(0.80f, 0.52f, false),
-            Triple(0.62f, 0.82f, true),
-            Triple(0.14f, 0.82f, false),
-            Triple(0.93f, 0.70f, true),
-            Triple(0.32f, 0.88f, true)
-        )
-        flies.forEachIndexed { idx, (fx, fy, isGold) ->
-            val bobX = fx + sin((animPhase * 2.0 * PI + idx * 1.4).toDouble()).toFloat() * 0.025f
-            val bobY = fy + cos((animPhase * 2.0 * PI + idx * 1.1).toDouble()).toFloat() * 0.032f
-            val pulse = 0.76f + 0.30f * sin((animPhase * 2.0 * PI * 2.0 + idx).toDouble()).toFloat()
-            val cx = w * bobX
-            val cy = h * bobY
-            val baseCol = if (isGold) Color.parseColor("#FDE047") else Color.parseColor("#34D399")
-            val rGlow = (17f + (idx % 3) * 5f) * scale * pulse
-            c.drawCircle(cx, cy, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(cx, cy, rGlow, Color.argb(145, Color.red(baseCol), Color.green(baseCol), Color.blue(baseCol)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawCircle(sx, sy, sr * 1.45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(sx, sy, sr * 1.45f, Color.argb((al * 0.42f).toInt(), Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
             })
-            c.drawCircle(cx, cy, 3.6f * scale * pulse, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+            starP.color = col
+            drawFourPointStar(c, sx, sy, sr, starP)
+        }
+        val dustP = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (i in 0 until 26) {
+            val dx = w * (((i * 37 + 13) % 97) / 97f)
+            val dy = h * (((i * 53 + 7) % 89) / 89f)
+            dustP.color = Color.argb(125 + (i * 19) % 115, 224, 242, 254)
+            c.drawCircle(dx, dy, (m * 0.0065f).coerceIn(1.3f, 2.9f), dustP)
         }
     }
 
-    // 🦋 MAGICAL GLOW: Glowing Vector Butterflies + Curved Neon Trails + Fairy Dust!
+    // ================= 3. MYSTIC FOREST FIREFLIES (CINEMATIC ATMOSPHERIC!) =================
+
+    private fun drawFirefliesEffect(c: Canvas, w: Float, h: Float, animPhase: Float) {
+        val m = minOf(w, h)
+        // Enchanted Emerald-Gold Twilight Forest Mist along bottom & edges
+        c.drawRect(0f, h * 0.48f, w, h, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, h * 0.48f, 0f, h,
+                intArrayOf(Color.TRANSPARENT, Color.argb(58, 16, 185, 129), Color.argb(115, 6, 78, 59)),
+                floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            )
+        })
+        c.drawCircle(w * 0.14f, h * 0.85f, m * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.14f, h * 0.85f, m * 0.72f, Color.argb(95, 250, 204, 21), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+        c.drawCircle(w * 0.86f, h * 0.22f, m * 0.65f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.86f, h * 0.22f, m * 0.65f, Color.argb(85, 52, 211, 153), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+
+        // Soft Luminous Floating Flight Arc
+        val arcP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (m * 0.008f).coerceIn(1.5f, 3.2f)
+            strokeCap = Paint.Cap.ROUND
+            shader = LinearGradient(w * 0.1f, h * 0.8f, w * 0.9f, h * 0.2f, Color.argb(120, 250, 204, 21), Color.argb(120, 52, 211, 153), Shader.TileMode.CLAMP)
+        }
+        val trail1 = Path().apply {
+            moveTo(w * 0.06f, h * 0.78f)
+            cubicTo(w * 0.28f, h * 0.62f, w * 0.56f, h * 0.88f, w * 0.88f, h * 0.54f)
+        }
+        c.drawPath(trail1, arcP)
+
+        // 14 Rich Layered Glowing Fireflies
+        val flies = arrayOf(
+            floatArrayOf(0.10f, 0.24f, 1.35f, 0f), floatArrayOf(0.24f, 0.74f, 1.55f, 1f),
+            floatArrayOf(0.38f, 0.16f, 1.15f, 0f), floatArrayOf(0.54f, 0.82f, 1.45f, 1f),
+            floatArrayOf(0.72f, 0.20f, 1.50f, 0f), floatArrayOf(0.86f, 0.36f, 1.30f, 1f),
+            floatArrayOf(0.92f, 0.76f, 1.45f, 0f), floatArrayOf(0.64f, 0.54f, 1.05f, 1f),
+            floatArrayOf(0.16f, 0.52f, 1.20f, 0f), floatArrayOf(0.42f, 0.62f, 0.95f, 1f),
+            floatArrayOf(0.78f, 0.70f, 1.35f, 0f), floatArrayOf(0.32f, 0.34f, 1.00f, 1f),
+            floatArrayOf(0.58f, 0.14f, 1.25f, 0f), floatArrayOf(0.88f, 0.14f, 1.10f, 1f)
+        )
+        val rBase = (m * 0.092f).coerceIn(18f, 44f)
+        val coreP = Paint(Paint.ANTI_ALIAS_FLAG)
+        for ((idx, fl) in flies.withIndex()) {
+            val pulse = 0.65f + 0.35f * sin((animPhase * 2f * PI) + idx * 1.1).toFloat()
+            val fx = w * fl[0] + cos((animPhase * 2f * PI) + idx).toFloat() * (w * 0.025f)
+            val fy = h * fl[1] + sin((animPhase * 2f * PI) + idx * 1.4).toFloat() * (h * 0.035f)
+            val rad = rBase * fl[2] * pulse
+            val isGold = fl[3] < 0.5f
+            val rCol = if (isGold) 253 else 52
+            val gCol = if (isGold) 224 else 211
+            val bCol = if (isGold) 71 else 153
+
+            c.drawCircle(fx, fy, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    fx, fy, rad,
+                    intArrayOf(
+                        Color.argb((225 * pulse).toInt().coerceIn(90, 255), 255, 255, 240),
+                        Color.argb((155 * pulse).toInt().coerceIn(55, 195), rCol, gCol, bCol),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.34f, 1f), Shader.TileMode.CLAMP
+                )
+            })
+            coreP.color = Color.argb((245 * pulse).toInt().coerceIn(140, 255), 255, 255, 255)
+            c.drawCircle(fx, fy, (rad * 0.16f).coerceIn(2.6f, 6.2f), coreP)
+        }
+    }
+
+    // ================= 4. MAGICAL AURORA & SPIRIT BUTTERFLIES (CINEMATIC ATMOSPHERIC!) =================
+
     private fun drawGlowingButterfly(
         c: Canvas,
         cx: Float,
         cy: Float,
         size: Float,
         rotDeg: Float,
-        c1: Int,
-        c2: Int,
-        wingFlap: Float
+        wingSpread: Float,
+        cOuter: Int,
+        cInner: Int
     ) {
         c.save()
         c.translate(cx, cy)
         c.rotate(rotDeg)
 
-        // Soft magical halo behind butterfly
-        c.drawCircle(0f, 0f, size * 1.65f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(0f, 0f, size * 1.65f, Color.argb(120, Color.red(c1), Color.green(c1), Color.blue(c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(0f, 0f, size * 1.9f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                0f, 0f, size * 1.9f,
+                Color.argb(145, Color.red(cOuter), Color.green(cOuter), Color.blue(cOuter)),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
         })
 
-        val flapScaleX = (0.72f + 0.28f * wingFlap).coerceIn(0.65f, 1.0f)
-        c.save()
-        c.scale(flapScaleX, 1f)
-
-        val wingFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(-size, -size, size, size, c1, c2, Shader.TileMode.CLAMP)
+        val sx = wingSpread.coerceIn(0.45f, 1.0f)
+        val wingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(-size, -size, size, size, cOuter, cInner, Shader.TileMode.CLAMP)
         }
-        val wingStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = (size * 0.085f).coerceAtLeast(1.2f)
+            strokeWidth = (size * 0.085f).coerceIn(1.2f, 3.0f)
             color = Color.argb(235, 255, 255, 255)
         }
 
-        // Left Upper + Lower Wings
         val leftUp = Path().apply {
-            moveTo(0f, -size * 0.10f)
-            cubicTo(-size * 0.45f, -size * 0.98f, -size * 1.25f, -size * 0.72f, -size * 0.92f, -size * 0.02f)
-            cubicTo(-size * 0.65f, size * 0.14f, -size * 0.22f, size * 0.08f, 0f, 0f)
+            moveTo(0f, -size * 0.1f)
+            cubicTo(-size * 0.5f * sx, -size * 1.1f, -size * 1.38f * sx, -size * 0.72f, -size * 1.15f * sx, size * 0.08f)
+            cubicTo(-size * 0.8f * sx, size * 0.34f, -size * 0.25f * sx, size * 0.18f, 0f, size * 0.06f)
+            close()
+        }
+        val rightUp = Path().apply {
+            moveTo(0f, -size * 0.1f)
+            cubicTo(size * 0.5f * sx, -size * 1.1f, size * 1.38f * sx, -size * 0.72f, size * 1.15f * sx, size * 0.08f)
+            cubicTo(size * 0.8f * sx, size * 0.34f, size * 0.25f * sx, size * 0.18f, 0f, size * 0.06f)
             close()
         }
         val leftDown = Path().apply {
-            moveTo(0f, size * 0.04f)
-            cubicTo(-size * 0.68f, size * 0.12f, -size * 0.85f, size * 0.78f, -size * 0.32f, size * 0.84f)
-            cubicTo(-size * 0.10f, size * 0.80f, -size * 0.04f, size * 0.36f, 0f, size * 0.18f)
-            close()
-        }
-        // Right Upper + Lower Wings
-        val rightUp = Path().apply {
-            moveTo(0f, -size * 0.10f)
-            cubicTo(size * 0.45f, -size * 0.98f, size * 1.25f, -size * 0.72f, size * 0.92f, -size * 0.02f)
-            cubicTo(size * 0.65f, size * 0.14f, size * 0.22f, size * 0.08f, 0f, 0f)
+            moveTo(0f, size * 0.08f)
+            cubicTo(-size * 0.78f * sx, size * 0.24f, -size * 0.94f * sx, size * 0.98f, -size * 0.34f * sx, size * 0.92f)
+            cubicTo(-size * 0.12f * sx, size * 0.82f, -size * 0.06f * sx, size * 0.42f, 0f, size * 0.22f)
             close()
         }
         val rightDown = Path().apply {
-            moveTo(0f, size * 0.04f)
-            cubicTo(size * 0.68f, size * 0.12f, size * 0.85f, size * 0.78f, size * 0.32f, size * 0.84f)
-            cubicTo(size * 0.10f, size * 0.80f, size * 0.04f, size * 0.36f, 0f, size * 0.18f)
+            moveTo(0f, size * 0.08f)
+            cubicTo(size * 0.78f * sx, size * 0.24f, size * 0.94f * sx, size * 0.98f, size * 0.34f * sx, size * 0.92f)
+            cubicTo(size * 0.12f * sx, size * 0.82f, size * 0.06f * sx, size * 0.42f, 0f, size * 0.22f)
             close()
         }
 
-        for (wp in arrayOf(leftUp, leftDown, rightUp, rightDown)) {
-            c.drawPath(wp, wingFill)
-            c.drawPath(wp, wingStroke)
+        for (wp in arrayOf(leftUp, rightUp, leftDown, rightDown)) {
+            c.drawPath(wp, wingPaint)
+            c.drawPath(wp, rimPaint)
         }
-        c.restore()
-
-        // Glowing body + tiny antennae
-        val bodyP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            strokeWidth = (size * 0.12f).coerceAtLeast(1.6f)
-            strokeCap = Paint.Cap.ROUND
-        }
-        c.drawLine(0f, -size * 0.35f, 0f, size * 0.42f, bodyP)
-        val antP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(215, 224, 242, 254)
-            style = Paint.Style.STROKE
-            strokeWidth = (size * 0.06f).coerceAtLeast(1f)
-            strokeCap = Paint.Cap.ROUND
-        }
-        c.drawLine(0f, -size * 0.32f, -size * 0.24f, -size * 0.68f, antP)
-        c.drawLine(0f, -size * 0.32f, size * 0.24f, -size * 0.68f, antP)
+        c.drawLine(0f, -size * 0.36f, 0f, size * 0.48f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; strokeWidth = (size * 0.13f).coerceIn(1.8f, 4.2f); strokeCap = Paint.Cap.ROUND
+        })
         c.restore()
     }
 
     private fun drawMagicalGlowEffect(c: Canvas, w: Float, h: Float, animPhase: Float) {
-        val scale = (minOf(w, h) / 440f).coerceAtLeast(0.45f)
-
-        // Sweeping Neon Light Trails (flowing behind butterflies!)
-        val trail1 = Path().apply {
-            moveTo(w * 0.52f, h * 0.08f)
-            cubicTo(w * 0.68f, h * 0.26f, w * 0.80f, h * 0.08f, w * 0.91f, h * 0.26f)
+        val m = minOf(w, h)
+        // Ethereal Iridescent Aurora Curtain Wash along Top!
+        val auroraTop = Path().apply {
+            moveTo(0f, 0f); lineTo(w, 0f); lineTo(w, h * 0.34f)
+            cubicTo(w * 0.72f, h * 0.48f, w * 0.34f, h * 0.14f, 0f, h * 0.38f)
+            close()
         }
-        c.drawPath(trail1, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3.2f * scale
-            strokeCap = Paint.Cap.ROUND
+        c.drawPath(auroraTop, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                w * 0.52f, h * 0.08f, w * 0.91f, h * 0.26f,
-                intArrayOf(Color.TRANSPARENT, Color.argb(165, 56, 189, 248), Color.argb(215, 192, 132, 252)),
-                null,
-                Shader.TileMode.CLAMP
+                0f, 0f, w, h * 0.42f,
+                intArrayOf(
+                    Color.argb(115, 0, 229, 255),
+                    Color.argb(95, 168, 85, 247),
+                    Color.argb(90, 236, 72, 153),
+                    Color.argb(72, 250, 204, 21)
+                ),
+                floatArrayOf(0f, 0.35f, 0.72f, 1f), Shader.TileMode.CLAMP
             )
         })
 
-        val trail2 = Path().apply {
-            moveTo(w * 0.03f, h * 0.62f)
-            cubicTo(w * 0.14f, h * 0.78f, w * 0.26f, h * 0.94f, w * 0.44f, h * 0.88f)
+        // Secondary luminous silk aurora wave ribbon
+        val silkRibbon = Path().apply {
+            moveTo(0f, h * 0.28f)
+            cubicTo(w * 0.28f, h * 0.08f, w * 0.68f, h * 0.42f, w, h * 0.18f)
         }
-        c.drawPath(trail2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawPath(silkRibbon, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.6f * scale
-            strokeCap = Paint.Cap.ROUND
-            shader = LinearGradient(
-                w * 0.03f, h * 0.62f, w * 0.44f, h * 0.88f,
-                intArrayOf(Color.TRANSPARENT, Color.argb(150, 244, 114, 182), Color.argb(200, 253, 224, 71)),
-                null,
-                Shader.TileMode.CLAMP
-            )
+            strokeWidth = (m * 0.042f).coerceIn(10f, 22f)
+            shader = LinearGradient(0f, 0f, w, 0f, Color.argb(65, 56, 189, 248), Color.argb(72, 232, 121, 249), Shader.TileMode.CLAMP)
+        })
+        c.drawPath(silkRibbon, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (m * 0.011f).coerceIn(2.2f, 4.8f)
+            shader = LinearGradient(0f, 0f, w, 0f, Color.argb(215, 224, 242, 254), Color.argb(215, 254, 240, 138), Shader.TileMode.CLAMP)
         })
 
-        // Glowing Butterflies with gentle animated wing flutter & hover
-        val flap = 0.5f + 0.5f * sin((animPhase * 2.0 * PI * 3.0).toDouble()).toFloat()
-        val hoverY = sin((animPhase * 2.0 * PI).toDouble()).toFloat() * 0.025f
+        // Bottom warm magenta-cyan aura glow
+        c.drawCircle(w * 0.16f, h * 0.90f, m * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.16f, h * 0.90f, m * 0.72f, Color.argb(88, 232, 121, 249), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+        c.drawCircle(w * 0.86f, h * 0.84f, m * 0.65f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(w * 0.86f, h * 0.84f, m * 0.65f, Color.argb(82, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+
+        // Hero Spirit Butterflies (properly scaled, glowing & crisp!)
+        val flap1 = 0.62f + 0.38f * sin(animPhase * 4f * PI).toFloat()
+        val flap2 = 0.62f + 0.38f * cos(animPhase * 4f * PI).toFloat()
+        val bSize = (m * 0.088f).coerceIn(17f, 38f)
 
         drawGlowingButterfly(
-            c,
-            w * 0.90f,
-            h * (0.26f + hoverY),
-            21f * scale,
-            -22f,
-            Color.parseColor("#00E5FF"),
-            Color.parseColor("#C084FC"),
-            flap
+            c, w * 0.87f, h * 0.24f + sin(animPhase * 2f * PI).toFloat() * (h * 0.04f),
+            bSize * 1.15f, -20f, flap1,
+            Color.parseColor("#00E5FF"), Color.parseColor("#818CF8")
         )
         drawGlowingButterfly(
-            c,
-            w * 0.09f,
-            h * (0.80f - hoverY),
-            16f * scale,
-            24f,
-            Color.parseColor("#FDE047"),
-            Color.parseColor("#F472B6"),
-            1f - flap * 0.5f
+            c, w * 0.12f, h * 0.80f + cos(animPhase * 2f * PI).toFloat() * (h * 0.03f),
+            bSize * 0.95f, 18f, flap2,
+            Color.parseColor("#FDE047"), Color.parseColor("#F472B6")
         )
         drawGlowingButterfly(
-            c,
-            w * 0.52f,
-            h * (0.14f + hoverY * 0.7f),
-            13f * scale,
-            14f,
-            Color.parseColor("#7DD3FC"),
-            Color.parseColor("#FDE047"),
-            flap
+            c, w * 0.56f, h * 0.14f + sin(animPhase * 2f * PI + 1.4).toFloat() * (h * 0.025f),
+            bSize * 0.72f, -12f, flap2,
+            Color.parseColor("#C084FC"), Color.parseColor("#38BDF8")
         )
 
-        // Magical Fairy Dust Sparkles along trails
-        val sparklePts = listOf(
-            Triple(0.64f, 0.16f, "#7DD3FC"),
-            Triple(0.77f, 0.14f, "#E879F9"),
-            Triple(0.84f, 0.38f, "#FDE047"),
-            Triple(0.22f, 0.86f, "#F472B6"),
-            Triple(0.36f, 0.89f, "#FDE047"),
-            Triple(0.60f, 0.84f, "#38BDF8")
+        // Fairy Stardust & Radiant Sparkles
+        val spPts = arrayOf(
+            floatArrayOf(0.24f, 0.18f, 1.15f), floatArrayOf(0.42f, 0.12f, 0.85f),
+            floatArrayOf(0.72f, 0.16f, 1.25f), floatArrayOf(0.80f, 0.46f, 0.90f),
+            floatArrayOf(0.26f, 0.86f, 1.10f), floatArrayOf(0.64f, 0.84f, 1.00f),
+            floatArrayOf(0.92f, 0.72f, 0.95f), floatArrayOf(0.10f, 0.38f, 0.85f)
         )
-        sparklePts.forEachIndexed { idx, (sx, sy, hex) ->
-            val pulse = 0.7f + 0.35f * sin((animPhase * 2.0 * PI * 2.0 + idx).toDouble()).toFloat()
-            val col = Color.parseColor(hex)
-            drawFourPointStar(c, w * sx, h * sy, (6.5f + (idx % 2) * 2.5f) * scale * pulse, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
+        val spP = Paint(Paint.ANTI_ALIAS_FLAG)
+        val spR = (m * 0.036f).coerceIn(7f, 16f)
+        for ((idx, sp) in spPts.withIndex()) {
+            val tw = 0.62f + 0.38f * sin((animPhase * 2f * PI) + idx * 1.2).toFloat()
+            spP.color = when (idx % 3) {
+                0 -> Color.argb((240 * tw).toInt(), 255, 255, 255)
+                1 -> Color.argb((230 * tw).toInt(), 125, 211, 252)
+                else -> Color.argb((230 * tw).toInt(), 254, 240, 138)
+            }
+            drawFourPointStar(c, w * sp[0], h * sp[1], spR * sp[2] * tw, spP)
         }
     }
-
-    // ================= LIVE ANIMATED MINI-WIDGET PREVIEW VIEW (ZERO PHOTO NEEDED!) =================
 
     class WidgetEffectPreviewView(context: Context) : View(context) {
         var previewEffectId: String = "none"

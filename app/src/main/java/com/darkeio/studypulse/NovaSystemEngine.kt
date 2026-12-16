@@ -451,12 +451,10 @@ object NovaSystemEngine {
         ShopItem("skin_ice", "Ice Monarch Skin", "Unlocks Winter Frost crystal hologram theme", 90, "SKIN", true, RarityTier.EPIC),
         ShopItem("pfp_halo_monarch", "PFP Anim: Monarch Fire", "Spinning Gold-Red fire ring animation around your Leaderboard avatar!", 110, "PFP_ANIM", true, RarityTier.LEGENDARY),
         ShopItem("skin_redgate", "Red Gate Crimson Skin", "Unlocks elite Red Gate glowing crimson theme", 120, "SKIN", true, RarityTier.LEGENDARY),
-        ShopItem("eff_cyber_grid", "Effect: Cyber Grid Scan", "Precision cyber-scanlines & electric cyan corner pulses on widget", 35, "ITEM", true, RarityTier.RARE),
-        ShopItem("eff_aurora_wave", "Effect: Aurora Neon Wave", "Northern-light cyan & violet glow wave across widget", 45, "ITEM", true, RarityTier.RARE),
-        ShopItem("eff_frost_shard", "Effect: Frost Shard Aura", "Sharp crystalline ice shards & frosted rim accents", 55, "ITEM", true, RarityTier.EPIC),
-        ShopItem("eff_monarch_spark", "Effect: Monarch Ember Sparks", "Golden & crimson floating spark particles on widget", 65, "ITEM", true, RarityTier.EPIC),
-        ShopItem("eff_shadow_mist", "Effect: Shadow Mist Veil", "Deep shadow-monarch violet mist & glowing rim", 75, "ITEM", true, RarityTier.EPIC),
-        ShopItem("eff_crimson_pulse", "Effect: Crimson Gate Pulse", "High-energy crimson-gold pulse aura on widget", 80, "ITEM", true, RarityTier.LEGENDARY)
+        ShopItem("eff_sakura", "Effect: Sakura Petals", "Drifting pink cherry-blossom flowers & soft sakura petals across widgets", 45, "ITEM", true, RarityTier.RARE),
+        ShopItem("eff_fireflies", "Effect: Mystic Fireflies", "Glowing warm golden-emerald firefly orbs & delicate light wisps", 50, "ITEM", true, RarityTier.RARE),
+        ShopItem("eff_galaxy", "Effect: Galaxy Cosmos", "Twinkling 4-point stars, diagonal shooting comets & cosmic stardust", 55, "ITEM", true, RarityTier.EPIC),
+        ShopItem("eff_magical_glow", "Effect: Magical Glow", "Glowing butterflies with fluttering wings, fairy light & neon trails", 65, "ITEM", true, RarityTier.LEGENDARY)
     )
 
     private val SOCIAL_PACKAGES = setOf(
@@ -600,16 +598,14 @@ object NovaSystemEngine {
     )
 
     val WIDGET_EFFECTS = listOf(
-        WidgetEffectDef("none", "Clean Minimal", "NONE", "Zero extra snow or particles — pure crisp hologram.", "#94A3B8", 0, true),
-        WidgetEffectDef("snow_free", "Winter Snow (Free)", "FREE", "Soft snow crystals & frost mist across widget (Free for all!).", "#BAE6FD", 0, true),
-        WidgetEffectDef("extra_snow_drifts", "Heavy Snow (Free)", "FREE", "Fluffy snowdrifts + hanging icicles + dense flakes (Free for all!).", "#38BDF8", 0, true),
-        WidgetEffectDef("snow_white_frost", "White Frost (Free)", "FREE", "Translucent snow-white glass surface across widget (Free for all!).", "#E0F2FE", 0, true),
-        WidgetEffectDef("eff_cyber_grid", "Cyber Grid Scan", "35 C", "Precision cyber-scanlines & electric cyan corner pulses.", "#00E5FF", 35, false),
-        WidgetEffectDef("eff_aurora_wave", "Aurora Neon Wave", "45 C", "Northern-light cyan & violet glow wave across widget.", "#38BDF8", 45, false),
-        WidgetEffectDef("eff_frost_shard", "Frost Shard Aura", "55 C", "Sharp crystalline ice shards & frosted rim accents.", "#7DD3FC", 55, false),
-        WidgetEffectDef("eff_monarch_spark", "Monarch Ember Sparks", "65 C", "Golden & crimson floating spark particles.", "#FDE047", 65, false),
-        WidgetEffectDef("eff_shadow_mist", "Shadow Mist Veil", "75 C", "Deep shadow-monarch violet mist & glowing rim.", "#C084FC", 75, false),
-        WidgetEffectDef("eff_crimson_pulse", "Crimson Gate Pulse", "80 C", "High-energy crimson-gold pulse aura on widget.", "#FB7185", 80, false)
+        WidgetEffectDef("none", "Clean Minimal", "NONE", "Zero particles or snow — pure clean glass look on all widgets.", "#94A3B8", 0, true),
+        WidgetEffectDef("snow_free", "Snowfall (Free)", "FREE", "Soft falling crystal snowflakes & light frosted glass mist (Free for all!).", "#BAE6FD", 0, true),
+        WidgetEffectDef("extra_snow_drifts", "Heavy Snow (Free)", "FREE", "Fluffy snowdrifts + hanging icicles + layered crystal flakes (Free for all!).", "#38BDF8", 0, true),
+        WidgetEffectDef("snow_white_frost", "White Frost (Free)", "FREE", "Translucent snow-white frosted glass surface (Free for all!).", "#E0F2FE", 0, true),
+        WidgetEffectDef("eff_sakura", "Sakura Petals", "45 C", "Drifting pink cherry-blossom flowers & floating sakura petals across widgets.", "#F472B6", 45, false),
+        WidgetEffectDef("eff_fireflies", "Mystic Fireflies", "50 C", "Glowing golden & emerald firefly orbs with soft radiant bokeh halos.", "#FDE047", 50, false),
+        WidgetEffectDef("eff_galaxy", "Galaxy Cosmos", "55 C", "Twinkling 4-point stars, diagonal shooting star comets & cosmic dust.", "#818CF8", 55, false),
+        WidgetEffectDef("eff_magical_glow", "Magical Glow", "65 C", "Glowing butterflies, soft fairy sparkles & sweeping neon light trails.", "#00E5FF", 65, false)
     )
 
     fun isSnowPackOwned(ctx: Context): Boolean = true
@@ -632,7 +628,8 @@ object NovaSystemEngine {
     fun getOwnedEffectIds(ctx: Context): Set<String> {
         val base = setOf("none", "snow_free", "extra_snow_drifts", "snow_white_frost")
         val saved = prefs(ctx).getStringSet("owned_widget_effects", emptySet()) ?: emptySet()
-        return base + saved
+        val devBonus = if (isDeveloperAccount()) WIDGET_EFFECTS.map { it.id }.toSet() else emptySet()
+        return base + saved + devBonus
     }
 
     fun getCustomEffectPhotoUri(ctx: Context, effectId: String): String {
@@ -3326,24 +3323,27 @@ object NovaSystemEngine {
 
         val effId = getActiveWidgetEffectId(ctx)
         val isWhite = (effId == "snow_white_frost" || snap.snowWhiteThemeActive) && !snap.penaltyActive
-        val isSnowBasic = effId == "snow_free" || effId == "extra_snow_drifts"
-        val isExtraSnow = effId == "extra_snow_drifts"
         val isMythicEquipped = snap.equippedTitleRarity == RarityTier.MYTHIC && !snap.penaltyActive
+        val colorCfg = NovaWidgetEffectsEngine.getWidgetColorConfig(ctx)
 
-        val accentHex = when {
-            snap.penaltyActive -> "#EF4444"
-            isMythicEquipped -> "#FDE047"
-            isWhite -> "#0284C7"
-            else -> snap.equippedSkin.primaryHex
-        }
-        val secHex = when {
-            snap.penaltyActive -> "#FB7185"
-            isMythicEquipped -> "#EF4444"
-            isWhite -> "#38BDF8"
-            else -> snap.equippedSkin.secondaryHex
-        }
-        val accent = Color.parseColor(accentHex)
-        val sec = Color.parseColor(secHex)
+        val defaultAccent = Color.parseColor(
+            when {
+                snap.penaltyActive -> "#EF4444"
+                isMythicEquipped -> "#FDE047"
+                isWhite -> "#0284C7"
+                else -> snap.equippedSkin.primaryHex
+            }
+        )
+        val defaultSec = Color.parseColor(
+            when {
+                snap.penaltyActive -> "#FB7185"
+                isMythicEquipped -> "#EF4444"
+                isWhite -> "#38BDF8"
+                else -> snap.equippedSkin.secondaryHex
+            }
+        )
+        val (accent, sec) = if (snap.penaltyActive) defaultAccent to defaultSec
+        else NovaWidgetEffectsEngine.resolveAccentPair(ctx, defaultAccent, defaultSec)
         val gold = Color.parseColor(if (isWhite) "#B45309" else "#FDE047")
         val textPrimary = if (isWhite) Color.parseColor("#0B1E3D") else Color.WHITE
         val textSub = if (isWhite) Color.parseColor("#334155") else Color.parseColor("#CBD5E1")
@@ -3352,21 +3352,29 @@ object NovaSystemEngine {
         val outerRect = RectF(10f, 10f, w - 10f, h - 10f)
         val cardPath = buildChamferPath(outerRect, 30f)
 
-        // 1. Backdrop Gradient (Snow-White Translucent Frost OR Obsidian Hologram)
+        // 1. Clean Glass Backdrop (Respects Custom Opacity & Glow — ZERO forced default snow!)
         c.drawPath(cardPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = if (isWhite) {
                 LinearGradient(
                     0f, 0f, w.toFloat(), h.toFloat(),
-                    intArrayOf(Color.parseColor("#EEF8FCFF"), Color.parseColor("#E6E6F4FF"), Color.parseColor("#ECDBEFFE")),
+                    intArrayOf(
+                        NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#F8FCFF"), colorCfg.glassOpacityPct),
+                        NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#E6F4FF"), colorCfg.glassOpacityPct),
+                        NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#DBEFFE"), colorCfg.glassOpacityPct)
+                    ),
                     floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
                 )
             } else {
-                val bgTopHex = if (snap.penaltyActive) "#2B0814" else snap.equippedSkin.bgTopHex
-                val bgBotHex = if (snap.penaltyActive) "#0C0207" else snap.equippedSkin.bgBotHex
+                val bgTopCol = Color.parseColor(if (snap.penaltyActive) "#2B0814" else snap.equippedSkin.bgTopHex)
+                val bgBotCol = Color.parseColor(if (snap.penaltyActive) "#0C0207" else snap.equippedSkin.bgBotHex)
                 LinearGradient(
                     0f, 0f, w.toFloat(), h.toFloat(),
-                    intArrayOf(Color.parseColor(bgTopHex), Color.parseColor("#040D1E"), Color.parseColor(bgBotHex)),
+                    intArrayOf(
+                        NovaWidgetEffectsEngine.applyGlassAlpha(bgTopCol, colorCfg.glassOpacityPct),
+                        NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#040D1E"), colorCfg.glassOpacityPct),
+                        NovaWidgetEffectsEngine.applyGlassAlpha(bgBotCol, colorCfg.glassOpacityPct)
+                    ),
                     floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
                 )
@@ -3376,90 +3384,28 @@ object NovaSystemEngine {
         c.save()
         c.clipPath(cardPath)
 
-        // 2. Ambient Rank Aura (left) + Winter Frost Top Cap (strictly background — ZERO text overlap!)
-        c.drawCircle(124f, 148f, 185f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                124f, 148f, 185f,
-                Color.argb(if (isWhite) 52 else 85, Color.red(accent), Color.green(accent), Color.blue(accent)),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
-        })
-
-        // Top Frost Mist
-        c.drawRect(RectF(10f, 10f, w - 10f, if (isExtraSnow) 72f else 54f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f, 10f, 0f, if (isExtraSnow) 72f else 54f,
-                Color.argb(if (isExtraSnow) 95 else 48, 224, 242, 254),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
-        })
-
-        // Extra Snowy Fluffy Snowdrift + Hanging Icicles along top rim!
-        if (isExtraSnow) {
-            val snowCap = Path().apply {
-                moveTo(10f, 10f); lineTo(w - 10f, 10f); lineTo(w - 10f, 24f)
-                cubicTo(w * 0.78f, 34f, w * 0.60f, 18f, w * 0.42f, 30f)
-                cubicTo(w * 0.25f, 38f, w * 0.12f, 20f, 10f, 28f)
-                close()
-            }
-            c.drawPath(snowCap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(0f, 10f, 0f, 36f, Color.argb(230, 255, 255, 255), Color.argb(90, 186, 230, 253), Shader.TileMode.CLAMP)
-            })
-            val icicleP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(175, 224, 242, 254) }
-            val icicleXs = floatArrayOf(46f, 206f, 456f, 668f, 842f)
-            for (ix in icicleXs) {
-                val ic = Path().apply {
-                    moveTo(ix - 6f, 22f); lineTo(ix + 6f, 22f); lineTo(ix, 40f); close()
-                }
-                c.drawPath(ic, icicleP)
-            }
-        }
-
-        if (isSnowBasic || isExtraSnow) {
-            val crystalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 2.0f
-                strokeCap = Paint.Cap.ROUND
-                color = if (isWhite) Color.argb(120, 2, 132, 199) else Color.argb(if (isExtraSnow) 145 else 105, 224, 242, 254)
-            }
-            drawCrystalSnowflake(c, 456f, 52f, 11f, crystalPaint)
-            drawCrystalSnowflake(c, 818f, 136f, 15f, crystalPaint)
-            drawCrystalSnowflake(c, 58f, 212f, 11f, crystalPaint)
-            if (isExtraSnow) {
-                drawCrystalSnowflake(c, 742f, 166f, 10f, crystalPaint)
-                drawCrystalSnowflake(c, 558f, 344f, 11f, crystalPaint)
-            }
-        } else if (effId == "eff_cyber_grid") {
-            val gP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f; color = Color.argb(46, 0, 229, 255) }
-            var gx = 240f
-            while (gx < w - 40f) { c.drawLine(gx, 24f, gx, h - 24f, gP); gx += 56f }
-        } else if (effId == "eff_aurora_wave") {
-            c.drawCircle(w * 0.68f, 44f, 175f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(w * 0.68f, 44f, 175f, Color.argb(85, 56, 189, 248), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-            })
-            c.drawCircle(w * 0.84f, 220f, 140f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(w * 0.84f, 220f, 140f, Color.argb(70, 168, 85, 247), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-            })
-        } else if (effId == "eff_frost_shard") {
-            val sP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.0f; color = Color.argb(120, 186, 230, 253) }
-            drawCrystalSnowflake(c, 460f, 54f, 12f, sP)
-            drawCrystalSnowflake(c, 816f, 138f, 14f, sP)
-        } else if (effId == "eff_monarch_spark") {
-            val spP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(185, 253, 224, 71) }
-            for ((sx0, sy0, sr0) in listOf(Triple(462f, 54f, 4.5f), Triple(816f, 138f, 5.5f), Triple(740f, 174f, 4f), Triple(562f, 342f, 4.5f), Triple(640f, 96f, 3.5f))) {
-                c.drawCircle(sx0, sy0, sr0, spP)
-            }
-        } else if (effId == "eff_shadow_mist") {
-            c.drawCircle(w * 0.72f, 150f, 180f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(w * 0.72f, 150f, 180f, Color.argb(82, 192, 132, 252), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-            })
-        } else if (effId == "eff_crimson_pulse") {
-            c.drawCircle(w * 0.76f, 80f, 165f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(w * 0.76f, 80f, 165f, Color.argb(85, 251, 113, 133), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        // 2. Ambient Rank Aura (respects user Glow slider) + Universal Real Particle Effect Layer!
+        val auraAlpha = ((colorCfg.glowPct * (if (isWhite) 52 else 90)) / 100).coerceIn(0, 95)
+        if (auraAlpha > 4) {
+            c.drawCircle(124f, 148f, 185f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    124f, 148f, 185f,
+                    Color.argb(auraAlpha, Color.red(accent), Color.green(accent), Color.blue(accent)),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
             })
         }
+
+        // Plug-in Real Particle Effects (none = 100% clean, snow_free, eff_sakura, eff_fireflies, eff_galaxy, eff_magical_glow!)
+        NovaWidgetEffectsEngine.drawWidgetEffectOverlay(
+            c = c,
+            w = w.toFloat(),
+            h = h.toFloat(),
+            effectId = effId,
+            isWhiteBg = isWhite,
+            animPhase = 0f
+        )
 
         val scanPaint = Paint().apply {
             color = if (isWhite) Color.argb(14, 2, 132, 199) else Color.argb(14, 125, 211, 252)

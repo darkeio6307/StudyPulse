@@ -6832,6 +6832,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildWidgetGallery() {
         widgetGalleryContainer.removeAllViews()
+        // Phase 2: Custom Widget Colour & Gradient Studio (Normal / Gradient + Opacity + Glow + Live Particle Preview!)
+        val studioCard = NovaWidgetEffectsEngine.buildColorStudioCard(
+            activity = this,
+            onOpenEffectsSection = {
+                switchTab(6)
+                selectSystemSubTabFn?.invoke(0)
+            },
+            onConfigApplied = {
+                refreshWidgetsAsync(force = true)
+            }
+        )
+        widgetGalleryContainer.addView(studioCard)
         val entries = listOf(
             WidgetEntry("Solo Leveling [SYSTEM] Status", "4×2", "Winter Frost hologram rank, XP bar, study progress & 1-tap Dungeon", SystemStatusWidgetProvider::class.java),
             WidgetEntry("3D Cyber HUD Clock & Weather", "4×2", "60-tick luxury ring clock, textured weather & star pill", ClockWeatherWidgetProvider::class.java),

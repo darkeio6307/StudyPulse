@@ -463,14 +463,14 @@ internal object LiquidGlassWidgetPainter {
     var activeEffectId: String = "none"
     @Volatile
     var activeColorConfig: NovaWidgetEffectsEngine.WidgetColorConfig = NovaWidgetEffectsEngine.WidgetColorConfig(
-        useCustom = false, isGradient = true, primaryHex = "#00E5FF", secondaryHex = "#FDE047", glassOpacityPct = 88, glowPct = 75
+        useCustom = false, isGradient = true, primaryHex = "#38BDF8", secondaryHex = "#A78BFA", glassOpacityPct = 24, glowPct = 65, surfaceStyle = "liquid_glass"
     )
 
     fun syncWinterFlags(context: Context) {
         activeEffectId = try { NovaSystemEngine.getActiveWidgetEffectId(context) } catch (_: Throwable) { "none" }
         activeExtraSnowy = activeEffectId == "extra_snow_drifts"
-        activeSnowWhite = activeEffectId == "snow_white_frost"
         activeColorConfig = try { NovaWidgetEffectsEngine.getWidgetColorConfig(context) } catch (_: Throwable) { activeColorConfig }
+        activeSnowWhite = activeEffectId == "snow_white_frost" || activeColorConfig.surfaceStyle == "frost_white"
     }
 
     fun palette(themeStyle: String): GlassPalette {
@@ -657,68 +657,104 @@ internal object LiquidGlassWidgetPainter {
         allowLightSurface: Boolean = false
     ) {
         val path = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
-        val useSnowWhite = activeSnowWhite && allowLightSurface
+        val cfg = activeColorConfig
+        val surf = if (activeEffectId == "snow_white_frost") "frost_white" else cfg.surfaceStyle
+        val useSnowWhite = (surf == "frost_white") && allowLightSurface
 
-        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = if (useSnowWhite) {
-                LinearGradient(
-                    rect.left, rect.top, rect.right, rect.bottom,
-                    intArrayOf(Color.parseColor("#EEF8FCFF"), Color.parseColor("#E8E6F4FF"), Color.parseColor("#EED9EEFF")),
-                    floatArrayOf(0f, 0.5f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            } else if (activeSnowWhite) {
-                // High-contrast Frosted Ice-Slate for XML white-text widgets (snowy vibe + 100% readable white text!)
-                LinearGradient(
-                    rect.left, rect.top, rect.right, rect.bottom,
-                    intArrayOf(Color.parseColor("#E01A365D"), Color.parseColor("#E613294B"), Color.parseColor("#E01E3A5F")),
-                    floatArrayOf(0f, 0.5f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            } else {
-                LinearGradient(
-                    rect.left, rect.top, rect.right, rect.bottom,
-                    intArrayOf(pal.bgLeft, pal.bgMid, pal.bgRight),
-                    floatArrayOf(0f, 0.5f, 1f),
-                    Shader.TileMode.CLAMP
-                )
+        when {
+            surf == "transparent" -> Unit // 100% Pure floating over wallpaper!
+            useSnowWhite -> {
+                val op = cfg.glassOpacityPct.coerceAtLeast(64)
+                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        rect.left, rect.top, rect.right, rect.bottom,
+                        intArrayOf(
+                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#FFFFFF"), op),
+                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#EFF6FF"), op),
+                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#E6F0FF"), op)
+                        ),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
             }
-        })
+            surf == "aurora" -> {
+                val op = cfg.glassOpacityPct.coerceAtLeast(58)
+                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        rect.left, rect.top, rect.right, rect.bottom,
+                        intArrayOf(
+                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#1E295E"), op),
+                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#13335C"), op),
+                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#351D5E"), op)
+                        ),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
+            }
+            else -> {
+                // iOS 26 CRYSTAL LIQUID GLASS (Translucent smoky-clear glass — ZERO muddy dark slab!)
+                val op = cfg.glassOpacityPct.coerceIn(6, 95)
+                val topW = ((op * 0.65f) + 22f).toInt().coerceIn(24, 95)
+                val midT = ((op * 1.45f) + 22f).toInt().coerceIn(30, 178)
+                val botT = ((op * 1.65f) + 26f).toInt().coerceIn(34, 195)
+                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        rect.left, rect.top, rect.right, rect.bottom,
+                        intArrayOf(
+                            Color.argb(topW, 255, 255, 255),
+                            Color.argb(midT, 24, 38, 64),
+                            Color.argb(botT, 16, 26, 48)
+                        ),
+                        floatArrayOf(0f, 0.42f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
+            }
+        }
 
         c.save()
         c.clipPath(path)
 
-        val rGlow = maxOf(rect.width(), rect.height()) * 0.42f
-        c.drawCircle(rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.28f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.28f, rGlow,
-                Color.argb(glow1Alpha, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
-        })
-        c.drawCircle(rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow,
-                Color.argb(glow2Alpha, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
-        })
-
-        c.drawRect(
-            RectF(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.44f),
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    0f, rect.top, 0f, rect.top + rect.height() * 0.44f,
-                    Color.argb(25, 255, 255, 255),
-                    Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP
-                )
+        if (surf != "transparent") {
+            val gScale = cfg.glowPct / 100f
+            val g1 = (glow1Alpha * gScale).toInt().coerceIn(0, 56)
+            val g2 = (glow2Alpha * gScale).toInt().coerceIn(0, 46)
+            val rGlow = maxOf(rect.width(), rect.height()) * 0.46f
+            if (g1 > 4) {
+                c.drawCircle(rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.28f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.28f, rGlow,
+                        Color.argb(g1, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                        Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    )
+                })
             }
-        )
+            if (g2 > 4) {
+                c.drawCircle(rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow,
+                        Color.argb(g2, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)),
+                        Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    )
+                })
+            }
 
-        // Universal Particle Effect Layer (100% CLEAN when "none"; Snowfall, Sakura, Fireflies, Galaxy, Magical Glow when equipped!)
+            // Curved optical specular glass sheen
+            c.drawOval(
+                RectF(rect.left - rect.width() * 0.1f, rect.top - rect.height() * 0.55f, rect.right + rect.width() * 0.1f, rect.top + rect.height() * 0.34f),
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, rect.top, 0f, rect.top + rect.height() * 0.34f,
+                        Color.argb(if (useSnowWhite) 60 else 32, 255, 255, 255),
+                        Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    )
+                }
+            )
+        }
+
+        // Universal Particle Effect Layer
         val effNow = activeEffectId
         if (effNow != "none" && effNow.isNotBlank()) {
             c.save()
@@ -736,20 +772,25 @@ internal object LiquidGlassWidgetPainter {
 
         c.restore()
 
-        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokeW
-            shader = LinearGradient(
-                rect.left, rect.top, rect.right, rect.bottom,
-                intArrayOf(
-                    Color.argb(220, 224, 242, 254),
-                    Color.argb(195, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
-                    Color.argb(185, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
-                ),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        })
+        // Optical Liquid Glass Specular Rim (Razor-thin diagonal bright refraction!)
+        if (surf != "transparent") {
+            val thinRim = (strokeW * 0.72f).coerceIn(1.6f, 2.8f)
+            c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = thinRim
+                shader = LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    intArrayOf(
+                        Color.argb(215, 255, 255, 255),
+                        Color.argb(62, 255, 255, 255),
+                        Color.argb(85, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                        Color.argb(180, 255, 255, 255)
+                    ),
+                    floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+        }
     }
 
     fun renderFrostedCardBg(w: Int, h: Int, themeStyle: String, radiusPx: Float = 48f): Bitmap {

@@ -269,6 +269,8 @@ class MainActivity : AppCompatActivity() {
     private var tvBellUnreadBadge: TextView? = null
     private var btnTopAdmin: TextView? = null
     private var btnSideAdmin: TextView? = null
+    private var tvTopCoinChip: TextView? = null
+    private var tvAdminCoinBalanceSettings: TextView? = null
     private var tvSettingsAccountSummary: TextView? = null
     private var tvSettingsAccountRole: TextView? = null
 
@@ -826,6 +828,7 @@ class MainActivity : AppCompatActivity() {
             NovaSystemEngine.scheduleMorningWakeAlarm(this)
             NovaSystemEngine.restoreFromFirebaseIfEmpty(this)
             NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
+            NovaSystemEngine.startListeningForAdminCoinGifts(applicationContext)
         }
         safeRun("musicEngine") { NovaMusicEngine.addListener(novaMusicListener) }
 
@@ -872,6 +875,8 @@ class MainActivity : AppCompatActivity() {
         safeRun("cloudSyncResume") {
             syncCloudAuthUiState()
             NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
+            NovaSystemEngine.startListeningForAdminCoinGifts(applicationContext)
+            refreshTopCoinChip()
             NovaSystemEngine.syncQuizResultFromFirebase(applicationContext) { ok, msg ->
                 if (ok && uiInitialized && !isFinishing && !isDestroyed) {
                     NovaSystemUi.showFloatingSystemAlert(this, "QUEST CLEARED!", msg, isWarning = false, autoDismissMs = 6000L)
@@ -898,6 +903,7 @@ class MainActivity : AppCompatActivity() {
             NovaMusicEngine.removeListener(novaMusicListener)
             NovaLiveHub.shutdown()
             NovaSystemEngine.stopListeningForTodayQuizSync()
+            NovaSystemEngine.stopListeningForAdminCoinGifts()
         }
         mainHandler.removeCallbacksAndMessages(null)
         if (::weatherManager.isInitialized) {
@@ -5302,9 +5308,6 @@ class MainActivity : AppCompatActivity() {
         content.addView(makeSideRow("THE SYSTEM (Board Ascension)", "Rank E->S, Dungeon, Limits & Coin Shop", "system_bolt", "#00E5FF") {
             switchTab(6)
         })
-        content.addView(makeSideRow("App Settings & Permissions", "Profile, Formula PDFs, Weather & Anti-Kill", "settings_gear", "#7DD3FC") {
-            switchTab(4)
-        })
         content.addView(makeSideRow("Widgets & Style Studio", "13 Cyber-HUD widgets, themes & pill", "grid", "#FDE047") {
             switchTab(5)
         })
@@ -5361,6 +5364,18 @@ class MainActivity : AppCompatActivity() {
         applyTactileSpring(btnAdminSide, 0.95f)
         btnSideAdmin = btnAdminSide
         content.addView(btnAdminSide)
+
+        // Dedicated Bottom Settings Row (shifted cleanly from Top Bar into bottom of Sidebar)
+        content.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1)
+            ).apply { topMargin = dp(12); bottomMargin = dp(4) }
+            setBackgroundColor(Color.parseColor("#3338BDF8"))
+        })
+        content.addView(makeSideRow("App Settings & Permissions", "Profile, Formula PDFs, Weather & Anti-Kill", "settings_gear", "#7DD3FC") {
+            switchTab(4)
+        })
 
         // Compact Footer Links (Terms • About)
         val footRow = LinearLayout(this).apply {
@@ -5476,23 +5491,53 @@ class MainActivity : AppCompatActivity() {
             btnTopBell = bellWrap
             tvBellUnreadBadge = unreadDot
 
-            val settingsGearBtn = FrameLayout(this).apply {
-                tag = "top_settings_gear_btn"
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(6) }
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#CC08152C"))
-                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            val coinShopBtn = LinearLayout(this).apply {
+                tag = "top_coin_shop_btn"
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(34)
+                ).apply { marginEnd = dp(6) }
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#33F59E0B"), Color.parseColor("#2A0EA5E9"))
+                ).apply {
+                    cornerRadius = dp(17).toFloat()
+                    setStroke(dp(1), Color.parseColor("#BBFDE047"))
                 }
-                addView(ImageView(this@MainActivity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                    setImageDrawable(VectorGlyphDrawable("settings_gear", Color.parseColor("#CBD5E1"), 2.0f))
-                })
-                setOnClickListener { switchTab(4) }
+                setPadding(dp(7), dp(4), dp(10), dp(4))
+                setOnClickListener {
+                    switchTab(6)
+                    selectSystemSubTabFn?.invoke(3)
+                }
             }
+            val coinDot = TextView(this).apply {
+                text = "C"
+                setTextColor(Color.parseColor("#78350F"))
+                textSize = 9.5f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#D97706"))
+                ).apply { shape = GradientDrawable.OVAL }
+                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(5) }
+            }
+            val coinValTv = TextView(this).apply {
+                text = "${NovaSystemEngine.getSnapshot(this@MainActivity).coins}"
+                setTextColor(Color.parseColor("#FDE047"))
+                textSize = 11.2f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            tvTopCoinChip = coinValTv
+            coinShopBtn.addView(coinDot)
+            coinShopBtn.addView(coinValTv)
+            applyTactileSpring(coinShopBtn, 0.94f)
+
             topBarGroup.addView(adminPill, statusIdx)
             topBarGroup.addView(bellWrap, statusIdx + 1)
-            topBarGroup.addView(settingsGearBtn, statusIdx + 2)
+            topBarGroup.addView(coinShopBtn, statusIdx + 2)
         }
 
         // 2. Settings Account card is built lazily on first Settings tab open
@@ -5800,7 +5845,17 @@ class MainActivity : AppCompatActivity() {
             .start()
     }
 
+    private fun refreshTopCoinChip() {
+        try {
+            val coins = NovaSystemEngine.getSnapshot(this).coins
+            tvTopCoinChip?.text = "$coins"
+            tvAdminCoinBalanceSettings?.text = "Your Vault: $coins Coins  •  Send coins to yourself or any user"
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun syncCloudAuthUiState() {
+        refreshTopCoinChip()
         val user = NovaCloudHub.getCurrentUser()
         val isAdmin = NovaCloudHub.isCurrentUserAdmin()
 
@@ -5809,6 +5864,8 @@ class MainActivity : AppCompatActivity() {
         btnSideAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         btnHomeAddExam?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         tabSettings.findViewWithTag<View>("settings_admin_test_notif_btn")?.visibility =
+            if (isAdmin) View.VISIBLE else View.GONE
+        tabSettings.findViewWithTag<View>("settings_admin_coin_manager_card")?.visibility =
             if (isAdmin) View.VISIBLE else View.GONE
 
         val unread = NovaCloudHub.getUnreadNotificationCount(this)
@@ -7205,6 +7262,65 @@ class MainActivity : AppCompatActivity() {
         accBtnRow.addView(btnAccLogout)
         accountCard.addView(accBtnRow)
         settingsInner.addView(accountCard)
+
+        // ==================== ADMIN-ONLY CARD: COIN MANAGER (SELF & ANY USER) ====================
+        val adminCoinCard = makeGolCard("#99FDE047").apply {
+            tag = "settings_admin_coin_manager_card"
+            visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
+        }
+        adminCoinCard.addView(
+            makeCardHeader(
+                "Admin Coin Manager",
+                "Only visible to Admin • Credit yourself or any user live",
+                "star",
+                "#FDE047"
+            )
+        )
+        val tvAdmCoinBal = TextView(this).apply {
+            text = "Your Vault: ${NovaSystemEngine.getSnapshot(this@MainActivity).coins} Coins  •  Send coins to yourself or any user"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(2), 0, dp(2), dp(10))
+        }
+        tvAdminCoinBalanceSettings = tvAdmCoinBal
+        adminCoinCard.addView(tvAdmCoinBal)
+
+        val admSelfRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        admSelfRow.addView(makeGolPillBtn("+50 C", "#33F59E0B", "#99FDE047", "#FDE047") {
+            val (_, msg) = NovaSystemEngine.adminAdjustOwnCoins(this@MainActivity, 50, "Settings Quick Add")
+            refreshTopCoinChip()
+            refreshSystemFn?.invoke()
+            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) })
+        admSelfRow.addView(makeGolPillBtn("+200 C", "#33F59E0B", "#99FDE047", "#FDE047") {
+            val (_, msg) = NovaSystemEngine.adminAdjustOwnCoins(this@MainActivity, 200, "Settings Quick Add")
+            refreshTopCoinChip()
+            refreshSystemFn?.invoke()
+            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) })
+        admSelfRow.addView(makeGolPillBtn("-50 C", "#38EF4444", "#88F87171", "#FCA5A5") {
+            val (_, msg) = NovaSystemEngine.adminAdjustOwnCoins(this@MainActivity, -50, "Settings Quick Deduct")
+            refreshTopCoinChip()
+            refreshSystemFn?.invoke()
+            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+        })
+        adminCoinCard.addView(admSelfRow)
+
+        adminCoinCard.addView(
+            makeGolPillBtn("Send Coins to Any User / Custom Self", "#F59E0B", "#FEF08A", "#030917", weight = 0f) {
+                NovaSystemUi.showAdminCoinManagerDialog(this@MainActivity) {
+                    refreshTopCoinChip()
+                    refreshSystemFn?.invoke()
+                }
+            }.apply {
+                (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
+            }
+        )
+        settingsInner.addView(adminCoinCard)
 
         // ==================== CARD 2: CUSTOM DISPLAY NAME & PROFILE ====================
         val profileCard = makeGolCard("#66FBBF24")

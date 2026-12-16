@@ -902,7 +902,7 @@ class MainActivity : AppCompatActivity() {
             NovaSystemEngine.startListeningForAdminCoinGifts(applicationContext)
             refreshTopCoinChip()
             NovaSystemEngine.syncQuizResultFromFirebase(applicationContext) { ok, msg ->
-                if (ok && uiInitialized && !isFinishing && !isDestroyed) {
+                if (ok && msg.isNotBlank() && uiInitialized && !isFinishing && !isDestroyed) {
                     NovaSystemUi.showFloatingSystemAlert(this, "QUEST CLEARED!", msg, isWarning = false, autoDismissMs = 6000L)
                     refreshSystemFn?.invoke()
                 }
@@ -7120,12 +7120,109 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun buildLivePinPreviewRemoteViews(providerClass: Class<*>): android.widget.RemoteViews? {
+        return try {
+            LiquidGlassWidgetPainter.syncWinterFlags(this)
+            val premSpec = NovaPremiumWidgetsHub.ALL_SPECS.firstOrNull { it.providerClass == providerClass }
+            if (premSpec != null) {
+                return NovaPremiumWidgetsHub.buildLivePreviewRemoteViews(this, premSpec.id)
+            }
+            when (providerClass) {
+                SystemStatusWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_system_status).apply {
+                        setImageViewBitmap(R.id.ivSystemWidgetArt, NovaSystemEngine.renderSystemWidgetBitmap(this@MainActivity))
+                    }
+                }
+                SquareWatchWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_square_watch).apply {
+                        setImageViewBitmap(R.id.ivSquareWatchBg, LiquidGlassWidgetPainter.renderSquareWatchBg(prefs.themeStyle, 168, 168))
+                        val w = prefs.getCachedWeather()
+                        setTextViewText(R.id.tvSquareWatchMeta, if (w != null) "${w.tempC}°C  •  ${WeatherManager.describeCode(w.weatherCode)}" else "19°C  •  Clear Sky")
+                        setImageViewBitmap(R.id.ivSquareWatchWeatherIcon, LiquidGlassWidgetPainter.renderPremiumWeatherIconBitmap(w?.weatherCode ?: 1, w?.isDay ?: true))
+                    }
+                }
+                BoardCountdownWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_greetings).apply {
+                        val bmp = LiquidGlassWidgetPainter.renderLiquidCountdownCard(
+                            title = prefs.boardExamTitle,
+                            targetDate = prefs.getFormattedExamDate(),
+                            subLine = "NEXT PAPER • STAY LOCKED IN",
+                            daysLeft = prefs.getDaysUntilExam(),
+                            progressPct = prefs.getCountdownProgress(),
+                            themeStyle = prefs.themeStyle,
+                            wDp = 324,
+                            hDp = 104
+                        )
+                        setImageViewBitmap(R.id.ivGreetingsBg, bmp)
+                    }
+                }
+                SignatureNameWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_greetings).apply {
+                        val bmp = LiquidGlassWidgetPainter.renderLiquidSignatureBanner(
+                            this@MainActivity, prefs.signatureName, prefs.signatureTagline, prefs.themeStyle
+                        )
+                        setImageViewBitmap(R.id.ivGreetingsBg, bmp)
+                    }
+                }
+                ClockWeatherWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_clock_weather).apply {
+                        setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
+                        setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(600, 260, prefs.themeStyle, 52f))
+                        setImageViewBitmap(R.id.ivStarPillBg, CyberWidgetRenderer.renderStarPillOnly(prefs.themeStyle, this@MainActivity))
+                        val w = prefs.getCachedWeather()
+                        setTextViewText(R.id.tvWidgetTemp, if (w != null) "${w.tempC}°C" else "19°C")
+                        setTextViewText(R.id.tvWidgetCity, if (w != null) WeatherManager.describeCode(w.weatherCode) else "Clear Sky")
+                        setImageViewBitmap(R.id.ivWidgetWeatherIcon, LiquidGlassWidgetPainter.renderPremiumWeatherIconBitmap(w?.weatherCode ?: 1, w?.isDay ?: true))
+                    }
+                }
+                MusicBarWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_music_bar).apply {
+                        setImageViewBitmap(R.id.ivMusicBarBg, LiquidGlassWidgetPainter.renderLiquidMusicBarBg(prefs.themeStyle, 324, false))
+                        setImageViewBitmap(R.id.ivMusicArt, LiquidGlassWidgetPainter.renderMusicAlbumArt(null, prefs.themeStyle, false))
+                        setImageViewBitmap(R.id.btnMusicPrev, LiquidGlassWidgetPainter.renderMusicControlButton("prev", prefs.themeStyle, false))
+                        setImageViewBitmap(R.id.btnMusicPlayPause, LiquidGlassWidgetPainter.renderMusicControlButton("play_pause", prefs.themeStyle, false))
+                        setImageViewBitmap(R.id.btnMusicNext, LiquidGlassWidgetPainter.renderMusicControlButton("next", prefs.themeStyle, false))
+                    }
+                }
+                QuickNotesWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_quick_notes).apply {
+                        setImageViewBitmap(R.id.ivNotesBg, LiquidGlassWidgetPainter.renderLiquidNotesBg(prefs.themeStyle))
+                        setTextViewText(R.id.tvNotesBody, prefs.quickNoteText.ifBlank { "Tap to write a note..." })
+                    }
+                }
+                StudyFocusWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_study_focus).apply {
+                        setImageViewBitmap(R.id.ivFocusBg, LiquidGlassWidgetPainter.renderFrostedCardBg(840, 260, prefs.themeStyle, 46f))
+                    }
+                }
+                SocialVibesWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_social_vibes).apply {
+                        setImageViewBitmap(R.id.ivSocialBg, LiquidGlassWidgetPainter.renderFrostedCardBg(540, 540, prefs.themeStyle, 62f))
+                    }
+                }
+                PhotoFrameWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_photo_frame).apply {
+                        setImageViewBitmap(R.id.ivPhotoFrameBg, LiquidGlassWidgetPainter.renderFrostedCardBg(540, 540, prefs.themeStyle, 62f))
+                    }
+                }
+                else -> null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun pinWidgetToHomeScreen(providerClass: Class<*>, widgetName: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = AppWidgetManager.getInstance(this)
             if (mgr.isRequestPinAppWidgetSupported) {
                 val provider = ComponentName(this, providerClass)
-                val success = mgr.requestPinAppWidget(provider, null, null)
+                val extras = Bundle().apply {
+                    buildLivePinPreviewRemoteViews(providerClass)?.let { rv ->
+                        putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, rv)
+                    }
+                }
+                val success = mgr.requestPinAppWidget(provider, extras, null)
                 if (success) {
                     Toast.makeText(this, "Adding $widgetName to Home Screen...", Toast.LENGTH_SHORT).show()
                     return
@@ -8147,7 +8244,7 @@ class MainActivity : AppCompatActivity() {
                     NovaSystemEngine.playSystemSound(this, NovaSystemEngine.SoundKind.OPEN)
                 }
                 NovaSystemEngine.syncQuizResultFromFirebase(applicationContext) { ok, msg ->
-                    if (ok && uiInitialized && !isFinishing && !isDestroyed) {
+                    if (ok && msg.isNotBlank() && uiInitialized && !isFinishing && !isDestroyed) {
                         NovaSystemUi.showFloatingSystemAlert(this, "DAILY QUIZ SYNCED!", msg, isWarning = false)
                         refreshSystemFn?.invoke()
                     }
@@ -9819,7 +9916,39 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            // 1a. One-Time "Register Through App" Deep-Link from quiz.html (novapulse://quiz?action=register)
+            // 1a. Direct Return-to-App Quiz Sync Deep-Link (novapulse://quiz?quiz_sync=1&score=... OR https://...?quiz_sync=1)
+            if (incomingData.getQueryParameter("quiz_sync") == "1") {
+                intent.data = null
+                val score = incomingData.getQueryParameter("score")?.toIntOrNull() ?: 0
+                val total = incomingData.getQueryParameter("total")?.toIntOrNull() ?: 10
+                val sub = incomingData.getQueryParameter("subject") ?: "Daily Mix"
+                val dt = incomingData.getQueryParameter("date") ?: NovaSystemEngine.todayKey()
+                val qUid = incomingData.getQueryParameter("uid") ?: ""
+                val qId = incomingData.getQueryParameter("qid") ?: ""
+                val tsVal = incomingData.getQueryParameter("ts")?.toLongOrNull() ?: 0L
+                val pSys = applicationContext.getSharedPreferences("novapulse_solo_system_v1", Context.MODE_PRIVATE)
+                val lastTs = pSys.getLong("last_synced_quiz_ts", 0L)
+                val sig = "$dt|$score|$total|$sub|$tsVal"
+                val lastSig = pSys.getString("last_synced_quiz_sig", "") ?: ""
+                switchTab(6)
+                selectSystemSubTabFn?.invoke(1)
+                if ((tsVal > 0L && tsVal <= lastTs) || sig == lastSig) {
+                    Toast.makeText(this, "Welcome back! Quiz already synced.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val (ok, msg) = NovaSystemEngine.recordDailyQuizResult(this, sub, score, total, dt, qUid, qId)
+                    pSys.edit()
+                        .putLong("last_synced_quiz_ts", maxOf(tsVal, lastTs))
+                        .putString("last_synced_quiz_sig", sig)
+                        .apply()
+                    if (msg.isNotBlank()) {
+                        NovaSystemUi.showFloatingSystemAlert(this, if (ok) "QUIZ SYNCED!" else "QUIZ RESULT", msg, isWarning = !ok)
+                    }
+                }
+                refreshSystemFn?.invoke()
+                return
+            }
+
+            // 1b. One-Time "Register Through App" Deep-Link from quiz.html (novapulse://quiz?action=register)
             if ((scheme == "novapulse" && host == "quiz") || incomingData.getQueryParameter("quiz_link") == "1") {
                 intent.data = null
                 NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
@@ -9835,23 +9964,6 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Throwable) {
                     Toast.makeText(this, "Could not reopen browser automatically", Toast.LENGTH_SHORT).show()
                 }
-                return
-            }
-
-            // 1b. Daily Quiz Portal Result Sync Deep-Link (?quiz_sync=1&score=...&total=...&subject=...)
-            if (incomingData.getQueryParameter("quiz_sync") == "1") {
-                intent.data = null
-                val score = incomingData.getQueryParameter("score")?.toIntOrNull() ?: 0
-                val total = incomingData.getQueryParameter("total")?.toIntOrNull() ?: 10
-                val sub = incomingData.getQueryParameter("subject") ?: "Daily Mix"
-                val dt = incomingData.getQueryParameter("date") ?: NovaSystemEngine.todayKey()
-                val qUid = incomingData.getQueryParameter("uid") ?: ""
-                val qId = incomingData.getQueryParameter("qid") ?: ""
-                val (ok, msg) = NovaSystemEngine.recordDailyQuizResult(this, sub, score, total, dt, qUid, qId)
-                switchTab(6)
-                selectSystemSubTabFn?.invoke(1)
-                NovaSystemUi.showFloatingSystemAlert(this, if (ok) "DAILY QUIZ CLEARED!" else "QUIZ RESULT", msg, isWarning = !ok)
-                refreshSystemFn?.invoke()
                 return
             }
 

@@ -125,6 +125,7 @@ object WidgetRefreshHelper {
         for (id in greetIds) GreetingsWidgetProvider.updateSingle(context, manager, id)
 
         SystemStatusWidgetProvider.updateAll(context)
+        NovaPremiumWidgetsHub.refreshAllPremiumWidgets(context)
     }
 
     fun buildMainPendingIntent(context: Context, actionTag: String, reqCode: Int): PendingIntent {
@@ -402,35 +403,33 @@ object WidgetRefreshHelper {
             canvas.restore()
             raw.recycle()
 
-            // Subtle Winter Frost top ice sheen + corner crystalline snowflakes (keeps photo 100% clear!)
-            canvas.save()
-            canvas.clipPath(clipPath)
-            canvas.drawRect(
-                RectF(photoRect.left, photoRect.top, photoRect.right, photoRect.top + photoRect.height() * 0.14f),
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        0f, photoRect.top, 0f, photoRect.top + photoRect.height() * 0.14f,
-                        Color.argb(85, 224, 242, 254),
-                        Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP
-                    )
-                }
-            )
-            val fRad = (minDim * 0.032f).coerceIn(14f, 24f)
-            LiquidGlassWidgetPainter.drawCrystalSnowflake(canvas, photoRect.left + fRad * 2.1f, photoRect.top + fRad * 1.9f, fRad, 175)
-            LiquidGlassWidgetPainter.drawCrystalSnowflake(canvas, photoRect.right - fRad * 2.1f, photoRect.top + fRad * 1.9f, fRad * 0.85f, 155)
-            canvas.restore()
+            // Universal Particle Effect overlay ONLY when selected (Clean Minimal = 100% pure photo!)
+            val activeEff = try { NovaSystemEngine.getActiveWidgetEffectId(context) } catch (_: Throwable) { "none" }
+            if (activeEff != "none" && activeEff.isNotBlank()) {
+                canvas.save()
+                canvas.clipPath(clipPath)
+                NovaWidgetEffectsEngine.drawWidgetEffectOverlay(
+                    c = canvas,
+                    w = targetW.toFloat(),
+                    h = targetH.toFloat(),
+                    effectId = activeEff,
+                    isWhiteBg = false,
+                    animPhase = 0f
+                )
+                canvas.restore()
+            }
 
+            val (bStart, bEnd) = NovaWidgetEffectsEngine.resolveAccentPair(
+                context,
+                Color.parseColor("#38BDF8"),
+                Color.parseColor("#FDE047")
+            )
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = stroke
                 shader = LinearGradient(
                     0f, 0f, targetW.toFloat(), targetH.toFloat(),
-                    intArrayOf(
-                        Color.parseColor("#E0F2FE"),
-                        Color.parseColor("#38BDF8"),
-                        Color.parseColor("#BAE6FD")
-                    ),
+                    intArrayOf(bStart, Color.parseColor("#E0F2FE"), bEnd),
                     floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
                 )
@@ -460,33 +459,54 @@ internal object LiquidGlassWidgetPainter {
     var activeExtraSnowy: Boolean = false
     @Volatile
     var activeSnowWhite: Boolean = false
+    @Volatile
+    var activeEffectId: String = "none"
+    @Volatile
+    var activeColorConfig: NovaWidgetEffectsEngine.WidgetColorConfig = NovaWidgetEffectsEngine.WidgetColorConfig(
+        useCustom = false, isGradient = true, primaryHex = "#00E5FF", secondaryHex = "#FDE047", glassOpacityPct = 88, glowPct = 75
+    )
 
     fun syncWinterFlags(context: Context) {
-        activeExtraSnowy = try { NovaSystemEngine.isExtraSnowyEnabled(context) } catch (_: Throwable) { false }
-        activeSnowWhite = try { NovaSystemEngine.isSnowWhiteThemeEnabled(context) } catch (_: Throwable) { false }
+        activeEffectId = try { NovaSystemEngine.getActiveWidgetEffectId(context) } catch (_: Throwable) { "none" }
+        activeExtraSnowy = activeEffectId == "extra_snow_drifts"
+        activeSnowWhite = activeEffectId == "snow_white_frost"
+        activeColorConfig = try { NovaWidgetEffectsEngine.getWidgetColorConfig(context) } catch (_: Throwable) { activeColorConfig }
     }
 
-    fun palette(themeStyle: String): GlassPalette = when (themeStyle) {
-        PrefsManager.THEME_EMERALD_CYAN -> GlassPalette(
-            accent1 = Color.parseColor("#34D399"),
-            accent2 = Color.parseColor("#38BDF8"),
-            bgLeft = Color.parseColor("#DF06181C"),
-            bgMid = Color.parseColor("#E8040D16"),
-            bgRight = Color.parseColor("#DF071B26")
-        )
-        PrefsManager.THEME_ROSE_VIOLET -> GlassPalette(
-            accent1 = Color.parseColor("#F472B6"),
-            accent2 = Color.parseColor("#A78BFA"),
-            bgLeft = Color.parseColor("#DF180922"),
-            bgMid = Color.parseColor("#E80A0618"),
-            bgRight = Color.parseColor("#DF160B28")
-        )
-        else -> GlassPalette(
-            accent1 = Color.parseColor("#38BDF8"),
-            accent2 = Color.parseColor("#FDE047"),
-            bgLeft = Color.parseColor("#DF09162D"),
-            bgMid = Color.parseColor("#E8050B18"),
-            bgRight = Color.parseColor("#DF0B1830")
+    fun palette(themeStyle: String): GlassPalette {
+        val base = when (themeStyle) {
+            PrefsManager.THEME_EMERALD_CYAN -> GlassPalette(
+                accent1 = Color.parseColor("#34D399"),
+                accent2 = Color.parseColor("#38BDF8"),
+                bgLeft = Color.parseColor("#DF06181C"),
+                bgMid = Color.parseColor("#E8040D16"),
+                bgRight = Color.parseColor("#DF071B26")
+            )
+            PrefsManager.THEME_ROSE_VIOLET -> GlassPalette(
+                accent1 = Color.parseColor("#F472B6"),
+                accent2 = Color.parseColor("#A78BFA"),
+                bgLeft = Color.parseColor("#DF180922"),
+                bgMid = Color.parseColor("#E80A0618"),
+                bgRight = Color.parseColor("#DF160B28")
+            )
+            else -> GlassPalette(
+                accent1 = Color.parseColor("#38BDF8"),
+                accent2 = Color.parseColor("#FDE047"),
+                bgLeft = Color.parseColor("#DF09162D"),
+                bgMid = Color.parseColor("#E8050B18"),
+                bgRight = Color.parseColor("#DF0B1830")
+            )
+        }
+        val cfg = activeColorConfig
+        if (!cfg.useCustom) return base
+        val c1 = NovaWidgetEffectsEngine.parseColorSafe(cfg.primaryHex, base.accent1)
+        val c2 = if (cfg.isGradient) NovaWidgetEffectsEngine.parseColorSafe(cfg.secondaryHex, base.accent2) else c1
+        return GlassPalette(
+            accent1 = c1,
+            accent2 = c2,
+            bgLeft = NovaWidgetEffectsEngine.applyGlassAlpha(base.bgLeft, cfg.glassOpacityPct),
+            bgMid = NovaWidgetEffectsEngine.applyGlassAlpha(base.bgMid, cfg.glassOpacityPct),
+            bgRight = NovaWidgetEffectsEngine.applyGlassAlpha(base.bgRight, cfg.glassOpacityPct)
         )
     }
 
@@ -698,8 +718,21 @@ internal object LiquidGlassWidgetPainter {
             }
         )
 
-        // Default Winter Frost Effect across ALL Liquid-Glass Widgets!
-        drawWinterFrostOverlay(c, rect, radius)
+        // Universal Particle Effect Layer (100% CLEAN when "none"; Snowfall, Sakura, Fireflies, Galaxy, Magical Glow when equipped!)
+        val effNow = activeEffectId
+        if (effNow != "none" && effNow.isNotBlank()) {
+            c.save()
+            c.translate(rect.left, rect.top)
+            NovaWidgetEffectsEngine.drawWidgetEffectOverlay(
+                c = c,
+                w = rect.width(),
+                h = rect.height(),
+                effectId = effNow,
+                isWhiteBg = useSnowWhite,
+                animPhase = 0f
+            )
+            c.restore()
+        }
 
         c.restore()
 
@@ -1390,7 +1423,7 @@ internal object LiquidGlassWidgetPainter {
                 tickPaint
             )
         }
-        // Winter Frost upper crystal dome sheen + subtle snowflakes on dial perimeter
+        // Clean sapphire upper reflection + optional universal particle effect
         c.save()
         c.clipPath(Path().apply { addCircle(cx, cy, outerR - 2f, Path.Direction.CW) })
         c.drawRect(
@@ -1398,15 +1431,15 @@ internal object LiquidGlassWidgetPainter {
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     0f, cy - outerR, 0f, cy - outerR * 0.25f,
-                    Color.argb(72, 224, 242, 254),
+                    Color.argb(42, 255, 255, 255),
                     Color.TRANSPARENT,
                     Shader.TileMode.CLAMP
                 )
             }
         )
-        drawCrystalSnowflake(c, cx, cy - outerR * 0.72f, 14f, 165)
-        drawCrystalSnowflake(c, cx - outerR * 0.56f, cy - outerR * 0.42f, 9f, 125)
-        drawCrystalSnowflake(c, cx + outerR * 0.56f, cy - outerR * 0.42f, 9f, 125)
+        if (activeEffectId != "none" && activeEffectId.isNotBlank()) {
+            NovaWidgetEffectsEngine.drawWidgetEffectOverlay(c, s.toFloat(), s.toFloat(), activeEffectId, false, 0f)
+        }
         c.restore()
 
         c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {

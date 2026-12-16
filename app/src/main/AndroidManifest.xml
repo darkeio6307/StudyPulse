@@ -433,6 +433,149 @@
                 android:resource="@xml/widget_system_status_info" />
         </receiver>
 
+
+        <!-- Phase 3: 10 Unique Paid Liquid-Glass Home Screen Widgets -->
+        <receiver
+            android:name=".CyberFlipClockWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Cyber Flip Clock (4x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_system_status_info" />
+        </receiver>
+
+        <receiver
+            android:name=".OrbitalSkyClockWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Orbital Sky Clock (4x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_system_status_info" />
+        </receiver>
+
+        <receiver
+            android:name=".RoyalGreetingBannerWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Royal Greeting Banner (4x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_system_status_info" />
+        </receiver>
+
+        <receiver
+            android:name=".WeeklyCalendarStripWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Weekly Calendar Strip (4x1)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_board_countdown_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ExamHourglassWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Exam Hourglass HUD (4x1)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_board_countdown_info" />
+        </receiver>
+
+        <receiver
+            android:name=".DeviceMonitorHudWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Device Monitor HUD (4x1)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_board_countdown_info" />
+        </receiver>
+
+        <receiver
+            android:name=".BatteryPulseRingWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Battery Pulse Ring (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
+        <receiver
+            android:name=".StackedPhotoFolderWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Stacked Photos Folder (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="com.darkeio.studypulse.ACTION_CYCLE_PHOTO_FOLDER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
+        <receiver
+            android:name=".QuotePhotoCardWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Quote &amp; Photo Card (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="com.darkeio.studypulse.ACTION_CYCLE_QUOTE_CARD" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ProfileRankCardWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Hunter Profile &amp; Rank (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

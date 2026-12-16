@@ -58,8 +58,9 @@ object NovaWidgetEffectsEngine {
         val isGradient: Boolean,
         val primaryHex: String,
         val secondaryHex: String,
-        val glassOpacityPct: Int, // 30..96
-        val glowPct: Int          // 0..100
+        val glassOpacityPct: Int,          // 0..95 (default 24% Crystal Liquid Glass!)
+        val glowPct: Int,                  // 0..100
+        val surfaceStyle: String = "liquid_glass" // "liquid_glass" | "frost_white" | "aurora" | "transparent"
     )
 
     val COLOR_SWATCHES = listOf(
@@ -90,24 +91,36 @@ object NovaWidgetEffectsEngine {
 
     fun getWidgetColorConfig(ctx: Context): WidgetColorConfig {
         val p = prefs(ctx)
+        // Migrate old v1 default (88% opaque dark box) cleanly to v2 Crystal Liquid Glass (24%)
+        val migratedV2 = p.getBoolean("surface_v2_migrated", false)
+        if (!migratedV2) {
+            p.edit()
+                .putBoolean("surface_v2_migrated", true)
+                .putString("surface_style", "liquid_glass")
+                .putInt("glass_opacity_pct", 24)
+                .apply()
+        }
         return WidgetColorConfig(
             useCustom = p.getBoolean("use_custom_color", false),
             isGradient = p.getBoolean("is_gradient", true),
-            primaryHex = p.getString("primary_hex", "#00E5FF") ?: "#00E5FF",
-            secondaryHex = p.getString("secondary_hex", "#FDE047") ?: "#FDE047",
-            glassOpacityPct = p.getInt("glass_opacity_pct", 88).coerceIn(30, 96),
-            glowPct = p.getInt("glow_pct", 75).coerceIn(0, 100)
+            primaryHex = p.getString("primary_hex", "#38BDF8") ?: "#38BDF8",
+            secondaryHex = p.getString("secondary_hex", "#A78BFA") ?: "#A78BFA",
+            glassOpacityPct = p.getInt("glass_opacity_pct", 24).coerceIn(0, 95),
+            glowPct = p.getInt("glow_pct", 65).coerceIn(0, 100),
+            surfaceStyle = p.getString("surface_style", "liquid_glass") ?: "liquid_glass"
         )
     }
 
     fun saveWidgetColorConfig(ctx: Context, cfg: WidgetColorConfig) {
         prefs(ctx).edit()
+            .putBoolean("surface_v2_migrated", true)
             .putBoolean("use_custom_color", cfg.useCustom)
             .putBoolean("is_gradient", cfg.isGradient)
             .putString("primary_hex", cfg.primaryHex)
             .putString("secondary_hex", cfg.secondaryHex)
-            .putInt("glass_opacity_pct", cfg.glassOpacityPct.coerceIn(30, 96))
+            .putInt("glass_opacity_pct", cfg.glassOpacityPct.coerceIn(0, 95))
             .putInt("glow_pct", cfg.glowPct.coerceIn(0, 100))
+            .putString("surface_style", cfg.surfaceStyle)
             .apply()
     }
 
@@ -120,7 +133,7 @@ object NovaWidgetEffectsEngine {
     }
 
     fun applyGlassAlpha(color: Int, opacityPct: Int): Int {
-        val a = ((opacityPct.coerceIn(30, 96) * 255) / 100).coerceIn(76, 248)
+        val a = ((opacityPct.coerceIn(0, 95) * 255) / 100).coerceIn(0, 245)
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
 
@@ -168,77 +181,67 @@ object NovaWidgetEffectsEngine {
     }
 
     private fun drawSnowfallEffect(c: Canvas, w: Float, h: Float, isWhite: Boolean, heavy: Boolean, animPhase: Float) {
-        // Subtle top frosted glass sheen
-        c.drawRect(RectF(0f, 0f, w, h * (if (heavy) 0.17f else 0.12f)), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f, 0f, 0f, h * (if (heavy) 0.17f else 0.12f),
-                Color.argb(if (heavy) 95 else 52, 224, 242, 254),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
+        val m = minOf(w, h)
+        // Soft ethereal winter bokeh orbs (depth-of-field snow glow — NO clunky white bar or triangles!)
+        val bokehOrbs = arrayOf(
+            floatArrayOf(0.08f, 0.16f, 0.065f, 95f),
+            floatArrayOf(0.92f, 0.20f, 0.075f, 105f),
+            floatArrayOf(0.84f, 0.82f, 0.060f, 90f),
+            floatArrayOf(0.14f, 0.84f, 0.055f, 85f),
+            floatArrayOf(0.54f, 0.10f, 0.045f, 75f),
+            floatArrayOf(0.72f, 0.14f, 0.040f, 70f)
+        )
+        val bokehP = Paint(Paint.ANTI_ALIAS_FLAG)
+        for ((idx, ob) in bokehOrbs.withIndex()) {
+            if (!heavy && idx >= 4) break
+            val oy = ((ob[1] + animPhase * (0.28f + (idx % 3) * 0.10f)) % 1.08f) - 0.04f
+            val ox = ob[0] + sin((animPhase * 2.0 * PI) + idx).toFloat() * 0.02f
+            val r = (m * ob[2]).coerceIn(8f, 34f)
+            val al = ob[3].toInt()
+            bokehP.shader = RadialGradient(
+                w * ox, h * oy, r,
+                if (isWhite) Color.argb(al, 125, 211, 252) else Color.argb(al, 240, 249, 255),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP
             )
-        })
-
-        if (heavy) {
-            // Fluffy snowdrift top cap + delicate icicles
-            val snowCap = Path().apply {
-                moveTo(0f, 0f); lineTo(w, 0f); lineTo(w, h * 0.055f)
-                cubicTo(w * 0.78f, h * 0.082f, w * 0.60f, h * 0.036f, w * 0.42f, h * 0.072f)
-                cubicTo(w * 0.24f, h * 0.090f, w * 0.12f, h * 0.042f, 0f, h * 0.068f)
-                close()
-            }
-            c.drawPath(snowCap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(0f, 0f, 0f, h * 0.09f, Color.argb(228, 255, 255, 255), Color.argb(85, 186, 230, 253), Shader.TileMode.CLAMP)
-            })
-            val icP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 224, 242, 254) }
-            for (frac in floatArrayOf(0.08f, 0.24f, 0.51f, 0.75f, 0.93f)) {
-                val ix = w * frac
-                val topY = h * 0.048f
-                val ic = Path().apply {
-                    moveTo(ix - w * 0.007f, topY)
-                    lineTo(ix + w * 0.007f, topY)
-                    lineTo(ix, topY + h * 0.044f)
-                    close()
-                }
-                c.drawPath(ic, icP)
-            }
+            c.drawCircle(w * ox, h * oy, r, bokehP)
         }
 
-        val scale = (minOf(w, h) / 440f).coerceAtLeast(0.45f)
+        // Delicate crisp crystal snowflakes placed neatly near outer perimeter (never blocking center text!)
+        val scale = (m / 440f).coerceAtLeast(0.45f)
         val flakeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.0f * scale
+            strokeWidth = (1.8f * scale).coerceIn(1.1f, 2.6f)
             strokeCap = Paint.Cap.ROUND
-            color = if (isWhite) Color.argb(125, 2, 132, 199) else Color.argb(if (heavy) 165 else 135, 224, 242, 254)
+            color = if (isWhite) Color.argb(135, 2, 132, 199) else Color.argb(if (heavy) 165 else 125, 240, 249, 255)
         }
-        val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isWhite) Color.argb(120, 56, 189, 248) else Color.argb(150, 240, 249, 255)
-        }
-
-        val flakes = listOf(
-            Triple(0.52f, 0.14f, 11f),
-            Triple(0.92f, 0.31f, 14f),
-            Triple(0.07f, 0.49f, 11f),
-            Triple(0.84f, 0.42f, 10f),
-            Triple(0.64f, 0.78f, 11f),
-            Triple(0.15f, 0.85f, 9f)
+        val flakes = arrayOf(
+            floatArrayOf(0.91f, 0.19f, 13f),
+            floatArrayOf(0.08f, 0.78f, 11f),
+            floatArrayOf(0.86f, 0.80f, 10f),
+            floatArrayOf(0.11f, 0.22f, 9.5f),
+            floatArrayOf(0.62f, 0.12f, 8.5f),
+            floatArrayOf(0.36f, 0.88f, 9f)
         )
-        val count = if (heavy) flakes.size else 4
-        for (i in 0 until count) {
-            val (fx, fy, fr) = flakes[i]
-            val dy = ((fy + animPhase * (0.45f + (i % 3) * 0.15f)) % 1.0f)
-            val dx = fx + sin((animPhase * 2.0 * PI + i).toDouble()).toFloat() * 0.015f
-            drawCrystalSnowflake(c, w * dx, h * dy, fr * scale, flakeP)
+        val cnt = if (heavy) flakes.size else 3
+        for (i in 0 until cnt) {
+            val fl = flakes[i]
+            val dy = (fl[1] + animPhase * (0.36f + (i % 3) * 0.12f)) % 1.0f
+            val dx = fl[0] + sin((animPhase * 2.0 * PI + i * 1.4)).toFloat() * 0.015f
+            drawCrystalSnowflake(c, w * dx, h * dy, fl[2] * scale, flakeP)
         }
 
-        val snowDots = floatArrayOf(
-            0.12f, 0.18f, 0.33f, 0.09f, 0.72f, 0.16f, 0.88f, 0.14f,
-            0.95f, 0.62f, 0.44f, 0.88f, 0.26f, 0.74f, 0.78f, 0.86f
+        // Fine sparkling snow micro-dots
+        val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isWhite) Color.argb(130, 56, 189, 248) else Color.argb(165, 255, 255, 255)
+        }
+        val dots = floatArrayOf(
+            0.06f, 0.34f, 0.24f, 0.11f, 0.76f, 0.12f, 0.94f, 0.44f,
+            0.90f, 0.66f, 0.46f, 0.91f, 0.19f, 0.86f, 0.70f, 0.88f
         )
         var j = 0
-        while (j < snowDots.size) {
-            val sx = snowDots[j]
-            val sy = (snowDots[j + 1] + animPhase * 0.55f) % 1.0f
-            c.drawCircle(w * sx, h * sy, (2.6f + (j % 3) * 1.1f) * scale, dotP)
+        while (j < dots.size) {
+            val sy = (dots[j + 1] + animPhase * 0.45f) % 1.0f
+            c.drawCircle(w * dots[j], h * sy, (2.0f + (j % 3) * 0.8f) * scale, dotP)
             j += 2
         }
     }
@@ -761,27 +764,75 @@ object NovaWidgetEffectsEngine {
             if (w <= 0f || h <= 0f) return
             val d = resources.displayMetrics.density
 
-            val isWhite = previewEffectId == "snow_white_frost"
-            val c1 = if (previewColorConfig.useCustom) parseColorSafe(previewColorConfig.primaryHex, Color.parseColor("#00E5FF"))
-            else Color.parseColor("#00E5FF")
+            val surf = previewColorConfig.surfaceStyle
+            val isWhite = previewEffectId == "snow_white_frost" || surf == "frost_white"
+            val c1 = if (previewColorConfig.useCustom) parseColorSafe(previewColorConfig.primaryHex, Color.parseColor("#38BDF8"))
+            else Color.parseColor("#38BDF8")
             val c2 = if (previewColorConfig.useCustom) {
-                if (previewColorConfig.isGradient) parseColorSafe(previewColorConfig.secondaryHex, Color.parseColor("#FDE047")) else c1
-            } else Color.parseColor("#FDE047")
+                if (previewColorConfig.isGradient) parseColorSafe(previewColorConfig.secondaryHex, Color.parseColor("#A78BFA")) else c1
+            } else Color.parseColor("#A78BFA")
 
-            val pad = 4f * d
+            // Simulated bright dreamy wallpaper behind preview so Liquid Glass transparency is immediately visible!
+            canvas.drawRoundRect(RectF(0f, 0f, w, h), 20f * d, 20f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, w, h,
+                    intArrayOf(Color.parseColor("#1E3A5F"), Color.parseColor("#475569"), Color.parseColor("#334155")),
+                    floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                )
+            })
+            canvas.drawCircle(w * 0.22f, h * 0.25f, h * 0.65f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(w * 0.22f, h * 0.25f, h * 0.65f, Color.argb(120, 244, 182, 206), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+            canvas.drawCircle(w * 0.82f, h * 0.78f, h * 0.7f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(w * 0.82f, h * 0.78f, h * 0.7f, Color.argb(115, 125, 211, 252), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+
+            val pad = 8f * d
             val rect = RectF(pad, pad, w - pad, h - pad)
             val corner = 18f * d
             val clipPath = Path().apply { addRoundRect(rect, corner, corner, Path.Direction.CW) }
 
-            // 1. Glass Backdrop with user opacity
-            val bgTop = if (isWhite) applyGlassAlpha(Color.parseColor("#F4FAFF"), previewColorConfig.glassOpacityPct)
-            else applyGlassAlpha(Color.parseColor("#0A1D3D"), previewColorConfig.glassOpacityPct)
-            val bgBot = if (isWhite) applyGlassAlpha(Color.parseColor("#DCEEFF"), previewColorConfig.glassOpacityPct)
-            else applyGlassAlpha(Color.parseColor("#030917"), previewColorConfig.glassOpacityPct)
-
-            canvas.drawPath(clipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, bgTop, bgBot, Shader.TileMode.CLAMP)
-            })
+            // 1. Surface Style Glass Backdrop
+            when (surf) {
+                "transparent" -> Unit
+                "frost_white" -> {
+                    val op = previewColorConfig.glassOpacityPct.coerceAtLeast(62)
+                    canvas.drawPath(clipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            rect.left, rect.top, rect.right, rect.bottom,
+                            applyGlassAlpha(Color.parseColor("#FFFFFF"), op),
+                            applyGlassAlpha(Color.parseColor("#E6F2FF"), op),
+                            Shader.TileMode.CLAMP
+                        )
+                    })
+                }
+                "aurora" -> {
+                    val op = previewColorConfig.glassOpacityPct.coerceAtLeast(52)
+                    canvas.drawPath(clipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            rect.left, rect.top, rect.right, rect.bottom,
+                            intArrayOf(
+                                applyGlassAlpha(Color.parseColor("#1E1B4B"), op),
+                                applyGlassAlpha(Color.parseColor("#0F3460"), op),
+                                applyGlassAlpha(Color.parseColor("#3B1D5E"), op)
+                            ),
+                            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                        )
+                    })
+                }
+                else -> {
+                    // Crystal Liquid Glass (translucent iOS 26 dock feel!)
+                    val op = previewColorConfig.glassOpacityPct.coerceIn(8, 95)
+                    canvas.drawPath(clipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            rect.left, rect.top, rect.right, rect.bottom,
+                            applyGlassAlpha(Color.parseColor("#FFFFFF"), (op * 0.78f).toInt().coerceAtLeast(10)),
+                            applyGlassAlpha(Color.parseColor("#0F172A"), op),
+                            Shader.TileMode.CLAMP
+                        )
+                    })
+                }
+            }
 
             canvas.save()
             canvas.clipPath(clipPath)
@@ -922,6 +973,41 @@ object NovaWidgetEffectsEngine {
         }
         card.addView(livePreview)
 
+        // Surface Style Selector: CLEAR GLASS (iOS 26) | FROST WHITE | AURORA | NO BG
+        val lblSurf = TextView(activity).apply {
+            text = "GLASS SURFACE STYLE (NO BLACK BOX!)"
+            setTextColor(Color.parseColor("#BAE6FD")); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(2), 0, 0, dp(5))
+        }
+        card.addView(lblSurf)
+        val surfRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#CC050E22"))
+                setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        }
+        val surfSpecs = listOf(
+            "liquid_glass" to "LIQUID GLASS",
+            "frost_white" to "FROST WHITE",
+            "aurora" to "AURORA",
+            "transparent" to "NO BG"
+        )
+        val surfBtns = LinkedHashMap<String, TextView>()
+        for ((sKey, sLbl) in surfSpecs) {
+            val tvS = TextView(activity).apply {
+                text = sLbl; textSize = 9.0f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            surfBtns[sKey] = tvS
+            surfRow.addView(tvS)
+        }
+        card.addView(surfRow)
+
         // Mode Toggle: NORMAL (1 Colour) vs GRADIENT (2 Colours)
         val modeRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -981,8 +1067,8 @@ object NovaWidgetEffectsEngine {
             setTextColor(Color.parseColor("#CBD5E1")); textSize = 11f; setPadding(dp(2), dp(10), 0, dp(2))
         }
         val seekOpacity = SeekBar(activity).apply {
-            max = 66 // 30..96
-            progress = (cfg.glassOpacityPct - 30).coerceIn(0, 66)
+            max = 95 // 0..95 (Crystal Transparent to Solid!)
+            progress = cfg.glassOpacityPct.coerceIn(0, 95)
         }
         val lblGlow = TextView(activity).apply {
             text = "Neon Glow: ${cfg.glowPct}%"
@@ -1073,27 +1159,48 @@ object NovaWidgetEffectsEngine {
             populateSwatches(rowC1, cfg.primaryHex, isSecond = false)
             if (cfg.isGradient) populateSwatches(rowC2, cfg.secondaryHex, isSecond = true)
 
+            for ((sKey, tvS) in surfBtns) {
+                val sel = cfg.surfaceStyle == sKey
+                tvS.setTextColor(if (sel) Color.parseColor("#030917") else Color.parseColor("#CBD5E1"))
+                tvS.background = if (sel) GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#38BDF8")) } else null
+            }
             lblOpacity.text = "Glass Opacity: ${cfg.glassOpacityPct}%"
-            lblGlow.text = "Neon Glow: ${cfg.glowPct}%"
+            lblGlow.text = "Accent Glow: ${cfg.glowPct}%"
             livePreview.previewColorConfig = cfg
             livePreview.previewEffectId = NovaSystemEngine.getActiveWidgetEffectId(activity)
+        }
+
+        for ((sKey, tvS) in surfBtns) {
+            tvS.setOnClickListener {
+                val idealOp = when (sKey) {
+                    "transparent" -> 0
+                    "frost_white" -> 76
+                    "aurora" -> 68
+                    else -> 24
+                }
+                cfg = cfg.copy(surfaceStyle = sKey, glassOpacityPct = idealOp)
+                seekOpacity.progress = idealOp
+                saveWidgetColorConfig(activity, cfg)
+                refreshStudioUi()
+                onConfigApplied()
+            }
         }
 
         btnNormal.setOnClickListener { cfg = cfg.copy(useCustom = true, isGradient = false); refreshStudioUi() }
         btnGradient.setOnClickListener { cfg = cfg.copy(useCustom = true, isGradient = true); refreshStudioUi() }
         btnResetDef.setOnClickListener {
-            cfg = WidgetColorConfig(false, true, "#00E5FF", "#FDE047", 88, 75)
-            seekOpacity.progress = 58
-            seekGlow.progress = 75
+            cfg = WidgetColorConfig(false, true, "#38BDF8", "#A78BFA", 24, 65, "liquid_glass")
+            seekOpacity.progress = 24
+            seekGlow.progress = 65
             saveWidgetColorConfig(activity, cfg)
             refreshStudioUi()
             onConfigApplied()
-            Toast.makeText(activity, "Widget colours reset to Default", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "Reset to Crystal Liquid Glass!", Toast.LENGTH_SHORT).show()
         }
 
         seekOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                cfg = cfg.copy(useCustom = true, glassOpacityPct = (30 + p).coerceIn(30, 96))
+                cfg = cfg.copy(glassOpacityPct = p.coerceIn(0, 95))
                 lblOpacity.text = "Glass Opacity: ${cfg.glassOpacityPct}%"
                 livePreview.previewColorConfig = cfg
             }

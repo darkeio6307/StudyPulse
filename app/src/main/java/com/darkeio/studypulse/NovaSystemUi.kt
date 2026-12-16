@@ -2740,7 +2740,7 @@ object NovaSystemUi {
 
                     if (snap.todayQuizDone) {
                         qBtnRow.addView(makeHoloActionBtn("SYNC", "#102A4C", "#07162E", Color.parseColor("#7DD3FC")) {
-                            NovaSystemEngine.syncQuizResultFromFirebase(activity) { ok, msg ->
+                            NovaSystemEngine.syncQuizResultFromFirebase(activity, forceManual = true) { ok, msg ->
                                 showFloatingSystemAlert(activity, if (ok) "QUEST SYNCED!" else "SYNC STATUS", msg, isWarning = !ok)
                                 renderSystemUi()
                             }

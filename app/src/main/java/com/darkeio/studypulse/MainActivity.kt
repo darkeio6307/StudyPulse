@@ -494,6 +494,30 @@ class MainActivity : AppCompatActivity() {
         NovaCloudHub.showStartupPopupNewsIfAvailable(this) { url -> openNewsAdLink(url) }
     }
 
+    private var pendingPremiumWidgetPhotoKey: String = ""
+
+    private val premiumWidgetPhotoPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isNotEmpty() && uiInitialized && pendingPremiumWidgetPhotoKey.isNotBlank()) {
+            val savedStrs = mutableListOf<String>()
+            for (u in uris) {
+                try {
+                    contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Throwable) {
+                }
+                savedStrs.add(u.toString())
+            }
+            if (pendingPremiumWidgetPhotoKey == "wid_photo_folder") {
+                NovaPremiumWidgetsHub.setFolderPhotoUris(this, savedStrs)
+                Toast.makeText(this, "Added ${savedStrs.size} photo(s) to Stacked Photos Folder widget!", Toast.LENGTH_LONG).show()
+            } else {
+                NovaPremiumWidgetsHub.setWidgetPhotoUri(this, pendingPremiumWidgetPhotoKey, savedStrs.first())
+                Toast.makeText(this, "Photo applied to widget! Text stays clear with glass scrim.", Toast.LENGTH_LONG).show()
+            }
+            if (widgetGalleryBuilt) buildWidgetGallery()
+        }
+        pendingPremiumWidgetPhotoKey = ""
+    }
+
     private val formulaPdfPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null && uiInitialized) {
             try {
@@ -6844,6 +6868,195 @@ class MainActivity : AppCompatActivity() {
             }
         )
         widgetGalleryContainer.addView(studioCard)
+
+        // Phase 3: 10 Unique Paid Shop Widgets (with Live Preview, Photo-over-Text & Multi-Photo Folder!)
+        widgetGalleryContainer.addView(TextView(this).apply {
+            text = "10 PREMIUM SHOP WIDGETS (CUSTOM COLOUR & EFFECTS)"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(4), dp(8), dp(4), dp(4))
+        })
+
+        for (spec in NovaPremiumWidgetsHub.ALL_SPECS) {
+            val unlocked = NovaPremiumWidgetsHub.isWidgetUnlocked(this, spec.id)
+            val isDev = NovaSystemEngine.isDeveloperAccount()
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#DD0B1E3D"), Color.parseColor("#E6040C1C"))
+                ).apply {
+                    cornerRadius = dp(16).toFloat()
+                    setStroke(dp(1), Color.parseColor(if (unlocked) "#7738BDF8" else "#66F59E0B"))
+                }
+                setPadding(dp(12), dp(10), dp(10), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            }
+
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val tCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            val badgeNote = when {
+                isDev -> "DEV FREE"
+                unlocked -> "OWNED"
+                else -> "🔒 ${spec.costCoins} C"
+            }
+            tCol.addView(TextView(this).apply {
+                text = "${spec.title}  [${spec.sizeTag}]  •  $badgeNote"
+                setTextColor(Color.WHITE)
+                textSize = 12.6f
+                setTypeface(null, Typeface.BOLD)
+            })
+            tCol.addView(TextView(this).apply {
+                text = spec.desc
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 10.5f
+                setPadding(0, dp(2), 0, 0)
+            })
+
+            val btnPrimary = TextView(this).apply {
+                text = if (unlocked) "Add" else "${spec.costCoins} C"
+                setTextColor(Color.parseColor(if (unlocked) "#030917" else "#FDE047"))
+                textSize = 11.2f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    if (unlocked) setColor(Color.parseColor("#38BDF8"))
+                    else {
+                        setColor(Color.parseColor("#3B2408"))
+                        setStroke(dp(1), Color.parseColor("#F59E0B"))
+                    }
+                }
+                setPadding(dp(13), dp(8), dp(13), dp(8))
+                setOnClickListener {
+                    if (unlocked) {
+                        pinWidgetToHomeScreen(spec.providerClass, spec.title)
+                    } else {
+                        val shopItem = NovaSystemEngine.SHOP_ITEMS.firstOrNull { it.id == spec.id }
+                        if (shopItem != null) {
+                            NovaSystemUi.showPremiumWidgetShopPreviewDialog(
+                                this@MainActivity,
+                                shopItem,
+                                Color.parseColor("#00E5FF"),
+                                alreadyOwned = false
+                            ) {
+                                refreshTopCoinChip()
+                                buildWidgetGallery()
+                            }
+                        }
+                    }
+                }
+            }
+            topRow.addView(tCol)
+            topRow.addView(btnPrimary)
+            card.addView(topRow)
+
+            // Bottom Action Bar: Preview + Photo Picker (for photo/folder/text-over-photo widgets) + Custom Text!
+            val subBtnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+            }
+            fun makeSmallChip(lbl: String, colHex: String, onTap: () -> Unit): TextView = TextView(this).apply {
+                text = lbl
+                setTextColor(Color.parseColor(colHex))
+                textSize = 10.2f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#AA061326"))
+                    setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                }
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                setOnClickListener { onTap() }
+            }
+
+            subBtnRow.addView(makeSmallChip("Preview", "#7DD3FC") {
+                val shopItem = NovaSystemEngine.SHOP_ITEMS.firstOrNull { it.id == spec.id }
+                if (shopItem != null) {
+                    NovaSystemUi.showPremiumWidgetShopPreviewDialog(
+                        this@MainActivity,
+                        shopItem,
+                        Color.parseColor("#00E5FF"),
+                        alreadyOwned = unlocked
+                    ) {
+                        refreshTopCoinChip()
+                        buildWidgetGallery()
+                    }
+                }
+            })
+
+            if (spec.supportsPhoto) {
+                val photoLbl = if (spec.isMultiPhotoFolder) {
+                    val cnt = NovaPremiumWidgetsHub.getFolderPhotoUris(this).size
+                    if (cnt > 0) "Folder ($cnt)" else "+ Add Photos"
+                } else {
+                    if (NovaPremiumWidgetsHub.getWidgetPhotoUri(this, spec.id).isNotBlank()) "Change Photo" else "+ Add Photo"
+                }
+                subBtnRow.addView(makeSmallChip(photoLbl, "#FDE047") {
+                    pendingPremiumWidgetPhotoKey = spec.id
+                    premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
+                })
+                val hasAnyPhoto = if (spec.isMultiPhotoFolder) {
+                    NovaPremiumWidgetsHub.getFolderPhotoUris(this).isNotEmpty()
+                } else {
+                    NovaPremiumWidgetsHub.getWidgetPhotoUri(this, spec.id).isNotBlank()
+                }
+                if (hasAnyPhoto) {
+                    subBtnRow.addView(makeSmallChip("Clear", "#FCA5A5") {
+                        if (spec.isMultiPhotoFolder) NovaPremiumWidgetsHub.setFolderPhotoUris(this@MainActivity, emptyList())
+                        else NovaPremiumWidgetsHub.setWidgetPhotoUri(this@MainActivity, spec.id, "")
+                        buildWidgetGallery()
+                        Toast.makeText(this@MainActivity, "Widget photo cleared", Toast.LENGTH_SHORT).show()
+                    })
+                }
+            }
+
+            if (spec.supportsCustomText) {
+                subBtnRow.addView(makeSmallChip("Edit Text", "#C084FC") {
+                    val et = EditText(this@MainActivity).apply {
+                        hint = if (spec.id == "wid_quote_photo") "Custom quote (blank for auto-quotes)" else "Tagline (e.g. Dream • Learn • Achieve)"
+                        setText(NovaPremiumWidgetsHub.getCustomText(this@MainActivity, spec.id, ""))
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Edit ${spec.title} Text")
+                        .setView(et)
+                        .setPositiveButton("Save") { _, _ ->
+                            NovaPremiumWidgetsHub.setCustomText(this@MainActivity, spec.id, et.text.toString())
+                            Toast.makeText(this@MainActivity, "Widget text updated!", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                })
+            }
+
+            card.addView(subBtnRow)
+            widgetGalleryContainer.addView(card)
+        }
+
+        widgetGalleryContainer.addView(TextView(this).apply {
+            text = "CLASSIC CLEAN WIDGETS (FREE)"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(4), dp(16), dp(4), dp(4))
+        })
+
         val entries = listOf(
             WidgetEntry("Solo Leveling [SYSTEM] Status", "4×2", "Winter Frost hologram rank, XP bar, study progress & 1-tap Dungeon", SystemStatusWidgetProvider::class.java),
             WidgetEntry("3D Cyber HUD Clock & Weather", "4×2", "60-tick luxury ring clock, textured weather & star pill", ClockWeatherWidgetProvider::class.java),
@@ -9602,6 +9815,25 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     switchTab(1)
                     NovaPyqHub.openSharedPdfById(this, sharedPyq.first, sharedPyq.second)
+                }
+                return
+            }
+
+            // 1a. One-Time "Register Through App" Deep-Link from quiz.html (novapulse://quiz?action=register)
+            if ((scheme == "novapulse" && host == "quiz") || incomingData.getQueryParameter("quiz_link") == "1") {
+                intent.data = null
+                NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
+                NovaSystemEngine.backupToFirebaseQuietly(applicationContext)
+                val baseUrl = NovaSystemEngine.buildQuizLaunchUrl(this, asQuest = false)
+                val regUrl = Uri.parse(baseUrl).buildUpon()
+                    .appendQueryParameter("registered", "1")
+                    .build()
+                    .toString()
+                Toast.makeText(this, "Account linked! Returning to NovaPulse Quiz...", Toast.LENGTH_SHORT).show()
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(regUrl)))
+                } catch (_: Throwable) {
+                    Toast.makeText(this, "Could not reopen browser automatically", Toast.LENGTH_SHORT).show()
                 }
                 return
             }

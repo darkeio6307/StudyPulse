@@ -450,9 +450,9 @@ object NovaPremiumWidgetsHub {
         // 5. Outer Luminous Gradient Border
         val strokeW = (minOf(rect.width(), rect.height()) * 0.011f).coerceIn(2.8f, 4.5f)
         c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokeW
-            shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, style.c1, style.c2, Shader.TileMode.CLAMP)
+            this.style = Paint.Style.STROKE
+            this.strokeWidth = strokeW
+            this.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, style.c1, style.c2, Shader.TileMode.CLAMP)
         })
     }
 

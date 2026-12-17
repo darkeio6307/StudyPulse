@@ -54,10 +54,11 @@ object NovaWidgetEffectsEngine {
         val isGradient: Boolean,
         val primaryHex: String,
         val secondaryHex: String,
-        val glassOpacityPct: Int,       // 20..98 (default 82 = rich deep smoked glass)
-        val glowPct: Int,               // 0..100
-        val borderOpacityPct: Int = 78, // 0..100 (glass rim brightness)
-        val snowIntensityPct: Int = 88  // 25..100 (OG snowdrift & flake density)
+        val glassOpacityPct: Int,        // 20..98 (default 82 = rich deep smoked glass)
+        val glowPct: Int,                // 0..100
+        val borderOpacityPct: Int = 78,  // 0..100 (glass rim brightness)
+        val snowIntensityPct: Int = 88,  // 25..100 (OG snowdrift & flake density)
+        val surfaceStyle: String = "frosted" // backward-compatible surface style key
     )
 
     val COLOR_SWATCHES = listOf(
@@ -105,7 +106,8 @@ object NovaWidgetEffectsEngine {
             glassOpacityPct = p.getInt("glass_opacity_pct", 82).coerceIn(20, 98),
             glowPct = p.getInt("glow_pct", 74).coerceIn(0, 100),
             borderOpacityPct = p.getInt("border_opacity_pct", 78).coerceIn(0, 100),
-            snowIntensityPct = p.getInt("snow_intensity_pct", 88).coerceIn(25, 100)
+            snowIntensityPct = p.getInt("snow_intensity_pct", 88).coerceIn(25, 100),
+            surfaceStyle = p.getString("surface_style", "frosted") ?: "frosted"
         )
     }
 
@@ -119,6 +121,7 @@ object NovaWidgetEffectsEngine {
             .putInt("glow_pct", cfg.glowPct.coerceIn(0, 100))
             .putInt("border_opacity_pct", cfg.borderOpacityPct.coerceIn(0, 100))
             .putInt("snow_intensity_pct", cfg.snowIntensityPct.coerceIn(25, 100))
+            .putString("surface_style", cfg.surfaceStyle)
             .apply()
     }
 

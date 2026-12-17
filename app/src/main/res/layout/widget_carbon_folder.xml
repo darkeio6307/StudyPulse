@@ -19,14 +19,13 @@
         android:weightSum="100"
         android:padding="6dp">
 
-        <!-- Header hit zone -> cycles DEV / STUDY / CHILL pack! -->
-        <View
+        <TextView
             android:id="@+id/hitFolderHeader"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="22" />
+            android:layout_weight="22"
+            android:text="" />
 
-        <!-- Top 2 App Tiles -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -34,20 +33,21 @@
             android:orientation="horizontal"
             android:weightSum="2">
 
-            <View
+            <TextView
                 android:id="@+id/hitFolderApp0"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:text="" />
 
-            <View
+            <TextView
                 android:id="@+id/hitFolderApp1"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:text="" />
         </LinearLayout>
 
-        <!-- Bottom 2 App Tiles -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -55,17 +55,19 @@
             android:orientation="horizontal"
             android:weightSum="2">
 
-            <View
+            <TextView
                 android:id="@+id/hitFolderApp2"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:text="" />
 
-            <View
+            <TextView
                 android:id="@+id/hitFolderApp3"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:text="" />
         </LinearLayout>
     </LinearLayout>
 

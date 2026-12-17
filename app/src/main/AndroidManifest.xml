@@ -676,6 +676,98 @@
                 android:resource="@xml/widget_greetings_info" />
         </receiver>
 
+
+        <!-- OMEGA-REBORN: 6 Flagship Swiss / Nothing OS Widgets (with Animated Video/GIF Polaroid!) -->
+        <receiver
+            android:name=".DynamicIslandNowBarWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Dynamic Island Bar (4x1)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="com.darkeio.studypulse.CYCLE_ISLAND_PILL" />
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_board_countdown_info" />
+        </receiver>
+
+        <receiver
+            android:name=".EditorialTypoClockWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Editorial Typo Clock (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="com.darkeio.studypulse.CYCLE_TYPO_STYLE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
+        <receiver
+            android:name=".CarbonAppFolderWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Carbon App Folder (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="com.darkeio.studypulse.CYCLE_FOLDER_PACK" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
+        <receiver
+            android:name=".DayTimelineWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Live Day Timeline (4x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_system_status_info" />
+        </receiver>
+
+        <receiver
+            android:name=".PolaroidMotionWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Issue 01 Motion Polaroid (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
+        <receiver
+            android:name=".CountdownMonolithWidgetProvider"
+            android:exported="true"
+            android:label="NovaPulse Countdown Monolith (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_greetings_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

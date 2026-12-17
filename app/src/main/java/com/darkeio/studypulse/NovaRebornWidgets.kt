@@ -254,7 +254,7 @@ object NovaRebornHub {
     // ================= #1: DYNAMIC ISLAND NOW-BAR PRO (4x1) =================
 
     fun renderDynamicIslandNowBar(ctx: Context, wDp: Int = 324, hDp: Int = 78): Bitmap {
-        val (w, h) = computeSize(wDp, hDp, 1020)
+        val (w, h) = computeSize(wDp, hDp, 860)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
@@ -518,7 +518,7 @@ object NovaRebornHub {
     // ================= #4: LIVE DAY TIMELINE & NEXT-UP PRO (4x2) =================
 
     fun renderDayTimeline(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
-        val (w, h) = computeSize(wDp, hDp, 960)
+        val (w, h) = computeSize(wDp, hDp, 820)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
@@ -613,39 +613,68 @@ object NovaRebornHub {
         return bmp
     }
 
-    // ================= #5: ISSUE 01 MOTION POLAROID (ANIMATED VIDEO / GIF / STATIC PHOTO!) =================
+    // ================= #5: ISSUE 01 MOTION POLAROID (REDESIGNED ROUNDED SWISS CAMERA + VIDEO / GIF / PHOTO!) =================
 
     fun renderPolaroidChassisBg(ctx: Context): Bitmap {
-        val w = 260; val h = 286
+        val w = 320; val h = 340
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
-        val pad = 4f
+        val pad = 5f
         val rect = RectF(pad, pad, w - pad, h - pad)
-        NovaPremiumWidgetsHub.drawPremiumCardShell(ctx, c, rect, 32f, st) { }
+        NovaPremiumWidgetsHub.drawPremiumCardShell(ctx, c, rect, 44f, st, showWatermark = false) { canvas ->
+            // Subtle horizontal hairline divider beneath top ISSUE 01 header and above bottom caption
+            val lineP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(42, 255, 255, 255); this.strokeWidth = 1.5f
+            }
+            canvas.drawLine(24f, 48f, w - 24f, 48f, lineP)
+            canvas.drawLine(24f, h - 48f, w - 24f, h - 48f, lineP)
+        }
         return bmp
     }
 
-    private fun drawCameraReticleOnFrame(c: Canvas, w: Float, h: Float, accent: Int, isMotion: Boolean) {
+    private fun drawCameraReticleOnFrame(c: Canvas, w: Float, h: Float, accent: Int, isMotion: Boolean, cornerR: Float) {
+        // Subtle bottom cinematic dark vignette inside viewfinder
+        c.drawRect(RectF(0f, h * 0.72f, w, h), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = LinearGradient(0f, h * 0.72f, 0f, h, Color.TRANSPARENT, Color.argb(120, 0, 0, 0), Shader.TileMode.CLAMP)
+        })
+
+        // Clean minimalist viewfinder L-corner focus brackets
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.style = Paint.Style.STROKE; this.strokeWidth = 2.6f; this.strokeCap = Paint.Cap.ROUND; this.color = Color.argb(200, 255, 255, 255)
+            this.style = Paint.Style.STROKE; this.strokeWidth = 2.2f; this.strokeCap = Paint.Cap.ROUND; this.color = Color.argb(185, 255, 255, 255)
         }
-        val m = 10f; val len = 18f
-        // 4 sleek camera viewfinder corner brackets
+        val m = 12f; val len = 14f
         c.drawLine(m, m, m + len, m, p); c.drawLine(m, m, m, m + len, p)
         c.drawLine(w - m, m, w - m - len, m, p); c.drawLine(w - m, m, w - m, m + len, p)
         c.drawLine(m, h - m, m + len, h - m, p); c.drawLine(m, h - m, m, h - m - len, p)
         c.drawLine(w - m, h - m, w - m - len, h - m, p); c.drawLine(w - m, h - m, w - m, h - m - len, p)
 
         if (isMotion) {
-            // Subtle REC dot at top-right inside viewfinder
-            c.drawCircle(w - 18f, 18f, 4.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = accent })
+            // Glowing REC pulse dot at top-right inside viewfinder
+            c.drawCircle(w - 20f, 20f, 8.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.shader = RadialGradient(w - 20f, 20f, 8.5f, Color.argb(180, Color.red(accent), Color.green(accent), Color.blue(accent)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+            c.drawCircle(w - 20f, 20f, 4.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = accent })
         }
+
+        // Crisp rounded specular glass border around viewfinder window
+        c.drawRoundRect(RectF(1.2f, 1.2f, w - 1.2f, h - 1.2f), cornerR, cornerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE; this.strokeWidth = 2.0f; this.color = Color.argb(95, 255, 255, 255)
+        })
     }
 
-    private fun centerCropToFrame(src: Bitmap, targetW: Int, targetH: Int, accent: Int, isMotion: Boolean): Bitmap {
-        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+    /**
+     * Clips any Video/GIF/Photo frame to razor-sharp ROUNDED corners (ARGB_8888) with camera reticle!
+     * Eliminates ugly sharp square boxes on every Android launcher.
+     */
+    internal fun centerCropToFrame(src: Bitmap, targetW: Int, targetH: Int, accent: Int, isMotion: Boolean): Bitmap {
+        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
+        val cornerR = min(targetW, targetH) * 0.14f
+        val clip = Path().apply { addRoundRect(RectF(0f, 0f, targetW.toFloat(), targetH.toFloat()), cornerR, cornerR, Path.Direction.CW) }
+
+        c.save()
+        c.clipPath(clip)
         val srcRatio = src.width.toFloat() / src.height.coerceAtLeast(1).toFloat()
         val dstRatio = targetW.toFloat() / targetH.toFloat()
         val srcR = if (srcRatio > dstRatio) {
@@ -658,39 +687,62 @@ object NovaRebornHub {
             Rect(0, t, src.width, t + ch)
         }
         c.drawBitmap(src, srcR, Rect(0, 0, targetW, targetH), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        drawCameraReticleOnFrame(c, targetW.toFloat(), targetH.toFloat(), accent, isMotion)
-        return out
-    }
-
-    private fun renderDefaultCameraPlaceholderFrame(ctx: Context, targetW: Int = 200, targetH: Int = 160): Bitmap {
-        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
-        val c = Canvas(out)
-        val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
-        c.drawRect(0f, 0f, targetW.toFloat(), targetH.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.shader = LinearGradient(0f, 0f, targetW.toFloat(), targetH.toFloat(), Color.parseColor("#141822"), Color.parseColor("#06080E"), Shader.TileMode.CLAMP)
-        })
-        val cx = targetW / 2f; val cy = targetH / 2f
-        val r = min(targetW, targetH) * 0.27f
-        c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.4f; this.color = st.c1 })
-        c.drawCircle(cx, cy, r * 0.56f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2f; this.color = st.c2 })
-        c.drawCircle(cx, cy, r * 0.16f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2 })
-        c.drawText("VIDEO / GIF / PHOTO", cx, targetH - 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.parseColor("#94A3B8"); this.textSize = 11.5f; this.letterSpacing = 0.08f
-            this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
-        })
-        drawCameraReticleOnFrame(c, targetW.toFloat(), targetH.toFloat(), st.c2, isMotion = false)
+        drawCameraReticleOnFrame(c, targetW.toFloat(), targetH.toFloat(), accent, isMotion, cornerR)
+        c.restore()
         return out
     }
 
     /**
-     * Extracts 6 crisp RGB_565 motion frames from ANY Video (.mp4/.webm) or Animated GIF (.gif)!
-     * Total IPC payload stays ~384KB -> 100% safe under Android's 1MB RemoteViews Binder limit!
+     * Sleek Leica / Nothing OS Camera Aperture Placeholder (ZERO double-nested borders or duplicate headers!)
+     */
+    internal fun renderDefaultCameraPlaceholderFrame(ctx: Context, targetW: Int = 260, targetH: Int = 210): Bitmap {
+        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
+        val cornerR = min(targetW, targetH) * 0.14f
+        val clip = Path().apply { addRoundRect(RectF(0f, 0f, targetW.toFloat(), targetH.toFloat()), cornerR, cornerR, Path.Direction.CW) }
+
+        c.save()
+        c.clipPath(clip)
+        c.drawRect(0f, 0f, targetW.toFloat(), targetH.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = LinearGradient(0f, 0f, targetW.toFloat(), targetH.toFloat(), Color.parseColor("#FF141822"), Color.parseColor("#FF05070B"), Shader.TileMode.CLAMP)
+        })
+
+        // Subtle atmospheric horizon glow + alpine peak silhouette
+        val cx = targetW / 2f; val cy = targetH * 0.44f
+        val r = min(targetW, targetH) * 0.28f
+        c.drawCircle(cx, cy, r * 1.9f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = RadialGradient(cx, cy, r * 1.9f, Color.argb(72, Color.red(st.c2), Color.green(st.c2), Color.blue(st.c2)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+
+        // Minimalist Leica Camera Aperture Concentric Rings
+        c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(190, 4, 6, 10) })
+        c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.6f; this.color = st.c1 })
+        c.drawCircle(cx, cy, r * 0.68f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 1.6f; this.color = Color.argb(115, 255, 255, 255) })
+        c.drawCircle(cx, cy, r * 0.40f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.4f; this.color = st.c2 })
+        c.drawCircle(cx, cy, r * 0.14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE })
+        // Lens glint reflection
+        c.drawCircle(cx - r * 0.26f, cy - r * 0.24f, r * 0.08f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(180, 255, 255, 255) })
+
+        c.drawText("VIDEO  •  GIF  •  PHOTO", cx, targetH - 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = Color.parseColor("#CBD5E1"); this.textSize = (targetW * 0.048f).coerceIn(10f, 16f); this.letterSpacing = 0.10f
+            this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
+        })
+
+        drawCameraReticleOnFrame(c, targetW.toFloat(), targetH.toFloat(), st.c2, isMotion = false, cornerR = cornerR)
+        c.restore()
+        return out
+    }
+
+    /**
+     * Extracts 6 crisp rounded-corner motion frames from ANY Video (.mp4/.webm) or Animated GIF (.gif)!
+     * 180x144 ARGB_8888 x 6 frames stays ultra-light and 100% safe under Android's RemoteViews Binder cap.
      */
     @Suppress("DEPRECATION")
     fun extractMotionFrames(ctx: Context, uriStr: String, mediaType: String, frameCount: Int = 6): List<Bitmap> {
         if (uriStr.isBlank()) return emptyList()
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
-        val targetW = 200; val targetH = 160
+        val targetW = 180; val targetH = 144
         val uri = Uri.parse(uriStr)
         val out = mutableListOf<Bitmap>()
 
@@ -703,7 +755,7 @@ object NovaRebornHub {
                 for (i in 0 until frameCount) {
                     val tUs = (((windowMs * i) / frameCount.coerceAtLeast(1)) + 120L) * 1000L
                     val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                        retriever.getScaledFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
+                        retriever.getScaledFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 280, 280)
                     } else {
                         retriever.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     }
@@ -729,7 +781,7 @@ object NovaRebornHub {
                         val n = ins.read(buf)
                         if (n <= 0) break
                         total += n
-                        if (total > 12 * 1024 * 1024) break // Cap 12MB safety guard
+                        if (total > 12 * 1024 * 1024) break
                         bos.write(buf, 0, n)
                     }
                     bos.toByteArray()
@@ -768,9 +820,8 @@ object NovaRebornHub {
         val pad = 12f
         val rect = RectF(pad, pad, w - pad, h - pad)
 
-        NovaPremiumWidgetsHub.drawPremiumCardShell(ctx, c, rect, 64f, st) { canvas ->
+        NovaPremiumWidgetsHub.drawPremiumCardShell(ctx, c, rect, 64f, st, showWatermark = true) { canvas ->
             val lx = 44f; val rx = w - 44f
-            // Header: ISSUE 01 + Media Mode Tag
             canvas.drawText(cfg.issueTag.uppercase(Locale.ENGLISH), lx, 68f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.WHITE; this.textSize = 24f; this.letterSpacing = 0.14f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -779,17 +830,14 @@ object NovaRebornHub {
                 "video" -> "VIDEO LOOP"
                 "gif" -> "GIF LOOP"
                 "photo" -> "35MM STILL"
-                else -> "MOTION CAM"
+                else -> "35MM"
             }
             canvas.drawText(modeBadge, rx, 68f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = st.c2; this.textSize = 21f; this.letterSpacing = 0.10f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             })
 
-            // Center Polaroid Media Window
             val winR = RectF(lx, 96f, rx, h - 104f)
-            val winClip = Path().apply { addRoundRect(winR, 28f, 28f, Path.Direction.CW) }
-            canvas.save(); canvas.clipPath(winClip)
             val previewFrame: Bitmap? = when {
                 cfg.mediaUri.isNotBlank() && (cfg.mediaType == "video" || cfg.mediaType == "gif") ->
                     extractMotionFrames(ctx, cfg.mediaUri, cfg.mediaType, frameCount = 1).firstOrNull()
@@ -804,13 +852,7 @@ object NovaRebornHub {
             val drawn = previewFrame ?: renderDefaultCameraPlaceholderFrame(ctx, 420, 360)
             canvas.drawBitmap(drawn, null, winR, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
             drawn.recycle()
-            canvas.restore()
 
-            canvas.drawRoundRect(winR, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE; this.strokeWidth = 2.4f; this.color = Color.argb(90, 255, 255, 255)
-            })
-
-            // Bottom Caption + Date
             val dateTxt = cfg.dateStamp.ifBlank { SimpleDateFormat("MMM yyyy", Locale.ENGLISH).format(Date()).uppercase(Locale.ENGLISH) }
             canvas.drawText(cfg.caption.uppercase(Locale.ENGLISH), lx, h - 46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.WHITE; this.textSize = 27f; this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
@@ -1039,6 +1081,7 @@ class CarbonAppFolderWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, CarbonAppFolderWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
+            try {
             val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
             val views = RemoteViews(ctx.packageName, R.layout.widget_carbon_folder)
             views.setImageViewBitmap(R.id.ivCarbonFolderBg, NovaRebornHub.renderCarbonAppFolder(ctx, wDp, hDp))
@@ -1057,6 +1100,7 @@ class CarbonAppFolderWidgetProvider : AppWidgetProvider() {
                 views.setOnClickPendingIntent(hitIds[i], NovaRebornHub.buildAppLaunchPendingIntent(ctx, tile, 14220 + i * 20 + id))
             }
             WidgetRefreshHelper.safeUpdate(mgr, id, views)
+            } catch (_: Throwable) {}
         }
     }
 }
@@ -1138,17 +1182,20 @@ class PolaroidMotionWidgetProvider : AppWidgetProvider() {
                 } else {
                     views.setViewVisibility(R.id.vfPolaroidMotion, View.GONE)
                     views.setViewVisibility(R.id.ivPolaroidStatic, View.VISIBLE)
+                    val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
                     if (cfg.mediaUri.isNotBlank()) {
                         views.setTextViewText(R.id.tvPolaroidMode, "PHOTO")
-                        val raw = NovaPremiumWidgetsHub.loadSampledPhoto(ctx, cfg.mediaUri, 360, 300)
+                        val raw = NovaPremiumWidgetsHub.loadSampledPhoto(ctx, cfg.mediaUri, 320, 260)
                         if (raw != null) {
-                            views.setImageViewBitmap(R.id.ivPolaroidStatic, raw)
+                            val framed = NovaRebornHub.centerCropToFrame(raw, 260, 210, st.c2, isMotion = false)
+                            raw.recycle()
+                            views.setImageViewBitmap(R.id.ivPolaroidStatic, framed)
                         } else {
-                            views.setImageViewBitmap(R.id.ivPolaroidStatic, NovaRebornHub.renderPolaroidPreviewBitmap(ctx))
+                            views.setImageViewBitmap(R.id.ivPolaroidStatic, NovaRebornHub.renderDefaultCameraPlaceholderFrame(ctx, 260, 210))
                         }
                     } else {
                         views.setTextViewText(R.id.tvPolaroidMode, "35MM")
-                        views.setImageViewBitmap(R.id.ivPolaroidStatic, NovaRebornHub.renderPolaroidPreviewBitmap(ctx))
+                        views.setImageViewBitmap(R.id.ivPolaroidStatic, NovaRebornHub.renderDefaultCameraPlaceholderFrame(ctx, 260, 210))
                     }
                 }
 

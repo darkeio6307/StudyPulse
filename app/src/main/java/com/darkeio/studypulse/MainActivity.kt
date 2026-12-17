@@ -550,6 +550,28 @@ class MainActivity : AppCompatActivity() {
         pendingPremiumWidgetPhotoKey = ""
     }
 
+    // Animated Video (.mp4/.webm), Animated GIF (.gif) & Static Photo Picker for Issue 01 Motion Polaroid!
+    private val polaroidMediaPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null && uiInitialized) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Throwable) {
+            }
+            val mType = NovaRebornHub.detectMediaType(this, uri)
+            val cur = NovaRebornHub.getPolaroidConfig(this)
+            NovaRebornHub.savePolaroidConfig(this, cur.copy(mediaUri = uri.toString(), mediaType = mType))
+            widgetPreviewCache.evictAll()
+            refreshWidgetsAsync(force = true)
+            if (widgetGalleryBuilt) renderWidgetStudioCards()
+            val label = when (mType) {
+                "video" -> "Animated Video loop applied to Issue 01 Polaroid!"
+                "gif" -> "Animated GIF loop applied to Issue 01 Polaroid!"
+                else -> "Photo applied to Issue 01 Polaroid!"
+            }
+            Toast.makeText(this, label, Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val formulaPdfPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null && uiInitialized) {
             try {
@@ -6835,13 +6857,20 @@ class MainActivity : AppCompatActivity() {
         val g = NovaWidgetEffectsEngine.getGoogleWidgetConfig(this)
         val chg = NovaWidgetEffectsEngine.getChargeModeOverride(this)
         val ms = NovaWidgetEffectsEngine.getMusicDeckStyle(this)
-        return "${c.paletteId}|${c.useCustom}|${c.isGradient}|${c.primaryHex}|${c.secondaryHex}|${c.glassOpacityPct}|${c.glowPct}|${c.borderOpacityPct}|$eff|${g.logoMode}|${g.monogram}|${g.bgPhotoUri.hashCode()}|$chg|$ms"
+        val pol = NovaRebornHub.getPolaroidConfig(this)
+        val typo = NovaRebornHub.getTypoStyle(this)
+        val fp = NovaRebornHub.getFolderPack(this)
+        return "${c.paletteId}|${c.useCustom}|${c.isGradient}|${c.primaryHex}|${c.secondaryHex}|${c.glassOpacityPct}|${c.glowPct}|${c.borderOpacityPct}|$eff|${g.logoMode}|${g.monogram}|${g.bgPhotoUri.hashCode()}|$chg|$ms|${pol.mediaUri.hashCode()}|${pol.mediaType}|${pol.caption}|$typo|$fp"
     }
 
     private fun renderAccuratePreviewBitmapBg(ctx: Context, item: StudioWidgetCardItem): Bitmap {
         LiquidGlassWidgetPainter.syncWinterFlags(ctx)
         val prefsLocal = PrefsManager(ctx)
-        // 1. OMEGA-MAX 8 New Widgets
+        // 0. OMEGA-REBORN 6 Flagship Widgets (with Animated Video/GIF Polaroid!)
+        if (NovaRebornHub.ALL_REBORN_SPECS.any { it.id == item.id }) {
+            return NovaRebornHub.renderRebornPreviewBitmap(ctx, item.id)
+        }
+        // 1. OMEGA-MAX 8 Widgets
         if (NovaOmegaMaxHub.ALL_OMEGA_SPECS.any { it.id == item.id }) {
             return NovaOmegaMaxHub.renderOmegaPreviewBitmap(ctx, item.id)
         }
@@ -6857,7 +6886,7 @@ class MainActivity : AppCompatActivity() {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 val dial = LiquidGlassWidgetPainter.renderLiquidClockRing(prefsLocal.themeStyle)
                 val dotH = NovaOmegaMaxHub.renderOrbitingSecondDotHandBitmap(ctx, 440)
-                val panel = LiquidGlassWidgetPainter.renderFrostedCardBg(600, 260, prefsLocal.themeStyle, 52f)
+                val panel = LiquidGlassWidgetPainter.renderFrostedCardBg(480, 320, prefsLocal.themeStyle, 48f)
                 val pill = LiquidGlassWidgetPainter.renderLiquidVerticalStarPill(prefsLocal.themeStyle)
                 val w = prefsLocal.getCachedWeather()
                 val wxIcon = LiquidGlassWidgetPainter.renderPremiumWeatherIconBitmap(w?.weatherCode ?: 0, w?.isDay ?: true)
@@ -6996,7 +7025,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildAll30StudioWidgets(): List<StudioWidgetCardItem> {
         val list = mutableListOf<StudioWidgetCardItem>()
-        // 1. 8 Brand-New OMEGA-MAX Widgets
+        // 0. 6 Brand-New OMEGA-REBORN Flagship Widgets (Acoustic Strip & Bento removed as requested!)
+        for (rb in NovaRebornHub.ALL_REBORN_SPECS) {
+            val eKind = when (rb.id) {
+                "wid_reborn_polaroid" -> "reborn_polaroid"
+                "wid_reborn_island" -> "reborn_island"
+                "wid_reborn_typo" -> "reborn_typo"
+                "wid_reborn_folder" -> "reborn_folder"
+                "wid_reborn_timeline" -> "reborn_timeline"
+                else -> "reborn_monolith"
+            }
+            list.add(StudioWidgetCardItem(rb.id, rb.title, rb.sizeTag, rb.category, rb.desc, rb.providerClass, isNewOmega = true, editKind = eKind))
+        }
+        // 1. 8 OMEGA-MAX Widgets
         for (om in NovaOmegaMaxHub.ALL_OMEGA_SPECS) {
             val eKind = when (om.id) {
                 "wid_hyper_reactor" -> "charge"
@@ -7006,7 +7047,7 @@ class MainActivity : AppCompatActivity() {
                 "wid_flip_date" -> "meta_bg_text"
                 else -> "none"
             }
-            list.add(StudioWidgetCardItem(om.id, om.title, om.sizeTag, om.category, om.desc, om.providerClass, isNewOmega = true, editKind = eKind))
+            list.add(StudioWidgetCardItem(om.id, om.title, om.sizeTag, om.category, om.desc, om.providerClass, isNewOmega = false, editKind = eKind))
         }
         // 2. 10 Next-Gen Widgets
         for (sp in NovaPremiumWidgetsHub.ALL_SPECS) {
@@ -7017,6 +7058,7 @@ class MainActivity : AppCompatActivity() {
                 else -> "CLASSIC"
             }
             val eKind = when {
+                sp.id == "wid_royal_greeting" -> "royal_monolith"
                 sp.id == "wid_battery_pulse" -> "charge"
                 sp.isEditableIdCard -> "id_card"
                 sp.isMultiPhotoFolder -> "prem_folder"
@@ -7397,6 +7439,371 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+
+    // ================= OMEGA-REBORN EDITORS (MOTION POLAROID VIDEO/GIF/PHOTO, TYPO, FOLDER, TIMELINE, MONOLITH) =================
+
+    private fun showPolaroidMotionEditorDialog() {
+        val cur = NovaRebornHub.getPolaroidConfig(this)
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        var flipMs = cur.flipMs
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(12), px(18), px(8))
+        }
+
+        val mediaRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        mediaRow.addView(Button(this).apply {
+            text = if (cur.mediaUri.isNotBlank()) "Change Video / GIF / Photo" else "+ Pick Video / GIF / Photo"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                polaroidMediaPicker.launch(arrayOf("image/*", "video/*"))
+            }
+        })
+        if (cur.mediaUri.isNotBlank()) {
+            mediaRow.addView(Button(this).apply {
+                text = "Clear"
+                isAllCaps = false
+                setOnClickListener {
+                    NovaRebornHub.savePolaroidConfig(this@MainActivity, cur.copy(mediaUri = "", mediaType = ""))
+                    widgetPreviewCache.evictAll()
+                    refreshWidgetsAsync(force = true)
+                    renderWidgetStudioCards()
+                    Toast.makeText(this@MainActivity, "Polaroid media cleared!", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        root.addView(mediaRow)
+
+        val statusTxt = when {
+            cur.mediaUri.isBlank() -> "No media selected (supports MP4 Video, Animated GIF & Photo)"
+            cur.mediaType == "video" -> "Active: Animated Video Loop (6-Frame Home Screen Playback)"
+            cur.mediaType == "gif" -> "Active: Animated GIF Loop (6-Frame Home Screen Playback)"
+            else -> "Active: Static HD Photo"
+        }
+        root.addView(TextView(this).apply {
+            text = statusTxt; textSize = 11f; setPadding(0, px(6), 0, px(10))
+        })
+
+        val etIssue = EditText(this).apply { hint = "Top Header (e.g. ISSUE 01)"; setText(cur.issueTag); setSingleLine(true) }
+        val etCap = EditText(this).apply { hint = "Bottom Caption (e.g. WINTER FRAME)"; setText(cur.caption); setSingleLine(true) }
+        val etDate = EditText(this).apply { hint = "Date Stamp (blank = auto DEC 2026)"; setText(cur.dateStamp); setSingleLine(true) }
+        root.addView(etIssue); root.addView(etCap); root.addView(etDate)
+
+        val tvSpeed = TextView(this).apply {
+            text = "Animation Speed: ${flipMs}ms per frame"
+            textSize = 11f; setTypeface(null, Typeface.BOLD); setPadding(0, px(10), 0, px(4))
+        }
+        val sbSpeed = SeekBar(this).apply {
+            max = 350; progress = (flipMs - 100).coerceIn(0, 350)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    flipMs = (100 + p).coerceIn(100, 450)
+                    tvSpeed.text = "Animation Speed: ${flipMs}ms per frame"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        root.addView(tvSpeed); root.addView(sbSpeed)
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit Issue 01 Motion Polaroid")
+            .setView(ScrollView(this).apply { addView(root) })
+            .setPositiveButton("Save & Apply") { _, _ ->
+                val latest = NovaRebornHub.getPolaroidConfig(this)
+                NovaRebornHub.savePolaroidConfig(
+                    this,
+                    latest.copy(
+                        issueTag = etIssue.text.toString().trim().ifBlank { "ISSUE 01" },
+                        caption = etCap.text.toString().trim().ifBlank { "WINTER FRAME" },
+                        dateStamp = etDate.text.toString().trim(),
+                        flipMs = flipMs
+                    )
+                )
+                widgetPreviewCache.evictAll()
+                refreshWidgetsAsync(force = true)
+                renderWidgetStudioCards()
+                Toast.makeText(this, "Issue 01 Motion Polaroid updated!", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showTypoClockEditorDialog() {
+        val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_typo")
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        var typoMode = NovaRebornHub.getTypoStyle(this)
+        var scrimPct = meta.scrimPct
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(12), px(18), px(8))
+        }
+        val styleNames = listOf("HOLLOW", "DUOTONE", "SPLIT")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btns = mutableListOf<TextView>()
+        fun syncStyle() {
+            btns.forEachIndexed { idx, tv ->
+                val sel = idx == typoMode
+                tv.setTextColor(if (sel) Color.parseColor("#04060A") else Color.WHITE)
+                tv.background = GradientDrawable().apply { cornerRadius = px(10).toFloat(); setColor(if (sel) Color.WHITE else Color.parseColor("#1E293B")) }
+            }
+        }
+        styleNames.forEachIndexed { idx, lbl ->
+            val tv = TextView(this).apply {
+                text = lbl; textSize = 10.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(px(6), px(9), px(6), px(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = px(6) }
+                setOnClickListener { typoMode = idx; syncStyle() }
+            }
+            btns.add(tv); row.addView(tv)
+        }
+        syncStyle()
+        root.addView(row)
+
+        val etTag = EditText(this).apply { hint = "Corner Tag (e.g. LKO • UP)"; setText(meta.customTitle); setSingleLine(true) }
+        root.addView(etTag)
+
+        val bgRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bgRow.addView(Button(this).apply {
+            text = if (meta.bgPhotoUri.isNotBlank()) "Change BG Photo" else "+ Pick BG Photo"
+            isAllCaps = false; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { pendingPremiumWidgetPhotoKey = "meta_wid_reborn_typo"; premiumWidgetPhotoPicker.launch(arrayOf("image/*")) }
+        })
+        if (meta.bgPhotoUri.isNotBlank()) {
+            bgRow.addView(Button(this).apply {
+                text = "Clear BG"; isAllCaps = false
+                setOnClickListener {
+                    NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, "wid_reborn_typo", meta.copy(bgPhotoUri = ""))
+                    widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                }
+            })
+        }
+        root.addView(bgRow)
+
+        val tvScrim = TextView(this).apply { text = "BG Scrim Darkness: $scrimPct%"; textSize = 11f; setPadding(0, px(8), 0, px(2)) }
+        val sb = SeekBar(this).apply {
+            max = 72; progress = (scrimPct - 20).coerceIn(0, 72)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { scrimPct = (20 + p).coerceIn(20, 92); tvScrim.text = "BG Scrim Darkness: $scrimPct%" }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        root.addView(tvScrim); root.addView(sb)
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit Editorial Typo Clock")
+            .setView(root)
+            .setPositiveButton("Save") { _, _ ->
+                NovaRebornHub.setTypoStyle(this, typoMode)
+                val latest = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_typo")
+                NovaWidgetEffectsEngine.saveWidgetMeta(this, "wid_reborn_typo", latest.copy(customTitle = etTag.text.toString().trim(), scrimPct = scrimPct))
+                widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showCarbonFolderEditorDialog() {
+        val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_folder")
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        var pack = NovaRebornHub.getFolderPack(this)
+        var scrimPct = meta.scrimPct
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(12), px(18), px(8))
+        }
+        val names = listOf("DEV PACK", "STUDY PACK", "CHILL PACK")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btns = mutableListOf<TextView>()
+        fun syncPack() {
+            btns.forEachIndexed { idx, tv ->
+                val sel = idx == pack
+                tv.setTextColor(if (sel) Color.parseColor("#04060A") else Color.WHITE)
+                tv.background = GradientDrawable().apply { cornerRadius = px(10).toFloat(); setColor(if (sel) Color.WHITE else Color.parseColor("#1E293B")) }
+            }
+        }
+        names.forEachIndexed { idx, lbl ->
+            val tv = TextView(this).apply {
+                text = lbl; textSize = 10f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(px(4), px(9), px(4), px(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = px(6) }
+                setOnClickListener { pack = idx; syncPack() }
+            }
+            btns.add(tv); row.addView(tv)
+        }
+        syncPack()
+        root.addView(row)
+
+        val etTitle = EditText(this).apply { hint = "Folder Title (e.g. CARBON DOCK)"; setText(meta.customTitle); setSingleLine(true) }
+        root.addView(etTitle)
+
+        val bgRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bgRow.addView(Button(this).apply {
+            text = if (meta.bgPhotoUri.isNotBlank()) "Change BG Photo" else "+ Pick BG Photo"
+            isAllCaps = false; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { pendingPremiumWidgetPhotoKey = "meta_wid_reborn_folder"; premiumWidgetPhotoPicker.launch(arrayOf("image/*")) }
+        })
+        if (meta.bgPhotoUri.isNotBlank()) {
+            bgRow.addView(Button(this).apply {
+                text = "Clear BG"; isAllCaps = false
+                setOnClickListener {
+                    NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, "wid_reborn_folder", meta.copy(bgPhotoUri = ""))
+                    widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                }
+            })
+        }
+        root.addView(bgRow)
+
+        val tvScrim = TextView(this).apply { text = "BG Scrim Darkness: $scrimPct%"; textSize = 11f; setPadding(0, px(8), 0, px(2)) }
+        val sb = SeekBar(this).apply {
+            max = 72; progress = (scrimPct - 20).coerceIn(0, 72)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { scrimPct = (20 + p).coerceIn(20, 92); tvScrim.text = "BG Scrim Darkness: $scrimPct%" }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        root.addView(tvScrim); root.addView(sb)
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit Monochrome Carbon Folder")
+            .setView(root)
+            .setPositiveButton("Save") { _, _ ->
+                NovaRebornHub.setFolderPack(this, pack)
+                val latest = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_folder")
+                NovaWidgetEffectsEngine.saveWidgetMeta(this, "wid_reborn_folder", latest.copy(customTitle = etTitle.text.toString().trim(), scrimPct = scrimPct))
+                widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showDayTimelineEditorDialog() {
+        val tl = NovaRebornHub.getTimelineConfig(this)
+        val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_timeline")
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        var scrimPct = meta.scrimPct
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(12), px(18), px(8))
+        }
+        val etNowT = EditText(this).apply { hint = "NOW Focus Task"; setText(tl.nowTitle); setSingleLine(true) }
+        val etNowTm = EditText(this).apply { hint = "NOW Label (e.g. NOW)"; setText(tl.nowTime); setSingleLine(true) }
+        val etNextT = EditText(this).apply { hint = "NEXT UP Task"; setText(tl.nextTitle); setSingleLine(true) }
+        val etNextTm = EditText(this).apply { hint = "NEXT Time (e.g. 20:30)"; setText(tl.nextTime); setSingleLine(true) }
+        root.addView(etNowT); root.addView(etNowTm); root.addView(etNextT); root.addView(etNextTm)
+
+        val bgRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bgRow.addView(Button(this).apply {
+            text = if (meta.bgPhotoUri.isNotBlank()) "Change BG Photo" else "+ Pick BG Photo"
+            isAllCaps = false; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { pendingPremiumWidgetPhotoKey = "meta_wid_reborn_timeline"; premiumWidgetPhotoPicker.launch(arrayOf("image/*")) }
+        })
+        if (meta.bgPhotoUri.isNotBlank()) {
+            bgRow.addView(Button(this).apply {
+                text = "Clear BG"; isAllCaps = false
+                setOnClickListener {
+                    NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, "wid_reborn_timeline", meta.copy(bgPhotoUri = ""))
+                    widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                }
+            })
+        }
+        root.addView(bgRow)
+
+        val tvScrim = TextView(this).apply { text = "BG Scrim Darkness: $scrimPct%"; textSize = 11f; setPadding(0, px(8), 0, px(2)) }
+        val sb = SeekBar(this).apply {
+            max = 72; progress = (scrimPct - 20).coerceIn(0, 72)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { scrimPct = (20 + p).coerceIn(20, 92); tvScrim.text = "BG Scrim Darkness: $scrimPct%" }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        root.addView(tvScrim); root.addView(sb)
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit Live Day Timeline")
+            .setView(ScrollView(this).apply { addView(root) })
+            .setPositiveButton("Save") { _, _ ->
+                NovaRebornHub.saveTimelineConfig(
+                    this,
+                    NovaRebornHub.TimelineConfig(
+                        nowTitle = etNowT.text.toString(),
+                        nowTime = etNowTm.text.toString(),
+                        nextTitle = etNextT.text.toString(),
+                        nextTime = etNextTm.text.toString()
+                    )
+                )
+                val latest = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_timeline")
+                NovaWidgetEffectsEngine.saveWidgetMeta(this, "wid_reborn_timeline", latest.copy(scrimPct = scrimPct))
+                widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showRoyalMonolithEditorDialog() {
+        val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_royal_greeting")
+        val curMotto = NovaPremiumWidgetsHub.getCustomText(this, "wid_royal_greeting", "")
+        val hasBg = NovaPremiumWidgetsHub.getWidgetPhotoUri(this, "wid_royal_greeting").isNotBlank()
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(12), px(18), px(8))
+        }
+        val etName = EditText(this).apply {
+            hint = "Display Name (blank = auto Title Case)"
+            setText(meta.customTitle); setSingleLine(true)
+        }
+        val etMotto = EditText(this).apply {
+            hint = "Bottom Motto (e.g. THINK DIFFERENT • CREATE INFINITE)"
+            setText(curMotto); setSingleLine(true)
+        }
+        root.addView(etName); root.addView(etMotto)
+
+        val bgRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bgRow.addView(Button(this).apply {
+            text = if (hasBg) "Change BG Photo" else "+ Pick BG Photo"
+            isAllCaps = false; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { pendingPremiumWidgetPhotoKey = "wid_royal_greeting"; premiumWidgetPhotoPicker.launch(arrayOf("image/*")) }
+        })
+        if (hasBg) {
+            bgRow.addView(Button(this).apply {
+                text = "Clear BG"; isAllCaps = false
+                setOnClickListener {
+                    NovaPremiumWidgetsHub.setWidgetPhotoUri(this@MainActivity, "wid_royal_greeting", "")
+                    widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                    Toast.makeText(this@MainActivity, "Background photo removed!", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        root.addView(bgRow)
+
+        AlertDialog.Builder(this)
+            .setTitle("Edit Editorial Signature Monolith")
+            .setView(root)
+            .setPositiveButton("Save") { _, _ ->
+                NovaWidgetEffectsEngine.saveWidgetMeta(this, "wid_royal_greeting", meta.copy(customTitle = etName.text.toString().trim()))
+                NovaPremiumWidgetsHub.setCustomText(this, "wid_royal_greeting", etMotto.text.toString().trim())
+                widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                Toast.makeText(this, "Signature Monolith updated!", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showFullStudioPreviewDialog(item: StudioWidgetCardItem) {
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
@@ -7462,8 +7869,8 @@ class MainActivity : AppCompatActivity() {
 
         // 2. Category Filter Pill Bar (ALL 30 | NEW 8 | CLOCK | POWER | GOOGLE | MUSIC | STUDY | CLASSIC)
         val cats = listOf(
-            "ALL" to "ALL (30)",
-            "NEW" to "NEW (8)",
+            "ALL" to "ALL (36)",
+            "NEW" to "NEW (6)",
             "CLOCK" to "CLOCK",
             "POWER" to "POWER",
             "GOOGLE" to "GOOGLE",
@@ -7666,8 +8073,97 @@ class MainActivity : AppCompatActivity() {
             actRow.addView(makeChip("Zoom Preview", "#7DD3FC") { showFullStudioPreviewDialog(item) })
 
             when (item.editKind) {
+                "reborn_polaroid" -> {
+                    val pCfg = NovaRebornHub.getPolaroidConfig(this)
+                    actRow.addView(makeChip("Video/GIF/Img", "#EF4444") { showPolaroidMotionEditorDialog() })
+                    if (pCfg.mediaUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear Media", "#FCA5A5") {
+                            NovaRebornHub.savePolaroidConfig(this@MainActivity, pCfg.copy(mediaUri = "", mediaType = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "Polaroid media cleared!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
+                "reborn_island" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, item.id)
+                    actRow.addView(makeChip("Edit Pill & BG", "#FDE047") {
+                        showMetaBgTextEditorDialog(item.id, item.title, showTextField = true, textHint = "Custom Pill Text (blank = auto cycle)")
+                    })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, item.id, m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
+                "reborn_typo" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, item.id)
+                    actRow.addView(makeChip("Style & BG", "#FDE047") { showTypoClockEditorDialog() })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, item.id, m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
+                "reborn_folder" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, item.id)
+                    actRow.addView(makeChip("Pack & BG", "#34D399") { showCarbonFolderEditorDialog() })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, item.id, m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
+                "reborn_timeline" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, item.id)
+                    actRow.addView(makeChip("Edit Blocks", "#C084FC") { showDayTimelineEditorDialog() })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, item.id, m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
+                "reborn_monolith" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, item.id)
+                    actRow.addView(makeChip("Edit & BG", "#FDE047") {
+                        showMetaBgTextEditorDialog(item.id, item.title, showTextField = true, textHint = "Custom Event Title (blank = Exam Title)")
+                    })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, item.id, m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
+                "royal_monolith" -> {
+                    val hasP = NovaPremiumWidgetsHub.getWidgetPhotoUri(this, item.id).isNotBlank()
+                    actRow.addView(makeChip("Edit Name/BG", "#FDE047") { showRoyalMonolithEditorDialog() })
+                    if (hasP) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaPremiumWidgetsHub.setWidgetPhotoUri(this@MainActivity, item.id, "")
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG photo removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
+                }
                 "google" -> {
+                    val gCfg = NovaWidgetEffectsEngine.getGoogleWidgetConfig(this)
                     actRow.addView(makeChip("Edit Logo & BG", "#EF4444") { showGoogleWidgetEditorDialog() })
+                    if (gCfg.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveGoogleWidgetConfig(this@MainActivity, gCfg.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "Google BG cleared!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
                 "charge" -> {
                     actRow.addView(makeChip("3-Mode Charge", "#FACC15") { showChargeModeEditorDialog() })
@@ -7676,28 +8172,60 @@ class MainActivity : AppCompatActivity() {
                     actRow.addView(makeChip("Deck Style", "#F472B6") { showMusicDeckStyleDialog() })
                 }
                 "routine" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_routine_list")
                     actRow.addView(makeChip("Edit Routine", "#34D399") { showRoutineEditorDialog() })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, "wid_routine_list", m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
                 "id_card" -> {
-                    actRow.addView(makeChip("Edit ID Card", "#EF4444") {
+                    val hasP = NovaPremiumWidgetsHub.getWidgetPhotoUri(this, item.id).isNotBlank()
+                    actRow.addView(makeChip("Edit ID", "#EF4444") {
                         NovaPremiumWidgetsHub.showCustomIdEditorDialog(this@MainActivity) {
                             widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
                         }
                     })
-                    actRow.addView(makeChip("+ BG Photo", "#FDE047") {
+                    actRow.addView(makeChip(if (hasP) "BG Photo" else "+ BG", "#FDE047") {
                         pendingPremiumWidgetPhotoKey = item.id
                         premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
                     })
+                    if (hasP) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaPremiumWidgetsHub.setWidgetPhotoUri(this@MainActivity, item.id, "")
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
                 "meta_bg_text" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, item.id)
                     actRow.addView(makeChip("Edit BG & Label", "#FDE047") {
                         showMetaBgTextEditorDialog(item.id, item.title, showTextField = true, textHint = "Top-Right Label (e.g. TODAY)")
                     })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, item.id, m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
                 "meta_bg" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, item.id)
                     actRow.addView(makeChip("Custom BG", "#FDE047") {
                         showMetaBgTextEditorDialog(item.id, item.title, showTextField = false)
                     })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, item.id, m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
                 "prem_folder" -> {
                     val cnt = NovaPremiumWidgetsHub.getFolderPhotoUris(this).size
@@ -7705,6 +8233,13 @@ class MainActivity : AppCompatActivity() {
                         pendingPremiumWidgetPhotoKey = item.id
                         premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
                     })
+                    if (cnt > 0) {
+                        actRow.addView(makeChip("Clear", "#FCA5A5") {
+                            NovaPremiumWidgetsHub.setFolderPhotoUris(this@MainActivity, emptyList())
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "Folder photos cleared!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
                 "prem_photo", "prem_photo_text" -> {
                     val hasP = NovaPremiumWidgetsHub.getWidgetPhotoUri(this, item.id).isNotBlank()
@@ -7712,6 +8247,13 @@ class MainActivity : AppCompatActivity() {
                         pendingPremiumWidgetPhotoKey = item.id
                         premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
                     })
+                    if (hasP) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaPremiumWidgetsHub.setWidgetPhotoUri(this@MainActivity, item.id, "")
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG photo removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                     if (item.editKind == "prem_photo_text") {
                         actRow.addView(makeChip("Edit Text", "#C084FC") {
                             val et = EditText(this@MainActivity).apply {
@@ -7732,18 +8274,34 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 "classic_notes" -> {
+                    val m = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_quick_notes")
                     actRow.addView(makeChip("Edit Note", "#C084FC") { etQuickNote.requestFocus() })
                     actRow.addView(makeChip("Custom BG", "#FDE047") {
                         showMetaBgTextEditorDialog("wid_quick_notes", "Cyber Sticky Notes", showTextField = false)
                     })
+                    if (m.bgPhotoUri.isNotBlank()) {
+                        actRow.addView(makeChip("Clear BG", "#FCA5A5") {
+                            NovaWidgetEffectsEngine.saveWidgetMeta(this@MainActivity, "wid_quick_notes", m.copy(bgPhotoUri = ""))
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "BG removed!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
                 "classic_sig" -> {
                     actRow.addView(makeChip("Edit Name", "#FDE047") { etSigName.requestFocus() })
                 }
                 "classic_photo" -> {
-                    actRow.addView(makeChip("Pick Photo", "#FDE047") {
+                    val hasP = !prefs.photoWidgetUri.isNullOrBlank()
+                    actRow.addView(makeChip(if (hasP) "Change Photo" else "Pick Photo", "#FDE047") {
                         pickingMode = "widget_photo"; mediaPicker.launch(arrayOf("image/*"))
                     })
+                    if (hasP) {
+                        actRow.addView(makeChip("Clear Photo", "#FCA5A5") {
+                            prefs.photoWidgetUri = null
+                            widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
+                            Toast.makeText(this@MainActivity, "Photo cleared!", Toast.LENGTH_SHORT).show()
+                        })
+                    }
                 }
             }
 
@@ -7755,6 +8313,10 @@ class MainActivity : AppCompatActivity() {
     private fun buildLivePinPreviewRemoteViews(providerClass: Class<*>): android.widget.RemoteViews? {
         return try {
             LiquidGlassWidgetPainter.syncWinterFlags(this)
+            val rebornSpec = NovaRebornHub.ALL_REBORN_SPECS.firstOrNull { it.providerClass == providerClass }
+            if (rebornSpec != null) {
+                return NovaRebornHub.buildRebornPreviewRemoteViews(this, rebornSpec.id)
+            }
             val omegaSpec = NovaOmegaMaxHub.ALL_OMEGA_SPECS.firstOrNull { it.providerClass == providerClass }
             if (omegaSpec != null) {
                 return NovaOmegaMaxHub.buildOmegaPreviewRemoteViews(this, omegaSpec.id)
@@ -7807,7 +8369,7 @@ class MainActivity : AppCompatActivity() {
                 ClockWeatherWidgetProvider::class.java -> {
                     android.widget.RemoteViews(packageName, R.layout.widget_clock_weather).apply {
                         setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
-                        setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(600, 260, prefs.themeStyle, 52f))
+                        setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(480, 320, prefs.themeStyle, 48f))
                         setImageViewBitmap(R.id.ivStarPillBg, LiquidGlassWidgetPainter.renderLiquidVerticalStarPill(prefs.themeStyle))
                         val w = prefs.getCachedWeather()
                         setTextViewText(R.id.tvWidgetTemp, if (w != null) "${w.tempC}°C" else "19°C")

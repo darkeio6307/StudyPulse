@@ -129,6 +129,7 @@ object WidgetRefreshHelper {
 
         NovaPremiumWidgetsHub.refreshAllPremiumWidgets(context)
         NovaOmegaMaxHub.refreshAllOmegaWidgets(context)
+        NovaRebornHub.refreshAllRebornWidgets(context)
     }
 
     fun buildMainPendingIntent(context: Context, actionTag: String, reqCode: Int): PendingIntent {
@@ -1828,7 +1829,7 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
             views.setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
-            views.setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(600, 260, prefs.themeStyle, 52f))
+            views.setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(480, 320, prefs.themeStyle, 48f))
             views.setImageViewBitmap(R.id.ivStarPillBg, LiquidGlassWidgetPainter.renderLiquidVerticalStarPill(prefs.themeStyle))
             views.setViewVisibility(R.id.ivWidgetWeatherIcon, View.VISIBLE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

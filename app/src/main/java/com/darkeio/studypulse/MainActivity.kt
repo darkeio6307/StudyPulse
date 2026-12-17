@@ -7871,7 +7871,7 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             AlertDialog.Builder(this)
                                 .setTitle("Add Widget Manually")
-                                .setMessage("Long-press Home Screen -> Widgets -> NovaPulse -> drag "$widgetName".")
+                                .setMessage("Long-press Home Screen -> Widgets -> NovaPulse -> drag \"$widgetName\".")
                                 .setPositiveButton("Got It", null)
                                 .show()
                         }

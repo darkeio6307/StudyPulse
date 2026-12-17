@@ -33,21 +33,19 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * NovaWidgetEffectsEngine v5.0 — NEXT-GEN Widget Studio (Nothing OS + 4 Pro Palettes + 99% Darkness Default + Full Custom Settings)
+ * NovaWidgetEffectsEngine v6.0 — Standalone OMEGA-22 Widget Studio (Zero System/Coins Dependency, Zero Emojis!)
  *
- * - Default Preset: Nothing OS (Carbon Jet Black + Crisp White + Nothing Red), Darkness 99%, Snow OFF.
- * - 5 Pro Palettes (1-tap switch):
- *   1) nothing_os     -> Nothing OS (Jet Carbon + Pure White + Signature Red #EF4444 + dot-matrix accents)
- *   2) obsidian_cyan  -> Obsidian Cyan (Deep Navy-Black + Electric Cyan #00E5FF + Indigo #6366F1)
- *   3) monarch_gold   -> Monarch Gold (Onyx Black + Royal Gold #FACC15 + Ember #F97316)
- *   4) red_gate       -> Red Gate (Crimson Abyss + Blood Red #F43F5E + Amber #FB923C)
- *   5) arctic_frost   -> Arctic Frost (Glacial Navy + Ice Cyan #7DD3FC + Frost Pearl #E0F2FE)
+ * - Default Preset: Nothing OS (Carbon Jet Black + Pure White + Signature Red #EF4444), Darkness 99%, Snow OFF.
+ * - 5 Pro Palettes (1-tap live switch):
+ *   Nothing OS, Obsidian Cyan, Monarch Gold, Red Gate, Arctic Frost.
  * - Full Custom Settings: Darkness (45%..100%), Ambient Glow (0%..100%), Specular Rim (0%..100%),
- *   Custom 1-Colour or 2-Colour Gradient + #HEX Picker, and 3D Snow/Icicles toggle + Strength.
+ *   Custom 1-Colour or 2-Colour Gradient + #HEX Picker, and Built-In Free Effects Picker (Snow, Icicles, White Ice,
+ *   Sakura, Fireflies, Galaxy, Magical Aurora — all 100% free!).
  */
 object NovaWidgetEffectsEngine {
 
     private const val PREFS_NAME = "novapulse_widget_style_v4"
+    private const val KEY_ACTIVE_EFFECT = "active_widget_effect_id"
 
     data class PalettePreset(
         val id: String,
@@ -65,6 +63,17 @@ object NovaWidgetEffectsEngine {
         PalettePreset("monarch_gold", "Monarch Gold", "#FACC15", "#F97316", "#140F06", "#080603", "#100B04"),
         PalettePreset("red_gate", "Red Gate", "#F43F5E", "#FB923C", "#18060B", "#0A0205", "#120409"),
         PalettePreset("arctic_frost", "Arctic Frost", "#7DD3FC", "#E0F2FE", "#09182B", "#040C18", "#071424")
+    )
+
+    val ALL_FREE_EFFECTS = listOf(
+        Triple("none", "Clean Minimal (Off)", "Pure carbon & obsidian glass with zero particles"),
+        Triple("snow_free", "Fluffy Snow", "Sculpted snowdrift rim + crisp 6-point crystal flakes"),
+        Triple("extra_snow_drifts", "Snow + Icicles", "Thick 3D top snowdrift + hanging crystal icicles"),
+        Triple("snow_white_frost", "White Ice Glass", "Bright frosted winter ice card + glacial sparkles"),
+        Triple("eff_sakura", "Sakura Blossoms", "Cherry blossom branch + drifting pink petals"),
+        Triple("eff_fireflies", "Mystic Fireflies", "Warm golden & emerald glowing forest fireflies"),
+        Triple("eff_galaxy", "Deep Galaxy", "Ringed planet, nebula glow & twinkling stars"),
+        Triple("eff_magical_glow", "Magical Aurora", "Glowing aurora ribbons & spirit butterflies")
     )
 
     data class WidgetColorConfig(
@@ -95,6 +104,24 @@ object NovaWidgetEffectsEngine {
 
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getActiveEffectId(ctx: Context): String {
+        return prefs(ctx).getString(KEY_ACTIVE_EFFECT, "none") ?: "none"
+    }
+
+    fun setActiveEffectId(ctx: Context, effectId: String) {
+        val clean = effectId.ifBlank { "none" }
+        prefs(ctx).edit().putString(KEY_ACTIVE_EFFECT, clean).apply()
+        // Quietly mirror to legacy pref so CyberWidgetRenderer stays synced too
+        try {
+            ctx.applicationContext
+                .getSharedPreferences("novapulse_solo_system_v1", Context.MODE_PRIVATE)
+                .edit()
+                .putString("equipped_widget_effect", clean)
+                .apply()
+        } catch (_: Throwable) {
+        }
+    }
 
     fun parseColorSafe(hex: String?, fallback: Int): Int {
         if (hex.isNullOrBlank()) return fallback
@@ -184,6 +211,27 @@ object NovaWidgetEffectsEngine {
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
 
+    // ================= FREE EFFECTS PICKER DIALOG (ZERO COINS / ZERO SYSTEM!) =================
+
+    fun showEffectsPickerDialog(activity: Activity, onEffectSelected: () -> Unit) {
+        val current = getActiveEffectId(activity)
+        val labels = ALL_FREE_EFFECTS.map { (id, title, desc) ->
+            val mark = if (id == current) "[ACTIVE] " else ""
+            "$mark$title\n$desc"
+        }.toTypedArray()
+
+        AlertDialog.Builder(activity)
+            .setTitle("Widget Effects (All Free)")
+            .setItems(labels) { _, which ->
+                val chosen = ALL_FREE_EFFECTS[which]
+                setActiveEffectId(activity, chosen.first)
+                onEffectSelected()
+                Toast.makeText(activity, "${chosen.second} applied!", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     // ================= REAL VISUAL PARTICLE EFFECT RENDERERS (CRISP 3D SNOW + CINEMATIC EFFECTS) =================
 
     fun drawWidgetEffectOverlay(
@@ -234,12 +282,7 @@ object NovaWidgetEffectsEngine {
             val br = radius * 0.34f
             for (side in intArrayOf(-1, 1)) {
                 val bAng = ang + side * (PI / 4.2)
-                c.drawLine(
-                    mx, my,
-                    mx + (br * cos(bAng)).toFloat(),
-                    my + (br * sin(bAng)).toFloat(),
-                    p
-                )
+                c.drawLine(mx, my, mx + (br * cos(bAng)).toFloat(), my + (br * sin(bAng)).toFloat(), p)
             }
         }
         c.drawCircle(cx, cy, (radius * 0.16f).coerceAtLeast(1.6f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -508,8 +551,8 @@ object NovaWidgetEffectsEngine {
             set(value) { field = value; invalidate() }
         var previewColorConfig: WidgetColorConfig = getWidgetColorConfig(context)
             set(value) { field = value; invalidate() }
-        var previewPlayerName: String = "Player"
-        var previewRankCode: String = "E"
+        var previewPlayerName: String = "NovaPulse"
+        var previewRankCode: String = "NP"
 
         private var animPhase: Float = 0f
         private var animator: ValueAnimator? = null
@@ -549,7 +592,6 @@ object NovaWidgetEffectsEngine {
             val corner = 20f * d
             val clipPath = Path().apply { addRoundRect(rect, corner, corner, Path.Direction.CW) }
 
-            // Bright winter background behind card so Darkness Slider 45%..100% is crystal clear
             canvas.drawRoundRect(rect, corner, corner, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom, intArrayOf(Color.parseColor("#CBD5E1"), Color.parseColor("#F1F5F9"), Color.parseColor("#94A3B8")), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
             })
@@ -572,7 +614,6 @@ object NovaWidgetEffectsEngine {
                 })
             }
 
-            // Nothing OS Dot-Matrix Micro-Texture when Nothing OS palette is active
             if (pal.id == "nothing_os" && !isWhite) {
                 val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(30, 255, 255, 255) }
                 var dx = rect.left + 12f * d
@@ -597,7 +638,7 @@ object NovaWidgetEffectsEngine {
                 style = Paint.Style.STROKE; strokeWidth = 3.8f * d; strokeCap = Paint.Cap.ROUND
                 shader = LinearGradient(ringRect.left, ringRect.top, ringRect.right, ringRect.bottom, c1, c2, Shader.TileMode.CLAMP)
             })
-            val rankP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 19f * d; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER }
+            val rankP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 16f * d; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER }
             val fmR = rankP.fontMetrics
             canvas.drawText(previewRankCode, cx, cy - (fmR.ascent + fmR.descent) / 2f, rankP)
 
@@ -605,7 +646,7 @@ object NovaWidgetEffectsEngine {
             val timeStr = SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())
             canvas.drawText(timeStr, textX, rect.top + h * 0.37f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fgMain; textSize = 18f * d; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) })
             canvas.drawText(previewPlayerName, textX, rect.top + h * 0.56f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c1; textSize = 11.5f * d; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
-            canvas.drawText("${pal.label} • ${previewColorConfig.glassOpacityPct}% Dark", textX, rect.top + h * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fgSub; textSize = 10f * d })
+            canvas.drawText("${pal.label}  |  ${previewColorConfig.glassOpacityPct}% Dark", textX, rect.top + h * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fgSub; textSize = 10f * d })
             val barRect = RectF(textX, rect.top + h * 0.79f, rect.right - 16f * d, rect.top + h * 0.79f + 5.5f * d)
             canvas.drawRoundRect(barRect, 3f * d, 3f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 148, 163, 184) })
             val fillRect = RectF(barRect.left, barRect.top, barRect.left + barRect.width() * 0.72f, barRect.bottom)
@@ -632,7 +673,7 @@ object NovaWidgetEffectsEngine {
         }
     }
 
-    // ================= IN-APP NEXT-GEN WIDGET STUDIO =================
+    // ================= IN-APP OMEGA-22 WIDGET STUDIO CARD (ZERO SYSTEM, ZERO COINS, ZERO EMOJIS) =================
 
     fun buildColorStudioCard(
         activity: Activity,
@@ -643,8 +684,8 @@ object NovaWidgetEffectsEngine {
         fun dp(v: Int): Int = (v * d).toInt()
 
         var cfg = getWidgetColorConfig(activity)
-        var selectedEffectId = try { NovaSystemEngine.getActiveWidgetEffectId(activity) } catch (_: Throwable) { "none" }
-        val snap = NovaSystemEngine.getSnapshot(activity)
+        var selectedEffectId = getActiveEffectId(activity)
+        val userName = WidgetRefreshHelper.resolveFullUserName(activity, PrefsManager(activity))
 
         val card = LinearLayout(activity).apply {
             tag = "widget_color_studio_card"
@@ -663,15 +704,14 @@ object NovaWidgetEffectsEngine {
             ).apply { bottomMargin = dp(12) }
         }
 
-        // Header Row
         val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val hCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         hCol.addView(TextView(activity).apply {
-            text = "NEXT-GEN Widget Studio"
+            text = "OMEGA-22 Widget Studio"
             setTextColor(Color.WHITE); textSize = 15.8f; setTypeface(null, Typeface.BOLD)
         })
         hCol.addView(TextView(activity).apply {
-            text = "Nothing OS + 4 Pro Palettes • Darkness up to 100% • Custom Settings"
+            text = "Nothing OS + 4 Palettes  |  Darkness 100%  |  All 22 Free"
             setTextColor(Color.parseColor("#94A3B8")); textSize = 10.2f
         })
         val btnResetDef = TextView(activity).apply {
@@ -694,12 +734,11 @@ object NovaWidgetEffectsEngine {
             }
             previewEffectId = selectedEffectId
             previewColorConfig = cfg
-            previewPlayerName = snap.playerName
-            previewRankCode = snap.rank.code
+            previewPlayerName = userName
+            previewRankCode = "NP"
         }
         card.addView(livePreview)
 
-        // 5 PRO PALETTES STRIP
         card.addView(TextView(activity).apply {
             text = "PRO WIDGET PALETTES (1-TAP)"
             setTextColor(Color.parseColor("#FDE047")); textSize = 9.5f
@@ -724,9 +763,8 @@ object NovaWidgetEffectsEngine {
             addView(palRow)
         })
 
-        // SNOW & ICICLES TOGGLE BAR
         card.addView(TextView(activity).apply {
-            text = "3D SNOW & ICICLES (OPTIONAL — OFF BY DEFAULT)"
+            text = "3D SNOW & ICICLES (OPTIONAL)"
             setTextColor(Color.parseColor("#BAE6FD")); textSize = 9.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setPadding(dp(2), dp(2), 0, dp(5))
@@ -759,7 +797,6 @@ object NovaWidgetEffectsEngine {
         }
         card.addView(snowRow)
 
-        // CUSTOM ACCENT COLOUR OVERRIDE
         val modeRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             background = GradientDrawable().apply {
@@ -805,7 +842,6 @@ object NovaWidgetEffectsEngine {
         }
         card.addView(scrollC2)
 
-        // ==================== 4 LIVE CUSTOM ADJUST SLIDERS (DARKNESS UP TO 100%!) ====================
         val lblOpacity = TextView(activity).apply {
             text = "Glass Darkness / Contrast: ${cfg.glassOpacityPct}%"
             setTextColor(Color.parseColor("#E2E8F0")); textSize = 11f; setTypeface(null, Typeface.BOLD); setPadding(dp(2), dp(12), 0, dp(2))
@@ -968,7 +1004,7 @@ object NovaWidgetEffectsEngine {
         for ((mId, tv) in snowBtns) {
             tv.setOnClickListener {
                 selectedEffectId = mId
-                NovaSystemEngine.setWidgetEffect(activity, mId)
+                setActiveEffectId(activity, mId)
                 refreshStudioUi()
                 onConfigApplied()
             }
@@ -981,7 +1017,7 @@ object NovaWidgetEffectsEngine {
             selectedEffectId = "none"
             seekOpacity.progress = 54; seekGlow.progress = 70; seekRim.progress = 82; seekSnowInt.progress = 65
             saveWidgetColorConfig(activity, cfg)
-            NovaSystemEngine.setWidgetEffect(activity, "none")
+            setActiveEffectId(activity, "none")
             refreshStudioUi(); onConfigApplied()
             Toast.makeText(activity, "Nothing OS (99% Dark, Snow OFF) applied!", Toast.LENGTH_SHORT).show()
         }
@@ -1023,7 +1059,6 @@ object NovaWidgetEffectsEngine {
             override fun onStopTrackingTouch(sb: SeekBar?) {}
         })
 
-        // Bottom Action Buttons
         val actionRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
@@ -1039,13 +1074,13 @@ object NovaWidgetEffectsEngine {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f).apply { marginEnd = dp(8) }
             setOnClickListener {
                 saveWidgetColorConfig(activity, cfg)
-                NovaSystemEngine.setWidgetEffect(activity, selectedEffectId)
+                setActiveEffectId(activity, selectedEffectId)
                 onConfigApplied()
-                Toast.makeText(activity, "NEXT-GEN Widget settings applied!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "OMEGA-22 Widget settings applied!", Toast.LENGTH_SHORT).show()
             }
         }
         val btnEffects = TextView(activity).apply {
-            text = "MORE FX"
+            text = "ALL FX"
             setTextColor(Color.parseColor("#FDE047")); textSize = 10.8f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
@@ -1054,7 +1089,14 @@ object NovaWidgetEffectsEngine {
             }
             setPadding(dp(8), dp(11), dp(8), dp(11))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.75f)
-            setOnClickListener { onOpenEffectsSection() }
+            setOnClickListener {
+                showEffectsPickerDialog(activity) {
+                    selectedEffectId = getActiveEffectId(activity)
+                    refreshStudioUi()
+                    onConfigApplied()
+                }
+                onOpenEffectsSection()
+            }
         }
         actionRow.addView(btnApply); actionRow.addView(btnEffects)
         card.addView(actionRow)

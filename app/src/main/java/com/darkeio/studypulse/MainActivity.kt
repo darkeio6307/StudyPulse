@@ -256,10 +256,7 @@ class MainActivity : AppCompatActivity() {
     private var tabPyq: ScrollView? = null
     private var pyqReaderOverlay: FrameLayout? = null
     private var refreshPyqFn: (() -> Unit)? = null
-    private var tabSystem: ScrollView? = null
-    private var refreshSystemFn: (() -> Unit)? = null
-    private var selectSystemSubTabFn: ((Int) -> Unit)? = null
-    private var systemTabBuilt = false
+    // System gamification removed cleanly in OMEGA-22
     private var prismTransitionView: NovaPulsePrismOverlay? = null
     private var vinylPulseAnimator: ObjectAnimator? = null
     private var selectLiveHubSectionFn: ((Int) -> Unit)? = null
@@ -269,8 +266,7 @@ class MainActivity : AppCompatActivity() {
     private var tvBellUnreadBadge: TextView? = null
     private var btnTopAdmin: TextView? = null
     private var btnSideAdmin: TextView? = null
-    private var tvTopCoinChip: TextView? = null
-    private var tvAdminCoinBalanceSettings: TextView? = null
+    // Coin chips removed cleanly in OMEGA-22
     private var tvSettingsAccountSummary: TextView? = null
     private var tvSettingsAccountRole: TextView? = null
 
@@ -848,12 +844,7 @@ class MainActivity : AppCompatActivity() {
         safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
         safeRun("widgetSchedule") { schedulePeriodicWidgetRefresh() }
         safeRun("examAlerts") { ExamReminderManager.rescheduleAll(this) }
-        safeRun("soloSystemInit") {
-            NovaSystemEngine.scheduleMorningWakeAlarm(this)
-            NovaSystemEngine.restoreFromFirebaseIfEmpty(this)
-            NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
-            NovaSystemEngine.startListeningForAdminCoinGifts(applicationContext)
-        }
+        // System gamification listeners removed
         safeRun("musicEngine") { NovaMusicEngine.addListener(novaMusicListener) }
 
         if (!prefs.termsAccepted) {
@@ -898,15 +889,6 @@ class MainActivity : AppCompatActivity() {
         }
         safeRun("cloudSyncResume") {
             syncCloudAuthUiState()
-            NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
-            NovaSystemEngine.startListeningForAdminCoinGifts(applicationContext)
-            refreshTopCoinChip()
-            NovaSystemEngine.syncQuizResultFromFirebase(applicationContext) { ok, msg ->
-                if (ok && msg.isNotBlank() && uiInitialized && !isFinishing && !isDestroyed) {
-                    NovaSystemUi.showFloatingSystemAlert(this, "QUEST CLEARED!", msg, isWarning = false, autoDismissMs = 6000L)
-                    refreshSystemFn?.invoke()
-                }
-            }
         }
         safeRun("syncUiState") { syncUiState() }
         refreshWidgetsAsync(force = false)
@@ -926,8 +908,6 @@ class MainActivity : AppCompatActivity() {
         if (uiInitialized) {
             NovaMusicEngine.removeListener(novaMusicListener)
             NovaLiveHub.shutdown()
-            NovaSystemEngine.stopListeningForTodayQuizSync()
-            NovaSystemEngine.stopListeningForAdminCoinGifts()
         }
         mainHandler.removeCallbacksAndMessages(null)
         if (::weatherManager.isInitialized) {
@@ -950,7 +930,6 @@ class MainActivity : AppCompatActivity() {
             try {
                 WidgetRefreshHelper.refreshAllWidgets(appCtx)
                 GoogleSearchWidgetProvider.updateAll(appCtx)
-                SystemStatusWidgetProvider.updateAll(appCtx)
             } catch (_: Throwable) {
             }
         }
@@ -1943,11 +1922,11 @@ class MainActivity : AppCompatActivity() {
         val navStudy = findViewById<View>(R.id.navStudy)
         val navSettings = findViewById<View>(R.id.navSettings)
 
-        // Repurpose slot #1 cleanly from "Widgets" -> "PYQ" & slot #4 from "Settings" -> "System"
+        // Repurpose slot #1 cleanly from "Widgets" -> "PYQ" & slot #4 -> "Widgets" Studio
         tvNavWidgets.text = "PYQ"
         ivNavWidgets.setImageDrawable(VectorGlyphDrawable("pyq_book", Color.parseColor("#94A3B8"), 2.1f))
-        tvNavSettings.text = "System"
-        ivNavSettings.setImageDrawable(VectorGlyphDrawable("system_bolt", Color.parseColor("#00E5FF"), 2.1f))
+        tvNavSettings.text = "Widgets"
+        ivNavSettings.setImageDrawable(VectorGlyphDrawable("grid", Color.parseColor("#94A3B8"), 2.1f))
 
         // Style the outer footer dock as a sleek floating luminous glass capsule
         val dockRow = navHome?.parent as? ViewGroup
@@ -5329,10 +5308,7 @@ class MainActivity : AppCompatActivity() {
         applyTactileSpring(btnSideSwitchMode, 0.96f)
         content.addView(btnSideSwitchMode)
 
-        content.addView(makeSideRow("THE SYSTEM (Board Ascension)", "Rank E->S, Dungeon, Limits & Coin Shop", "system_bolt", "#00E5FF") {
-            switchTab(6)
-        })
-        content.addView(makeSideRow("Widgets & Style Studio", "13 Cyber-HUD widgets, themes & pill", "grid", "#FDE047") {
+        content.addView(makeSideRow("Widgets & Style Studio", "22 OMEGA widgets, Nothing OS & Custom ID", "grid", "#FDE047") {
             switchTab(5)
         })
         content.addView(makeSideRow("Live Music Rooms & Radio", "Listen together in real-time sync", "music", "#38BDF8") {
@@ -5515,53 +5491,8 @@ class MainActivity : AppCompatActivity() {
             btnTopBell = bellWrap
             tvBellUnreadBadge = unreadDot
 
-            val coinShopBtn = LinearLayout(this).apply {
-                tag = "top_coin_shop_btn"
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    dp(34)
-                ).apply { marginEnd = dp(6) }
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Color.parseColor("#33F59E0B"), Color.parseColor("#2A0EA5E9"))
-                ).apply {
-                    cornerRadius = dp(17).toFloat()
-                    setStroke(dp(1), Color.parseColor("#BBFDE047"))
-                }
-                setPadding(dp(7), dp(4), dp(10), dp(4))
-                setOnClickListener {
-                    switchTab(6)
-                    selectSystemSubTabFn?.invoke(3)
-                }
-            }
-            val coinDot = TextView(this).apply {
-                text = "C"
-                setTextColor(Color.parseColor("#78350F"))
-                textSize = 9.5f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#D97706"))
-                ).apply { shape = GradientDrawable.OVAL }
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(5) }
-            }
-            val coinValTv = TextView(this).apply {
-                text = "${NovaSystemEngine.getSnapshot(this@MainActivity).coins}"
-                setTextColor(Color.parseColor("#FDE047"))
-                textSize = 11.2f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            }
-            tvTopCoinChip = coinValTv
-            coinShopBtn.addView(coinDot)
-            coinShopBtn.addView(coinValTv)
-            applyTactileSpring(coinShopBtn, 0.94f)
-
             topBarGroup.addView(adminPill, statusIdx)
             topBarGroup.addView(bellWrap, statusIdx + 1)
-            topBarGroup.addView(coinShopBtn, statusIdx + 2)
         }
 
         // 2. Settings Account card is built lazily on first Settings tab open
@@ -5869,17 +5800,7 @@ class MainActivity : AppCompatActivity() {
             .start()
     }
 
-    private fun refreshTopCoinChip() {
-        try {
-            val coins = NovaSystemEngine.getSnapshot(this).coins
-            tvTopCoinChip?.text = "$coins"
-            tvAdminCoinBalanceSettings?.text = "Your Vault: $coins Coins  •  Send coins to yourself or any user"
-        } catch (_: Throwable) {
-        }
-    }
-
     private fun syncCloudAuthUiState() {
-        refreshTopCoinChip()
         val user = NovaCloudHub.getCurrentUser()
         val isAdmin = NovaCloudHub.isCurrentUserAdmin()
 
@@ -5889,8 +5810,7 @@ class MainActivity : AppCompatActivity() {
         btnHomeAddExam?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         tabSettings.findViewWithTag<View>("settings_admin_test_notif_btn")?.visibility =
             if (isAdmin) View.VISIBLE else View.GONE
-        tabSettings.findViewWithTag<View>("settings_admin_coin_manager_card")?.visibility =
-            if (isAdmin) View.VISIBLE else View.GONE
+        // Admin coin manager card removed
 
         val unread = NovaCloudHub.getUnreadNotificationCount(this)
         tvBellUnreadBadge?.let { badge ->
@@ -6854,24 +6774,53 @@ class MainActivity : AppCompatActivity() {
         val providerClass: Class<*>
     )
 
+    private fun showCleanWidgetPreviewDialog(spec: NovaPremiumWidgetsHub.PremiumWidgetSpec) {
+        val d = resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        val bmp = NovaPremiumWidgetsHub.renderPreviewOrWidgetBitmap(this, spec.id)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(px(16), px(14), px(16), px(8))
+        }
+        val iv = ImageView(this).apply {
+            setImageBitmap(bmp)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                px(if (spec.sizeTag == "4x1") 125 else 210)
+            )
+        }
+        box.addView(iv)
+        box.addView(TextView(this).apply {
+            text = "${spec.title} [${spec.sizeTag}]\n${spec.desc}"
+            textSize = 12f
+            setPadding(0, px(10), 0, 0)
+        })
+        AlertDialog.Builder(this)
+            .setTitle("Live Widget Preview")
+            .setView(box)
+            .setPositiveButton("Add to Home Screen") { _, _ ->
+                pinWidgetToHomeScreen(spec.providerClass, spec.title)
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun buildWidgetGallery() {
         widgetGalleryContainer.removeAllViews()
-        // Phase 2: Custom Widget Colour & Gradient Studio (Normal / Gradient + Opacity + Glow + Live Particle Preview!)
         val studioCard = NovaWidgetEffectsEngine.buildColorStudioCard(
             activity = this,
-            onOpenEffectsSection = {
-                switchTab(6)
-                selectSystemSubTabFn?.invoke(0)
-            },
+            onOpenEffectsSection = { },
             onConfigApplied = {
                 refreshWidgetsAsync(force = true)
             }
         )
         widgetGalleryContainer.addView(studioCard)
 
-        // Phase 3: 10 Unique Paid Shop Widgets (with Live Preview, Photo-over-Text & Multi-Photo Folder!)
         widgetGalleryContainer.addView(TextView(this).apply {
-            text = "10 PREMIUM SHOP WIDGETS (CUSTOM COLOUR & EFFECTS)"
+            text = "10 NEXT-GEN OMEGA WIDGETS (FREE)"
             setTextColor(Color.parseColor("#FDE047"))
             textSize = 11f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -6879,17 +6828,14 @@ class MainActivity : AppCompatActivity() {
         })
 
         for (spec in NovaPremiumWidgetsHub.ALL_SPECS) {
-            val unlocked = NovaPremiumWidgetsHub.isWidgetUnlocked(this, spec.id)
-            val isDev = NovaSystemEngine.isDeveloperAccount()
-
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.parseColor("#DD0B1E3D"), Color.parseColor("#E6040C1C"))
+                    intArrayOf(Color.parseColor("#EE0B1222"), Color.parseColor("#F405070E"))
                 ).apply {
                     cornerRadius = dp(16).toFloat()
-                    setStroke(dp(1), Color.parseColor(if (unlocked) "#7738BDF8" else "#66F59E0B"))
+                    setStroke(dp(1), Color.parseColor(if (spec.isEditableIdCard) "#AAEF4444" else "#6638BDF8"))
                 }
                 setPadding(dp(12), dp(10), dp(10), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
@@ -6906,13 +6852,8 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
             }
-            val badgeNote = when {
-                isDev -> "DEV FREE"
-                unlocked -> "OWNED"
-                else -> "🔒 ${spec.costCoins} C"
-            }
             tCol.addView(TextView(this).apply {
-                text = "${spec.title}  [${spec.sizeTag}]  •  $badgeNote"
+                text = "${spec.title}  [${spec.sizeTag}]"
                 setTextColor(Color.WHITE)
                 textSize = 12.6f
                 setTypeface(null, Typeface.BOLD)
@@ -6925,44 +6866,22 @@ class MainActivity : AppCompatActivity() {
             })
 
             val btnPrimary = TextView(this).apply {
-                text = if (unlocked) "Add" else "${spec.costCoins} C"
-                setTextColor(Color.parseColor(if (unlocked) "#030917" else "#FDE047"))
+                text = "Add"
+                setTextColor(Color.parseColor("#04060A"))
                 textSize = 11.2f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
-                    if (unlocked) setColor(Color.parseColor("#38BDF8"))
-                    else {
-                        setColor(Color.parseColor("#3B2408"))
-                        setStroke(dp(1), Color.parseColor("#F59E0B"))
-                    }
+                    setColor(Color.parseColor("#F8FAFC"))
                 }
-                setPadding(dp(13), dp(8), dp(13), dp(8))
-                setOnClickListener {
-                    if (unlocked) {
-                        pinWidgetToHomeScreen(spec.providerClass, spec.title)
-                    } else {
-                        val shopItem = NovaSystemEngine.SHOP_ITEMS.firstOrNull { it.id == spec.id }
-                        if (shopItem != null) {
-                            NovaSystemUi.showPremiumWidgetShopPreviewDialog(
-                                this@MainActivity,
-                                shopItem,
-                                Color.parseColor("#00E5FF"),
-                                alreadyOwned = false
-                            ) {
-                                refreshTopCoinChip()
-                                buildWidgetGallery()
-                            }
-                        }
-                    }
-                }
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                setOnClickListener { pinWidgetToHomeScreen(spec.providerClass, spec.title) }
             }
             topRow.addView(tCol)
             topRow.addView(btnPrimary)
             card.addView(topRow)
 
-            // Bottom Action Bar: Preview + Photo Picker (for photo/folder/text-over-photo widgets) + Custom Text!
             val subBtnRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -6978,7 +6897,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
                     cornerRadius = dp(10).toFloat()
-                    setColor(Color.parseColor("#AA061326"))
+                    setColor(Color.parseColor("#AA061020"))
                     setStroke(dp(1), Color.parseColor("#4438BDF8"))
                 }
                 setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -6987,26 +6906,23 @@ class MainActivity : AppCompatActivity() {
             }
 
             subBtnRow.addView(makeSmallChip("Preview", "#7DD3FC") {
-                val shopItem = NovaSystemEngine.SHOP_ITEMS.firstOrNull { it.id == spec.id }
-                if (shopItem != null) {
-                    NovaSystemUi.showPremiumWidgetShopPreviewDialog(
-                        this@MainActivity,
-                        shopItem,
-                        Color.parseColor("#00E5FF"),
-                        alreadyOwned = unlocked
-                    ) {
-                        refreshTopCoinChip()
-                        buildWidgetGallery()
-                    }
-                }
+                showCleanWidgetPreviewDialog(spec)
             })
+
+            if (spec.isEditableIdCard) {
+                subBtnRow.addView(makeSmallChip("Edit ID Card", "#EF4444") {
+                    NovaPremiumWidgetsHub.showCustomIdEditorDialog(this@MainActivity) {
+                        refreshWidgetsAsync(force = true)
+                    }
+                })
+            }
 
             if (spec.supportsPhoto) {
                 val photoLbl = if (spec.isMultiPhotoFolder) {
                     val cnt = NovaPremiumWidgetsHub.getFolderPhotoUris(this).size
-                    if (cnt > 0) "Folder ($cnt)" else "+ Add Photos"
+                    if (cnt > 0) "Folder ($cnt)" else "+ Photos"
                 } else {
-                    if (NovaPremiumWidgetsHub.getWidgetPhotoUri(this, spec.id).isNotBlank()) "Change Photo" else "+ Add Photo"
+                    if (NovaPremiumWidgetsHub.getWidgetPhotoUri(this, spec.id).isNotBlank()) "Photo" else "+ Photo"
                 }
                 subBtnRow.addView(makeSmallChip(photoLbl, "#FDE047") {
                     pendingPremiumWidgetPhotoKey = spec.id
@@ -7030,7 +6946,7 @@ class MainActivity : AppCompatActivity() {
             if (spec.supportsCustomText) {
                 subBtnRow.addView(makeSmallChip("Edit Text", "#C084FC") {
                     val et = EditText(this@MainActivity).apply {
-                        hint = if (spec.id == "wid_quote_photo") "Custom quote (blank for auto-quotes)" else "Tagline (e.g. Dream • Learn • Achieve)"
+                        hint = if (spec.id == "wid_quote_photo") "Custom quote (blank for auto-quotes)" else "Tagline (e.g. Dream / Learn / Achieve)"
                         setText(NovaPremiumWidgetsHub.getCustomText(this@MainActivity, spec.id, ""))
                     }
                     AlertDialog.Builder(this@MainActivity)
@@ -7050,7 +6966,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         widgetGalleryContainer.addView(TextView(this).apply {
-            text = "CLASSIC CLEAN WIDGETS (FREE)"
+            text = "12 CLASSIC REBORN WIDGETS (FREE)"
             setTextColor(Color.parseColor("#7DD3FC"))
             textSize = 11f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -7058,19 +6974,18 @@ class MainActivity : AppCompatActivity() {
         })
 
         val entries = listOf(
-            WidgetEntry("Solo Leveling [SYSTEM] Status", "4×2", "Winter Frost hologram rank, XP bar, study progress & 1-tap Dungeon", SystemStatusWidgetProvider::class.java),
-            WidgetEntry("3D Cyber HUD Clock & Weather", "4×2", "60-tick luxury ring clock, textured weather & star pill", ClockWeatherWidgetProvider::class.java),
-            WidgetEntry("Royal Signature Name Banner", "4×1", "Golden crown + stylish cursive name banner", SignatureNameWidgetProvider::class.java),
-            WidgetEntry("Neon Analog Watch", "2×2", "Zero-lag live analog dial with glowing hands", AnalogWatchWidgetProvider::class.java),
-            WidgetEntry("3D Cyber Music Bar", "4×2", "Playback controls + vinyl ring & waveform", MusicBarWidgetProvider::class.java),
-            WidgetEntry("Exam Countdown Card", "4×1", "3D metallic circular days ring + progress bar", BoardCountdownWidgetProvider::class.java),
-            WidgetEntry("Study Focus Tracker", "4×1", "Tracked study apps + PDF time + Pill toggle", StudyFocusWidgetProvider::class.java),
-            WidgetEntry("Our Vibes Social Card", "2×2", "Cute editable chat & reels tracker", SocialVibesWidgetProvider::class.java),
-            WidgetEntry("My Quick Notes", "2×2", "Sticky 3D neon glass note card", QuickNotesWidgetProvider::class.java),
-            WidgetEntry("Neon Photo Frame", "2×2", "Flush rounded glowing personal photo widget", PhotoFrameWidgetProvider::class.java),
-            WidgetEntry("Google Glass Search Bar", "4×1", "Direct Search, Voice & Google Lens bar", GoogleSearchWidgetProvider::class.java),
-            WidgetEntry("Liquid-Glass Greetings", "2×2", "Morning, Afternoon, Evening & Night wishes in English (tap to cycle)", GreetingsWidgetProvider::class.java),
-            WidgetEntry("Square Liquid-Glass Watch", "2×2", "Sleek square obsidian watch + live weather (taps open phone Clock)", SquareWatchWidgetProvider::class.java)
+            WidgetEntry("Tri-Pod Clock & Weather", "4x2", "60-tick luxury ring clock, textured weather & star pill", ClockWeatherWidgetProvider::class.java),
+            WidgetEntry("Board Exam War-Room", "4x1", "Segmented cyber progress blocks + circular days ring", BoardCountdownWidgetProvider::class.java),
+            WidgetEntry("Aero-Command Google Dock", "4x1", "Direct Google Search, Voice & Lens capsule bar", GoogleSearchWidgetProvider::class.java),
+            WidgetEntry("Tourbillon Skeleton Watch", "2x2", "Exact 1-second live native mechanical analog dial", AnalogWatchWidgetProvider::class.java),
+            WidgetEntry("Square Chrono Watch", "2x2", "Square obsidian watch + live weather pill", SquareWatchWidgetProvider::class.java),
+            WidgetEntry("VIP Crest Signature Banner", "4x1", "Golden crown crest + calligraphy name banner", SignatureNameWidgetProvider::class.java),
+            WidgetEntry("Vinyl Studio Music Deck", "4x2", "Playback controls, album art & studio equalizer", MusicBarWidgetProvider::class.java),
+            WidgetEntry("Focus Flow Study HUD", "4x1", "Tracked study apps + PDF time + Study Pill toggle", StudyFocusWidgetProvider::class.java),
+            WidgetEntry("Cyber Sticky Notes", "2x2", "Glass sticky note journal card", QuickNotesWidgetProvider::class.java),
+            WidgetEntry("Neon Photo Frame", "2x2", "Flush rounded glowing personal photo widget", PhotoFrameWidgetProvider::class.java),
+            WidgetEntry("Daily Greetings Card", "2x2", "Clean English time-of-day wishes (tap to cycle)", GreetingsWidgetProvider::class.java),
+            WidgetEntry("Our Vibes Social Meter", "2x2", "Editable chat & reels time tracker", SocialVibesWidgetProvider::class.java)
         )
 
         for (entry in entries) {
@@ -7128,9 +7043,9 @@ class MainActivity : AppCompatActivity() {
                 return NovaPremiumWidgetsHub.buildLivePreviewRemoteViews(this, premSpec.id)
             }
             when (providerClass) {
-                SystemStatusWidgetProvider::class.java -> {
-                    android.widget.RemoteViews(packageName, R.layout.widget_system_status).apply {
-                        setImageViewBitmap(R.id.ivSystemWidgetArt, NovaSystemEngine.renderSystemWidgetBitmap(this@MainActivity))
+                AnalogWatchWidgetProvider::class.java -> {
+                    android.widget.RemoteViews(packageName, R.layout.widget_greetings).apply {
+                        setImageViewBitmap(R.id.ivGreetingsBg, NovaPremiumWidgetsHub.renderNativeAnalogDialBitmap(this@MainActivity, 460, tourbillon = true))
                     }
                 }
                 SquareWatchWidgetProvider::class.java -> {
@@ -7248,7 +7163,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.navWidgets)?.setOnClickListener { switchTab(1) }
         findViewById<View>(R.id.navMusic)?.setOnClickListener { switchTab(2) }
         findViewById<View>(R.id.navStudy)?.setOnClickListener { switchTab(3) }
-        findViewById<View>(R.id.navSettings)?.setOnClickListener { switchTab(6) }
+        findViewById<View>(R.id.navSettings)?.setOnClickListener { switchTab(5) }
 
         findViewById<View>(R.id.btnOpenSidebar)?.setOnClickListener { openSidebar() }
         sidebarBackdrop.setOnClickListener { closeSidebar() }
@@ -7584,65 +7499,6 @@ class MainActivity : AppCompatActivity() {
         accBtnRow.addView(btnAccLogout)
         accountCard.addView(accBtnRow)
         settingsInner.addView(accountCard)
-
-        // ==================== ADMIN-ONLY CARD: COIN MANAGER (SELF & ANY USER) ====================
-        val adminCoinCard = makeGolCard("#99FDE047").apply {
-            tag = "settings_admin_coin_manager_card"
-            visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
-        }
-        adminCoinCard.addView(
-            makeCardHeader(
-                "Admin Coin Manager",
-                "Only visible to Admin • Credit yourself or any user live",
-                "star",
-                "#FDE047"
-            )
-        )
-        val tvAdmCoinBal = TextView(this).apply {
-            text = "Your Vault: ${NovaSystemEngine.getSnapshot(this@MainActivity).coins} Coins  •  Send coins to yourself or any user"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(2), 0, dp(2), dp(10))
-        }
-        tvAdminCoinBalanceSettings = tvAdmCoinBal
-        adminCoinCard.addView(tvAdmCoinBal)
-
-        val admSelfRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        admSelfRow.addView(makeGolPillBtn("+50 C", "#33F59E0B", "#99FDE047", "#FDE047") {
-            val (_, msg) = NovaSystemEngine.adminAdjustOwnCoins(this@MainActivity, 50, "Settings Quick Add")
-            refreshTopCoinChip()
-            refreshSystemFn?.invoke()
-            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) })
-        admSelfRow.addView(makeGolPillBtn("+200 C", "#33F59E0B", "#99FDE047", "#FDE047") {
-            val (_, msg) = NovaSystemEngine.adminAdjustOwnCoins(this@MainActivity, 200, "Settings Quick Add")
-            refreshTopCoinChip()
-            refreshSystemFn?.invoke()
-            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) })
-        admSelfRow.addView(makeGolPillBtn("-50 C", "#38EF4444", "#88F87171", "#FCA5A5") {
-            val (_, msg) = NovaSystemEngine.adminAdjustOwnCoins(this@MainActivity, -50, "Settings Quick Deduct")
-            refreshTopCoinChip()
-            refreshSystemFn?.invoke()
-            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-        })
-        adminCoinCard.addView(admSelfRow)
-
-        adminCoinCard.addView(
-            makeGolPillBtn("Send Coins to Any User / Custom Self", "#F59E0B", "#FEF08A", "#030917", weight = 0f) {
-                NovaSystemUi.showAdminCoinManagerDialog(this@MainActivity) {
-                    refreshTopCoinChip()
-                    refreshSystemFn?.invoke()
-                }
-            }.apply {
-                (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
-            }
-        )
-        settingsInner.addView(adminCoinCard)
 
         // ==================== CARD 2: CUSTOM DISPLAY NAME & PROFILE ====================
         val profileCard = makeGolCard("#66FBBF24")
@@ -8100,28 +7956,6 @@ class MainActivity : AppCompatActivity() {
         syncCloudAuthUiState()
     }
 
-    private fun ensureSystemTabBuilt() {
-        if (systemTabBuilt) return
-        val tabContainer = tabWidgets.parent as? ViewGroup ?: return
-        systemTabBuilt = true
-        val (sysScroll, refreshFn, selectSubFn) = NovaSystemUi.buildSystemTab(
-            activity = this,
-            onPinSystemWidget = {
-                pinWidgetToHomeScreen(SystemStatusWidgetProvider::class.java, "Solo Leveling [SYSTEM] Status")
-            },
-            onOpenUsageSettings = { openUsageAccessSettings() }
-        )
-        tabSystem = sysScroll
-        refreshSystemFn = refreshFn
-        selectSystemSubTabFn = selectSubFn
-        if (sysScroll.parent == null) {
-            tabContainer.addView(
-                sysScroll,
-                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            )
-        }
-    }
-
     private fun switchTab(index: Int) {
         val changed = (currentTab != index)
         currentTab = index
@@ -8133,7 +7967,6 @@ class MainActivity : AppCompatActivity() {
         tabStudy.visibility = if (index == 3) View.VISIBLE else View.GONE
         tabSettings.visibility = if (index == 4) View.VISIBLE else View.GONE
         tabWidgets.visibility = if (index == 5) View.VISIBLE else View.GONE
-        tabSystem?.visibility = if (index == 6) View.VISIBLE else View.GONE
 
         val activeColor = Color.parseColor("#38BDF8")
         val systemBlue = Color.parseColor("#00E5FF")
@@ -8171,7 +8004,7 @@ class MainActivity : AppCompatActivity() {
         styleFooterSlot(R.id.navWidgets, ivNavWidgets, tvNavWidgets, index == 1, customGlyph = "pyq_book", selectedAccent = goldColor)
         ivNavMusic.setImageDrawable(VectorGlyphDrawable("music", if (index == 2) goldColor else activeColor, 2.3f))
         styleFooterSlot(R.id.navStudy, ivNavStudy, tvNavStudy, index == 3)
-        styleFooterSlot(R.id.navSettings, ivNavSettings, tvNavSettings, index == 6, customGlyph = "system_bolt", selectedAccent = systemBlue)
+        styleFooterSlot(R.id.navSettings, ivNavSettings, tvNavSettings, index == 5, customGlyph = "grid", selectedAccent = systemBlue)
 
         tvTopTitle.text = when (index) {
             0 -> "NovaPulse"
@@ -8179,7 +8012,6 @@ class MainActivity : AppCompatActivity() {
             3 -> "PDF Reader"
             4 -> "Settings"
             5 -> "Widgets & Style"
-            6 -> "THE SYSTEM"
             else -> "NovaMusic"
         }
 
@@ -8192,7 +8024,6 @@ class MainActivity : AppCompatActivity() {
                 3 -> tabStudy
                 4 -> tabSettings
                 5 -> tabWidgets
-                6 -> tabSystem
                 else -> null
             }
             activeView?.let { v ->
@@ -8237,27 +8068,7 @@ class MainActivity : AppCompatActivity() {
             5 -> {
                 ensureWidgetGalleryBuilt()
             }
-            6 -> {
-                ensureSystemTabBuilt()
-                tabSystem?.visibility = View.VISIBLE
-                if (changed) {
-                    NovaSystemEngine.playSystemSound(this, NovaSystemEngine.SoundKind.OPEN)
-                }
-                NovaSystemEngine.syncQuizResultFromFirebase(applicationContext) { ok, msg ->
-                    if (ok && msg.isNotBlank() && uiInitialized && !isFinishing && !isDestroyed) {
-                        NovaSystemUi.showFloatingSystemAlert(this, "DAILY QUIZ SYNCED!", msg, isWarning = false)
-                        refreshSystemFn?.invoke()
-                    }
-                }
-                bgUiExecutor.execute {
-                    NovaSystemEngine.syncRealTimeMetrics(applicationContext)
-                    runOnUiThread {
-                        if (uiInitialized && !isFinishing && !isDestroyed) {
-                            refreshSystemFn?.invoke()
-                        }
-                    }
-                }
-            }
+
         }
         updateMiniPlayerVisibility()
     }
@@ -9917,55 +9728,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             // 1a. Direct Return-to-App Quiz Sync Deep-Link (novapulse://quiz?quiz_sync=1&score=... OR https://...?quiz_sync=1)
-            if (incomingData.getQueryParameter("quiz_sync") == "1") {
-                intent.data = null
-                val score = incomingData.getQueryParameter("score")?.toIntOrNull() ?: 0
-                val total = incomingData.getQueryParameter("total")?.toIntOrNull() ?: 10
-                val sub = incomingData.getQueryParameter("subject") ?: "Daily Mix"
-                val dt = incomingData.getQueryParameter("date") ?: NovaSystemEngine.todayKey()
-                val qUid = incomingData.getQueryParameter("uid") ?: ""
-                val qId = incomingData.getQueryParameter("qid") ?: ""
-                val tsVal = incomingData.getQueryParameter("ts")?.toLongOrNull() ?: 0L
-                val pSys = applicationContext.getSharedPreferences("novapulse_solo_system_v1", Context.MODE_PRIVATE)
-                val lastTs = pSys.getLong("last_synced_quiz_ts", 0L)
-                val sig = "$dt|$score|$total|$sub|$tsVal"
-                val lastSig = pSys.getString("last_synced_quiz_sig", "") ?: ""
-                switchTab(6)
-                selectSystemSubTabFn?.invoke(1)
-                if ((tsVal > 0L && tsVal <= lastTs) || sig == lastSig) {
-                    Toast.makeText(this, "Welcome back! Quiz already synced.", Toast.LENGTH_SHORT).show()
-                } else {
-                    val (ok, msg) = NovaSystemEngine.recordDailyQuizResult(this, sub, score, total, dt, qUid, qId)
-                    pSys.edit()
-                        .putLong("last_synced_quiz_ts", maxOf(tsVal, lastTs))
-                        .putString("last_synced_quiz_sig", sig)
-                        .apply()
-                    if (msg.isNotBlank()) {
-                        NovaSystemUi.showFloatingSystemAlert(this, if (ok) "QUIZ SYNCED!" else "QUIZ RESULT", msg, isWarning = !ok)
-                    }
-                }
-                refreshSystemFn?.invoke()
-                return
-            }
-
-            // 1b. One-Time "Register Through App" Deep-Link from quiz.html (novapulse://quiz?action=register)
-            if ((scheme == "novapulse" && host == "quiz") || incomingData.getQueryParameter("quiz_link") == "1") {
-                intent.data = null
-                NovaSystemEngine.startListeningForTodayQuizSync(applicationContext)
-                NovaSystemEngine.backupToFirebaseQuietly(applicationContext)
-                val baseUrl = NovaSystemEngine.buildQuizLaunchUrl(this, asQuest = false)
-                val regUrl = Uri.parse(baseUrl).buildUpon()
-                    .appendQueryParameter("registered", "1")
-                    .build()
-                    .toString()
-                Toast.makeText(this, "Account linked! Returning to NovaPulse Quiz...", Toast.LENGTH_SHORT).show()
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(regUrl)))
-                } catch (_: Throwable) {
-                    Toast.makeText(this, "Could not reopen browser automatically", Toast.LENGTH_SHORT).show()
-                }
-                return
-            }
+            // System quiz sync deep-links removed in OMEGA-22
 
             // 2. Live Music Room Invite Link (strictly requires room scheme/path/query so PYQ links never collide!)
             val hasRoomQuery = !incomingData.getQueryParameter("room").isNullOrBlank()
@@ -10021,10 +9784,15 @@ class MainActivity : AppCompatActivity() {
             WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH -> openGoogleAction("search")
             WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE -> openGoogleAction("voice")
             WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS -> openGoogleAction("lens")
-            NovaSystemEngine.ACTION_OPEN_SYSTEM -> switchTab(6)
-            NovaSystemEngine.ACTION_OPEN_DUNGEON -> {
-                switchTab(6)
-                selectSystemSubTabFn?.invoke(1)
+            WidgetRefreshHelper.ACTION_OPEN_ID_EDITOR -> {
+                switchTab(5)
+                mainHandler.postDelayed({
+                    if (!isFinishing && !isDestroyed) {
+                        NovaPremiumWidgetsHub.showCustomIdEditorDialog(this) {
+                            refreshWidgetsAsync(force = true)
+                        }
+                    }
+                }, 180L)
             }
         }
     }
@@ -10473,9 +10241,7 @@ class MainActivity : AppCompatActivity() {
             bgUiExecutor.execute {
                 val stats = if (needStats) {
                     try {
-                        val st = UsageTrackerManager.getTodayStats(appCtx)
-                        NovaSystemEngine.syncRealTimeMetrics(appCtx, st.totalStudySeconds)
-                        st
+                        UsageTrackerManager.getTodayStats(appCtx)
                     } catch (_: Throwable) {
                         null
                     }

@@ -25,23 +25,26 @@
             android:orientation="horizontal"
             android:weightSum="100">
 
-            <View
+            <TextView
                 android:id="@+id/hitHubSearch"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="68" />
+                android:layout_weight="68"
+                android:text="" />
 
-            <View
+            <TextView
                 android:id="@+id/hitHubVoice"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="16" />
+                android:layout_weight="16"
+                android:text="" />
 
-            <View
+            <TextView
                 android:id="@+id/hitHubLens"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="16" />
+                android:layout_weight="16"
+                android:text="" />
         </LinearLayout>
 
         <LinearLayout
@@ -51,29 +54,33 @@
             android:orientation="horizontal"
             android:weightSum="4">
 
-            <View
+            <TextView
                 android:id="@+id/hitHubTileSearch"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:text="" />
 
-            <View
+            <TextView
                 android:id="@+id/hitHubTileVoice"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:text="" />
 
-            <View
+            <TextView
                 android:id="@+id/hitHubTileLens"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:text="" />
 
-            <View
+            <TextView
                 android:id="@+id/hitHubTileWeather"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1" />
+                android:layout_weight="1"
+                android:text="" />
         </LinearLayout>
     </LinearLayout>
 

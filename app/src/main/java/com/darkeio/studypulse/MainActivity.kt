@@ -267,7 +267,12 @@ class MainActivity : AppCompatActivity() {
     private var btnTopBell: FrameLayout? = null
     private var tvBellUnreadBadge: TextView? = null
     private var btnTopAdmin: TextView? = null
+    private var btnTopPremium: TextView? = null
     private var btnSideAdmin: TextView? = null
+    private var btnSideAdminPremium: TextView? = null
+    private var adminPremiumOverlay: FrameLayout? = null
+    private var refreshAdminPremiumFn: (() -> Unit)? = null
+    private var tvStudioPlanBanner: TextView? = null
     // Coin chips removed cleanly in OMEGA-22
     private var tvSettingsAccountSummary: TextView? = null
     private var tvSettingsAccountRole: TextView? = null
@@ -383,8 +388,8 @@ class MainActivity : AppCompatActivity() {
 
     // Ultra-Smooth 90Hz/120Hz/144Hz Lazy-Loading & Background Offload Engine
     private val bgUiExecutor = Executors.newSingleThreadExecutor()
-    private val widgetRenderExecutor = Executors.newSingleThreadExecutor()
-    private val widgetPreviewCache = object : LruCache<String, Bitmap>(10 * 1024) {
+    private val widgetRenderExecutor = Executors.newFixedThreadPool(2)
+    private val widgetPreviewCache = object : LruCache<String, Bitmap>(14 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
     private var activeWidgetCategory = "ALL"
@@ -743,6 +748,13 @@ class MainActivity : AppCompatActivity() {
                 loginOverlay?.visibility = View.GONE
             }
             safeRun("syncAfterGoogleLogin") {
+                NovaPremiumSystem.syncFromCloud(this) {
+                    if (uiInitialized && !isFinishing && !isDestroyed) {
+                        syncCloudAuthUiState()
+                        if (widgetGalleryBuilt) renderWidgetStudioCards()
+                        refreshWidgetsAsync(force = true)
+                    }
+                }
                 syncCloudAuthUiState()
                 renderDeveloperProfile()
                 refreshWidgetsAsync(force = true)
@@ -900,10 +912,24 @@ class MainActivity : AppCompatActivity() {
         safeRun("switchTab") { switchTab(0) }
 
         safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
-        safeRun("widgetSchedule") { schedulePeriodicWidgetRefresh() }
-        safeRun("examAlerts") { ExamReminderManager.rescheduleAll(this) }
-        // System gamification listeners removed
         safeRun("musicEngine") { NovaMusicEngine.addListener(novaMusicListener) }
+        mainHandler.post {
+            if (!uiInitialized || isFinishing || isDestroyed) return@post
+            bgUiExecutor.execute {
+                try { schedulePeriodicWidgetRefresh() } catch (_: Throwable) {}
+                try { ExamReminderManager.rescheduleAll(applicationContext) } catch (_: Throwable) {}
+            }
+            NovaPremiumSystem.syncFromCloud(this) {
+                if (uiInitialized && !isFinishing && !isDestroyed) {
+                    syncCloudAuthUiState()
+                    if (widgetGalleryBuilt) {
+                        widgetPreviewCache.evictAll()
+                        renderWidgetStudioCards()
+                    }
+                    refreshWidgetsAsync(force = false)
+                }
+            }
+        }
 
         if (!prefs.termsAccepted) {
             safeRun("terms") { showTermsDialog(mandatory = true) }
@@ -4126,6 +4152,17 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "This song is already on your phone storage", Toast.LENGTH_SHORT).show()
             return
         }
+        if (!NovaPremiumSystem.canDownloadMusic(this)) {
+            NovaPremiumSystem.showUpgradePromptDialog(
+                activity = this,
+                featureTitle = "Download Music (Save MP3)",
+                reason = "Offline MP3 downloads are a NovaPulse Pro feature. Upgrade to Pro (₹99/mo, ₹499/yr, or ₹9999/lifetime) to save songs directly to your device and unlock all 36 widgets!",
+                recommendedTier = NovaPremiumSystem.TIER_PRO_MONTHLY
+            ) {
+                NovaPremiumSystem.openPremiumPlansDialog(this) { syncCloudAuthUiState() }
+            }
+            return
+        }
         Toast.makeText(this, "Saving \"${track.title}\" to Music/NovaPulse...", Toast.LENGTH_SHORT).show()
         NovaMusicEngine.downloadTrackToDevice(this, track) { ok, msg ->
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
@@ -5409,6 +5446,48 @@ class MainActivity : AppCompatActivity() {
             NovaCloudHub.checkForAppUpdate(this, silentOnLatest = false)
         })
 
+        content.addView(makeSideRow("NovaPulse Premium Plans", "Basic ₹49 • Pro ₹99 • Yearly ₹499 • Lifetime", "star", "#FACC15") {
+            NovaPremiumSystem.openPremiumPlansDialog(this) {
+                syncCloudAuthUiState()
+                if (widgetGalleryBuilt) { widgetPreviewCache.evictAll(); renderWidgetStudioCards() }
+                refreshWidgetsAsync(force = true)
+            }
+        })
+        content.addView(makeSideRow("Widget Watermark & Brand", "Hide NOVAPULSE or set custom text (Basic+)", "sparkle", "#38BDF8") {
+            NovaPremiumSystem.showWatermarkEditorDialog(this) {
+                widgetPreviewCache.evictAll()
+                refreshWidgetsAsync(force = true)
+                if (widgetGalleryBuilt) renderWidgetStudioCards()
+            }
+        })
+
+        // Admin Premium Manager Direct Shortcut (Admin Only)
+        val btnAdminPremSide = TextView(this).apply {
+            tag = "sidebar_admin_premium_btn"
+            text = "Manage User Premium (Grant / Revoke)"
+            setTextColor(Color.parseColor("#030917"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            visibility = if (NovaPremiumSystem.isAdminUser()) View.VISIBLE else View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#38BDF8"))
+            ).apply { cornerRadius = dp(15).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener {
+                closeSidebar()
+                openAdminPremiumManager()
+            }
+        }
+        applyTactileSpring(btnAdminPremSide, 0.95f)
+        btnSideAdminPremium = btnAdminPremSide
+        content.addView(btnAdminPremSide)
+
         // Admin Control Center Gold Highlight Pill
         val btnAdminSide = TextView(this).apply {
             tag = "sidebar_admin_btn"
@@ -5564,8 +5643,40 @@ class MainActivity : AppCompatActivity() {
             btnTopBell = bellWrap
             tvBellUnreadBadge = unreadDot
 
-            topBarGroup.addView(adminPill, statusIdx)
-            topBarGroup.addView(bellWrap, statusIdx + 1)
+            val premPill = TextView(this).apply {
+                tag = "top_premium_btn"
+                text = if (NovaPremiumSystem.hasProAccess(this@MainActivity)) "VIP" else "PRO"
+                setTextColor(Color.parseColor(if (NovaPremiumSystem.hasProAccess(this@MainActivity)) "#030917" else "#FDE047"))
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    if (NovaPremiumSystem.hasProAccess(this@MainActivity)) {
+                        setColor(Color.parseColor("#FACC15"))
+                    } else {
+                        setColor(Color.parseColor("#26FACC15"))
+                        setStroke(dp(1), Color.parseColor("#99FACC15"))
+                    }
+                }
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    NovaPremiumSystem.openPremiumPlansDialog(this@MainActivity) {
+                        syncCloudAuthUiState()
+                        if (widgetGalleryBuilt) { widgetPreviewCache.evictAll(); renderWidgetStudioCards() }
+                        refreshWidgetsAsync(force = true)
+                    }
+                }
+            }
+            btnTopPremium = premPill
+
+            topBarGroup.addView(premPill, statusIdx)
+            topBarGroup.addView(adminPill, statusIdx + 1)
+            topBarGroup.addView(bellWrap, statusIdx + 2)
         }
 
         // 2. Settings Account card is built lazily on first Settings tab open
@@ -5748,9 +5859,89 @@ class MainActivity : AppCompatActivity() {
             onOpenNewsLink = { url -> openNewsAdLink(url) },
             onClose = { closeAdminPanel() }
         )
+        // Inject 1-Tap "Manage User Premium (₹49 / ₹99 / ₹499 / ₹9999)" Banner right inside Admin Panel!
+        try {
+            fun findScrollLinear(v: View): LinearLayout? {
+                if (v is ScrollView) {
+                    val ch = v.getChildAt(0)
+                    if (ch is LinearLayout) return ch
+                }
+                if (v is ViewGroup) {
+                    for (i in 0 until v.childCount) {
+                        val hit = findScrollLinear(v.getChildAt(i))
+                        if (hit != null) return hit
+                    }
+                }
+                return null
+            }
+            val adminScrollCol = findScrollLinear(ov)
+            if (adminScrollCol != null && adminScrollCol.findViewWithTag<View>("admin_prem_inject_btn") == null) {
+                val btnPremMgr = TextView(this).apply {
+                    tag = "admin_prem_inject_btn"
+                    text = "★  MANAGE USER PREMIUM  (Grant ₹49 / ₹99 / ₹499 / ₹9999)"
+                    setTextColor(Color.parseColor("#040915"))
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#34D399"))
+                    ).apply { cornerRadius = dp(16).toFloat() }
+                    setPadding(dp(14), dp(13), dp(14), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(6); bottomMargin = dp(12) }
+                    setOnClickListener { openAdminPremiumManager() }
+                }
+                adminScrollCol.addView(btnPremMgr, 0)
+            }
+        } catch (_: Throwable) {
+        }
         adminOverlay = ov
         refreshAdminFn = refreshFn
         return ov
+    }
+
+    private fun ensureAdminPremiumOverlay(): FrameLayout? {
+        adminPremiumOverlay?.let { return it }
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
+        val makeBack: (() -> Unit) -> View = { onBack -> makeCircleVectorBtn("back", Color.WHITE, onBack) }
+        val (ov, refreshFn) = NovaPremiumSystem.buildAdminPremiumManagerOverlay(
+            activity = this,
+            rootFrame = rootFrame,
+            insertBefore = fullPlayerOverlay,
+            makeBackBtn = makeBack,
+            onPremiumChanged = {
+                syncCloudAuthUiState()
+                widgetPreviewCache.evictAll()
+                if (widgetGalleryBuilt) renderWidgetStudioCards()
+                refreshWidgetsAsync(force = true)
+            },
+            onClose = { closeAdminPremiumManager() }
+        )
+        adminPremiumOverlay = ov
+        refreshAdminPremiumFn = refreshFn
+        return ov
+    }
+
+    private fun openAdminPremiumManager() {
+        hideSoftKeyboard()
+        if (!NovaPremiumSystem.isAdminUser()) {
+            Toast.makeText(this, "Admin access restricted", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ov = ensureAdminPremiumOverlay() ?: return
+        refreshAdminPremiumFn?.invoke()
+        ov.visibility = View.VISIBLE
+        ov.alpha = 0f
+        ov.animate().alpha(1f).setDuration(180L).start()
+    }
+
+    private fun closeAdminPremiumManager() {
+        val ov = adminPremiumOverlay ?: return
+        if (ov.visibility != View.VISIBLE) return
+        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
     }
 
     private fun ensureHelpOverlay(): FrameLayout? {
@@ -5880,6 +6071,27 @@ class MainActivity : AppCompatActivity() {
         loginOverlay?.visibility = if (user != null) View.GONE else View.VISIBLE
         btnTopAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         btnSideAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        btnSideAdminPremium?.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        btnTopPremium?.let { pBtn ->
+            val hasPro = NovaPremiumSystem.hasProAccess(this)
+            val hasBasic = NovaPremiumSystem.hasBasicAccess(this)
+            pBtn.text = when {
+                hasPro -> "VIP"
+                hasBasic -> "BASIC"
+                else -> "PRO"
+            }
+            pBtn.setTextColor(Color.parseColor(if (hasPro || hasBasic) "#030917" else "#FDE047"))
+            pBtn.background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                if (hasPro) setColor(Color.parseColor("#FACC15"))
+                else if (hasBasic) setColor(Color.parseColor("#38BDF8"))
+                else {
+                    setColor(Color.parseColor("#26FACC15"))
+                    setStroke(dp(1), Color.parseColor("#99FACC15"))
+                }
+            }
+        }
+        updateStudioPlanBannerText()
         btnHomeAddExam?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         tabSettings.findViewWithTag<View>("settings_admin_test_notif_btn")?.visibility =
             if (isAdmin) View.VISIBLE else View.GONE
@@ -6860,7 +7072,9 @@ class MainActivity : AppCompatActivity() {
         val pol = NovaRebornHub.getPolaroidConfig(this)
         val typo = NovaRebornHub.getTypoStyle(this)
         val fp = NovaRebornHub.getFolderPack(this)
-        return "${c.paletteId}|${c.useCustom}|${c.isGradient}|${c.primaryHex}|${c.secondaryHex}|${c.glassOpacityPct}|${c.glowPct}|${c.borderOpacityPct}|$eff|${g.logoMode}|${g.monogram}|${g.bgPhotoUri.hashCode()}|$chg|$ms|${pol.mediaUri.hashCode()}|${pol.mediaType}|${pol.caption}|$typo|$fp"
+        val wm = NovaPremiumSystem.resolveWatermarkText(this)
+        val tier = NovaPremiumSystem.getEffectiveTier(this)
+        return "${c.paletteId}|${c.useCustom}|${c.isGradient}|${c.primaryHex}|${c.secondaryHex}|${c.glassOpacityPct}|${c.glowPct}|${c.borderOpacityPct}|$eff|${g.logoMode}|${g.monogram}|${g.bgPhotoUri.hashCode()}|$chg|$ms|${pol.mediaUri.hashCode()}|${pol.mediaType}|${pol.caption}|$typo|$fp|$wm|$tier"
     }
 
     private fun renderAccuratePreviewBitmapBg(ctx: Context, item: StudioWidgetCardItem): Bitmap {
@@ -6886,7 +7100,7 @@ class MainActivity : AppCompatActivity() {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                 val dial = LiquidGlassWidgetPainter.renderLiquidClockRing(prefsLocal.themeStyle)
                 val dotH = NovaOmegaMaxHub.renderOrbitingSecondDotHandBitmap(ctx, 440)
-                val panel = LiquidGlassWidgetPainter.renderFrostedCardBg(480, 320, prefsLocal.themeStyle, 48f)
+                val panel = LiquidGlassWidgetPainter.renderClockWeatherPanelBg(prefsLocal.themeStyle)
                 val pill = LiquidGlassWidgetPainter.renderLiquidVerticalStarPill(prefsLocal.themeStyle)
                 val w = prefsLocal.getCachedWeather()
                 val wxIcon = LiquidGlassWidgetPainter.renderPremiumWeatherIconBitmap(w?.weatherCode ?: 0, w?.isDay ?: true)
@@ -7172,6 +7386,7 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
+                if (!requireBasicCustomMedia("Custom Google BG Photo")) return@setOnClickListener
                 pendingPremiumWidgetPhotoKey = "google_bg"
                 premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
             }
@@ -7398,6 +7613,7 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
+                if (!requireBasicCustomMedia("Custom Widget BG Photo")) return@setOnClickListener
                 pendingPremiumWidgetPhotoKey = "meta_$widgetKey"
                 premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
             }
@@ -7442,7 +7658,34 @@ class MainActivity : AppCompatActivity() {
 
     // ================= OMEGA-REBORN EDITORS (MOTION POLAROID VIDEO/GIF/PHOTO, TYPO, FOLDER, TIMELINE, MONOLITH) =================
 
+    private fun requireBasicCustomMedia(featureLabel: String): Boolean {
+        if (NovaPremiumSystem.canUseCustomMediaOnWidgets(this)) return true
+        NovaPremiumSystem.showUpgradePromptDialog(
+            activity = this,
+            featureTitle = featureLabel,
+            reason = "Custom Photo, Animated GIF & Video support on widgets requires NovaPulse Basic (₹49/mo) or Pro (₹99/mo). Also unlocks up to 5 widgets & custom watermark!",
+            recommendedTier = NovaPremiumSystem.TIER_BASIC
+        ) {
+            NovaPremiumSystem.openPremiumPlansDialog(this) {
+                syncCloudAuthUiState()
+                if (widgetGalleryBuilt) { widgetPreviewCache.evictAll(); renderWidgetStudioCards() }
+            }
+        }
+        return false
+    }
+
+    private fun updateStudioPlanBannerText() {
+        val tv = tvStudioPlanBanner ?: return
+        val tierLbl = NovaPremiumSystem.getTierDisplayLabel(this)
+        val activeW = NovaPremiumSystem.countActiveNovaWidgets(this)
+        val maxW = NovaPremiumSystem.getMaxHomeWidgets(this)
+        val slotStr = if (maxW >= 999) "$activeW / Unlimited" else "$activeW / $maxW Slots"
+        val wmNow = NovaPremiumSystem.resolveWatermarkText(this).ifBlank { "HIDDEN" }
+        tv.text = "$tierLbl  •  $slotStr  •  Mark: $wmNow"
+    }
+
     private fun showPolaroidMotionEditorDialog() {
+        if (!requireBasicCustomMedia("Animated Video / GIF / Photo Polaroid")) return
         val cur = NovaRebornHub.getPolaroidConfig(this)
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
@@ -7572,7 +7815,10 @@ class MainActivity : AppCompatActivity() {
         bgRow.addView(Button(this).apply {
             text = if (meta.bgPhotoUri.isNotBlank()) "Change BG Photo" else "+ Pick BG Photo"
             isAllCaps = false; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { pendingPremiumWidgetPhotoKey = "meta_wid_reborn_typo"; premiumWidgetPhotoPicker.launch(arrayOf("image/*")) }
+            setOnClickListener {
+                if (!requireBasicCustomMedia("Custom Typo Clock BG")) return@setOnClickListener
+                pendingPremiumWidgetPhotoKey = "meta_wid_reborn_typo"; premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
+            }
         })
         if (meta.bgPhotoUri.isNotBlank()) {
             bgRow.addView(Button(this).apply {
@@ -7649,7 +7895,10 @@ class MainActivity : AppCompatActivity() {
         bgRow.addView(Button(this).apply {
             text = if (meta.bgPhotoUri.isNotBlank()) "Change BG Photo" else "+ Pick BG Photo"
             isAllCaps = false; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { pendingPremiumWidgetPhotoKey = "meta_wid_reborn_folder"; premiumWidgetPhotoPicker.launch(arrayOf("image/*")) }
+            setOnClickListener {
+                if (!requireBasicCustomMedia("Custom Carbon Folder BG")) return@setOnClickListener
+                pendingPremiumWidgetPhotoKey = "meta_wid_reborn_folder"; premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
+            }
         })
         if (meta.bgPhotoUri.isNotBlank()) {
             bgRow.addView(Button(this).apply {
@@ -7707,7 +7956,10 @@ class MainActivity : AppCompatActivity() {
         bgRow.addView(Button(this).apply {
             text = if (meta.bgPhotoUri.isNotBlank()) "Change BG Photo" else "+ Pick BG Photo"
             isAllCaps = false; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { pendingPremiumWidgetPhotoKey = "meta_wid_reborn_timeline"; premiumWidgetPhotoPicker.launch(arrayOf("image/*")) }
+            setOnClickListener {
+                if (!requireBasicCustomMedia("Custom Timeline BG")) return@setOnClickListener
+                pendingPremiumWidgetPhotoKey = "meta_wid_reborn_timeline"; premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
+            }
         })
         if (meta.bgPhotoUri.isNotBlank()) {
             bgRow.addView(Button(this).apply {
@@ -7777,7 +8029,10 @@ class MainActivity : AppCompatActivity() {
         bgRow.addView(Button(this).apply {
             text = if (hasBg) "Change BG Photo" else "+ Pick BG Photo"
             isAllCaps = false; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { pendingPremiumWidgetPhotoKey = "wid_royal_greeting"; premiumWidgetPhotoPicker.launch(arrayOf("image/*")) }
+            setOnClickListener {
+                if (!requireBasicCustomMedia("Custom Signature BG Photo")) return@setOnClickListener
+                pendingPremiumWidgetPhotoKey = "wid_royal_greeting"; premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
+            }
         })
         if (hasBg) {
             bgRow.addView(Button(this).apply {
@@ -7848,13 +8103,84 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Accurate Live Preview")
             .setView(box)
-            .setPositiveButton("Add to Home Screen") { _, _ -> pinWidgetToHomeScreen(item.providerClass, item.title) }
+            .setPositiveButton("Add to Home Screen") { _, _ -> pinWidgetToHomeScreen(item.providerClass, item.title, item.id) }
             .setNegativeButton("Close", null)
             .show()
     }
 
     private fun buildWidgetGallery() {
         widgetGalleryContainer.removeAllViews()
+        // 0. Premium Plan Status + Active Widget Slots + Custom Watermark Control Strip
+        val planBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#EE101C34"), Color.parseColor("#EE050912"))
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#88FACC15"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        val tvPlanStat = TextView(this).apply {
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        tvStudioPlanBanner = tvPlanStat
+        updateStudioPlanBannerText()
+        planBar.addView(tvPlanStat)
+
+        val planActRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val btnWm = TextView(this).apply {
+            text = "Watermark / Brand"
+            setTextColor(Color.WHITE); textSize = 11f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#CC0A182E")); setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                NovaPremiumSystem.showWatermarkEditorDialog(this@MainActivity) {
+                    widgetPreviewCache.evictAll()
+                    refreshWidgetsAsync(force = true)
+                    renderWidgetStudioCards()
+                    updateStudioPlanBannerText()
+                }
+            }
+        }
+        val btnPlans = TextView(this).apply {
+            text = if (NovaPremiumSystem.hasProAccess(this@MainActivity)) "My VIP Plan" else "Upgrade (₹49+)"
+            setTextColor(Color.parseColor("#040812")); textSize = 11f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+            ).apply { cornerRadius = dp(11).toFloat() }
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                NovaPremiumSystem.openPremiumPlansDialog(this@MainActivity) {
+                    syncCloudAuthUiState()
+                    widgetPreviewCache.evictAll()
+                    renderWidgetStudioCards()
+                    refreshWidgetsAsync(force = true)
+                }
+            }
+        }
+        planActRow.addView(btnWm); planActRow.addView(btnPlans)
+        planBar.addView(planActRow)
+        widgetGalleryContainer.addView(planBar)
+
         // 1. OMEGA-MAX Studio Card with 360-degree Color Wheel & Palettes
         val studioCard = NovaWidgetEffectsEngine.buildColorStudioCard(
             activity = this,
@@ -8001,12 +8327,28 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dp(1), 0, 0)
             })
 
+            val reqTier = NovaPremiumSystem.getRequiredTierForWidget(item.id)
+            val unlocked = NovaPremiumSystem.canUseWidget(this, item.id)
+            if (reqTier != NovaPremiumSystem.TIER_FREE) {
+                val tierHex = if (reqTier == NovaPremiumSystem.TIER_BASIC) "#38BDF8" else "#FACC15"
+                badgeRow.addView(TextView(this).apply {
+                    text = if (reqTier == NovaPremiumSystem.TIER_BASIC) "BASIC ₹49" else "PRO ₹99"
+                    setTextColor(Color.parseColor("#04060A")); textSize = 8.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.parseColor(tierHex)) }
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(5) }
+                })
+            }
+
             val btnAdd = TextView(this).apply {
-                text = "+ Add"
+                text = if (unlocked) "+ Add" else "Unlock"
                 setTextColor(Color.parseColor("#04060A")); textSize = 11.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#F8FAFC")) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(Color.parseColor(if (unlocked) "#F8FAFC" else if (reqTier == NovaPremiumSystem.TIER_BASIC) "#38BDF8" else "#FACC15"))
+                }
                 setPadding(dp(14), dp(8), dp(14), dp(8))
-                setOnClickListener { pinWidgetToHomeScreen(item.providerClass, item.title) }
+                setOnClickListener { pinWidgetToHomeScreen(item.providerClass, item.title, item.id) }
             }
             topRow.addView(infoCol); topRow.addView(btnAdd)
             card.addView(topRow)
@@ -8190,6 +8532,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     })
                     actRow.addView(makeChip(if (hasP) "BG Photo" else "+ BG", "#FDE047") {
+                        if (!requireBasicCustomMedia("Custom ID BG Photo")) return@makeChip
                         pendingPremiumWidgetPhotoKey = item.id
                         premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
                     })
@@ -8230,6 +8573,7 @@ class MainActivity : AppCompatActivity() {
                 "prem_folder" -> {
                     val cnt = NovaPremiumWidgetsHub.getFolderPhotoUris(this).size
                     actRow.addView(makeChip(if (cnt > 0) "Folder ($cnt)" else "+ Add Photos", "#FDE047") {
+                        if (!requireBasicCustomMedia("3D Photo Prism Gallery")) return@makeChip
                         pendingPremiumWidgetPhotoKey = item.id
                         premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
                     })
@@ -8244,6 +8588,7 @@ class MainActivity : AppCompatActivity() {
                 "prem_photo", "prem_photo_text" -> {
                     val hasP = NovaPremiumWidgetsHub.getWidgetPhotoUri(this, item.id).isNotBlank()
                     actRow.addView(makeChip(if (hasP) "Change BG" else "+ BG Photo", "#FDE047") {
+                        if (!requireBasicCustomMedia("Custom Widget BG Photo")) return@makeChip
                         pendingPremiumWidgetPhotoKey = item.id
                         premiumWidgetPhotoPicker.launch(arrayOf("image/*"))
                     })
@@ -8369,7 +8714,7 @@ class MainActivity : AppCompatActivity() {
                 ClockWeatherWidgetProvider::class.java -> {
                     android.widget.RemoteViews(packageName, R.layout.widget_clock_weather).apply {
                         setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
-                        setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(480, 320, prefs.themeStyle, 48f))
+                        setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderClockWeatherPanelBg(prefs.themeStyle))
                         setImageViewBitmap(R.id.ivStarPillBg, LiquidGlassWidgetPainter.renderLiquidVerticalStarPill(prefs.themeStyle))
                         val w = prefs.getCachedWeather()
                         setTextViewText(R.id.tvWidgetTemp, if (w != null) "${w.tempC}°C" else "19°C")
@@ -8415,7 +8760,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun pinWidgetToHomeScreen(providerClass: Class<*>, widgetName: String) {
+    private fun pinWidgetToHomeScreen(providerClass: Class<*>, widgetName: String, widgetId: String = "") {
+        if (widgetId.isNotBlank() && !NovaPremiumSystem.canUseWidget(this, widgetId)) {
+            val req = NovaPremiumSystem.getRequiredTierForWidget(widgetId)
+            val planText = if (req == NovaPremiumSystem.TIER_BASIC) "NovaPulse Basic (₹49/mo)" else "NovaPulse Pro (₹99/mo)"
+            NovaPremiumSystem.showUpgradePromptDialog(
+                activity = this,
+                featureTitle = widgetName,
+                reason = ""$widgetName" requires $planText. Upgrade to unlock premium widgets, higher slot limits, and custom watermark!",
+                recommendedTier = req
+            ) {
+                NovaPremiumSystem.openPremiumPlansDialog(this) {
+                    syncCloudAuthUiState()
+                    widgetPreviewCache.evictAll()
+                    if (widgetGalleryBuilt) renderWidgetStudioCards()
+                }
+            }
+            return
+        }
+        val activeCnt = NovaPremiumSystem.countActiveNovaWidgets(this, force = true)
+        val maxAllowed = NovaPremiumSystem.getMaxHomeWidgets(this)
+        if (activeCnt >= maxAllowed) {
+            val recTier = if (maxAllowed <= 3) NovaPremiumSystem.TIER_BASIC else NovaPremiumSystem.TIER_PRO_MONTHLY
+            NovaPremiumSystem.showUpgradePromptDialog(
+                activity = this,
+                featureTitle = "More Home Screen Widgets",
+                reason = "Your current plan (${NovaPremiumSystem.getTierDisplayLabel(this)}) allows max $maxAllowed active widgets ($activeCnt/$maxAllowed used).
+
+• Basic (₹49/mo): Up to 5 widgets
+• Pro (₹99/mo): UNLIMITED widgets + All 36 widgets!",
+                recommendedTier = recTier
+            ) {
+                NovaPremiumSystem.openPremiumPlansDialog(this) {
+                    syncCloudAuthUiState()
+                    if (widgetGalleryBuilt) renderWidgetStudioCards()
+                }
+            }
+            return
+        }
+        NovaPremiumSystem.invalidateWidgetCountCache()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = AppWidgetManager.getInstance(this)
             if (mgr.isRequestPinAppWidgetSupported) {
@@ -9403,6 +9786,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     fullPlayerOverlay.visibility == View.VISIBLE -> closeFullPlayerOverlay()
+                    adminPremiumOverlay?.visibility == View.VISIBLE -> closeAdminPremiumManager()
                     adminOverlay?.visibility == View.VISIBLE -> closeAdminPanel()
                     inboxOverlay?.visibility == View.VISIBLE -> closeNotificationInbox()
                     liveRoomsOverlay?.visibility == View.VISIBLE -> closeLiveRoomsAndRadio()
@@ -11519,6 +11903,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun syncUiState() {
+        val syncNow = System.currentTimeMillis()
+        if (lastUiSyncMs > 0L && (syncNow - lastUiSyncMs) < 160L) return
+        lastUiSyncMs = syncNow
         val running = OverlayService.isRunning
         val med = isMedicalMode()
 

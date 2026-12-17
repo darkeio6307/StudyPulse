@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cassetteRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="2dp">
+
+    <ImageView
+        android:id="@+id/ivCassetteBg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:contentDescription="Dual-Turbine Cassette Deck" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <View
+            android:id="@+id/hitCassetteOpen"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="56" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="44"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp">
+
+            <View
+                android:id="@+id/hitCassettePrev"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="33" />
+
+            <View
+                android:id="@+id/hitCassettePlayPause"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="34" />
+
+            <View
+                android:id="@+id/hitCassetteNext"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="33" />
+        </LinearLayout>
+    </LinearLayout>
+
+</FrameLayout>

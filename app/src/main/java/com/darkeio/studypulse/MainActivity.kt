@@ -8767,7 +8767,7 @@ class MainActivity : AppCompatActivity() {
             NovaPremiumSystem.showUpgradePromptDialog(
                 activity = this,
                 featureTitle = widgetName,
-                reason = ""$widgetName" requires $planText. Upgrade to unlock premium widgets, higher slot limits, and custom watermark!",
+                reason = "\"$widgetName\" requires $planText. Upgrade to unlock premium widgets, higher slot limits, and custom watermark!",
                 recommendedTier = req
             ) {
                 NovaPremiumSystem.openPremiumPlansDialog(this) {
@@ -8785,10 +8785,7 @@ class MainActivity : AppCompatActivity() {
             NovaPremiumSystem.showUpgradePromptDialog(
                 activity = this,
                 featureTitle = "More Home Screen Widgets",
-                reason = "Your current plan (${NovaPremiumSystem.getTierDisplayLabel(this)}) allows max $maxAllowed active widgets ($activeCnt/$maxAllowed used).
-
-• Basic (₹49/mo): Up to 5 widgets
-• Pro (₹99/mo): UNLIMITED widgets + All 36 widgets!",
+                reason = "Your current plan (${NovaPremiumSystem.getTierDisplayLabel(this)}) allows max $maxAllowed active widgets ($activeCnt/$maxAllowed used).\n\n• Basic (₹49/mo): Up to 5 widgets\n• Pro (₹99/mo): UNLIMITED widgets + All 36 widgets!",
                 recommendedTier = recTier
             ) {
                 NovaPremiumSystem.openPremiumPlansDialog(this) {

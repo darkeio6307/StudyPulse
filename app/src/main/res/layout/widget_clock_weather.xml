@@ -4,9 +4,9 @@
     android:layout_height="match_parent"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:padding="2dp">
+    android:padding="4dp">
 
-    <!-- POD 1: Circular Clock Dial with Orbiting 1-Second Live Dot -->
+    <!-- POD 1: Unified Circular Clock Dial with Exact 1-Second Orbiting Dot -->
     <FrameLayout
         android:id="@+id/widgetClockClickArea"
         android:layout_width="0dp"
@@ -31,7 +31,7 @@
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:gravity="center"
-            android:padding="8dp">
+            android:padding="6dp">
 
             <TextClock
                 android:id="@+id/tcClockMain"
@@ -40,7 +40,7 @@
                 android:format12Hour="hh:mm"
                 android:format24Hour="HH:mm"
                 android:textColor="#FFFFFF"
-                android:textSize="26sp"
+                android:textSize="28sp"
                 android:textStyle="bold"
                 android:fontFamily="sans-serif-condensed"
                 android:includeFontPadding="false" />
@@ -53,19 +53,19 @@
                 android:format12Hour="a"
                 android:format24Hour="ss"
                 android:textColor="#EF4444"
-                android:textSize="11sp"
+                android:textSize="10.5sp"
                 android:textStyle="bold"
                 android:fontFamily="monospace"
-                android:letterSpacing="0.12" />
+                android:letterSpacing="0.14" />
         </LinearLayout>
     </FrameLayout>
 
-    <!-- POD 2: Frosted Weather & Date Capsule -->
+    <!-- POD 2: Balanced Frosted Weather & Date Capsule (Matched Aspect Ratio) -->
     <FrameLayout
         android:id="@+id/widgetWeatherClickArea"
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="50"
+        android:layout_weight="49"
         android:layout_marginStart="6dp">
 
         <ImageView
@@ -80,8 +80,8 @@
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:gravity="center_vertical"
-            android:paddingStart="14dp"
-            android:paddingEnd="12dp"
+            android:paddingStart="13dp"
+            android:paddingEnd="11dp"
             android:paddingTop="10dp"
             android:paddingBottom="10dp">
 
@@ -91,8 +91,9 @@
                 android:format12Hour="EEE, d MMM"
                 android:format24Hour="EEE, d MMM"
                 android:textColor="#FFFFFF"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                android:includeFontPadding="false" />
 
             <TextClock
                 android:layout_width="wrap_content"
@@ -100,20 +101,20 @@
                 android:format12Hour="EEEE"
                 android:format24Hour="EEEE"
                 android:textColor="#94A3B8"
-                android:textSize="11sp"
-                android:layout_marginTop="1dp" />
+                android:textSize="10.5sp"
+                android:layout_marginTop="2dp" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:layout_marginTop="10dp">
+                android:layout_marginTop="8dp">
 
                 <ImageView
                     android:id="@+id/ivWidgetWeatherIcon"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
                     android:scaleType="fitCenter"
                     android:contentDescription="Weather Icon" />
 
@@ -122,7 +123,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:orientation="vertical"
-                    android:layout_marginStart="8dp">
+                    android:layout_marginStart="7dp">
 
                     <TextView
                         android:id="@+id/tvWidgetTemp"
@@ -141,7 +142,7 @@
                         android:layout_height="wrap_content"
                         android:text="Clear Sky"
                         android:textColor="#94A3B8"
-                        android:textSize="10.5sp"
+                        android:textSize="10sp"
                         android:maxLines="1"
                         android:ellipsize="end" />
                 </LinearLayout>
@@ -154,7 +155,7 @@
         android:id="@+id/widgetStarPillArea"
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="11"
+        android:layout_weight="12"
         android:layout_marginStart="6dp">
 
         <ImageView
@@ -169,12 +170,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="10dp"
+            android:layout_marginBottom="9dp"
             android:gravity="center"
             android:format12Hour="ss"
             android:format24Hour="ss"
             android:textColor="#FFFFFF"
-            android:textSize="10sp"
+            android:textSize="9.5sp"
             android:textStyle="bold"
             android:fontFamily="monospace" />
     </FrameLayout>

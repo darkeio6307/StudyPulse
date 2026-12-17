@@ -5,7 +5,7 @@
     android:layout_height="match_parent"
     android:padding="2dp">
 
-    <!-- Outer Swiss Camera Chassis Background -->
+    <!-- Matte-Carbon Swiss Camera Chassis -->
     <ImageView
         android:id="@+id/ivPolaroidShellBg"
         android:layout_width="match_parent"
@@ -13,23 +13,25 @@
         android:scaleType="fitXY"
         android:contentDescription="Polaroid Camera Frame" />
 
-    <!-- Inner Polaroid Layout: Top Issue Bar + Motion Viewfinder + Bottom Editorial Caption -->
+    <!-- Clean 3-Band Editorial Layout: Top Issue Header + Rounded Viewfinder + Bottom Caption -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp">
+        android:paddingStart="11dp"
+        android:paddingEnd="11dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp">
 
-        <!-- Top Camera Strip: ISSUE 01 + LIVE/GIF/VIDEO/PHOTO Tag -->
+        <!-- Top Strip: ISSUE 01 + LIVE/VIDEO/GIF/PHOTO Badge -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingBottom="5dp">
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
+            android:paddingBottom="6dp">
 
             <TextView
                 android:id="@+id/tvPolaroidIssue"
@@ -41,7 +43,8 @@
                 android:textSize="9.5sp"
                 android:textStyle="bold"
                 android:fontFamily="monospace"
-                android:letterSpacing="0.12"
+                android:letterSpacing="0.14"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:ellipsize="end" />
 
@@ -54,11 +57,12 @@
                 android:textSize="8.5sp"
                 android:textStyle="bold"
                 android:fontFamily="monospace"
-                android:letterSpacing="0.10"
+                android:letterSpacing="0.12"
+                android:includeFontPadding="false"
                 android:maxLines="1" />
         </LinearLayout>
 
-        <!-- Center Camera Viewfinder: Static Photo OR Native 6-Frame ViewFlipper for Animated GIF / Video! -->
+        <!-- Center Rounded Viewfinder: Static Rounded Frame OR 6-Frame Rounded Video/GIF ViewFlipper -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -68,7 +72,7 @@
                 android:id="@+id/ivPolaroidStatic"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:scaleType="centerCrop"
+                android:scaleType="fitXY"
                 android:contentDescription="Polaroid Media" />
 
             <ViewFlipper
@@ -83,51 +87,51 @@
                     android:id="@+id/ivPolaroidF0"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:scaleType="centerCrop"
+                    android:scaleType="fitXY"
                     android:contentDescription="Frame 0" />
 
                 <ImageView
                     android:id="@+id/ivPolaroidF1"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:scaleType="centerCrop"
+                    android:scaleType="fitXY"
                     android:contentDescription="Frame 1" />
 
                 <ImageView
                     android:id="@+id/ivPolaroidF2"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:scaleType="centerCrop"
+                    android:scaleType="fitXY"
                     android:contentDescription="Frame 2" />
 
                 <ImageView
                     android:id="@+id/ivPolaroidF3"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:scaleType="centerCrop"
+                    android:scaleType="fitXY"
                     android:contentDescription="Frame 3" />
 
                 <ImageView
                     android:id="@+id/ivPolaroidF4"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:scaleType="centerCrop"
+                    android:scaleType="fitXY"
                     android:contentDescription="Frame 4" />
 
                 <ImageView
                     android:id="@+id/ivPolaroidF5"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:scaleType="centerCrop"
+                    android:scaleType="fitXY"
                     android:contentDescription="Frame 5" />
             </ViewFlipper>
 
-            <!-- Crisp Camera Viewfinder Reticle Overlay (transparent center + corner brackets) -->
             <ImageView
                 android:id="@+id/ivPolaroidReticle"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:scaleType="fitXY"
+                android:visibility="gone"
                 android:contentDescription="Camera Reticle" />
         </FrameLayout>
 
@@ -137,7 +141,9 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingTop="5dp">
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp"
+            android:paddingTop="6dp">
 
             <TextView
                 android:id="@+id/tvPolaroidCaption"
@@ -146,9 +152,10 @@
                 android:layout_weight="1"
                 android:text="WINTER FRAME"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp"
+                android:textSize="10.5sp"
                 android:textStyle="bold"
                 android:fontFamily="sans-serif-condensed"
+                android:includeFontPadding="false"
                 android:maxLines="1"
                 android:ellipsize="end" />
 
@@ -160,6 +167,7 @@
                 android:textColor="#94A3B8"
                 android:textSize="8.5sp"
                 android:fontFamily="monospace"
+                android:includeFontPadding="false"
                 android:maxLines="1" />
         </LinearLayout>
     </LinearLayout>

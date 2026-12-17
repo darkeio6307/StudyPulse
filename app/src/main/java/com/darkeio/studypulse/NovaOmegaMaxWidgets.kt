@@ -511,7 +511,7 @@ object NovaOmegaMaxHub {
 
     // #1: HYPER-REACTOR 45W CHARGING COCKPIT (4x2)
     fun renderHyperReactorCharging(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
-        val (w, h) = computeSize(wDp, hDp, 960)
+        val (w, h) = computeSize(wDp, hDp, 820)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
@@ -654,7 +654,7 @@ object NovaOmegaMaxHub {
 
     // #2: GOOGLE SPATIAL GLASS HUB (4x2 — Editable Logo + Custom BG + 4 Quick Tiles!)
     fun renderGoogleSpatialHub(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
-        val (w, h) = computeSize(wDp, hDp, 960)
+        val (w, h) = computeSize(wDp, hDp, 820)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
@@ -761,7 +761,7 @@ object NovaOmegaMaxHub {
 
     // #3: DUAL-TURBINE CASSETTE DECK (4x2 — Retro-Futuristic Twin Reels + 14-Bar Spectrum + Controls!)
     fun renderCassetteDeck(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
-        val (w, h) = computeSize(wDp, hDp, 960)
+        val (w, h) = computeSize(wDp, hDp, 820)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
@@ -1377,6 +1377,7 @@ class GoogleSpatialHubWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, GoogleSpatialHubWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
+            try {
             val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
             val views = RemoteViews(ctx.packageName, R.layout.widget_google_spatial_hub)
             views.setImageViewBitmap(R.id.ivGoogleHubBg, NovaOmegaMaxHub.renderGoogleSpatialHub(ctx, wDp, hDp))
@@ -1392,6 +1393,7 @@ class GoogleSpatialHubWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.hitHubTileLens, lensPi)
             views.setOnClickPendingIntent(R.id.hitHubTileWeather, weatherPi)
             WidgetRefreshHelper.safeUpdate(mgr, id, views)
+            } catch (_: Throwable) {}
         }
     }
 }
@@ -1433,6 +1435,7 @@ class CassetteDeckWidgetProvider : AppWidgetProvider() {
             )
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
+            try {
             val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
             val views = RemoteViews(ctx.packageName, R.layout.widget_cassette_deck)
             views.setImageViewBitmap(R.id.ivCassetteBg, NovaOmegaMaxHub.renderCassetteDeck(ctx, wDp, hDp))
@@ -1441,6 +1444,7 @@ class CassetteDeckWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.hitCassettePlayPause, cmdPi(ctx, WidgetRefreshHelper.ACTION_MUSIC_PLAY_PAUSE, 13241 + id))
             views.setOnClickPendingIntent(R.id.hitCassetteNext, cmdPi(ctx, WidgetRefreshHelper.ACTION_MUSIC_NEXT, 13261 + id))
             WidgetRefreshHelper.safeUpdate(mgr, id, views)
+            } catch (_: Throwable) {}
         }
     }
 }

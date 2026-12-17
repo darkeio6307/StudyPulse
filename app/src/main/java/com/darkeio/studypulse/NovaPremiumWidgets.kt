@@ -777,7 +777,7 @@ object NovaPremiumWidgetsHub {
                 close()
             }
             canvas.drawPath(backPeak, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.shader = LinearGradient(0f, h * 0.54f, 0f, h, Color.argb(215, 16, 22, 34), Color.argb(248, 4, 6, 12), Shader.TileMode.CLAMP)
+                this.shader = LinearGradient(0f, h * 0.54f, 0f, h.toFloat(), Color.argb(215, 16, 22, 34), Color.argb(248, 4, 6, 12), Shader.TileMode.CLAMP)
             })
 
             val frontPeak = Path().apply {
@@ -793,7 +793,7 @@ object NovaPremiumWidgetsHub {
                 close()
             }
             canvas.drawPath(frontPeak, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.shader = LinearGradient(0f, h * 0.65f, 0f, h, Color.parseColor("#FA07090F"), Color.parseColor("#FF020306"), Shader.TileMode.CLAMP)
+                this.shader = LinearGradient(0f, h * 0.65f, 0f, h.toFloat(), Color.parseColor("#FA07090F"), Color.parseColor("#FF020306"), Shader.TileMode.CLAMP)
             })
             // Crisp backlit rim highlight along front mountain ridge!
             val ridgeStroke = Path().apply {

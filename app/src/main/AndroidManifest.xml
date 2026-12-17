@@ -245,7 +245,7 @@
         <receiver
             android:name=".ClockWeatherWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Cyber Clock &amp; Weather">
+            android:label="NovaPulse Tri-Pod Clock &amp; Weather (4x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -260,7 +260,7 @@
         <receiver
             android:name=".BoardCountdownWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Exam Countdown">
+            android:label="NovaPulse Board Exam War-Room (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -275,7 +275,7 @@
         <receiver
             android:name=".StudyFocusWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Study Focus">
+            android:label="NovaPulse Focus Flow HUD (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -290,7 +290,7 @@
         <receiver
             android:name=".SignatureNameWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Royal Name Banner">
+            android:label="NovaPulse VIP Crest Banner (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -303,7 +303,7 @@
         <receiver
             android:name=".AnalogWatchWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Analog Watch (2x2)">
+            android:label="NovaPulse Tourbillon Watch (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -315,7 +315,7 @@
         <receiver
             android:name=".MusicBarWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Music Bar">
+            android:label="NovaPulse Vinyl Studio Deck (4x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -331,7 +331,7 @@
         <receiver
             android:name=".SocialVibesWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Our Vibes (2x2)">
+            android:label="NovaPulse Our Vibes Meter (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -345,7 +345,7 @@
         <receiver
             android:name=".QuickNotesWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Quick Notes (2x2)">
+            android:label="NovaPulse Cyber Sticky Notes (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -358,7 +358,7 @@
         <receiver
             android:name=".PhotoFrameWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Photo Frame (2x2)">
+            android:label="NovaPulse Neon Photo Frame (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -371,7 +371,7 @@
         <receiver
             android:name=".GoogleSearchWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Google Search Bar">
+            android:label="NovaPulse Aero Google Dock (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -384,7 +384,7 @@
         <receiver
             android:name=".GreetingsWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Greetings (2x2)">
+            android:label="NovaPulse Daily Greetings (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -400,7 +400,7 @@
         <receiver
             android:name=".SquareWatchWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Square Watch (2x2)">
+            android:label="NovaPulse Square Chrono (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -412,39 +412,12 @@
                 android:resource="@xml/widget_square_watch_info" />
         </receiver>
 
-        <receiver
-            android:name=".SystemAlarmReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="com.darkeio.studypulse.ACTION_SYSTEM_WAKE_ALARM" />
-                <action android:name="com.darkeio.studypulse.ACTION_SYSTEM_REFRESH_WIDGET" />
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".SystemStatusWidgetProvider"
-            android:exported="true"
-            android:label="NovaPulse Solo Leveling [SYSTEM] (4x2)">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
-                <action android:name="com.darkeio.studypulse.ACTION_SYSTEM_REFRESH_WIDGET" />
-                <action android:name="android.intent.action.DATE_CHANGED" />
-                <action android:name="android.intent.action.TIME_SET" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_system_status_info" />
-        </receiver>
-
 
         <!-- Phase 3: 10 Unique Paid Liquid-Glass Home Screen Widgets -->
         <receiver
             android:name=".CyberFlipClockWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Cyber Flip Clock (4x2)">
+            android:label="NovaPulse Hyper-Depth Clock (4x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -459,7 +432,7 @@
         <receiver
             android:name=".OrbitalSkyClockWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Orbital Sky Clock (4x2)">
+            android:label="NovaPulse Dual-Pod Chrono (4x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -474,7 +447,7 @@
         <receiver
             android:name=".RoyalGreetingBannerWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Royal Greeting Banner (4x2)">
+            android:label="NovaPulse Royal Monolith (4x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -489,7 +462,7 @@
         <receiver
             android:name=".WeeklyCalendarStripWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Weekly Calendar Strip (4x1)">
+            android:label="NovaPulse Split Calendar (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -504,7 +477,7 @@
         <receiver
             android:name=".ExamHourglassWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Exam Hourglass HUD (4x1)">
+            android:label="NovaPulse Exam Mission Gate (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -518,7 +491,7 @@
         <receiver
             android:name=".DeviceMonitorHudWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Device Monitor HUD (4x1)">
+            android:label="NovaPulse Supercar Cockpit (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -531,7 +504,7 @@
         <receiver
             android:name=".BatteryPulseRingWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Battery Pulse Ring (2x2)">
+            android:label="NovaPulse Liquid Plasma Battery (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -544,7 +517,7 @@
         <receiver
             android:name=".StackedPhotoFolderWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Stacked Photos Folder (2x2)">
+            android:label="NovaPulse 3D Photo Prism (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -558,7 +531,7 @@
         <receiver
             android:name=".QuotePhotoCardWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Quote &amp; Photo Card (2x2)">
+            android:label="NovaPulse Swiss Quote Poster (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />
@@ -572,7 +545,7 @@
         <receiver
             android:name=".ProfileRankCardWidgetProvider"
             android:exported="true"
-            android:label="NovaPulse Hunter Profile &amp; Rank (2x2)">
+            android:label="NovaPulse Custom ID Card (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.darkeio.studypulse.REFRESH_WIDGETS" />

@@ -18,7 +18,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -54,6 +56,7 @@ object WidgetRefreshHelper {
     const val ACTION_OPEN_GOOGLE_SEARCH = "open_google_search"
     const val ACTION_OPEN_GOOGLE_VOICE = "open_google_voice"
     const val ACTION_OPEN_GOOGLE_LENS = "open_google_lens"
+    const val ACTION_OPEN_ID_EDITOR = "open_id_editor"
 
     const val ACTION_TOGGLE_OVERLAY = "com.darkeio.studypulse.TOGGLE_OVERLAY"
     const val ACTION_MUSIC_PREV = "com.darkeio.studypulse.WIDGET_MUSIC_PREV"
@@ -124,7 +127,6 @@ object WidgetRefreshHelper {
         val greetIds = manager.getAppWidgetIds(ComponentName(context, GreetingsWidgetProvider::class.java))
         for (id in greetIds) GreetingsWidgetProvider.updateSingle(context, manager, id)
 
-        SystemStatusWidgetProvider.updateAll(context)
         NovaPremiumWidgetsHub.refreshAllPremiumWidgets(context)
     }
 
@@ -404,7 +406,7 @@ object WidgetRefreshHelper {
             raw.recycle()
 
             // Universal Particle Effect overlay ONLY when selected (Clean Minimal = 100% pure photo!)
-            val activeEff = try { NovaSystemEngine.getActiveWidgetEffectId(context) } catch (_: Throwable) { "none" }
+            val activeEff = NovaWidgetEffectsEngine.getActiveEffectId(context)
             if (activeEff != "none" && activeEff.isNotBlank()) {
                 canvas.save()
                 canvas.clipPath(clipPath)
@@ -463,50 +465,34 @@ internal object LiquidGlassWidgetPainter {
     var activeEffectId: String = "none"
     @Volatile
     var activeColorConfig: NovaWidgetEffectsEngine.WidgetColorConfig = NovaWidgetEffectsEngine.WidgetColorConfig(
-        useCustom = false, isGradient = true, primaryHex = "#38BDF8", secondaryHex = "#A78BFA", glassOpacityPct = 24, glowPct = 65, surfaceStyle = "liquid_glass"
+        useCustom = false, isGradient = true, primaryHex = "#00E5FF", secondaryHex = "#FDE047", glassOpacityPct = 88, glowPct = 75
     )
 
     fun syncWinterFlags(context: Context) {
-        activeEffectId = try { NovaSystemEngine.getActiveWidgetEffectId(context) } catch (_: Throwable) { "none" }
+        activeEffectId = NovaWidgetEffectsEngine.getActiveEffectId(context)
         activeExtraSnowy = activeEffectId == "extra_snow_drifts"
+        activeSnowWhite = activeEffectId == "snow_white_frost"
         activeColorConfig = try { NovaWidgetEffectsEngine.getWidgetColorConfig(context) } catch (_: Throwable) { activeColorConfig }
-        activeSnowWhite = activeEffectId == "snow_white_frost" || activeColorConfig.surfaceStyle == "frost_white"
     }
 
     fun palette(themeStyle: String): GlassPalette {
-        val base = when (themeStyle) {
-            PrefsManager.THEME_EMERALD_CYAN -> GlassPalette(
-                accent1 = Color.parseColor("#34D399"),
-                accent2 = Color.parseColor("#38BDF8"),
-                bgLeft = Color.parseColor("#DF06181C"),
-                bgMid = Color.parseColor("#E8040D16"),
-                bgRight = Color.parseColor("#DF071B26")
-            )
-            PrefsManager.THEME_ROSE_VIOLET -> GlassPalette(
-                accent1 = Color.parseColor("#F472B6"),
-                accent2 = Color.parseColor("#A78BFA"),
-                bgLeft = Color.parseColor("#DF180922"),
-                bgMid = Color.parseColor("#E80A0618"),
-                bgRight = Color.parseColor("#DF160B28")
-            )
-            else -> GlassPalette(
-                accent1 = Color.parseColor("#38BDF8"),
-                accent2 = Color.parseColor("#FDE047"),
-                bgLeft = Color.parseColor("#DF09162D"),
-                bgMid = Color.parseColor("#E8050B18"),
-                bgRight = Color.parseColor("#DF0B1830")
-            )
-        }
         val cfg = activeColorConfig
-        if (!cfg.useCustom) return base
-        val c1 = NovaWidgetEffectsEngine.parseColorSafe(cfg.primaryHex, base.accent1)
-        val c2 = if (cfg.isGradient) NovaWidgetEffectsEngine.parseColorSafe(cfg.secondaryHex, base.accent2) else c1
+        val preset = NovaWidgetEffectsEngine.getPaletteById(cfg.paletteId)
+        val pC1 = NovaWidgetEffectsEngine.parseColorSafe(preset.c1Hex, Color.parseColor("#F8FAFC"))
+        val pC2 = NovaWidgetEffectsEngine.parseColorSafe(preset.c2Hex, Color.parseColor("#EF4444"))
+        val c1 = if (cfg.useCustom) NovaWidgetEffectsEngine.parseColorSafe(cfg.primaryHex, pC1) else pC1
+        val c2 = if (cfg.useCustom) {
+            if (cfg.isGradient) NovaWidgetEffectsEngine.parseColorSafe(cfg.secondaryHex, pC2) else c1
+        } else pC2
+        val bg1 = NovaWidgetEffectsEngine.parseColorSafe(preset.bgTopHex, Color.parseColor("#0C0C0F"))
+        val bgM = NovaWidgetEffectsEngine.parseColorSafe(preset.bgMidHex, Color.parseColor("#050507"))
+        val bg2 = NovaWidgetEffectsEngine.parseColorSafe(preset.bgBotHex, Color.parseColor("#09090C"))
         return GlassPalette(
             accent1 = c1,
             accent2 = c2,
-            bgLeft = NovaWidgetEffectsEngine.applyGlassAlpha(base.bgLeft, cfg.glassOpacityPct),
-            bgMid = NovaWidgetEffectsEngine.applyGlassAlpha(base.bgMid, cfg.glassOpacityPct),
-            bgRight = NovaWidgetEffectsEngine.applyGlassAlpha(base.bgRight, cfg.glassOpacityPct)
+            bgLeft = NovaWidgetEffectsEngine.applyGlassAlpha(bg1, cfg.glassOpacityPct),
+            bgMid = NovaWidgetEffectsEngine.applyGlassAlpha(bgM, cfg.glassOpacityPct),
+            bgRight = NovaWidgetEffectsEngine.applyGlassAlpha(bg2, cfg.glassOpacityPct)
         )
     }
 
@@ -657,104 +643,88 @@ internal object LiquidGlassWidgetPainter {
         allowLightSurface: Boolean = false
     ) {
         val path = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
-        val cfg = activeColorConfig
-        val surf = if (activeEffectId == "snow_white_frost") "frost_white" else cfg.surfaceStyle
-        val useSnowWhite = (surf == "frost_white") && allowLightSurface
+        val useSnowWhite = activeSnowWhite && allowLightSurface
 
-        when {
-            surf == "transparent" -> Unit // 100% Pure floating over wallpaper!
-            useSnowWhite -> {
-                val op = cfg.glassOpacityPct.coerceAtLeast(64)
-                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        rect.left, rect.top, rect.right, rect.bottom,
-                        intArrayOf(
-                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#FFFFFF"), op),
-                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#EFF6FF"), op),
-                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#E6F0FF"), op)
-                        ),
-                        floatArrayOf(0f, 0.5f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                })
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = if (useSnowWhite) {
+                LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    intArrayOf(Color.parseColor("#EEF8FCFF"), Color.parseColor("#E8E6F4FF"), Color.parseColor("#EED9EEFF")),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else if (activeSnowWhite) {
+                // High-contrast Frosted Ice-Slate for XML white-text widgets (snowy vibe + 100% readable white text!)
+                LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    intArrayOf(Color.parseColor("#E01A365D"), Color.parseColor("#E613294B"), Color.parseColor("#E01E3A5F")),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            } else {
+                LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    intArrayOf(pal.bgLeft, pal.bgMid, pal.bgRight),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
             }
-            surf == "aurora" -> {
-                val op = cfg.glassOpacityPct.coerceAtLeast(58)
-                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        rect.left, rect.top, rect.right, rect.bottom,
-                        intArrayOf(
-                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#1E295E"), op),
-                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#13335C"), op),
-                            NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#351D5E"), op)
-                        ),
-                        floatArrayOf(0f, 0.5f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                })
-            }
-            else -> {
-                // iOS 26 CRYSTAL LIQUID GLASS (Translucent smoky-clear glass — ZERO muddy dark slab!)
-                val op = cfg.glassOpacityPct.coerceIn(6, 95)
-                val topW = ((op * 0.65f) + 22f).toInt().coerceIn(24, 95)
-                val midT = ((op * 1.45f) + 22f).toInt().coerceIn(30, 178)
-                val botT = ((op * 1.65f) + 26f).toInt().coerceIn(34, 195)
-                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        rect.left, rect.top, rect.right, rect.bottom,
-                        intArrayOf(
-                            Color.argb(topW, 255, 255, 255),
-                            Color.argb(midT, 24, 38, 64),
-                            Color.argb(botT, 16, 26, 48)
-                        ),
-                        floatArrayOf(0f, 0.42f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                })
-            }
-        }
+        })
 
         c.save()
         c.clipPath(path)
 
-        if (surf != "transparent") {
-            val gScale = cfg.glowPct / 100f
-            val g1 = (glow1Alpha * gScale).toInt().coerceIn(0, 56)
-            val g2 = (glow2Alpha * gScale).toInt().coerceIn(0, 46)
-            val rGlow = maxOf(rect.width(), rect.height()) * 0.46f
-            if (g1 > 4) {
-                c.drawCircle(rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.28f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(
-                        rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.28f, rGlow,
-                        Color.argb(g1, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
-                        Color.TRANSPARENT, Shader.TileMode.CLAMP
-                    )
-                })
-            }
-            if (g2 > 4) {
-                c.drawCircle(rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(
-                        rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow,
-                        Color.argb(g2, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)),
-                        Color.TRANSPARENT, Shader.TileMode.CLAMP
-                    )
-                })
-            }
-
-            // Curved optical specular glass sheen
-            c.drawOval(
-                RectF(rect.left - rect.width() * 0.1f, rect.top - rect.height() * 0.55f, rect.right + rect.width() * 0.1f, rect.top + rect.height() * 0.34f),
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        0f, rect.top, 0f, rect.top + rect.height() * 0.34f,
-                        Color.argb(if (useSnowWhite) 60 else 32, 255, 255, 255),
-                        Color.TRANSPARENT, Shader.TileMode.CLAMP
-                    )
+        val cfgNow = activeColorConfig
+        val isNothing = cfgNow.paletteId == "nothing_os" && !cfgNow.useCustom && !useSnowWhite
+        if (isNothing) {
+            val step = (minOf(rect.width(), rect.height()) * 0.068f).coerceIn(20f, 34f)
+            val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(24, 255, 255, 255) }
+            var gx = rect.left + step
+            while (gx < rect.right - step * 0.5f) {
+                var gy = rect.top + step
+                while (gy < rect.bottom - step * 0.5f) {
+                    c.drawCircle(gx, gy, (step * 0.072f).coerceIn(1.5f, 2.4f), dotP)
+                    gy += step
                 }
-            )
+                gx += step
+            }
         }
 
-        // Universal Particle Effect Layer
+        val glowScale = (cfgNow.glowPct / 100f).coerceIn(0f, 1f)
+        val g1A = ((if (isNothing) 34 else glow1Alpha) * glowScale).toInt().coerceIn(0, 82)
+        val g2A = ((if (isNothing) 22 else glow2Alpha) * glowScale).toInt().coerceIn(0, 76)
+        val rGlow = maxOf(rect.width(), rect.height()) * 0.46f
+        if (g1A > 3) {
+            val orb1 = if (isNothing) pal.accent2 else pal.accent1
+            c.drawCircle(rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.24f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    rect.left + rect.width() * 0.16f, rect.top + rect.height() * 0.24f, rGlow,
+                    Color.argb(g1A, Color.red(orb1), Color.green(orb1), Color.blue(orb1)),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+            })
+        }
+        if (g2A > 3 && !isNothing) {
+            c.drawCircle(rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    rect.right - rect.width() * 0.15f, rect.bottom - rect.height() * 0.22f, rGlow,
+                    Color.argb(g2A, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+            })
+        }
+
+        c.drawRect(
+            RectF(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.16f),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, rect.top, 0f, rect.top + rect.height() * 0.16f,
+                    Color.argb(if (useSnowWhite) 34 else 16, 255, 255, 255),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+            }
+        )
+
         val effNow = activeEffectId
         if (effNow != "none" && effNow.isNotBlank()) {
             c.save()
@@ -765,28 +735,27 @@ internal object LiquidGlassWidgetPainter {
                 h = rect.height(),
                 effectId = effNow,
                 isWhiteBg = useSnowWhite,
-                animPhase = 0f
+                animPhase = 0f,
+                intensityPct = cfgNow.snowIntensityPct
             )
             c.restore()
         }
 
         c.restore()
 
-        // Optical Liquid Glass Specular Rim (Razor-thin diagonal bright refraction!)
-        if (surf != "transparent") {
-            val thinRim = (strokeW * 0.72f).coerceIn(1.6f, 2.8f)
+        val rimAlpha = ((cfgNow.borderOpacityPct * 220) / 100).coerceIn(0, 232)
+        if (rimAlpha > 6) {
             c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = thinRim
+                strokeWidth = strokeW
                 shader = LinearGradient(
                     rect.left, rect.top, rect.right, rect.bottom,
                     intArrayOf(
-                        Color.argb(215, 255, 255, 255),
-                        Color.argb(62, 255, 255, 255),
-                        Color.argb(85, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
-                        Color.argb(180, 255, 255, 255)
+                        Color.argb(rimAlpha, 255, 255, 255),
+                        Color.argb((rimAlpha * 0.78f).toInt(), Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                        Color.argb((rimAlpha * 0.86f).toInt(), Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
                     ),
-                    floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                    floatArrayOf(0f, 0.48f, 1f),
                     Shader.TileMode.CLAMP
                 )
             })
@@ -1265,22 +1234,22 @@ internal object LiquidGlassWidgetPainter {
         c.drawText(ellipsizeText(metaStr, metaPaint, maxLeftW), leftX, pad + 186f * sc, metaPaint)
 
         val barTop = h - pad - 62f * sc
-        val barH = 18f * sc
-        val barRect = RectF(leftX, barTop, contentRight, barTop + barH)
-        c.drawRoundRect(barRect, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#28FFFFFF")
-        })
-        val fillW = (barRect.width() * (clampedPct / 100f)).coerceAtLeast(barH)
-        val fillRect = RectF(barRect.left, barRect.top, barRect.left + fillW, barRect.bottom)
-        c.drawRoundRect(fillRect, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                fillRect.left, 0f, fillRect.right, 0f,
-                pal.accent1, pal.accent2, Shader.TileMode.CLAMP
-            )
-        })
-        c.drawCircle(fillRect.right - barH / 2f, fillRect.centerY(), barH * 0.36f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-        })
+        val barH = 20f * sc
+        val segs = 16
+        val sGap = 6f * sc
+        val segW = ((contentRight - leftX) - sGap * (segs - 1)) / segs
+        val litCount = ((clampedPct * segs) / 100f).roundToInt().coerceIn(1, segs)
+        val segP = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (si in 0 until segs) {
+            val sx = leftX + si * (segW + sGap)
+            if (si < litCount) {
+                segP.shader = LinearGradient(leftX, barTop, contentRight, barTop, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+            } else {
+                segP.shader = null
+                segP.color = Color.argb(42, 255, 255, 255)
+            }
+            c.drawRoundRect(RectF(sx, barTop, sx + segW, barTop + barH), 5f * sc, 5f * sc, segP)
+        }
 
         return bmp
     }
@@ -2127,13 +2096,58 @@ class SignatureNameWidgetProvider : AppWidgetProvider() {
 
 class AnalogWatchWidgetProvider : AppWidgetProvider() {
 
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        val act = intent.action ?: return
+        if (act == BootReceiver.ACTION_REFRESH_WIDGETS || act == Intent.ACTION_TIME_CHANGED || act == Intent.ACTION_DATE_CHANGED) {
+            val mgr = AppWidgetManager.getInstance(context)
+            val ids = mgr.getAppWidgetIds(ComponentName(context, AnalogWatchWidgetProvider::class.java))
+            if (ids.isNotEmpty()) onUpdate(context, mgr, ids)
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingle(context, appWidgetManager, appWidgetId)
+    }
+
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         for (id in appWidgetIds) updateSingle(context, appWidgetManager, id)
     }
 
     companion object {
         fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+            LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_analog_watch)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                views.setViewVisibility(R.id.ivAnalogWatchFallback, View.GONE)
+                views.setViewVisibility(R.id.analogWatchLive, View.VISIBLE)
+                val dialBmp = NovaPremiumWidgetsHub.renderNativeAnalogDialBitmap(context, 460, tourbillon = true)
+                val hrBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(context, "hour", 460)
+                val minBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(context, "minute", 460)
+                val secBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(context, "second", 460)
+                views.setIcon(R.id.analogWatchLive, "setDial", Icon.createWithBitmap(dialBmp))
+                views.setIcon(R.id.analogWatchLive, "setHourHand", Icon.createWithBitmap(hrBmp))
+                views.setIcon(R.id.analogWatchLive, "setMinuteHand", Icon.createWithBitmap(minBmp))
+                views.setIcon(R.id.analogWatchLive, "setSecondHand", Icon.createWithBitmap(secBmp))
+            } else {
+                views.setViewVisibility(R.id.analogWatchLive, View.GONE)
+                views.setViewVisibility(R.id.ivAnalogWatchFallback, View.VISIBLE)
+                val dialBmp = NovaPremiumWidgetsHub.renderNativeAnalogDialBitmap(context, 460, tourbillon = true)
+                val hrBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(context, "hour", 460)
+                val minBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(context, "minute", 460)
+                val secBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(context, "second", 460)
+                val out = Bitmap.createBitmap(460, 460, Bitmap.Config.ARGB_8888)
+                val cc = Canvas(out)
+                val cal = Calendar.getInstance()
+                val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                cc.drawBitmap(dialBmp, 0f, 0f, p)
+                cc.save(); cc.rotate(((cal.get(Calendar.HOUR) % 12) + cal.get(Calendar.MINUTE) / 60f) * 30f, 230f, 230f); cc.drawBitmap(hrBmp, 0f, 0f, p); cc.restore()
+                cc.save(); cc.rotate((cal.get(Calendar.MINUTE) + cal.get(Calendar.SECOND) / 60f) * 6f, 230f, 230f); cc.drawBitmap(minBmp, 0f, 0f, p); cc.restore()
+                cc.save(); cc.rotate(cal.get(Calendar.SECOND) * 6f, 230f, 230f); cc.drawBitmap(secBmp, 0f, 0f, p); cc.restore()
+                dialBmp.recycle(); hrBmp.recycle(); minBmp.recycle(); secBmp.recycle()
+                views.setImageViewBitmap(R.id.ivAnalogWatchFallback, out)
+            }
             views.setOnClickPendingIntent(
                 R.id.widgetAnalogRoot,
                 WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(context, 311 + widgetId)
@@ -2635,13 +2649,7 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
 
             val cal = Calendar.getInstance()
             val slot = getGreetingSlot(cal.get(Calendar.HOUR_OF_DAY))
-            val pal = LiquidGlassWidgetPainter.GlassPalette(
-                accent1 = slot.accent1,
-                accent2 = slot.accent2,
-                bgLeft = slot.bgTop,
-                bgMid = Color.parseColor("#E9060C1C"),
-                bgRight = slot.bgBot
-            )
+            val pal = LiquidGlassWidgetPainter.palette("default")
 
             val pad = 10f * sc
             val rect = RectF(pad, pad, w - pad, h - pad)
@@ -2682,10 +2690,10 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
                 strokeWidth = 2.0f * sc
                 shader = LinearGradient(
                     discCx - discR, discCy - discR, discCx + discR, discCy + discR,
-                    slot.accent1, slot.accent2, Shader.TileMode.CLAMP
+                    pal.accent1, pal.accent2, Shader.TileMode.CLAMP
                 )
             })
-            drawGreetingIcon(c, slot.iconKind, discCx, discCy, 20f * sc, slot.accent1, slot.accent2)
+            drawGreetingIcon(c, slot.iconKind, discCx, discCy, 20f * sc, pal.accent1, pal.accent2)
 
             val textMaxW = (w - sidePad * 2f).coerceAtLeast(200f)
             val greetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2699,11 +2707,11 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
             val greetY = topPad + 134f * sc
             c.drawText(slot.title, sidePad, greetY, greetPaint)
 
-            val displayName = if (userName.isNotBlank()) "$userName ✨" else "Shine Bright ✨"
+            val displayName = if (userName.isNotBlank()) userName else "Stay Sharp"
             val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = 46f * sc
                 typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-                shader = LinearGradient(sidePad, 0f, sidePad + textMaxW * 0.75f, 0f, slot.accent1, slot.accent2, Shader.TileMode.CLAMP)
+                shader = LinearGradient(sidePad, 0f, sidePad + textMaxW * 0.75f, 0f, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
             }
             while (namePaint.measureText(displayName) > textMaxW && namePaint.textSize > 30f * sc) {
                 namePaint.textSize -= 2f
@@ -2715,7 +2723,7 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
             c.drawLine(sidePad, divY, sidePad + 130f * sc, divY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 strokeWidth = 3.2f * sc
                 strokeCap = Paint.Cap.ROUND
-                shader = LinearGradient(sidePad, 0f, sidePad + 130f * sc, 0f, slot.accent1, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                shader = LinearGradient(sidePad, 0f, sidePad + 130f * sc, 0f, pal.accent2, Color.TRANSPARENT, Shader.TileMode.CLAMP)
             })
 
             val msg = slot.messages[(quoteIdx + cal.get(Calendar.DAY_OF_YEAR)) % slot.messages.size]
@@ -2733,7 +2741,7 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
 
             val footY = h - pad - 34f * sc
             c.drawCircle(sidePad + 7f * sc, footY - 8f * sc, 5.5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = slot.accent1
+                color = pal.accent2
             })
             val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#94A3B8")

@@ -128,6 +128,7 @@ object WidgetRefreshHelper {
         for (id in greetIds) GreetingsWidgetProvider.updateSingle(context, manager, id)
 
         NovaPremiumWidgetsHub.refreshAllPremiumWidgets(context)
+        NovaOmegaMaxHub.refreshAllOmegaWidgets(context)
     }
 
     fun buildMainPendingIntent(context: Context, actionTag: String, reqCode: Int): PendingIntent {
@@ -914,7 +915,8 @@ internal object LiquidGlassWidgetPainter {
     }
 
     /**
-     * Sleek Vertical Liquid-Glass Star Pill for the right edge of 4x2 Clock & Weather Widget
+     * Palette-Synced Vertical Live Second-Dot Pill for the right edge of 4x2 Clock & Weather Widget!
+     * Matches Nothing OS / active palette & leaves clean bottom space for live ticking `tvStarPillSec` TextClock.
      */
     fun renderLiquidVerticalStarPill(themeStyle: String): Bitmap {
         val w = 112
@@ -926,37 +928,37 @@ internal object LiquidGlassWidgetPainter {
         val pad = 6f
         val rect = RectF(pad, pad, w - pad, h - pad)
         val r = rect.width() / 2f
-        drawObsidianCard(c, rect, r, pal, strokeW = 2.8f, glow1Alpha = 52, glow2Alpha = 44)
+        drawObsidianCard(c, rect, r, pal, strokeW = 2.8f, glow1Alpha = 48, glow2Alpha = 36)
 
-        // Glowing 4-point star at top
         val cx = w / 2f
-        val sy = 64f
-        val sr = 20f
-        val star = Path().apply {
-            moveTo(cx, sy - sr)
-            quadTo(cx, sy, cx + sr, sy)
-            quadTo(cx, sy, cx, sy + sr)
-            quadTo(cx, sy, cx - sr, sy)
-            quadTo(cx, sy, cx, sy - sr)
-            close()
-        }
-        c.drawPath(star, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(cx - sr, sy - sr, cx + sr, sy + sr, Color.WHITE, pal.accent2, Shader.TileMode.CLAMP)
+        // Top glowing pulse beacon dot (Nothing OS red / active accent2)
+        c.drawCircle(cx, 54f, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(cx, 54f, 22f, Color.argb(175, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         })
+        c.drawCircle(cx, 54f, 9.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.accent2 })
+        c.drawCircle(cx, 54f, 4.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
-        // 4 sleek vertical status dots descending down the obsidian pill
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val ys = floatArrayOf(134f, 182f, 230f, 286f)
+        // 5 vertical Nothing-style micro pulse dots descending toward live seconds readout
+        val dotP = Paint(Paint.ANTI_ALIAS_FLAG)
+        val ys = floatArrayOf(104f, 134f, 164f, 194f, 224f)
         ys.forEachIndexed { idx, yPos ->
-            val rad = if (idx == 3) 8.5f else 4.2f
-            dotPaint.color = when (idx) {
-                0 -> Color.parseColor("#66FFFFFF")
-                1 -> Color.parseColor("#99FFFFFF")
-                2 -> pal.accent1
+            val rad = if (idx == 4) 6.5f else 4.0f
+            dotP.color = when (idx) {
+                0 -> Color.argb(72, 255, 255, 255)
+                1 -> Color.argb(115, 255, 255, 255)
+                2 -> Color.argb(175, 255, 255, 255)
+                3 -> pal.accent1
                 else -> pal.accent2
             }
-            c.drawCircle(cx, yPos, rad, dotPaint)
+            c.drawCircle(cx, yPos, rad, dotP)
         }
+
+        // Recessed pill frame at bottom for live TextClock seconds ("ss")
+        val secRect = RectF(18f, 260f, w - 18f, 336f)
+        c.drawRoundRect(secRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CC04060A") })
+        c.drawRoundRect(secRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = Color.argb(115, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
+        })
         return bmp
     }
 
@@ -1466,11 +1468,46 @@ internal object LiquidGlassWidgetPainter {
     }
 
     /**
-     * Ultra-Sleek Compact Liquid-Glass Obsidian Music Player Background (Locked 108dp ratio — zero dead space!)
+     * Redesigned OMEGA-MAX Study Focus HUD Background (Matte-Carbon + Glowing Top Accent Spine + 16-Seg Track!)
      */
-    fun renderLiquidMusicBarBg(themeStyle: String, wDp: Int = 324, playing: Boolean = false): Bitmap {
+    fun renderFocusHudBg(themeStyle: String, pct: Int = 10): Bitmap {
+        val w = 960; val h = 290
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pal = palette(themeStyle)
+        val pad = 8f
+        val rect = RectF(pad, pad, w - pad, h - pad)
+        drawObsidianCard(c, rect, 52f, pal, strokeW = 3.0f, glow1Alpha = 46, glow2Alpha = 30)
+
+        // Sleek glowing top left accent spine
+        c.drawRoundRect(RectF(42f, 22f, 192f, 28f), 3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(42f, 0f, 192f, 0f, pal.accent2, pal.accent1, Shader.TileMode.CLAMP)
+        })
+        // 16 subtle background telemetry tick notches along bottom progress channel
+        val segs = 16; val lx = 44f; val rx = w - 44f; val sGap = 7f
+        val segW = ((rx - lx) - sGap * (segs - 1)) / segs
+        val lit = ((pct.coerceIn(0, 100) * segs) / 100f).roundToInt().coerceIn(0, segs)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (i in 0 until segs) {
+            val sx = lx + i * (segW + sGap)
+            p.color = if (i < lit) pal.accent2 else Color.argb(34, 255, 255, 255)
+            c.drawRoundRect(RectF(sx, h - 38f, sx + segW, h - 26f), 4f, 4f, p)
+        }
+        return bmp
+    }
+
+    /**
+     * REDESIGNED OMEGA-MAX Music Deck Background (3 Pro Styles: Vinyl Turntable / Acoustic Ribbon / Nothing Strip!)
+     * Zero muddy blue tint — razor-sharp matte-carbon hardware dock + 10-bar live studio spectrum!
+     */
+    fun renderLiquidMusicBarBg(
+        themeStyle: String,
+        wDp: Int = 324,
+        playing: Boolean = false,
+        styleMode: Int = NovaWidgetEffectsEngine.MUSIC_STYLE_VINYL
+    ): Bitmap {
         val w = 1080
-        val h = (w.toFloat() * 108f / wDp.coerceIn(240, 440).toFloat()).roundToInt().coerceIn(280, 430)
+        val h = (w.toFloat() * 116f / wDp.coerceIn(240, 440).toFloat()).roundToInt().coerceIn(300, 440)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val sc = h / 340f
@@ -1482,119 +1519,157 @@ internal object LiquidGlassWidgetPainter {
         drawObsidianCard(
             c, rect, radius, pal,
             strokeW = 3.0f * sc,
-            glow1Alpha = if (playing) 66 else 44,
-            glow2Alpha = if (playing) 54 else 34
+            glow1Alpha = if (playing) 58 else 34,
+            glow2Alpha = if (playing) 48 else 26
         )
 
-        // Subtle frosted control-capsule shelf on the bottom-right behind Prev / Play / Next
-        val dockLeft = 296f * sc
-        val dockRight = (w - 42f * sc).coerceAtLeast(dockLeft + 260f * sc)
-        val dockBot = h - 34f * sc
-        val dockTop = dockBot - 118f * sc
-        if (dockRight > dockLeft + 180f) {
-            val dockRect = RectF(dockLeft, dockTop, dockRight, dockBot)
-            c.drawRoundRect(dockRect, 59f * sc, 59f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#34162A4C")
+        val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+        c.save(); c.clipPath(clip)
+
+        // Subtle left-side turntable platter recess behind the Vinyl/Art slot
+        if (styleMode == NovaWidgetEffectsEngine.MUSIC_STYLE_VINYL) {
+            val platCx = 152f * sc; val platCy = h / 2f; val platR = 128f * sc
+            c.drawCircle(platCx, platCy, platR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(175, 2, 3, 6) })
+            c.drawCircle(platCx, platCy, platR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 2.2f * sc; color = Color.argb(65, 255, 255, 255)
             })
-            c.drawRoundRect(dockRect, 59f * sc, 59f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 1.6f * sc
-                color = Color.parseColor("#2EFFFFFF")
+            // Sleek metallic tonearm stylus pointing onto the vinyl!
+            val armP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 4.6f * sc; strokeCap = Paint.Cap.ROUND
+                color = if (playing) pal.accent2 else Color.argb(135, 255, 255, 255)
+            }
+            c.drawCircle(platCx + platR * 0.84f, platCy - platR * 0.68f, 12f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 255, 255, 255) })
+            c.drawLine(platCx + platR * 0.84f, platCy - platR * 0.68f, platCx + platR * (if (playing) 0.56f else 0.74f), platCy + platR * 0.14f, armP)
+        } else if (styleMode == NovaWidgetEffectsEngine.MUSIC_STYLE_RIBBON) {
+            // Sweeping Acoustic Waveform Ribbon across bottom
+            val rib = Path().apply {
+                moveTo(280f * sc, h * 0.42f)
+                cubicTo(w * 0.48f, h * 0.24f, w * 0.72f, h * 0.62f, w - 34f * sc, h * 0.34f)
+            }
+            c.drawPath(rib, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 4.5f * sc; strokeCap = Paint.Cap.ROUND
+                shader = LinearGradient(280f * sc, 0f, w - 34f * sc, 0f, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+                alpha = 95
             })
         }
 
-        // Minimal 4-bar studio equalizer indicator on far right inside the control capsule
-        val eqBaseX = w - 122f * sc
-        val eqBotY = h - 66f * sc
-        val eqHeights = if (playing) floatArrayOf(28f, 52f, 38f, 46f) else floatArrayOf(16f, 26f, 20f, 14f)
+        // Matte-Carbon Hardware Transport Dock (replaces old muddy blue capsule!)
+        val dockLeft = 294f * sc
+        val dockRight = (w - 34f * sc).coerceAtLeast(dockLeft + 260f * sc)
+        val dockBot = h - 28f * sc
+        val dockTop = dockBot - 122f * sc
+        if (dockRight > dockLeft + 180f) {
+            val dockRect = RectF(dockLeft, dockTop, dockRight, dockBot)
+            c.drawRoundRect(dockRect, 61f * sc, 61f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(210, 8, 10, 15)
+            })
+            c.drawRoundRect(dockRect, 61f * sc, 61f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.8f * sc; color = Color.argb(65, 255, 255, 255)
+            })
+        }
+
+        // Crisp 8-Bar Studio Spectrum Equalizer on far right inside the carbon transport dock
+        val eqBaseX = w - 186f * sc
+        val eqBotY = h - 62f * sc
+        val eqHeights = if (playing) floatArrayOf(22f, 44f, 64f, 36f, 58f, 48f, 30f, 52f) else floatArrayOf(14f, 22f, 28f, 18f, 24f, 20f, 14f, 16f)
         val eqPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(eqBaseX, eqBotY - 56f * sc, eqBaseX + 60f * sc, eqBotY, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
-            alpha = if (playing) 225 else 110
+            shader = LinearGradient(eqBaseX, eqBotY - 64f * sc, eqBaseX + 120f * sc, eqBotY, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+            alpha = if (playing) 235 else 115
         }
         eqHeights.forEachIndexed { idx, bh ->
             val x = eqBaseX + idx * 14f * sc
             c.drawRoundRect(RectF(x, eqBotY - bh * sc, x + 8f * sc, eqBotY), 4f * sc, 4f * sc, eqPaint)
         }
 
+        // Top-right LIVE / DECK micro-tag
+        c.drawCircle(w - 134f * sc, 44f * sc, 5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (playing) pal.accent2 else Color.argb(110, 255, 255, 255)
+        })
+        c.drawText(if (playing) "LIVE" else "DECK", w - 42f * sc, 51f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (playing) pal.accent2 else Color.parseColor("#94A3B8")
+            textSize = 18f * sc; letterSpacing = 0.14f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.RIGHT
+        })
+
+        c.restore()
         return bmp
     }
 
     /**
-     * Renders a crisp rounded-square album cover (or bespoke obsidian neon vinyl disc when idle)
+     * Renders a true Circular Matte-Carbon Vinyl Record with grooves + album art center label (Style A)
+     * or Sleek Rounded Carbon Cover (Style B/C) — 100% synced to Nothing OS / active palette!
      */
-    fun renderMusicAlbumArt(rawArt: Bitmap?, themeStyle: String, playing: Boolean): Bitmap {
+    fun renderMusicAlbumArt(
+        rawArt: Bitmap?,
+        themeStyle: String,
+        playing: Boolean,
+        styleMode: Int = NovaWidgetEffectsEngine.MUSIC_STYLE_VINYL
+    ): Bitmap {
         val s = 260
         val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val pal = palette(themeStyle)
+        val cx = s / 2f; val cy = s / 2f
+
+        if (styleMode == NovaWidgetEffectsEngine.MUSIC_STYLE_VINYL) {
+            val discR = s * 0.47f
+            // Matte-black vinyl platter with precision concentric grooves
+            c.drawCircle(cx, cy, discR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(cx, cy, discR, intArrayOf(Color.parseColor("#FF181A20"), Color.parseColor("#FF050608"), Color.parseColor("#FF12141A")), floatArrayOf(0f, 0.72f, 1f), Shader.TileMode.CLAMP)
+            })
+            val grP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.8f; color = Color.argb(42, 255, 255, 255) }
+            for (gr in floatArrayOf(0.88f, 0.78f, 0.68f)) c.drawCircle(cx, cy, discR * gr, grP)
+
+            // Center Circular Album Label (or Accent Label when idle)
+            val lblR = discR * 0.56f
+            val lblClip = Path().apply { addCircle(cx, cy, lblR, Path.Direction.CW) }
+            c.save(); c.clipPath(lblClip)
+            if (rawArt != null && !rawArt.isRecycled && rawArt.width > 16 && rawArt.height > 16) {
+                val side = minOf(rawArt.width, rawArt.height)
+                val l = (rawArt.width - side) / 2; val t = (rawArt.height - side) / 2
+                c.drawBitmap(rawArt, Rect(l, t, l + side, t + side), RectF(cx - lblR, cy - lblR, cx + lblR, cy + lblR), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            } else {
+                c.drawCircle(cx, cy, lblR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(cx - lblR, cy - lblR, cx + lblR, cy + lblR, pal.accent2, Color.parseColor("#FF0B0C10"), Shader.TileMode.CLAMP)
+                })
+            }
+            c.restore()
+
+            // Center spindle hole + outer specular rim
+            c.drawCircle(cx, cy, 13f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF040508") })
+            c.drawCircle(cx, cy, 13f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f; color = Color.WHITE })
+            c.drawCircle(cx, cy, discR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 3.2f
+                shader = LinearGradient(0f, 0f, s.toFloat(), s.toFloat(), pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
+            })
+            return bmp
+        }
+
         val pad = 4f
         val rect = RectF(pad, pad, s - pad, s - pad)
-        val r = 48f
+        val r = 46f
         val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
-
-        c.save()
-        c.clipPath(clip)
+        c.save(); c.clipPath(clip)
         if (rawArt != null && !rawArt.isRecycled && rawArt.width > 16 && rawArt.height > 16) {
             val side = minOf(rawArt.width, rawArt.height)
-            val left = (rawArt.width - side) / 2
-            val top = (rawArt.height - side) / 2
-            c.drawBitmap(
-                rawArt,
-                Rect(left, top, left + side, top + side),
-                rect,
-                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            )
+            val left = (rawArt.width - side) / 2; val top = (rawArt.height - side) / 2
+            c.drawBitmap(rawArt, Rect(left, top, left + side, top + side), rect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         } else {
-            // Luxury obsidian vinyl & glowing music note medallion when idle
             c.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(0f, 0f, s.toFloat(), s.toFloat(), Color.parseColor("#FF0F254A"), Color.parseColor("#FF040A18"), Shader.TileMode.CLAMP)
+                shader = LinearGradient(0f, 0f, s.toFloat(), s.toFloat(), Color.parseColor("#FF14161D"), Color.parseColor("#FF050608"), Shader.TileMode.CLAMP)
             })
-            val cx = s / 2f
-            val cy = s / 2f
-            c.drawCircle(cx, cy, 88f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    cx, cy, 88f,
-                    Color.argb(if (playing) 85 else 55, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
-                    Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP
-                )
-            })
-            // Vinyl grooves
-            val grooveP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 2.5f
-                color = Color.parseColor("#33FFFFFF")
+            val barW = 14f; val gap = 12f
+            val hs = floatArrayOf(44f, 88f, 118f, 74f, 96f, 52f)
+            val startX = cx - ((hs.size * barW + (hs.size - 1) * gap) / 2f)
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = LinearGradient(0f, cy - 60f, 0f, cy + 60f, pal.accent1, pal.accent2, Shader.TileMode.CLAMP) }
+            hs.forEachIndexed { idx, bh ->
+                val x = startX + idx * (barW + gap)
+                c.drawRoundRect(RectF(x, cy - bh / 2f, x + barW, cy + bh / 2f), 7f, 7f, bp)
             }
-            c.drawCircle(cx, cy, 78f, grooveP)
-            c.drawCircle(cx, cy, 58f, grooveP)
-            // Crisp musical note glyph in center
-            val noteP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(cx - 32f, cy - 38f, cx + 34f, cy + 38f, Color.WHITE, pal.accent2, Shader.TileMode.CLAMP)
-                style = Paint.Style.STROKE
-                strokeWidth = 9f
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-            }
-            val noteFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(cx - 32f, cy - 38f, cx + 34f, cy + 38f, pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
-                style = Paint.Style.FILL
-            }
-            val stem = Path().apply {
-                moveTo(cx - 16f, cy + 28f)
-                lineTo(cx - 16f, cy - 26f)
-                lineTo(cx + 30f, cy - 36f)
-                lineTo(cx + 30f, cy + 16f)
-            }
-            c.drawPath(stem, noteP)
-            c.drawCircle(cx - 26f, cy + 28f, 14f, noteFill)
-            c.drawCircle(cx + 20f, cy + 16f, 14f, noteFill)
         }
         c.restore()
-
-        // Razor-thin luminous album border
         c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            style = Paint.Style.STROKE; strokeWidth = 3.2f
             shader = LinearGradient(0f, 0f, s.toFloat(), s.toFloat(), pal.accent1, pal.accent2, Shader.TileMode.CLAMP)
         })
         return bmp
@@ -1754,8 +1829,19 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
 
             views.setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
             views.setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(600, 260, prefs.themeStyle, 52f))
-            views.setImageViewBitmap(R.id.ivStarPillBg, CyberWidgetRenderer.renderStarPillOnly(prefs.themeStyle, context))
+            views.setImageViewBitmap(R.id.ivStarPillBg, LiquidGlassWidgetPainter.renderLiquidVerticalStarPill(prefs.themeStyle))
             views.setViewVisibility(R.id.ivWidgetWeatherIcon, View.VISIBLE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                views.setViewVisibility(R.id.clockLiveSecondDot, View.VISIBLE)
+                val blank = NovaOmegaMaxHub.renderTransparentBlankBitmap(16)
+                val dotHand = NovaOmegaMaxHub.renderOrbitingSecondDotHandBitmap(context, 440)
+                views.setIcon(R.id.clockLiveSecondDot, "setDial", Icon.createWithBitmap(blank))
+                views.setIcon(R.id.clockLiveSecondDot, "setHourHand", Icon.createWithBitmap(blank))
+                views.setIcon(R.id.clockLiveSecondDot, "setMinuteHand", Icon.createWithBitmap(blank))
+                views.setIcon(R.id.clockLiveSecondDot, "setSecondHand", Icon.createWithBitmap(dotHand))
+            } else {
+                views.setViewVisibility(R.id.clockLiveSecondDot, View.GONE)
+            }
 
             if (weather != null) {
                 views.setTextViewText(R.id.tvWidgetTemp, "${weather.tempC}°C")
@@ -2013,14 +2099,13 @@ class StudyFocusWidgetProvider : AppWidgetProvider() {
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_study_focus)
 
-            val bgBmp = LiquidGlassWidgetPainter.renderFrostedCardBg(840, 260, prefs.themeStyle, 46f)
-            views.setImageViewBitmap(R.id.ivFocusBg, bgBmp)
-
             val studiedMin = (stats.totalStudySeconds / 60L).toInt()
             val hrs = studiedMin / 60
             val mins = studiedMin % 60
             val goalMin = prefs.dailyGoalMinutes
             val pct = ((studiedMin * 100f) / goalMin.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+            val bgBmp = LiquidGlassWidgetPainter.renderFocusHudBg(prefs.themeStyle, pct)
+            views.setImageViewBitmap(R.id.ivFocusBg, bgBmp)
             val running = OverlayService.isRunning
 
             views.setTextViewText(
@@ -2246,14 +2331,15 @@ class MusicBarWidgetProvider : AppWidgetProvider() {
                 ?: "Nothing Playing"
             val artist = inAppTrack?.artist ?: if (playing) "Now Playing" else "Tap to open NovaMusic"
 
+            val deckStyle = NovaWidgetEffectsEngine.getMusicDeckStyle(context)
             views.setImageViewBitmap(
                 R.id.ivMusicBarBg,
-                LiquidGlassWidgetPainter.renderLiquidMusicBarBg(prefs.themeStyle, wDp, playing)
+                LiquidGlassWidgetPainter.renderLiquidMusicBarBg(prefs.themeStyle, wDp, playing, deckStyle)
             )
             val rawArt = resolveTrackArtBitmap(context, inAppTrack)
             views.setImageViewBitmap(
                 R.id.ivMusicArt,
-                LiquidGlassWidgetPainter.renderMusicAlbumArt(rawArt, prefs.themeStyle, playing)
+                LiquidGlassWidgetPainter.renderMusicAlbumArt(rawArt, prefs.themeStyle, playing, deckStyle)
             )
 
             views.setTextViewText(R.id.tvMusicTitle, title)
@@ -2382,7 +2468,17 @@ class QuickNotesWidgetProvider : AppWidgetProvider() {
         LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_quick_notes)
 
-            val bgBmp = LiquidGlassWidgetPainter.renderLiquidNotesBg(prefs.themeStyle)
+            val nMeta = NovaWidgetEffectsEngine.getWidgetMeta(context, "wid_quick_notes")
+            val bgBmp = if (nMeta.bgPhotoUri.isNotBlank()) {
+                val out = Bitmap.createBitmap(560, 560, Bitmap.Config.ARGB_8888)
+                val nc = Canvas(out)
+                val st = NovaPremiumWidgetsHub.resolveStyle(context)
+                val scrimA = ((nMeta.scrimPct * 255) / 100).coerceIn(55, 238)
+                NovaPremiumWidgetsHub.drawPremiumCardShell(context, nc, RectF(10f, 10f, 550f, 550f), 64f, st, photoUri = nMeta.bgPhotoUri, scrimAlpha = scrimA) { }
+                out
+            } else {
+                LiquidGlassWidgetPainter.renderLiquidNotesBg(prefs.themeStyle)
+            }
             views.setImageViewBitmap(R.id.ivNotesBg, bgBmp)
             views.setTextViewText(R.id.tvNotesBody, prefs.quickNoteText.ifBlank { "Tap to write a note..." })
 
@@ -2963,30 +3059,39 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
         LiquidGlassWidgetPainter.syncWinterFlags(context)
                 val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
                 val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(220, 440)
-                val promptText = buildFriendlySearchPrompt(context, prefs)
-                val bmp = renderLuxuryGlassPillBitmap(prefs.themeStyle, wDp, promptText)
+                val gCfg = NovaWidgetEffectsEngine.getGoogleWidgetConfig(context)
+                val promptText = gCfg.promptText.ifBlank { buildFriendlySearchPrompt(context, prefs) }
+                val bmp = renderLuxuryGlassPillBitmap(context, prefs.themeStyle, wDp, promptText)
 
                 val views = RemoteViews(context.packageName, R.layout.widget_google_search)
                 views.setImageViewBitmap(R.id.ivGoogleWidgetBg, bmp)
 
                 views.setOnClickPendingIntent(
                     R.id.hitGoogleSearch,
-                    buildDirectGooglePendingIntent(context, "search", WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH, 9101 + widgetId)
+                    NovaOmegaMaxHub.buildUniversalGooglePendingIntent(context, "search", 9101 + widgetId)
                 )
                 views.setOnClickPendingIntent(
                     R.id.hitGoogleVoice,
-                    buildDirectGooglePendingIntent(context, "voice", WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE, 9201 + widgetId)
+                    NovaOmegaMaxHub.buildUniversalGooglePendingIntent(context, "voice", 9201 + widgetId)
                 )
                 views.setOnClickPendingIntent(
                     R.id.hitGoogleLens,
-                    buildDirectGooglePendingIntent(context, "lens", WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS, 9301 + widgetId)
+                    NovaOmegaMaxHub.buildUniversalGooglePendingIntent(context, "lens", 9301 + widgetId)
                 )
                 WidgetRefreshHelper.safeUpdate(manager, widgetId, views)
             } catch (_: Throwable) {
             }
         }
 
-        private fun renderLuxuryGlassPillBitmap(themeStyle: String, widgetWidthDp: Int, promptText: String): Bitmap {
+        fun renderGoogleBarPreviewBitmap(context: Context): Bitmap {
+            val prefs = PrefsManager(context)
+            LiquidGlassWidgetPainter.syncWinterFlags(context)
+            val gCfg = NovaWidgetEffectsEngine.getGoogleWidgetConfig(context)
+            val promptText = gCfg.promptText.ifBlank { buildFriendlySearchPrompt(context, prefs) }
+            return renderLuxuryGlassPillBitmap(context, prefs.themeStyle, 324, promptText)
+        }
+
+        private fun renderLuxuryGlassPillBitmap(context: Context, themeStyle: String, widgetWidthDp: Int, promptText: String): Bitmap {
             val w = 1080
             val pillHeightDp = 56f
             val h = (w.toFloat() * pillHeightDp / widgetWidthDp.toFloat()).roundToInt().coerceIn(156, 224)
@@ -2994,30 +3099,25 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             val c = Canvas(bmp)
             val sc = h / 186f
             val pal = LiquidGlassWidgetPainter.palette(themeStyle)
+            val gCfg = NovaWidgetEffectsEngine.getGoogleWidgetConfig(context)
 
             val pad = 7f * sc
             val pillRect = RectF(pad, pad, w - pad, h - pad)
             val radius = pillRect.height() / 2f
-            val gsWhite = LiquidGlassWidgetPainter.activeSnowWhite
-            LiquidGlassWidgetPainter.drawObsidianCard(c, pillRect, radius, pal, strokeW = 2.8f * sc, glow1Alpha = 44, glow2Alpha = 34, allowLightSurface = true)
+            val gsWhite = LiquidGlassWidgetPainter.activeSnowWhite && gCfg.bgPhotoUri.isBlank()
+
+            if (gCfg.bgPhotoUri.isNotBlank()) {
+                val st = NovaPremiumWidgetsHub.resolveStyle(context)
+                val scrimA = ((gCfg.scrimPct * 255) / 100).coerceIn(52, 238)
+                NovaPremiumWidgetsHub.drawPremiumCardShell(context, c, pillRect, radius, st, photoUri = gCfg.bgPhotoUri, scrimAlpha = scrimA) { }
+            } else {
+                LiquidGlassWidgetPainter.drawObsidianCard(c, pillRect, radius, pal, strokeW = 2.8f * sc, glow1Alpha = 44, glow2Alpha = 34, allowLightSurface = true)
+            }
 
             val gCx = pad + radius
             val gCy = h / 2f
             val gDiscR = 54f * sc
-            c.drawCircle(gCx, gCy, gDiscR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#CC040915")
-            })
-            c.drawCircle(gCx, gCy, gDiscR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 2.0f * sc
-                shader = LinearGradient(
-                    gCx - gDiscR, gCy - gDiscR, gCx + gDiscR, gCy + gDiscR,
-                    Color.argb(170, Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
-                    Color.argb(150, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)),
-                    Shader.TileMode.CLAMP
-                )
-            })
-            drawGoogleG(c, gCx, gCy, 27f * sc)
+            NovaOmegaMaxHub.drawCustomGoogleOrb(context, c, gCx, gCy, gDiscR, pal.accent1, pal.accent2)
 
             val micCx = w * 0.79f
             val lensCx = w * 0.925f

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/dualPodRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="2dp">
+
+    <ImageView
+        android:id="@+id/ivDualPodFallback"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:visibility="gone"
+        android:contentDescription="Dual-Pod Chrono" />
+
+    <LinearLayout
+        android:id="@+id/dualPodLiveContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:weightSum="100">
+
+        <FrameLayout
+            android:id="@+id/dualPodClockSlot"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="46">
+
+            <AnalogClock
+                android:id="@+id/dualPodAnalogClock"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_gravity="center" />
+        </FrameLayout>
+
+        <ImageView
+            android:id="@+id/ivDualPodWeather"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="54"
+            android:layout_marginStart="6dp"
+            android:scaleType="fitXY"
+            android:contentDescription="Weather Sparkline Pod" />
+    </LinearLayout>
+
+</FrameLayout>

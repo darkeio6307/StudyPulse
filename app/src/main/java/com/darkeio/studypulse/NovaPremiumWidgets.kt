@@ -1,6 +1,8 @@
 package com.darkeio.studypulse
 
+import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -22,6 +24,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -30,7 +33,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
+import android.view.View
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.RemoteViews
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONArray
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -42,21 +53,19 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * NovaPremiumWidgets v7.0 — NEXT-GEN ARCHITECTURAL EDITION (Exact Port of Live Studio)
+ * NovaPremiumWidgets v8.0 — OMEGA-22 NEXT-GEN EDITION (100% Free, Zero System, Zero Emojis, Exact 1-Sec Native Clock)
  *
- * All 10 Radically Distinct Next-Gen Widgets:
- * 1) wid_cyber_flip      (4x2) -> Hyper-Depth Magazine Clock (3D mountain silhouette overlapping giant clock numerals!)
- * 2) wid_orbital_sky     (4x2) -> Dual-Pod Mechanical Chrono (2 floating pods: live mechanical analog watch + sparkline weather pod)
- * 3) wid_royal_greeting  (4x2) -> Royal Signature Monolith (3D gold crown seal + 2026 watermark + foil sheen + bottom ticker bar)
- * 4) wid_weekly_calendar (4x1) -> Asymmetric Split Calendar (pop-out solid accent hero date block + interactive week strip w/ event dots)
- * 5) wid_exam_hourglass  (4x1) -> Solo Leveling Exam Gate (chamfered octagonal hologram + liquid-plasma bar + tactical radar orb)
- * 6) wid_device_monitor  (4x1) -> Supercar Cockpit Telemetry (slanted RPM LED bars + vertical liquid storage tank + 5G+ signal tower)
- * 7) wid_battery_pulse   (2x2) -> Liquid Plasma Battery (sloshing dual-wave plasma fill + rising energy bubbles + power bolt)
- * 8) wid_photo_folder    (2x2) -> Spatial 3D Photo Prism (photo-extracted ambient backlight bleed + floating 3D prism deck)
- * 9) wid_quote_photo     (2x2) -> Swiss Editorial Quote Poster (mixed hollow-outline + massive solid-bold typography + Swiss grid)
- * 10) wid_profile_rank   (2x2) -> Holographic Hunter License (foil shimmer bands + crowned DP + slashed metallic Rank plate + XP bar)
- *
- * Fully obeys Nothing OS + all 4 Pro Palettes + Darkness (45%..100%) + Glow + Border Rim + 3D Snow/Icicles!
+ * All 10 Next-Gen Widgets:
+ * 1) wid_cyber_flip      (4x2) -> Hyper-Depth Magazine Clock (3D depth numerals behind layered alpine peaks)
+ * 2) wid_orbital_sky     (4x2) -> Dual-Pod Mechanical Chrono (LIVE 1-sec native AnalogClock pod + Weather Sparkline pod)
+ * 3) wid_royal_greeting  (4x2) -> Royal Signature Monolith Pro (3D gold crown seal + year watermark + ticker bar)
+ * 4) wid_weekly_calendar (4x1) -> Asymmetric Split Calendar (pop-out hero date block + interactive week strip)
+ * 5) wid_exam_hourglass  (4x1) -> Exam Mission Gate HUD (chamfered octagonal frame + liquid-plasma bar + radar orb)
+ * 6) wid_device_monitor  (4x1) -> Supercar Cockpit Telemetry (slanted RPM bars + vertical liquid tank + 5G+ tower)
+ * 7) wid_battery_pulse   (2x2) -> Liquid Plasma Battery (dual-wave plasma fill + rising bubbles + vector bolt)
+ * 8) wid_photo_folder    (2x2) -> Spatial 3D Photo Prism (ambient photo-color backlight bleed + 3D prism deck)
+ * 9) wid_quote_photo     (2x2) -> Swiss Editorial Quote Poster (mixed hollow-outline + bold magazine typography)
+ * 10) wid_profile_rank   (2x2) -> Editable Custom ID Card (100% customizable Name, ID, Badge, Role, Stats & Progress)
  */
 object NovaPremiumWidgetsHub {
 
@@ -69,133 +78,134 @@ object NovaPremiumWidgetsHub {
         val title: String,
         val sizeTag: String,
         val desc: String,
-        val costCoins: Int,
-        val rarity: NovaSystemEngine.RarityTier,
         val supportsPhoto: Boolean,
         val isMultiPhotoFolder: Boolean,
         val supportsCustomText: Boolean,
+        val isEditableIdCard: Boolean,
         val providerClass: Class<*>
+    )
+
+    data class CustomIdConfig(
+        val displayName: String,
+        val idCode: String,
+        val badgePlate: String,
+        val miniPill: String,
+        val roleText: String,
+        val leftStat: String,
+        val rightStat: String,
+        val progressPct: Int,
+        val showCrown: Boolean
     )
 
     val ALL_SPECS = listOf(
         PremiumWidgetSpec(
             id = "wid_cyber_flip",
             title = "Hyper-Depth Magazine Clock",
-            sizeTag = "4×2",
-            desc = "HyperOS/iOS 3D depth numerals layered behind snow-capped peaks + photo support",
-            costCoins = 55,
-            rarity = NovaSystemEngine.RarityTier.RARE,
+            sizeTag = "4x2",
+            desc = "3D depth numerals layered behind backlit alpine peaks + optional photo",
             supportsPhoto = true,
             isMultiPhotoFolder = false,
             supportsCustomText = false,
+            isEditableIdCard = false,
             providerClass = CyberFlipClockWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_orbital_sky",
             title = "Dual-Pod Mechanical Chrono",
-            sizeTag = "4×2",
-            desc = "Two floating pods: live mechanical analog watch + sparkline weather capsule",
-            costCoins = 65,
-            rarity = NovaSystemEngine.RarityTier.RARE,
+            sizeTag = "4x2",
+            desc = "Live 1-second mechanical watch pod + weather sparkline capsule",
             supportsPhoto = true,
             isMultiPhotoFolder = false,
             supportsCustomText = false,
+            isEditableIdCard = false,
             providerClass = OrbitalSkyClockWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_royal_greeting",
             title = "Royal Signature Monolith",
-            sizeTag = "4×2",
-            desc = "Asymmetric monolith: 3D gold crown seal + foil shimmer + bottom ticker",
-            costCoins = 70,
-            rarity = NovaSystemEngine.RarityTier.EPIC,
+            sizeTag = "4x2",
+            desc = "Gold crown seal + foil shimmer + custom tagline ticker bar",
             supportsPhoto = true,
             isMultiPhotoFolder = false,
             supportsCustomText = true,
+            isEditableIdCard = false,
             providerClass = RoyalGreetingBannerWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_weekly_calendar",
             title = "Asymmetric Split Calendar",
-            sizeTag = "4×1",
-            desc = "Pop-out hero date block + interactive 7-day strip with event micro-dots",
-            costCoins = 50,
-            rarity = NovaSystemEngine.RarityTier.RARE,
+            sizeTag = "4x1",
+            desc = "Pop-out accent date block + 7-day strip with event indicators",
             supportsPhoto = true,
             isMultiPhotoFolder = false,
             supportsCustomText = false,
+            isEditableIdCard = false,
             providerClass = WeeklyCalendarStripWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_exam_hourglass",
-            title = "Solo Leveling Exam Gate",
-            sizeTag = "4×1",
-            desc = "Chamfered octagonal hologram + liquid-plasma bar + sweeping radar orb",
-            costCoins = 60,
-            rarity = NovaSystemEngine.RarityTier.EPIC,
+            title = "Exam Mission Gate HUD",
+            sizeTag = "4x1",
+            desc = "Chamfered octagonal HUD + liquid-plasma bar + sweeping radar orb",
             supportsPhoto = false,
             isMultiPhotoFolder = false,
             supportsCustomText = false,
+            isEditableIdCard = false,
             providerClass = ExamHourglassWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_device_monitor",
             title = "Supercar Cockpit Telemetry",
-            sizeTag = "4×1",
-            desc = "F1 slanted RPM bars (Bat/RAM) + vertical liquid ROM tank + 5G+ signal tower",
-            costCoins = 75,
-            rarity = NovaSystemEngine.RarityTier.EPIC,
+            sizeTag = "4x1",
+            desc = "F1 slanted RPM bars (Battery/RAM) + liquid ROM tank + 5G+ tower",
             supportsPhoto = false,
             isMultiPhotoFolder = false,
             supportsCustomText = false,
+            isEditableIdCard = false,
             providerClass = DeviceMonitorHudWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_battery_pulse",
             title = "Liquid Plasma Battery",
-            sizeTag = "2×2",
-            desc = "Sloshing dual-wave liquid plasma fill + rising energy bubbles + bolt",
-            costCoins = 45,
-            rarity = NovaSystemEngine.RarityTier.RARE,
+            sizeTag = "2x2",
+            desc = "Dual-wave liquid plasma fill + rising energy bubbles + vector bolt",
             supportsPhoto = false,
             isMultiPhotoFolder = false,
             supportsCustomText = false,
+            isEditableIdCard = false,
             providerClass = BatteryPulseRingWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_photo_folder",
             title = "Spatial 3D Photo Prism",
-            sizeTag = "2×2",
-            desc = "Ambient photo-color backlight bleed + floating 3D prism deck — tap to flip!",
-            costCoins = 85,
-            rarity = NovaSystemEngine.RarityTier.EPIC,
+            sizeTag = "2x2",
+            desc = "Ambient photo-color backlight bleed + 3D stacked deck (tap to flip)",
             supportsPhoto = true,
             isMultiPhotoFolder = true,
             supportsCustomText = false,
+            isEditableIdCard = false,
             providerClass = StackedPhotoFolderWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_quote_photo",
             title = "Swiss Editorial Quote Poster",
-            sizeTag = "2×2",
-            desc = "Mixed hollow-outline + bold poster typography on Swiss grid — tap to cycle",
-            costCoins = 60,
-            rarity = NovaSystemEngine.RarityTier.RARE,
+            sizeTag = "2x2",
+            desc = "Mixed hollow-outline + bold poster typography (tap to cycle)",
             supportsPhoto = true,
             isMultiPhotoFolder = false,
             supportsCustomText = true,
+            isEditableIdCard = false,
             providerClass = QuotePhotoCardWidgetProvider::class.java
         ),
         PremiumWidgetSpec(
             id = "wid_profile_rank",
-            title = "Holographic Hunter License",
-            sizeTag = "2×2",
-            desc = "Collectible foil-shimmer ID: crowned DP + slashed Rank plate + XP cells",
-            costCoins = 95,
-            rarity = NovaSystemEngine.RarityTier.LEGENDARY,
+            title = "Editable Custom ID Card",
+            sizeTag = "2x2",
+            desc = "Holographic foil ID card — edit Name, Code, Badge, Role & Progress",
             supportsPhoto = true,
             isMultiPhotoFolder = false,
             supportsCustomText = false,
+            isEditableIdCard = true,
             providerClass = ProfileRankCardWidgetProvider::class.java
         )
     )
@@ -203,10 +213,8 @@ object NovaPremiumWidgetsHub {
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun isWidgetUnlocked(ctx: Context, widgetIdKey: String): Boolean {
-        if (NovaSystemEngine.isDeveloperAccount()) return true
-        return NovaSystemEngine.getOwnedItems(ctx).contains(widgetIdKey)
-    }
+    /** All 10 Next-Gen widgets are 100% free & unlocked! */
+    fun isWidgetUnlocked(ctx: Context, widgetIdKey: String): Boolean = true
 
     fun getWidgetPhotoUri(ctx: Context, widgetIdKey: String): String {
         return prefs(ctx).getString("photo_$widgetIdKey", "") ?: ""
@@ -267,6 +275,138 @@ object NovaPremiumWidgetsHub {
         QuotePhotoCardWidgetProvider.updateAll(ctx)
     }
 
+    // ================= EDITABLE CUSTOM ID CARD STORAGE & EDITOR =================
+
+    fun getCustomIdConfig(ctx: Context): CustomIdConfig {
+        val p = prefs(ctx)
+        val fallbackName = WidgetRefreshHelper.resolveFullUserName(ctx, PrefsManager(ctx))
+        return CustomIdConfig(
+            displayName = p.getString("cid_name", "")?.takeIf { it.isNotBlank() } ?: fallbackName,
+            idCode = p.getString("cid_code", "#NP-2027")?.takeIf { it.isNotBlank() } ?: "#NP-2027",
+            badgePlate = p.getString("cid_badge", "PRO-ID")?.takeIf { it.isNotBlank() } ?: "PRO-ID",
+            miniPill = p.getString("cid_mini", "CLASS 12")?.takeIf { it.isNotBlank() } ?: "CLASS 12",
+            roleText = p.getString("cid_role", "DEVELOPER  •  STUDENT")?.takeIf { it.isNotBlank() } ?: "DEVELOPER  •  STUDENT",
+            leftStat = p.getString("cid_lstat", "85%+ GOAL")?.takeIf { it.isNotBlank() } ?: "85%+ GOAL",
+            rightStat = p.getString("cid_rstat", "LOCKED IN")?.takeIf { it.isNotBlank() } ?: "LOCKED IN",
+            progressPct = p.getInt("cid_pct", 72).coerceIn(0, 100),
+            showCrown = p.getBoolean("cid_crown", true)
+        )
+    }
+
+    fun saveCustomIdConfig(ctx: Context, cfg: CustomIdConfig) {
+        prefs(ctx).edit()
+            .putString("cid_name", cfg.displayName.trim())
+            .putString("cid_code", cfg.idCode.trim())
+            .putString("cid_badge", cfg.badgePlate.trim())
+            .putString("cid_mini", cfg.miniPill.trim())
+            .putString("cid_role", cfg.roleText.trim())
+            .putString("cid_lstat", cfg.leftStat.trim())
+            .putString("cid_rstat", cfg.rightStat.trim())
+            .putInt("cid_pct", cfg.progressPct.coerceIn(0, 100))
+            .putBoolean("cid_crown", cfg.showCrown)
+            .apply()
+        ProfileRankCardWidgetProvider.updateAll(ctx)
+    }
+
+    fun showCustomIdEditorDialog(activity: Activity, onSaved: () -> Unit) {
+        val cur = getCustomIdConfig(activity)
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(10))
+        }
+
+        fun addField(label: String, value: String, hintTxt: String): EditText {
+            root.addView(TextView(activity).apply {
+                text = label
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(8), 0, dp(2))
+            })
+            val et = EditText(activity).apply {
+                setText(value)
+                hint = hintTxt
+                setSingleLine(true)
+            }
+            root.addView(et)
+            return et
+        }
+
+        val etName = addField("Display Name", cur.displayName, "Mohammad Arshad")
+        val etCode = addField("Top-Right ID Code", cur.idCode, "#NP-2027")
+        val etBadge = addField("Slashed Badge Plate", cur.badgePlate, "PRO-ID / S-CLASS")
+        val etMini = addField("Mini Pill Tag", cur.miniPill, "CLASS 12 / DEV")
+        val etRole = addField("Role / Subtitle", cur.roleText, "DEVELOPER  •  STUDENT")
+        val etLeft = addField("Bottom-Left Stat", cur.leftStat, "85%+ GOAL")
+        val etRight = addField("Bottom-Right Stat", cur.rightStat, "LOCKED IN")
+
+        var pctVal = cur.progressPct
+        val tvPct = TextView(activity).apply {
+            text = "Progress Bar: $pctVal%"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        val sbPct = SeekBar(activity).apply {
+            max = 100
+            progress = pctVal
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    pctVal = p.coerceIn(0, 100)
+                    tvPct.text = "Progress Bar: $pctVal%"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        val cbCrown = CheckBox(activity).apply {
+            text = "Show Gold Crown above DP"
+            isChecked = cur.showCrown
+            setPadding(0, dp(8), 0, dp(4))
+        }
+
+        root.addView(tvPct)
+        root.addView(sbPct)
+        root.addView(cbCrown)
+
+        val scroll = ScrollView(activity).apply { addView(root) }
+
+        AlertDialog.Builder(activity)
+            .setTitle("Edit Custom ID Card")
+            .setView(scroll)
+            .setPositiveButton("Save & Update") { _, _ ->
+                saveCustomIdConfig(
+                    activity,
+                    CustomIdConfig(
+                        displayName = etName.text.toString(),
+                        idCode = etCode.text.toString(),
+                        badgePlate = etBadge.text.toString(),
+                        miniPill = etMini.text.toString(),
+                        roleText = etRole.text.toString(),
+                        leftStat = etLeft.text.toString(),
+                        rightStat = etRight.text.toString(),
+                        progressPct = pctVal,
+                        showCrown = cbCrown.isChecked
+                    )
+                )
+                onSaved()
+                Toast.makeText(activity, "Custom ID Card updated!", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Reset") { _, _ ->
+                val defName = WidgetRefreshHelper.resolveFullUserName(activity, PrefsManager(activity))
+                saveCustomIdConfig(
+                    activity,
+                    CustomIdConfig(defName, "#NP-2027", "PRO-ID", "CLASS 12", "DEVELOPER  •  STUDENT", "85%+ GOAL", "LOCKED IN", 72, true)
+                )
+                onSaved()
+                Toast.makeText(activity, "Custom ID Card reset", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     fun refreshAllPremiumWidgets(ctx: Context) {
         try { CyberFlipClockWidgetProvider.updateAll(ctx) } catch (_: Throwable) {}
         try { OrbitalSkyClockWidgetProvider.updateAll(ctx) } catch (_: Throwable) {}
@@ -322,7 +462,7 @@ object NovaPremiumWidgetsHub {
         "SILENT WORK. LOUD RESULTS.",
         "DREAM. LEARN. ACHIEVE.",
         "STAY SHARP. 85%+ IS YOURS.",
-        "ARISE TO S-RANK."
+        "BUILT DIFFERENT. STAY READY."
     )
 
     internal fun loadSampledPhoto(ctx: Context, uriStr: String?, reqW: Int, reqH: Int): Bitmap? {
@@ -398,7 +538,7 @@ object NovaPremiumWidgetsHub {
     )
 
     internal fun resolveStyle(ctx: Context): StylePack {
-        val effId = try { NovaSystemEngine.getActiveWidgetEffectId(ctx) } catch (_: Throwable) { "none" }
+        val effId = NovaWidgetEffectsEngine.getActiveEffectId(ctx)
         val isWhite = effId == "snow_white_frost"
         val cfg = NovaWidgetEffectsEngine.getWidgetColorConfig(ctx)
         val (c1, c2) = NovaWidgetEffectsEngine.resolveAccentPair(
@@ -497,7 +637,6 @@ object NovaPremiumWidgetsHub {
         val clip = customClipPath ?: Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
         val isSnowEff = NovaWidgetEffectsEngine.isSnowStyleEffect(sp.effId)
 
-        // 1. Deep Palette-Matched Obsidian/Carbon Surface (99% dark by default!)
         c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
@@ -510,7 +649,6 @@ object NovaPremiumWidgetsHub {
         c.save()
         c.clipPath(clip)
 
-        // 2. Optional Custom Photo Backdrop + Adaptive Vignette Scrim
         val bgPhoto = loadSampledPhoto(ctx, photoUri, rect.width().toInt().coerceAtLeast(320), rect.height().toInt().coerceAtLeast(240))
         if (bgPhoto != null) {
             drawCenterCropPhoto(c, bgPhoto, rect, imgAlpha = 248)
@@ -528,7 +666,6 @@ object NovaPremiumWidgetsHub {
                 )
             })
         } else {
-            // Subtle Nothing OS Dot-Matrix Micro-Grid OR Ambient Neon Glow Orbs
             if (sp.isNothing && !sp.isWhite) {
                 val step = (minOf(rect.width(), rect.height()) * 0.068f).coerceIn(22f, 34f)
                 drawNothingDotGrid(c, rect, step, (step * 0.075f).coerceIn(1.6f, 2.6f), alphaVal = 24)
@@ -556,7 +693,6 @@ object NovaPremiumWidgetsHub {
             }
         }
 
-        // 3a. Non-Snow Atmospheric Effects draw behind content
         if (sp.effId != "none" && sp.effId.isNotBlank() && !isSnowEff) {
             c.save()
             c.translate(rect.left, rect.top)
@@ -568,10 +704,8 @@ object NovaPremiumWidgetsHub {
             c.restore()
         }
 
-        // 4. Foreground NEXT-GEN Widget Content
         drawContent(c)
 
-        // 3b. Crisp 3D Snowdrifts + Sparkling Crystal Icicles ONLY when user turns Snow ON!
         if (isSnowEff) {
             c.save()
             c.translate(rect.left, rect.top)
@@ -585,7 +719,6 @@ object NovaPremiumWidgetsHub {
 
         c.restore()
 
-        // 5. Razor-Sharp Outer Specular Rim (obeys live Border Rim slider!)
         val rimAlpha = ((sp.cfg.borderOpacityPct * 220) / 100).coerceIn(0, 230)
         if (rimAlpha > 6) {
             val rimW = (minOf(rect.width(), rect.height()) * 0.0056f).coerceIn(1.8f, 3.0f)
@@ -604,6 +737,132 @@ object NovaPremiumWidgetsHub {
                 )
             })
         }
+    }
+
+    // ================= NATIVE 1-SECOND PRECISION ANALOG CLOCK BITMAP BUILDERS (API 31+ AnalogClock) =================
+
+    /**
+     * Renders a crisp square transparent dial bitmap (no hands) for Android's native 1-sec AnalogClock!
+     * `tourbillon = true` adds the 6 o'clock exposed skeleton escapement gear ring for the 2x2 Tourbillon Watch.
+     */
+    fun renderNativeAnalogDialBitmap(ctx: Context, sizePx: Int = 460, tourbillon: Boolean = false): Bitmap {
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val st = resolveStyle(ctx)
+        val pad = sizePx * 0.025f
+        val rect = RectF(pad, pad, sizePx - pad, sizePx - pad)
+        val dialR = rect.width() / 2f
+        val sc = sizePx / 460f
+        val circleClip = Path().apply { addCircle(rect.centerX(), rect.centerY(), dialR, Path.Direction.CW) }
+
+        drawPremiumCardShell(ctx, c, rect, dialR, st, photoUri = null, customClipPath = circleClip) { canvas ->
+            val cx = rect.centerX(); val cy = rect.centerY()
+            val innerR = dialR - 14f * sc
+
+            // Inner metallic bezel ring
+            canvas.drawCircle(cx, cy, innerR - 26f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE; this.strokeWidth = 1.6f * sc; this.color = Color.argb(46, 255, 255, 255)
+            })
+
+            // 60 Precision Chronograph Ticks
+            val tkP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.strokeCap = Paint.Cap.ROUND }
+            for (i in 0 until 60) {
+                val isCard = i % 15 == 0
+                val isMaj = i % 5 == 0
+                val a = Math.toRadians(i * 6.0 - 90.0)
+                val rIn = innerR - (if (isCard) 24f else if (isMaj) 15f else 8f) * sc
+                tkP.strokeWidth = (if (isCard) 4.4f else if (isMaj) 2.5f else 1.2f) * sc
+                tkP.color = when {
+                    isCard -> if (i == 0) st.c2 else st.c1
+                    isMaj -> Color.argb(205, 255, 255, 255)
+                    else -> Color.argb(72, 255, 255, 255)
+                }
+                canvas.drawLine(
+                    cx + (rIn * cos(a)).toFloat(), cy + (rIn * sin(a)).toFloat(),
+                    cx + (innerR * cos(a)).toFloat(), cy + (innerR * sin(a)).toFloat(),
+                    tkP
+                )
+            }
+
+            // Subtle 12 o'clock brand mark
+            canvas.drawText("NOVAPULSE", cx, cy - dialR * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(150, 255, 255, 255); this.textSize = 16.5f * sc; this.letterSpacing = 0.18f
+                this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
+            })
+
+            if (tourbillon) {
+                // Exposed Mechanical Tourbillon Skeleton Cage at 6 o'clock!
+                val gCx = cx; val gCy = cy + dialR * 0.42f; val gR = dialR * 0.21f
+                canvas.drawCircle(gCx, gCy, gR + 5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor("#E6020408") })
+                canvas.drawCircle(gCx, gCy, gR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE; this.strokeWidth = 2.6f * sc; this.color = st.c2
+                })
+                val toothP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c1; this.strokeWidth = 2.2f * sc; this.strokeCap = Paint.Cap.ROUND }
+                for (t in 0 until 12) {
+                    val ta = Math.toRadians(t * 30.0)
+                    canvas.drawLine(
+                        gCx + (gR * 0.42f * cos(ta)).toFloat(), gCy + (gR * 0.42f * sin(ta)).toFloat(),
+                        gCx + (gR * 0.96f * cos(ta)).toFloat(), gCy + (gR * 0.96f * sin(ta)).toFloat(),
+                        toothP
+                    )
+                }
+                canvas.drawCircle(gCx, gCy, gR * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor("#F59E0B") })
+                canvas.drawCircle(gCx, gCy, gR * 0.14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE })
+            } else {
+                // Clean Date Pill at 6 o'clock
+                val dateSub = SimpleDateFormat("EEE d", Locale.ENGLISH).format(Date()).uppercase(Locale.ENGLISH)
+                val subW = 114f * sc; val subH = 36f * sc
+                val subRect = RectF(cx - subW / 2f, cy + dialR * 0.35f, cx + subW / 2f, cy + dialR * 0.35f + subH)
+                drawGlassPill(canvas, subRect, dateSub, 16.5f * sc, st.c2, isLightCard = false, filledAccent = false)
+            }
+        }
+        return bmp
+    }
+
+    /**
+     * Renders a single transparent hand bitmap pointing straight UP (12 o'clock) for native Android AnalogClock!
+     * Android rotates this bitmap smoothly around its exact center every 1,000 ms (exact 1-second sync!).
+     */
+    fun renderNativeAnalogHandBitmap(ctx: Context, kind: String, sizePx: Int = 460): Bitmap {
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val st = resolveStyle(ctx)
+        val cx = sizePx / 2f; val cy = sizePx / 2f
+        val sc = sizePx / 460f
+        val dialR = sizePx * 0.46f
+
+        when (kind) {
+            "hour" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.WHITE; this.strokeWidth = 10.5f * sc; this.strokeCap = Paint.Cap.ROUND
+                    setShadowLayer(8f * sc, 0f, 2f * sc, Color.argb(165, 0, 0, 0))
+                }
+                c.drawLine(cx, cy + 18f * sc, cx, cy - dialR * 0.48f, p)
+                // Inner dark skeleton channel for luxury watch look
+                c.drawLine(cx, cy - 16f * sc, cx, cy - dialR * 0.36f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.parseColor("#CC05070C"); this.strokeWidth = 3.2f * sc; this.strokeCap = Paint.Cap.ROUND
+                })
+            }
+            "minute" -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = st.c1; this.strokeWidth = 7.0f * sc; this.strokeCap = Paint.Cap.ROUND
+                    setShadowLayer(8f * sc, 0f, 2f * sc, Color.argb(165, 0, 0, 0))
+                }
+                c.drawLine(cx, cy + 22f * sc, cx, cy - dialR * 0.72f, p)
+            }
+            else -> {
+                // Signature Accent Second Hand + Counterbalance Tail + Center Cap
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = st.c2; this.strokeWidth = 3.4f * sc; this.strokeCap = Paint.Cap.ROUND
+                    setShadowLayer(6f * sc, 0f, 1f * sc, Color.argb(160, 0, 0, 0))
+                }
+                c.drawLine(cx, cy + 32f * sc, cx, cy - dialR * 0.80f, p)
+                c.drawCircle(cx, cy + 28f * sc, 5.5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2 })
+                c.drawCircle(cx, cy, 11.5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2 })
+                c.drawCircle(cx, cy, 5.2f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor("#050507") })
+            }
+        }
+        return bmp
     }
 
     internal fun pushBitmapWidget(
@@ -683,7 +942,7 @@ object NovaPremiumWidgetsHub {
         }
     }
 
-    // ================= 10 NEXT-GEN CANVAS WIDGET RENDERERS =================
+    // ================= 10 NEXT-GEN CANVAS WIDGET RENDERERS (ZERO EMOJIS) =================
 
     fun renderPreviewOrWidgetBitmap(ctx: Context, widgetIdKey: String): Bitmap {
         return when (widgetIdKey) {
@@ -700,7 +959,7 @@ object NovaPremiumWidgetsHub {
         }
     }
 
-    // #1: HYPER-DEPTH MAGAZINE CLOCK (4x2 — HyperOS 2.0 / iOS 18 3D Depth Clock Behind Foreground Alpine Peaks!)
+    // #1: HYPER-DEPTH MAGAZINE CLOCK (4x2)
     fun renderCyberFlipClock(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 960)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -720,7 +979,6 @@ object NovaPremiumWidgetsHub {
         val condStr = weather?.let { WeatherManager.describeCode(it.weatherCode) } ?: "Clear Sky"
 
         drawPremiumCardShell(ctx, c, rect, 56f * sc, st, photoUri = photoUri, scrimAlpha = 148) { canvas ->
-            // Layer 1: Atmospheric Lunar Glow + Distant Starlit Sky Ridge (when no custom photo)
             if (photoUri.isBlank()) {
                 val moonCx = w * 0.80f; val moonCy = h * 0.25f
                 canvas.drawCircle(moonCx, moonCy, 118f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -729,24 +987,21 @@ object NovaPremiumWidgetsHub {
                 canvas.drawCircle(moonCx, moonCy, 28f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.shader = RadialGradient(moonCx - 6f * sc, moonCy - 6f * sc, 36f * sc, Color.argb(220, 255, 255, 255), Color.argb(95, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Shader.TileMode.CLAMP)
                 })
-                // Subtle starfield dots
                 val stP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(125, 255, 255, 255) }
                 for (pt in arrayOf(floatArrayOf(0.14f, 0.28f), floatArrayOf(0.28f, 0.16f), floatArrayOf(0.54f, 0.18f), floatArrayOf(0.67f, 0.28f), floatArrayOf(0.90f, 0.19f))) {
                     canvas.drawCircle(w * pt[0], h * pt[1], 2.4f * sc, stP)
                 }
             }
 
-            // Layer 2: Top Editorial Metadata Strip (Date Pill left + Live Weather Chip right)
             val topY = pad + 26f * sc
             val datePill = RectF(pad + 30f * sc, topY, pad + 258f * sc, topY + 46f * sc)
             drawGlassPill(canvas, datePill, dateStr, 18.5f * sc, st.c1, st.isWhite, filledAccent = false)
 
-            val wxText = "$tempStr • ${condStr.uppercase(Locale.ENGLISH).take(10)}"
-            val wxPillW = 248f * sc
+            val wxText = "$tempStr  |  ${condStr.uppercase(Locale.ENGLISH).take(10)}"
+            val wxPillW = 256f * sc
             val wxPill = RectF(w - pad - 30f * sc - wxPillW, topY, w - pad - 30f * sc, topY + 46f * sc)
-            drawGlassPill(canvas, wxPill, wxText, 17f * sc, st.c2, st.isWhite, filledAccent = false)
+            drawGlassPill(canvas, wxPill, wxText, 16.5f * sc, st.c2, st.isWhite, filledAccent = false)
 
-            // Layer 3: GIANT HYPER-DEPTH MAGAZINE NUMERALS (intentionally extends slightly behind foreground peaks!)
             val bigClockP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.textSize = 248f * sc
                 this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
@@ -760,42 +1015,25 @@ object NovaPremiumWidgetsHub {
                 setShadowLayer(24f * sc, 0f, 8f * sc, Color.argb(190, 0, 0, 0))
             }
             val fm = bigClockP.fontMetrics
-            val clockCy = h * 0.59f
-            canvas.drawText(timeStr, w / 2f, clockCy - (fm.ascent + fm.descent) / 2f, bigClockP)
+            canvas.drawText(timeStr, w / 2f, h * 0.59f - (fm.ascent + fm.descent) / 2f, bigClockP)
 
-            // Layer 4: FOREGROUND 3D DEPTH MOUNTAIN SILHOUETTES (overlaps bottom ~24% of clock numerals for HyperOS Depth!)
             val backPeak = Path().apply {
-                moveTo(pad, h - pad)
-                lineTo(pad, h * 0.72f)
-                lineTo(w * 0.17f, h * 0.56f)
-                lineTo(w * 0.34f, h * 0.74f)
-                lineTo(w * 0.53f, h * 0.62f)
-                lineTo(w * 0.71f, h * 0.75f)
-                lineTo(w * 0.86f, h * 0.54f)
-                lineTo(w - pad, h * 0.68f)
-                lineTo(w - pad, h - pad)
-                close()
+                moveTo(pad, h - pad); lineTo(pad, h * 0.72f); lineTo(w * 0.17f, h * 0.56f)
+                lineTo(w * 0.34f, h * 0.74f); lineTo(w * 0.53f, h * 0.62f); lineTo(w * 0.71f, h * 0.75f)
+                lineTo(w * 0.86f, h * 0.54f); lineTo(w - pad, h * 0.68f); lineTo(w - pad, h - pad); close()
             }
             canvas.drawPath(backPeak, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.shader = LinearGradient(0f, h * 0.54f, 0f, h.toFloat(), Color.argb(215, 16, 22, 34), Color.argb(248, 4, 6, 12), Shader.TileMode.CLAMP)
             })
 
             val frontPeak = Path().apply {
-                moveTo(pad, h - pad)
-                lineTo(pad, h * 0.80f)
-                lineTo(w * 0.12f, h * 0.68f)
-                lineTo(w * 0.27f, h * 0.82f)
-                lineTo(w * 0.45f, h * 0.70f)
-                lineTo(w * 0.64f, h * 0.83f)
-                lineTo(w * 0.80f, h * 0.65f)
-                lineTo(w - pad, h * 0.78f)
-                lineTo(w - pad, h - pad)
-                close()
+                moveTo(pad, h - pad); lineTo(pad, h * 0.80f); lineTo(w * 0.12f, h * 0.68f)
+                lineTo(w * 0.27f, h * 0.82f); lineTo(w * 0.45f, h * 0.70f); lineTo(w * 0.64f, h * 0.83f)
+                lineTo(w * 0.80f, h * 0.65f); lineTo(w - pad, h * 0.78f); lineTo(w - pad, h - pad); close()
             }
             canvas.drawPath(frontPeak, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.shader = LinearGradient(0f, h * 0.65f, 0f, h.toFloat(), Color.parseColor("#FA07090F"), Color.parseColor("#FF020306"), Shader.TileMode.CLAMP)
             })
-            // Crisp backlit rim highlight along front mountain ridge!
             val ridgeStroke = Path().apply {
                 moveTo(pad, h * 0.80f); lineTo(w * 0.12f, h * 0.68f); lineTo(w * 0.27f, h * 0.82f)
                 lineTo(w * 0.45f, h * 0.70f); lineTo(w * 0.64f, h * 0.83f); lineTo(w * 0.80f, h * 0.65f); lineTo(w - pad, h * 0.78f)
@@ -805,10 +1043,9 @@ object NovaPremiumWidgetsHub {
                 this.shader = LinearGradient(pad, 0f, w - pad, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
 
-            // Layer 5: Crisp Bottom Editorial Status Bar floating cleanly on the dark mountain foreground
             val botY = h - pad - 28f * sc
             canvas.drawCircle(pad + 38f * sc, botY - 8f * sc, 5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2 })
-            canvas.drawText("HYPER-DEPTH  •  $ampm", pad + 56f * sc, botY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawText("HYPER-DEPTH  |  $ampm", pad + 56f * sc, botY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.parseColor("#CBD5E1"); this.textSize = 18.5f * sc; this.letterSpacing = 0.14f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             })
@@ -820,112 +1057,36 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #2: DUAL-POD MECHANICAL CHRONO (4x2 — TWO SEPARATE FLOATING HARDWARE PODS: LIVE ANALOG WATCH + SPARKLINE WEATHER POD!)
-    fun renderOrbitalSkyClock(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
-        val (w, h) = computeCanvasSize(wDp, hDp, 960)
+    // #2a: Right Weather + Hourly Sparkline Pod ONLY (paired with live 1-sec native AnalogClock on Android 12+!)
+    fun renderDualPodWeatherPodOnly(ctx: Context, wDp: Int = 180, hDp: Int = 160): Bitmap {
+        val (w, h) = computeCanvasSize(wDp, hDp, 540)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = resolveStyle(ctx)
-        val pad = minOf(w, h) * 0.022f
+        val pad = minOf(w, h) * 0.025f
+        val rect = RectF(pad, pad, w - pad, h - pad)
         val sc = h / 460f
-        val gap = 24f * sc
         val photoUri = getWidgetPhotoUri(ctx, "wid_orbital_sky")
-
-        val cal = Calendar.getInstance()
-        val now = cal.time
-        val hour = cal.get(Calendar.HOUR)
-        val minute = cal.get(Calendar.MINUTE)
-        val second = cal.get(Calendar.SECOND)
-        val digStr = SimpleDateFormat("hh:mm", Locale.ENGLISH).format(now)
+        val now = Date()
         val dayShort = SimpleDateFormat("EEE", Locale.ENGLISH).format(now).uppercase(Locale.ENGLISH)
         val dateFull = SimpleDateFormat("d MMM", Locale.ENGLISH).format(now).uppercase(Locale.ENGLISH)
         val weather = PrefsManager(ctx).getCachedWeather()
 
-        // POD 1 (LEFT): TRUE CIRCULAR HARDWARE MECHANICAL CHRONOGRAPH POD
-        val dialDia = (h - pad * 2f).coerceAtMost(w * 0.46f)
-        val dialR = dialDia / 2f
-        val leftPodRect = RectF(pad, (h - dialDia) / 2f, pad + dialDia, (h + dialDia) / 2f)
-        val circleClip = Path().apply { addCircle(leftPodRect.centerX(), leftPodRect.centerY(), dialR, Path.Direction.CW) }
+        drawPremiumCardShell(ctx, c, rect, 54f * sc, st, photoUri = photoUri, scrimAlpha = 148) { canvas ->
+            val rx = rect.left + 30f * sc
+            val rr = rect.right - 30f * sc
+            val rTop = rect.top + 28f * sc
 
-        drawPremiumCardShell(ctx, c, leftPodRect, dialR, st, photoUri = null, customClipPath = circleClip) { canvas ->
-            val cx = leftPodRect.centerX(); val cy = leftPodRect.centerY()
-            val innerR = dialR - 14f * sc
-
-            // 60 Precision Chronograph Ticks
-            val tkP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.strokeCap = Paint.Cap.ROUND }
-            for (i in 0 until 60) {
-                val isCard = i % 15 == 0
-                val isMaj = i % 5 == 0
-                val a = Math.toRadians(i * 6.0 - 90.0)
-                val rIn = innerR - (if (isCard) 24f else if (isMaj) 15f else 8f) * sc
-                tkP.strokeWidth = (if (isCard) 4.2f else if (isMaj) 2.4f else 1.2f) * sc
-                tkP.color = when {
-                    isCard -> if (i == 0) st.c2 else st.c1
-                    isMaj -> Color.argb(195, 255, 255, 255)
-                    else -> Color.argb(65, 255, 255, 255)
-                }
-                canvas.drawLine(
-                    cx + (rIn * cos(a)).toFloat(), cy + (rIn * sin(a)).toFloat(),
-                    cx + (innerR * cos(a)).toFloat(), cy + (innerR * sin(a)).toFloat(),
-                    tkP
-                )
-            }
-
-            // Small recessed digital sub-window at 6 o'clock
-            val subW = 112f * sc; val subH = 38f * sc
-            val subRect = RectF(cx - subW / 2f, cy + dialR * 0.34f, cx + subW / 2f, cy + dialR * 0.34f + subH)
-            drawGlassPill(canvas, subRect, digStr, 18f * sc, st.c2, isLightCard = false, filledAccent = false)
-
-            // Live Mechanical Hour Hand
-            val hrDeg = ((hour % 12) + minute / 60.0) * 30.0 - 90.0
-            val hrRad = Math.toRadians(hrDeg)
-            canvas.drawLine(
-                cx - (16f * sc * cos(hrRad)).toFloat(), cy - (16f * sc * sin(hrRad)).toFloat(),
-                cx + (dialR * 0.46f * cos(hrRad)).toFloat(), cy + (dialR * 0.46f * sin(hrRad)).toFloat(),
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE; this.strokeWidth = 9.5f * sc; this.strokeCap = Paint.Cap.ROUND }
-            )
-
-            // Live Mechanical Minute Hand
-            val minDeg = (minute + second / 60.0) * 6.0 - 90.0
-            val minRad = Math.toRadians(minDeg)
-            canvas.drawLine(
-                cx - (20f * sc * cos(minRad)).toFloat(), cy - (20f * sc * sin(minRad)).toFloat(),
-                cx + (dialR * 0.68f * cos(minRad)).toFloat(), cy + (dialR * 0.68f * sin(minRad)).toFloat(),
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c1; this.strokeWidth = 6.2f * sc; this.strokeCap = Paint.Cap.ROUND }
-            )
-
-            // Signature Accent Second Needle (Nothing Red / Neon!)
-            val secDeg = second * 6.0 - 90.0
-            val secRad = Math.toRadians(secDeg)
-            canvas.drawLine(
-                cx - (28f * sc * cos(secRad)).toFloat(), cy - (28f * sc * sin(secRad)).toFloat(),
-                cx + (dialR * 0.78f * cos(secRad)).toFloat(), cy + (dialR * 0.78f * sin(secRad)).toFloat(),
-                Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2; this.strokeWidth = 3.0f * sc; this.strokeCap = Paint.Cap.ROUND }
-            )
-
-            // Center Mechanical Rotor Cap
-            canvas.drawCircle(cx, cy, 12f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2 })
-            canvas.drawCircle(cx, cy, 5.5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor("#050507") })
-        }
-
-        // POD 2 (RIGHT): SCULPTURAL WEATHER & SPARKLINE CAPSULE POD
-        val rightPodRect = RectF(leftPodRect.right + gap, pad, w - pad, h - pad)
-        drawPremiumCardShell(ctx, c, rightPodRect, 54f * sc, st, photoUri = photoUri, scrimAlpha = 148) { canvas ->
-            val rx = rightPodRect.left + 32f * sc
-            val rr = rightPodRect.right - 32f * sc
-            val rTop = rightPodRect.top + 30f * sc
-
-            // Top Row: Day Pill + Date
             val dPill = RectF(rx, rTop, rx + 96f * sc, rTop + 40f * sc)
             drawGlassPill(canvas, dPill, dayShort, 18f * sc, st.c2, st.isWhite, filledAccent = true)
             canvas.drawText(dateFull, rr, rTop + 29f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = st.textMain; this.textSize = 26f * sc; this.letterSpacing = 0.08f
+                this.color = if (photoUri.isNotBlank()) Color.WHITE else st.textMain
+                this.textSize = 25f * sc; this.letterSpacing = 0.08f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             })
 
-            // Middle: Big Temperature + Weather Icon
             val tempBase = weather?.tempC ?: 15
-            val midY = rightPodRect.top + rightPodRect.height() * 0.50f
+            val midY = rect.top + rect.height() * 0.50f
             canvas.drawText("${tempBase}°", rx, midY + 26f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = if (photoUri.isNotBlank()) Color.WHITE else st.textMain
                 this.textSize = 98f * sc; this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
@@ -940,22 +1101,17 @@ object NovaPremiumWidgetsHub {
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             })
 
-            // Bottom: Luminous Hourly Temperature Sparkline Curve + Glowing Nodes!
-            val spTop = rightPodRect.bottom - 94f * sc
-            val spBot = rightPodRect.bottom - 30f * sc
+            val spTop = rect.bottom - 94f * sc
+            val spBot = rect.bottom - 28f * sc
             val ptsY = floatArrayOf(0.72f, 0.48f, 0.25f, 0.34f, 0.18f, 0.56f)
             val stepX = (rr - rx) / (ptsY.size - 1)
-            val curve = Path()
-            val fillCurve = Path()
+            val curve = Path(); val fillCurve = Path()
             ptsY.forEachIndexed { idx, frac ->
-                val px = rx + idx * stepX
-                val py = spTop + (spBot - spTop) * frac
+                val px = rx + idx * stepX; val py = spTop + (spBot - spTop) * frac
                 if (idx == 0) {
-                    curve.moveTo(px, py)
-                    fillCurve.moveTo(px, spBot); fillCurve.lineTo(px, py)
+                    curve.moveTo(px, py); fillCurve.moveTo(px, spBot); fillCurve.lineTo(px, py)
                 } else {
-                    val prevX = rx + (idx - 1) * stepX
-                    val prevY = spTop + (spBot - spTop) * ptsY[idx - 1]
+                    val prevX = rx + (idx - 1) * stepX; val prevY = spTop + (spBot - spTop) * ptsY[idx - 1]
                     val midX = (prevX + px) / 2f
                     curve.cubicTo(midX, prevY, midX, py, px, py)
                     fillCurve.cubicTo(midX, prevY, midX, py, px, py)
@@ -970,7 +1126,6 @@ object NovaPremiumWidgetsHub {
                 this.style = Paint.Style.STROKE; this.strokeWidth = 4.2f * sc; this.strokeCap = Paint.Cap.ROUND
                 this.shader = LinearGradient(rx, 0f, rr, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
-            // Highlight peak dot on sparkline
             val pkX = rx + 4 * stepX; val pkY = spTop + (spBot - spTop) * ptsY[4]
             canvas.drawCircle(pkX, pkY, 10f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.shader = RadialGradient(pkX, pkY, 10f * sc, Color.argb(190, Color.red(st.c2), Color.green(st.c2), Color.blue(st.c2)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
@@ -980,7 +1135,42 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #3: ROYAL SIGNATURE MONOLITH (4x2 — Asymmetric Luxury Monolith + 2026 Watermark + Gold Crown Seal + Ticker Bar!)
+    // #2b: Full Combined Dual-Pod Mechanical Chrono (used for in-app previews & API < 31 fallback)
+    fun renderOrbitalSkyClock(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
+        val (w, h) = computeCanvasSize(wDp, hDp, 960)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pad = minOf(w, h) * 0.022f
+        val sc = h / 460f
+        val gap = 20f * sc
+
+        val dialDia = (h - pad * 2f).coerceAtMost(w * 0.45f)
+        val dialBmp = renderNativeAnalogDialBitmap(ctx, 460, tourbillon = false)
+        val hrBmp = renderNativeAnalogHandBitmap(ctx, "hour", 460)
+        val minBmp = renderNativeAnalogHandBitmap(ctx, "minute", 460)
+        val secBmp = renderNativeAnalogHandBitmap(ctx, "second", 460)
+
+        val cal = Calendar.getInstance()
+        val hrDeg = ((cal.get(Calendar.HOUR) % 12) + cal.get(Calendar.MINUTE) / 60f) * 30f
+        val minDeg = (cal.get(Calendar.MINUTE) + cal.get(Calendar.SECOND) / 60f) * 6f
+        val secDeg = cal.get(Calendar.SECOND) * 6f
+
+        val leftRect = RectF(pad, (h - dialDia) / 2f, pad + dialDia, (h + dialDia) / 2f)
+        val bp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        c.drawBitmap(dialBmp, null, leftRect, bp)
+        c.save(); c.rotate(hrDeg, leftRect.centerX(), leftRect.centerY()); c.drawBitmap(hrBmp, null, leftRect, bp); c.restore()
+        c.save(); c.rotate(minDeg, leftRect.centerX(), leftRect.centerY()); c.drawBitmap(minBmp, null, leftRect, bp); c.restore()
+        c.save(); c.rotate(secDeg, leftRect.centerX(), leftRect.centerY()); c.drawBitmap(secBmp, null, leftRect, bp); c.restore()
+        dialBmp.recycle(); hrBmp.recycle(); minBmp.recycle(); secBmp.recycle()
+
+        val wxBmp = renderDualPodWeatherPodOnly(ctx, ((wDp * 54) / 100).coerceAtLeast(140), hDp)
+        val rightRect = RectF(leftRect.right + gap, pad, w - pad, h - pad)
+        c.drawBitmap(wxBmp, null, rightRect, bp)
+        wxBmp.recycle()
+        return bmp
+    }
+
+    // #3: ROYAL SIGNATURE MONOLITH (4x2 — Zero Emojis)
     fun renderRoyalGreetingBanner(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 960)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1003,10 +1193,9 @@ object NovaPremiumWidgetsHub {
             else -> "GOOD NIGHT"
         }
         val yrStr = SimpleDateFormat("yyyy", Locale.ENGLISH).format(Date())
-        val tagline = getCustomText(ctx, "wid_royal_greeting", "DREAM • LEARN • ACHIEVE").uppercase(Locale.ENGLISH)
+        val tagline = getCustomText(ctx, "wid_royal_greeting", "DREAM  /  LEARN  /  ACHIEVE").uppercase(Locale.ENGLISH)
 
         drawPremiumCardShell(ctx, c, rect, 56f * sc, st, photoUri = photoUri, scrimAlpha = 152) { canvas ->
-            // Diagonal Holographic Foil Shimmer Band
             val foilPath = Path().apply {
                 moveTo(w * 0.56f, pad); lineTo(w * 0.76f, pad)
                 lineTo(w * 0.44f, h - pad); lineTo(w * 0.24f, h - pad); close()
@@ -1015,13 +1204,11 @@ object NovaPremiumWidgetsHub {
                 this.shader = LinearGradient(w * 0.24f, pad, w * 0.76f, h - pad, Color.TRANSPARENT, Color.argb(24, 255, 255, 255), Shader.TileMode.MIRROR)
             })
 
-            // Giant Subtle Translucent "2026" Year Watermark Right Side
             canvas.drawText(yrStr, w - pad - 24f * sc, h * 0.56f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.argb(18, 255, 255, 255); this.textSize = 186f * sc
                 this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             })
 
-            // Top-Left: Circular Gold Crown Seal + Tracked Greeting Pill
             val leftX = pad + 42f * sc
             val sealR = 34f * sc
             val sealCx = leftX + sealR; val sealCy = pad + 34f * sc + sealR
@@ -1040,10 +1227,9 @@ object NovaPremiumWidgetsHub {
                 this.shader = LinearGradient(sealCx - 19f * sc, sealCy - 12f * sc, sealCx + 19f * sc, sealCy + 9f * sc, Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Shader.TileMode.CLAMP)
             })
 
-            val gpRect = RectF(sealCx + sealR + 18f * sc, sealCy - 22f * sc, sealCx + sealR + 266f * sc, sealCy + 22f * sc)
-            drawGlassPill(canvas, gpRect, "✦  $greetWord", 17.5f * sc, st.c2, st.isWhite, filledAccent = false)
+            val gpRect = RectF(sealCx + sealR + 18f * sc, sealCy - 22f * sc, sealCx + sealR + 258f * sc, sealCy + 22f * sc)
+            drawGlassPill(canvas, gpRect, greetWord, 17.5f * sc, st.c2, st.isWhite, filledAccent = false)
 
-            // Asymmetric Hero Calligraphy Name (Left-aligned luxury monolith typography)
             val sigTf = CyberWidgetRenderer.loadSafeFont(ctx, "font_signature", Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
             val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.typeface = sigTf; this.textSize = 90f * sc
@@ -1053,7 +1239,6 @@ object NovaPremiumWidgetsHub {
             while (nameP.measureText(fullName) > w - leftX - pad - 42f * sc && nameP.textSize > 42f * sc) nameP.textSize -= 2f
             canvas.drawText(fullName, leftX, h * 0.625f, nameP)
 
-            // Bottom Full-Width Architectural Ticker Bar
             val tickH = 58f * sc
             val tickR = RectF(pad + 26f * sc, h - pad - 24f * sc - tickH, w - pad - 26f * sc, h - pad - 24f * sc)
             canvas.drawRoundRect(tickR, 20f * sc, 20f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(195, 4, 6, 12) })
@@ -1079,7 +1264,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #4: ASYMMETRIC SPLIT CALENDAR (4x1 — Pop-Out Accent Hero Date Block + Interactive Week Strip with Event Micro-Dots!)
+    // #4: ASYMMETRIC SPLIT CALENDAR (4x1)
     fun renderWeeklyCalendarStrip(ctx: Context, wDp: Int = 320, hDp: Int = 96): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 1040)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1102,7 +1287,6 @@ object NovaPremiumWidgetsHub {
         val dayChars = arrayOf("S", "M", "T", "W", "T", "F", "S")
 
         drawPremiumCardShell(ctx, c, rect, 48f * sc, st, photoUri = photoUri, scrimAlpha = 165) { canvas ->
-            // LEFT ASYMMETRIC HERO POP-OUT DATE BLOCK (25% width, solid vibrant accent/gradient!)
             val heroW = (w * 0.245f).coerceIn(210f * sc, 270f * sc)
             val heroR = RectF(pad + 18f * sc, pad + 18f * sc, pad + 18f * sc + heroW, h - pad - 18f * sc)
             val heroFillCol = if (st.isNothing) st.c2 else st.c1
@@ -1112,12 +1296,10 @@ object NovaPremiumWidgetsHub {
             })
             val heroInk = NovaWidgetEffectsEngine.contrastTextOn(heroFillCol)
 
-            // Top micro label inside hero block
-            canvas.drawText("$todayDowStr • $monthShort", heroR.centerX(), heroR.top + 48f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = heroInk; this.textSize = 21f * sc; this.letterSpacing = 0.12f
+            canvas.drawText("$todayDowStr  /  $monthShort", heroR.centerX(), heroR.top + 48f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = heroInk; this.textSize = 20f * sc; this.letterSpacing = 0.10f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
             })
-            // Giant Hero Date Numeral
             val bigDP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = heroInk; this.textSize = 118f * sc
                 this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); this.textAlign = Paint.Align.CENTER
@@ -1125,7 +1307,6 @@ object NovaPremiumWidgetsHub {
             val fmD = bigDP.fontMetrics
             canvas.drawText(todayDay.toString(), heroR.centerX(), (heroR.centerY() + 24f * sc) - (fmD.ascent + fmD.descent) / 2f, bigDP)
 
-            // RIGHT INTERACTIVE WEEK STRIP (75% width)
             val rightL = heroR.right + 28f * sc
             val rightR = w - pad - 28f * sc
             val headY = pad + 56f * sc
@@ -1177,7 +1358,6 @@ object NovaPremiumWidgetsHub {
                 val fm = numP.fontMetrics
                 canvas.drawText(dNum.toString(), cx, numCy - (fm.ascent + fm.descent) / 2f, numP)
 
-                // Sleek event micro-dots beneath today / study days
                 if (isToday || i == 1 || i == 3 || i == 5) {
                     canvas.drawCircle(cx, dotY, if (isToday) 5f * sc else 3.5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         this.color = if (isToday) st.c2 else Color.argb(135, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1))
@@ -1189,7 +1369,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #5: SOLO LEVELING EXAM GATE (4x1 — Chamfered Octagonal Hologram + Liquid Plasma Bar + Tactical Radar Orb!)
+    // #5: EXAM MISSION GATE HUD (4x1)
     fun renderExamHourglassHud(ctx: Context, wDp: Int = 320, hDp: Int = 96): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 1040)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1202,12 +1382,10 @@ object NovaPremiumWidgetsHub {
         val daysLeft = prefs.getDaysUntilExam()
         val pct = prefs.getCountdownProgress().coerceIn(0, 100)
 
-        // Authentic 45-degree Chamfered Octagonal Solo Leveling Frame!
         val cut = 34f * sc
         val octPath = buildChamferPath(rect, cut)
 
         drawPremiumCardShell(ctx, c, rect, 0f, st, customClipPath = octPath) { canvas ->
-            // Luminous Inner Corner Bevel Brackets
             val bevP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.style = Paint.Style.STROKE; this.strokeWidth = 3.6f * sc; this.strokeCap = Paint.Cap.ROUND; this.color = st.c2
             }
@@ -1217,7 +1395,6 @@ object NovaPremiumWidgetsHub {
             canvas.drawLine(rect.left + cut + bOff, rect.bottom - bOff, rect.left + cut + bOff + bLen, rect.bottom - bOff, bevP)
             canvas.drawLine(rect.right - cut - bOff - bLen, rect.bottom - bOff, rect.right - cut - bOff, rect.bottom - bOff, bevP)
 
-            // RIGHT: TACTICAL RADAR ORB (with Concentric Rings, Crosshairs & Sweeping Radar Wedge!)
             val r = (h * 0.355f).coerceAtMost(100f * sc)
             val rx = w - pad - r - 40f * sc
             val ry = h / 2f
@@ -1227,14 +1404,12 @@ object NovaPremiumWidgetsHub {
             })
             canvas.drawCircle(rx, ry, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor("#F003060E") })
 
-            // Concentric radar grid + crosshairs
             val gridP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 1.4f * sc; this.color = Color.argb(52, 255, 255, 255) }
             canvas.drawCircle(rx, ry, r * 0.66f, gridP)
             canvas.drawCircle(rx, ry, r * 0.34f, gridP)
             canvas.drawLine(rx - r, ry, rx + r, ry, gridP)
             canvas.drawLine(rx, ry - r, rx, ry + r, gridP)
 
-            // Glowing Radar Sweep Wedge
             val radarArc = RectF(rx - r, ry - r, rx + r, ry + r)
             canvas.drawArc(radarArc, -110f, 65f, true, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.shader = SweepGradient(rx, ry, intArrayOf(Color.TRANSPARENT, Color.argb(120, Color.red(st.c2), Color.green(st.c2), Color.blue(st.c2)), Color.TRANSPARENT), floatArrayOf(0f, 0.2f, 1f))
@@ -1256,12 +1431,11 @@ object NovaPremiumWidgetsHub {
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
             })
 
-            // LEFT: GATE HEADER + EXAM TITLE + LIQUID-PLASMA ENERGY PROGRESS BAR
             val lx = pad + 44f * sc
             val maxRight = rx - r - 38f * sc
 
-            canvas.drawText("[ GATE: ACTIVE • ${prefs.getFormattedExamDate().uppercase(Locale.ENGLISH)} ]", lx, pad + 56f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = st.c2; this.textSize = 21f * sc; this.letterSpacing = 0.10f
+            canvas.drawText("[ MISSION ACTIVE  |  ${prefs.getFormattedExamDate().uppercase(Locale.ENGLISH)} ]", lx, pad + 56f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = st.c2; this.textSize = 20.5f * sc; this.letterSpacing = 0.09f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             })
 
@@ -1270,7 +1444,6 @@ object NovaPremiumWidgetsHub {
             }
             canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(prefs.boardExamTitle, titleP, maxRight - lx), lx, h * 0.53f, titleP)
 
-            // Liquid-Plasma Energy Bar with glowing core & beacon tip
             val barTop = h * 0.69f
             val barH = 22f * sc
             val barEnd = maxRight - 84f * sc
@@ -1281,7 +1454,6 @@ object NovaPremiumWidgetsHub {
             canvas.drawRoundRect(fillR, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.shader = LinearGradient(fillR.left, 0f, fillR.right, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
-            // Bright inner plasma filament line
             canvas.drawLine(fillR.left + 10f * sc, fillR.centerY(), (fillX - 8f * sc).coerceAtLeast(fillR.left + 12f * sc), fillR.centerY(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.argb(175, 255, 255, 255); this.strokeWidth = 4.2f * sc; this.strokeCap = Paint.Cap.ROUND
             })
@@ -1297,7 +1469,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #6: SUPERCAR COCKPIT TELEMETRY (4x1 — F1 Slanted RPM Bars + Vertical Liquid Storage Tank + 5G+ Signal Tower!)
+    // #6: SUPERCAR COCKPIT TELEMETRY (4x1 — Zero Emojis)
     fun renderDeviceMonitorHud(ctx: Context, wDp: Int = 320, hDp: Int = 96): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 1040)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1318,7 +1490,6 @@ object NovaPremiumWidgetsHub {
             val podTop = pad + 22f * sc
             val podBot = h - pad - 22f * sc
 
-            // ZONE 1 (LEFT 42%): F1 / SUPERCAR DUAL SLANTED RPM LED BARS (BATTERY & RAM)
             val rpmL = inPad
             val rpmR = inPad + (w - inPad * 2f) * 0.43f
             val rpmPod = RectF(rpmL, podTop, rpmR, podBot)
@@ -1361,10 +1532,9 @@ object NovaPremiumWidgetsHub {
                     canvas.drawPath(para, p)
                 }
             }
-            drawSlantedRpmRow(rpmPod.top + 18f * sc, if (charging) "⚡ BATTERY" else "BATTERY", batPct, Color.parseColor("#34D399"), st.c1)
+            drawSlantedRpmRow(rpmPod.top + 18f * sc, if (charging) "BATTERY CHG" else "BATTERY", batPct, Color.parseColor("#34D399"), st.c1)
             drawSlantedRpmRow(rpmPod.centerY() + 10f * sc, "RAM LOAD", ramPct, Color.parseColor("#818CF8"), st.c2)
 
-            // ZONE 2 (CENTER 25%): VERTICAL LIQUID STORAGE TANK!
             val tankL = rpmR + gap
             val tankW = (w - inPad * 2f) * 0.25f
             val tankPod = RectF(tankL, podTop, tankL + tankW, podBot)
@@ -1376,15 +1546,13 @@ object NovaPremiumWidgetsHub {
             val liquidH = tankPod.height() * (storPct / 100f).coerceIn(0.14f, 0.96f)
             val liqTop = tankPod.bottom - liquidH
             val wavePath = Path().apply {
-                moveTo(tankPod.left, tankPod.bottom)
-                lineTo(tankPod.left, liqTop)
+                moveTo(tankPod.left, tankPod.bottom); lineTo(tankPod.left, liqTop)
                 cubicTo(tankPod.left + tankW * 0.35f, liqTop - 16f * sc, tankPod.left + tankW * 0.65f, liqTop + 16f * sc, tankPod.right, liqTop)
                 lineTo(tankPod.right, tankPod.bottom); close()
             }
             canvas.drawPath(wavePath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.shader = LinearGradient(0f, liqTop, 0f, tankPod.bottom, Color.argb(210, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.argb(220, Color.red(st.c2), Color.green(st.c2), Color.blue(st.c2)), Shader.TileMode.CLAMP)
             })
-            // Graduation ticks on right wall of storage tank
             val grP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(95, 255, 255, 255); this.strokeWidth = 2f * sc }
             for (g in 1..4) {
                 val gy = tankPod.top + tankPod.height() * (g / 5f)
@@ -1408,7 +1576,6 @@ object NovaPremiumWidgetsHub {
             val fmS = stValP.fontMetrics
             canvas.drawText("$storPct%", tankPod.centerX(), (tankPod.centerY() + 18f * sc) - (fmS.ascent + fmS.descent) / 2f, stValP)
 
-            // ZONE 3 (RIGHT 28%): LIVE 5G+ SIGNAL TOWER MATRIX
             val netL = tankPod.right + gap
             val netPod = RectF(netL, podTop, w - inPad, podBot)
             canvas.drawRoundRect(netPod, 28f * sc, 28f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(175, 4, 6, 12) })
@@ -1423,7 +1590,6 @@ object NovaPremiumWidgetsHub {
                 this.color = if (netTitle == "OFF") Color.parseColor("#EF4444") else Color.parseColor("#34D399")
             })
 
-            // 5 Ascending 3D Glowing Signal Tower Bars
             val bars = 5
             val bGap = 10f * sc
             val bAreaL = netPod.left + 22f * sc; val bAreaR = netPod.right - 22f * sc
@@ -1452,7 +1618,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #7: LIQUID PLASMA BATTERY (2x2 — Sloshing Dual-Wave Liquid Plasma + Rising Energy Bubbles + Power Bolt!)
+    // #7: LIQUID PLASMA BATTERY (2x2)
     fun renderBatteryPulseRing(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 600)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1471,10 +1637,8 @@ object NovaPremiumWidgetsHub {
             val cWave1 = if (charging) Color.parseColor("#10B981") else st.c2
             val cWave2 = if (charging) Color.parseColor("#34D399") else st.c1
 
-            // Back Translucent Plasma Wave
             val backWave = Path().apply {
-                moveTo(rect.left, rect.bottom)
-                lineTo(rect.left, surfY - waveAmp * 0.3f)
+                moveTo(rect.left, rect.bottom); lineTo(rect.left, surfY - waveAmp * 0.3f)
                 cubicTo(rect.left + rect.width() * 0.30f, surfY + waveAmp * 1.15f, rect.left + rect.width() * 0.70f, surfY - waveAmp * 1.25f, rect.right, surfY + waveAmp * 0.25f)
                 lineTo(rect.right, rect.bottom); close()
             }
@@ -1482,10 +1646,8 @@ object NovaPremiumWidgetsHub {
                 this.color = Color.argb(95, Color.red(cWave2), Color.green(cWave2), Color.blue(cWave2))
             })
 
-            // Front Rich Liquid Plasma Volume
             val frontWave = Path().apply {
-                moveTo(rect.left, rect.bottom)
-                lineTo(rect.left, surfY + waveAmp * 0.2f)
+                moveTo(rect.left, rect.bottom); lineTo(rect.left, surfY + waveAmp * 0.2f)
                 cubicTo(rect.left + rect.width() * 0.32f, surfY - waveAmp * 1.2f, rect.left + rect.width() * 0.68f, surfY + waveAmp * 1.1f, rect.right, surfY - waveAmp * 0.2f)
                 lineTo(rect.right, rect.bottom); close()
             }
@@ -1501,7 +1663,6 @@ object NovaPremiumWidgetsHub {
                 )
             })
 
-            // Glowing Plasma Meniscus Rim Line
             val rimLine = Path().apply {
                 moveTo(rect.left, surfY + waveAmp * 0.2f)
                 cubicTo(rect.left + rect.width() * 0.32f, surfY - waveAmp * 1.2f, rect.left + rect.width() * 0.68f, surfY + waveAmp * 1.1f, rect.right, surfY - waveAmp * 0.2f)
@@ -1510,7 +1671,6 @@ object NovaPremiumWidgetsHub {
                 this.style = Paint.Style.STROKE; this.strokeWidth = 4.5f; this.color = Color.argb(215, 255, 255, 255)
             })
 
-            // Rising Glowing Energy Bubbles inside Liquid
             val bubP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(145, 255, 255, 255) }
             val bubStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.0f; this.color = Color.argb(200, 255, 255, 255) }
             for (b in arrayOf(
@@ -1527,7 +1687,6 @@ object NovaPremiumWidgetsHub {
                 }
             }
 
-            // Top-Left Label + Top-Right Charging Bolt Medallion
             canvas.drawText("PLASMA", pad + m * 0.075f, pad + m * 0.115f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.argb(210, 255, 255, 255); this.textSize = m * 0.042f; this.letterSpacing = 0.14f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -1545,7 +1704,6 @@ object NovaPremiumWidgetsHub {
             }
             canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = if (charging) Color.parseColor("#34D399") else Color.parseColor("#FACC15") })
 
-            // Giant Crisp Percentage Typography (guaranteed readable over any liquid level via soft dark halo!)
             val cx = w / 2f; val cy = h * 0.49f
             val pctP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.WHITE; this.textSize = m * 0.265f
@@ -1555,7 +1713,6 @@ object NovaPremiumWidgetsHub {
             val fm = pctP.fontMetrics
             canvas.drawText("$batPct%", cx, cy - (fm.ascent + fm.descent) / 2f, pctP)
 
-            // Bottom Frosted Status Pill
             val pillW = w * 0.68f; val pillH = m * 0.098f
             val pRect = RectF(cx - pillW / 2f, h - pad - m * 0.068f - pillH, cx + pillW / 2f, h - pad - m * 0.068f)
             drawGlassPill(canvas, pRect, if (charging) "CHARGING LIVE" else "ENERGY CORE", m * 0.036f, cWave1, isLightCard = false, filledAccent = false)
@@ -1563,7 +1720,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #8: SPATIAL 3D PHOTO PRISM (2x2 — Dominant Photo-Color Ambient Backlight Bleed + Floating 3D Prism Deck!)
+    // #8: SPATIAL 3D PHOTO PRISM (2x2)
     fun renderStackedPhotoFolder(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 640)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1605,7 +1762,6 @@ object NovaPremiumWidgetsHub {
         val cardW = w * 0.80f; val cardH = h * 0.80f
         val cardR = m * 0.115f
 
-        // Pre-load front photo & sample its dominant color for real Spatial Ambient Backlight Bleed!
         val frontBmp = loadSampledPhoto(ctx, uris[idx], cardW.toInt().coerceAtLeast(380), cardH.toInt().coerceAtLeast(380))
         val bleedCol = if (frontBmp != null) extractDominantGlowColor(frontBmp, st.c2) else st.c2
 
@@ -1615,10 +1771,7 @@ object NovaPremiumWidgetsHub {
 
         fun drawPrismLayer(rotDeg: Float, offX: Float, offY: Float, preloaded: Bitmap?, photoUri: String?, scale: Float, borderAl: Int, isFront: Boolean) {
             if (preloaded == null && photoUri == null) return
-            c.save()
-            c.translate(cx + offX, cy + offY)
-            c.rotate(rotDeg)
-            c.scale(scale, scale)
+            c.save(); c.translate(cx + offX, cy + offY); c.rotate(rotDeg); c.scale(scale, scale)
             val cr = RectF(-cardW / 2f, -cardH / 2f, cardW / 2f, cardH / 2f)
             val cp = Path().apply { addRoundRect(cr, cardR, cardR, Path.Direction.CW) }
 
@@ -1627,15 +1780,13 @@ object NovaPremiumWidgetsHub {
                 this.maskFilter = BlurMaskFilter(20f, BlurMaskFilter.Blur.NORMAL)
             })
 
-            c.save()
-            c.clipPath(cp)
+            c.save(); c.clipPath(cp)
             val photo = preloaded ?: loadSampledPhoto(ctx, photoUri, cardW.toInt().coerceAtLeast(360), cardH.toInt().coerceAtLeast(360))
             if (photo != null) {
                 drawCenterCropPhoto(c, photo, cr, imgAlpha = 255)
                 if (preloaded == null) photo.recycle()
             }
             if (isFront) {
-                // Spatial Diagonal Prism Sheen
                 val prismGlint = Path().apply {
                     moveTo(cr.left + cardW * 0.10f, cr.top); lineTo(cr.left + cardW * 0.34f, cr.top)
                     lineTo(cr.left, cr.top + cardH * 0.36f); lineTo(cr.left, cr.top + cardH * 0.14f); close()
@@ -1677,7 +1828,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #9: SWISS EDITORIAL QUOTE POSTER (2x2 — Mixed Hollow-Outline + Bold Magazine Poster on Swiss Grid!)
+    // #9: SWISS EDITORIAL QUOTE POSTER (2x2 — Zero Emojis)
     fun renderQuotePhotoCard(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 600)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1698,7 +1849,6 @@ object NovaPremiumWidgetsHub {
             val lx = pad + m * 0.075f
             val rx = w - pad - m * 0.075f
 
-            // Top Swiss Editorial Grid Header Bar
             val headY = pad + m * 0.105f
             canvas.drawCircle(lx + m * 0.014f, headY - m * 0.012f, m * 0.014f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2 })
             canvas.drawText("ISSUE 0${qIdx + 1}", lx + m * 0.044f, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1709,11 +1859,9 @@ object NovaPremiumWidgetsHub {
                 this.color = st.textSub; this.textSize = m * 0.034f; this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             })
 
-            // Crisp Horizontal Swiss Grid Rule
             val ruleTop = headY + m * 0.036f
             canvas.drawLine(lx, ruleTop, rx, ruleTop, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.strokeWidth = 2.0f; this.color = Color.argb(65, 255, 255, 255) })
 
-            // Mixed Hollow-Outline + Solid Massive Condensed Swiss Poster Typography!
             val solidP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = fgMain; this.textSize = m * 0.118f
                 this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
@@ -1744,7 +1892,6 @@ object NovaPremiumWidgetsHub {
                 y += lineH
             }
 
-            // Bottom Swiss Footer Rule + Tap Cue
             val botRuleY = h - pad - m * 0.125f
             canvas.drawLine(lx, botRuleY, rx, botRuleY, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.strokeWidth = 1.8f; this.color = Color.argb(52, 255, 255, 255) })
 
@@ -1753,7 +1900,7 @@ object NovaPremiumWidgetsHub {
                 this.color = st.textSub; this.textSize = m * 0.030f; this.letterSpacing = 0.12f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             })
-            canvas.drawText("TAP NEXT →", rx, footY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawText("TAP NEXT >", rx, footY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = st.c2; this.textSize = m * 0.032f; this.letterSpacing = 0.10f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             })
@@ -1761,7 +1908,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #10: HOLOGRAPHIC HUNTER LICENSE (2x2 — Foil Shimmer Bands + Crowned DP + Slashed Metallic Rank Plate + Segmented XP!)
+    // #10: EDITABLE CUSTOM ID CARD (2x2 — 100% Editable, Zero System Dependency, Zero Emojis!)
     fun renderProfileRankCard(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 600)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1775,14 +1922,11 @@ object NovaPremiumWidgetsHub {
         val fgMain = if (hasBg) Color.WHITE else st.textMain
         val fgSub = if (hasBg) Color.parseColor("#CBD5E1") else st.textSub
 
-        val snap = NovaSystemEngine.getSnapshot(ctx)
-        val prefs = PrefsManager(ctx)
-        val dpUri = prefs.devPhotoUri
-        val xpSpan = (snap.rank.nextXp - snap.rank.minXp).coerceAtLeast(1)
-        val xpFrac = ((snap.totalXp - snap.rank.minXp).toFloat() / xpSpan.toFloat()).coerceIn(0.06f, 1f)
+        val cid = getCustomIdConfig(ctx)
+        val dpUri = PrefsManager(ctx).devPhotoUri
+        val xpFrac = (cid.progressPct / 100f).coerceIn(0.05f, 1f)
 
         drawPremiumCardShell(ctx, c, rect, m * 0.14f, st, photoUri = bgPhotoUri, scrimAlpha = 165) { canvas ->
-            // Collectible Diagonal Holographic Foil Shimmer Bands
             val foil1 = Path().apply {
                 moveTo(w * 0.45f, pad); lineTo(w * 0.62f, pad)
                 lineTo(w * 0.22f, h - pad); lineTo(w * 0.05f, h - pad); close()
@@ -1799,19 +1943,17 @@ object NovaPremiumWidgetsHub {
             val leftX = pad + m * 0.068f
             val rightX = w - pad - m * 0.068f
 
-            // Top License Header Bar
             val headY = pad + m * 0.095f
             canvas.drawCircle(leftX + m * 0.012f, headY - m * 0.010f, m * 0.012f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor("#34D399") })
-            canvas.drawText("HUNTER ID", leftX + m * 0.036f, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawText("CUSTOM ID", leftX + m * 0.036f, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = st.textSub; this.textSize = m * 0.032f; this.letterSpacing = 0.12f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             })
-            canvas.drawText("#NP-12", rightX, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawText(cid.idCode.uppercase(Locale.ENGLISH), rightX, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = st.c2; this.textSize = m * 0.032f; this.letterSpacing = 0.10f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             })
 
-            // Left: Crowned Circular DP Avatar
             val r = m * 0.145f
             val dpCx = leftX + r + m * 0.008f
             val dpCy = headY + m * 0.075f + r
@@ -1831,7 +1973,7 @@ object NovaPremiumWidgetsHub {
                     this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
                 }
                 val fmI = initP.fontMetrics
-                canvas.drawText(snap.playerName.take(1).uppercase(Locale.ENGLISH), dpCx, dpCy - (fmI.ascent + fmI.descent) / 2f, initP)
+                canvas.drawText(cid.displayName.take(1).uppercase(Locale.ENGLISH), dpCx, dpCy - (fmI.ascent + fmI.descent) / 2f, initP)
             }
             canvas.restore()
 
@@ -1840,19 +1982,19 @@ object NovaPremiumWidgetsHub {
                 this.shader = LinearGradient(dpCx - r, dpCy - r, dpCx + r, dpCy + r, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
 
-            // Mini Gold Crown above DP
-            val crS = m * 0.036f; val crY = dpCy - r - crS * 0.50f
-            val cr = Path().apply {
-                moveTo(dpCx - crS * 0.95f, crY + crS * 0.45f); lineTo(dpCx - crS * 1.1f, crY - crS * 0.45f)
-                lineTo(dpCx - crS * 0.38f, crY + crS * 0.06f); lineTo(dpCx, crY - crS * 0.72f)
-                lineTo(dpCx + crS * 0.38f, crY + crS * 0.06f); lineTo(dpCx + crS * 1.1f, crY - crS * 0.45f)
-                lineTo(dpCx + crS * 0.95f, crY + crS * 0.45f); close()
+            if (cid.showCrown) {
+                val crS = m * 0.036f; val crY = dpCy - r - crS * 0.50f
+                val cr = Path().apply {
+                    moveTo(dpCx - crS * 0.95f, crY + crS * 0.45f); lineTo(dpCx - crS * 1.1f, crY - crS * 0.45f)
+                    lineTo(dpCx - crS * 0.38f, crY + crS * 0.06f); lineTo(dpCx, crY - crS * 0.72f)
+                    lineTo(dpCx + crS * 0.38f, crY + crS * 0.06f); lineTo(dpCx + crS * 1.1f, crY - crS * 0.45f)
+                    lineTo(dpCx + crS * 0.95f, crY + crS * 0.45f); close()
+                }
+                canvas.drawPath(cr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = LinearGradient(dpCx - crS, crY - crS, dpCx + crS, crY + crS, Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Shader.TileMode.CLAMP)
+                })
             }
-            canvas.drawPath(cr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.shader = LinearGradient(dpCx - crS, crY - crS, dpCx + crS, crY + crS, Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Shader.TileMode.CLAMP)
-            })
 
-            // Right: SLASHED METALLIC PARALLELOGRAM RANK PLATE + GOLD COINS PILL
             val plateL = dpCx + r + m * 0.055f
             val plateTop = dpCy - r + m * 0.010f
             val plateH = m * 0.148f
@@ -1865,9 +2007,9 @@ object NovaPremiumWidgetsHub {
                 this.shader = LinearGradient(plateL, plateTop, rightX, plateTop + plateH, st.c2, st.c1, Shader.TileMode.CLAMP)
             })
             val plateInk = NovaWidgetEffectsEngine.contrastTextOn(st.c2)
-            val rkTxt = "${snap.rank.code}-RANK"
+            val rkTxt = cid.badgePlate.uppercase(Locale.ENGLISH).take(10)
             val rkP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = plateInk; this.textSize = m * 0.064f
+                this.color = plateInk; this.textSize = if (rkTxt.length > 7) m * 0.052f else m * 0.064f
                 this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); this.textAlign = Paint.Align.CENTER
             }
             val fmR = rkP.fontMetrics
@@ -1875,28 +2017,25 @@ object NovaPremiumWidgetsHub {
 
             val coinTop = plateTop + plateH + m * 0.028f
             val coinR = RectF(plateL, coinTop, rightX, coinTop + m * 0.072f)
-            drawGlassPill(canvas, coinR, "${snap.coins} COINS", m * 0.032f, Color.parseColor("#FACC15"), isLightCard = false, filledAccent = false)
+            drawGlassPill(canvas, coinR, cid.miniPill.uppercase(Locale.ENGLISH).take(12), m * 0.031f, Color.parseColor("#FACC15"), isLightCard = false, filledAccent = false)
 
-            // Middle: Bold Player Name + Title
             val nameY = dpCy + r + m * 0.105f
             val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = fgMain; this.textSize = m * 0.072f; this.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             }
-            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(snap.playerName, nameP, rightX - leftX), leftX, nameY, nameP)
+            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(cid.displayName, nameP, rightX - leftX), leftX, nameY, nameP)
 
-            val subTitle = snap.equippedTitle.uppercase(Locale.ENGLISH)
             val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = st.c2; this.textSize = m * 0.034f; this.letterSpacing = 0.08f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             }
-            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(subTitle, subP, rightX - leftX), leftX, nameY + m * 0.052f, subP)
+            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(cid.roleText.uppercase(Locale.ENGLISH), subP, rightX - leftX), leftX, nameY + m * 0.052f, subP)
 
-            // Bottom: 10-Cell Segmented XP Bar + Footer Readout
             val barY = h - pad - m * 0.140f
             val barH = m * 0.024f
             val cells = 10; val cGap = m * 0.011f
             val cellW = ((rightX - leftX) - cGap * (cells - 1)) / cells
-            val litCells = (xpFrac * cells).roundToInt().coerceIn(1, cells)
+            val litCells = (xpFrac * cells).roundToInt().coerceIn(0, cells)
             val xpP = Paint(Paint.ANTI_ALIAS_FLAG)
             for (ci in 0 until cells) {
                 val sx = leftX + ci * (cellW + cGap)
@@ -1913,10 +2052,10 @@ object NovaPremiumWidgetsHub {
             val footP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = fgSub; this.textSize = m * 0.036f; this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             }
-            canvas.drawText("${snap.totalXp} XP", leftX, footY, footP)
+            canvas.drawText(cid.leftStat.uppercase(Locale.ENGLISH).take(14), leftX, footY, footP)
             footP.textAlign = Paint.Align.RIGHT
             footP.color = Color.parseColor("#34D399")
-            canvas.drawText("${snap.streakDays}d STREAK", rightX, footY, footP)
+            canvas.drawText(cid.rightStat.uppercase(Locale.ENGLISH).take(14), rightX, footY, footP)
         }
         return bmp
     }
@@ -1949,6 +2088,9 @@ class CyberFlipClockWidgetProvider : AppWidgetProvider() {
     }
 }
 
+/**
+ * Dual-Pod Mechanical Chrono Provider — Uses Native Android 12+ AnalogClock for EXACT 1-Second Smooth Ticking!
+ */
 class OrbitalSkyClockWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
@@ -1969,7 +2111,32 @@ class OrbitalSkyClockWidgetProvider : AppWidgetProvider() {
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
             val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderOrbitalSkyClock(ctx, wDp, hDp), WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 11101 + id))
+            val views = RemoteViews(ctx.packageName, R.layout.widget_dual_pod_chrono)
+            val clockPi = WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 11101 + id)
+            val weatherPi = WidgetRefreshHelper.buildDirectPhoneWeatherPendingIntent(ctx, 11151 + id)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                views.setViewVisibility(R.id.ivDualPodFallback, View.GONE)
+                views.setViewVisibility(R.id.dualPodLiveContainer, View.VISIBLE)
+                val dialBmp = NovaPremiumWidgetsHub.renderNativeAnalogDialBitmap(ctx, 460, tourbillon = false)
+                val hrBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "hour", 460)
+                val minBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "minute", 460)
+                val secBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "second", 460)
+                views.setIcon(R.id.dualPodAnalogClock, "setDial", Icon.createWithBitmap(dialBmp))
+                views.setIcon(R.id.dualPodAnalogClock, "setHourHand", Icon.createWithBitmap(hrBmp))
+                views.setIcon(R.id.dualPodAnalogClock, "setMinuteHand", Icon.createWithBitmap(minBmp))
+                views.setIcon(R.id.dualPodAnalogClock, "setSecondHand", Icon.createWithBitmap(secBmp))
+                val wxBmp = NovaPremiumWidgetsHub.renderDualPodWeatherPodOnly(ctx, ((wDp * 54) / 100).coerceAtLeast(140), hDp)
+                views.setImageViewBitmap(R.id.ivDualPodWeather, wxBmp)
+                views.setOnClickPendingIntent(R.id.dualPodClockSlot, clockPi)
+                views.setOnClickPendingIntent(R.id.ivDualPodWeather, weatherPi)
+            } else {
+                views.setViewVisibility(R.id.dualPodLiveContainer, View.GONE)
+                views.setViewVisibility(R.id.ivDualPodFallback, View.VISIBLE)
+                views.setImageViewBitmap(R.id.ivDualPodFallback, NovaPremiumWidgetsHub.renderOrbitalSkyClock(ctx, wDp, hDp))
+                views.setOnClickPendingIntent(R.id.dualPodRoot, clockPi)
+            }
+            WidgetRefreshHelper.safeUpdate(mgr, id, views)
         }
     }
 }
@@ -2187,7 +2354,7 @@ class ProfileRankCardWidgetProvider : AppWidgetProvider() {
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
             val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderProfileRankCard(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, NovaSystemEngine.ACTION_OPEN_SYSTEM, 11901 + id))
+            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderProfileRankCard(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_ID_EDITOR, 11901 + id))
         }
     }
 }

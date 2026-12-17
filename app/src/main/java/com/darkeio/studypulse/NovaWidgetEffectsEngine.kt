@@ -1,21 +1,26 @@
 package com.darkeio.studypulse
 
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ComposeShader
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
@@ -25,27 +30,43 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * NovaWidgetEffectsEngine v6.0 — Standalone OMEGA-22 Widget Studio (Zero System/Coins Dependency, Zero Emojis!)
+ * NovaWidgetEffectsEngine v7.0 — OMEGA-MAX Color Wheel & Per-Widget Customization Engine
  *
- * - Default Preset: Nothing OS (Carbon Jet Black + Pure White + Signature Red #EF4444), Darkness 99%, Snow OFF.
- * - 5 Pro Palettes (1-tap live switch):
- *   Nothing OS, Obsidian Cyan, Monarch Gold, Red Gate, Arctic Frost.
- * - Full Custom Settings: Darkness (45%..100%), Ambient Glow (0%..100%), Specular Rim (0%..100%),
- *   Custom 1-Colour or 2-Colour Gradient + #HEX Picker, and Built-In Free Effects Picker (Snow, Icicles, White Ice,
- *   Sakura, Fireflies, Galaxy, Magical Aurora — all 100% free!).
+ * Upgrades in v7.0:
+ * - Interactive 360-degree HSV Color Wheel (drag anywhere to pick exact hue + saturation + brightness + #HEX!)
+ * - Centralized Per-Widget Customization Store (BG Photo, Photo Scrim 20%..92%, Editable Google Logo 5 Modes,
+ *   Custom Monogram/Logo URI, 3-Mode Charging Override, Music Deck Style, Daily Routine Checklist!)
+ * - Ultra-Optimized Preview View (auto-pauses when hidden, zero per-frame heavy allocations -> zero app lag!)
+ * - 100% Standalone (Zero System/Coins dependency, Zero Emojis!)
  */
 object NovaWidgetEffectsEngine {
 
     private const val PREFS_NAME = "novapulse_widget_style_v4"
+    private const val META_PREFS_NAME = "novapulse_widget_meta_v7"
     private const val KEY_ACTIVE_EFFECT = "active_widget_effect_id"
+
+    const val GOOGLE_LOGO_CLASSIC_4C = 0
+    const val GOOGLE_LOGO_NOTHING_MONO = 1
+    const val GOOGLE_LOGO_NEON_GRAD = 2
+    const val GOOGLE_LOGO_MONOGRAM = 3
+    const val GOOGLE_LOGO_CUSTOM_PHOTO = 4
+
+    const val MUSIC_STYLE_VINYL = 0
+    const val MUSIC_STYLE_RIBBON = 1
+    const val MUSIC_STYLE_NOTHING = 2
 
     data class PalettePreset(
         val id: String,
@@ -89,6 +110,28 @@ object NovaWidgetEffectsEngine {
         val paletteId: String = "nothing_os"
     )
 
+    data class WidgetCustomMeta(
+        val bgPhotoUri: String = "",
+        val scrimPct: Int = 64,              // 20..92
+        val customTitle: String = "",
+        val customSubtitle: String = ""
+    )
+
+    data class GoogleWidgetConfig(
+        val logoMode: Int = GOOGLE_LOGO_CLASSIC_4C,
+        val monogram: String = "A",
+        val customLogoUri: String = "",
+        val promptText: String = "",
+        val bgPhotoUri: String = "",
+        val scrimPct: Int = 66
+    )
+
+    data class RoutineTaskItem(
+        val title: String,
+        val timeTag: String,
+        val done: Boolean
+    )
+
     val COLOR_SWATCHES = listOf(
         "#F8FAFC" to "Nothing White",
         "#EF4444" to "Nothing Red",
@@ -105,6 +148,119 @@ object NovaWidgetEffectsEngine {
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    private fun metaPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(META_PREFS_NAME, Context.MODE_PRIVATE)
+
+    // ================= PER-WIDGET META, GOOGLE LOGO, CHARGING & ROUTINE STORAGE =================
+
+    fun getWidgetMeta(ctx: Context, widgetKey: String): WidgetCustomMeta {
+        val p = metaPrefs(ctx)
+        return WidgetCustomMeta(
+            bgPhotoUri = p.getString("bg_$widgetKey", "") ?: "",
+            scrimPct = p.getInt("scrim_$widgetKey", 64).coerceIn(20, 92),
+            customTitle = p.getString("title_$widgetKey", "") ?: "",
+            customSubtitle = p.getString("sub_$widgetKey", "") ?: ""
+        )
+    }
+
+    fun saveWidgetMeta(ctx: Context, widgetKey: String, meta: WidgetCustomMeta) {
+        metaPrefs(ctx).edit()
+            .putString("bg_$widgetKey", meta.bgPhotoUri.trim())
+            .putInt("scrim_$widgetKey", meta.scrimPct.coerceIn(20, 92))
+            .putString("title_$widgetKey", meta.customTitle.trim())
+            .putString("sub_$widgetKey", meta.customSubtitle.trim())
+            .apply()
+    }
+
+    fun getGoogleWidgetConfig(ctx: Context): GoogleWidgetConfig {
+        val p = metaPrefs(ctx)
+        return GoogleWidgetConfig(
+            logoMode = p.getInt("g_logo_mode", GOOGLE_LOGO_CLASSIC_4C).coerceIn(0, 4),
+            monogram = p.getString("g_monogram", "A")?.takeIf { it.isNotBlank() } ?: "A",
+            customLogoUri = p.getString("g_logo_uri", "") ?: "",
+            promptText = p.getString("g_prompt", "") ?: "",
+            bgPhotoUri = p.getString("g_bg_uri", "") ?: "",
+            scrimPct = p.getInt("g_scrim", 66).coerceIn(20, 92)
+        )
+    }
+
+    fun saveGoogleWidgetConfig(ctx: Context, cfg: GoogleWidgetConfig) {
+        metaPrefs(ctx).edit()
+            .putInt("g_logo_mode", cfg.logoMode.coerceIn(0, 4))
+            .putString("g_monogram", cfg.monogram.trim().take(3).ifBlank { "A" })
+            .putString("g_logo_uri", cfg.customLogoUri.trim())
+            .putString("g_prompt", cfg.promptText.trim())
+            .putString("g_bg_uri", cfg.bgPhotoUri.trim())
+            .putInt("g_scrim", cfg.scrimPct.coerceIn(20, 92))
+            .apply()
+    }
+
+    fun getChargeModeOverride(ctx: Context): String {
+        return metaPrefs(ctx).getString("charge_mode_override", "auto") ?: "auto"
+    }
+
+    fun setChargeModeOverride(ctx: Context, mode: String) {
+        val clean = when (mode.lowercase(Locale.ENGLISH)) {
+            "low", "smart", "hyper" -> mode.lowercase(Locale.ENGLISH)
+            else -> "auto"
+        }
+        metaPrefs(ctx).edit().putString("charge_mode_override", clean).apply()
+    }
+
+    fun getMusicDeckStyle(ctx: Context): Int {
+        return metaPrefs(ctx).getInt("music_deck_style", MUSIC_STYLE_VINYL).coerceIn(0, 2)
+    }
+
+    fun setMusicDeckStyle(ctx: Context, styleIdx: Int) {
+        metaPrefs(ctx).edit().putInt("music_deck_style", styleIdx.coerceIn(0, 2)).apply()
+    }
+
+    fun getRoutineTasks(ctx: Context): MutableList<RoutineTaskItem> {
+        val raw = metaPrefs(ctx).getString("routine_tasks_json", "") ?: ""
+        val out = mutableListOf<RoutineTaskItem>()
+        if (raw.isNotBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val t = o.optString("t", "").trim()
+                    if (t.isNotBlank()) {
+                        out.add(RoutineTaskItem(t, o.optString("tm", ""), o.optBoolean("d", false)))
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        if (out.isEmpty()) {
+            out.add(RoutineTaskItem("Morning Revision", "05:30", true))
+            out.add(RoutineTaskItem("Physics Numericals", "19:00", false))
+            out.add(RoutineTaskItem("Organic Reactions", "20:30", false))
+            out.add(RoutineTaskItem("Math PYQ Set", "21:30", false))
+        }
+        return out
+    }
+
+    fun saveRoutineTasks(ctx: Context, list: List<RoutineTaskItem>) {
+        val arr = JSONArray()
+        list.take(6).forEach {
+            arr.put(JSONObject().apply {
+                put("t", it.title.trim())
+                put("tm", it.timeTag.trim())
+                put("d", it.done)
+            })
+        }
+        metaPrefs(ctx).edit().putString("routine_tasks_json", arr.toString()).apply()
+    }
+
+    fun toggleRoutineTaskAt(ctx: Context, index: Int) {
+        val list = getRoutineTasks(ctx)
+        if (index in list.indices) {
+            val old = list[index]
+            list[index] = old.copy(done = !old.done)
+            saveRoutineTasks(ctx, list)
+        }
+    }
+
     fun getActiveEffectId(ctx: Context): String {
         return prefs(ctx).getString(KEY_ACTIVE_EFFECT, "none") ?: "none"
     }
@@ -112,7 +268,6 @@ object NovaWidgetEffectsEngine {
     fun setActiveEffectId(ctx: Context, effectId: String) {
         val clean = effectId.ifBlank { "none" }
         prefs(ctx).edit().putString(KEY_ACTIVE_EFFECT, clean).apply()
-        // Quietly mirror to legacy pref so CyberWidgetRenderer stays synced too
         try {
             ctx.applicationContext
                 .getSharedPreferences("novapulse_solo_system_v1", Context.MODE_PRIVATE)
@@ -133,9 +288,10 @@ object NovaWidgetEffectsEngine {
         }
     }
 
-    /**
-     * Auto-Contrast Ink Engine: dark jet ink on bright fills, pure white ink on dark fills.
-     */
+    fun colorToHex(color: Int): String {
+        return String.format(Locale.ENGLISH, "#%02X%02X%02X", Color.red(color), Color.green(color), Color.blue(color))
+    }
+
     fun contrastTextOn(bgColor: Int): Int {
         val lum = (0.299 * Color.red(bgColor) + 0.587 * Color.green(bgColor) + 0.114 * Color.blue(bgColor)) / 255.0
         return if (lum > 0.60) Color.parseColor("#04060A") else Color.WHITE
@@ -211,7 +367,236 @@ object NovaWidgetEffectsEngine {
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
 
-    // ================= FREE EFFECTS PICKER DIALOG (ZERO COINS / ZERO SYSTEM!) =================
+    // ================= INTERACTIVE 360-DEGREE HSV COLOR WHEEL VIEW =================
+
+    class ColorWheelView(context: Context) : View(context) {
+        var onColorChanged: ((Int) -> Unit)? = null
+
+        private val hsv = floatArrayOf(0f, 0.85f, 1f)
+        private val wheelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val darkMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = Color.argb(120, 255, 255, 255)
+        }
+        private val knobFill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val knobOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 5f
+            color = Color.WHITE
+        }
+        private val knobInner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.parseColor("#AA000000")
+        }
+
+        private var cx = 0f
+        private var cy = 0f
+        private var radius = 0f
+
+        fun setColor(color: Int) {
+            Color.colorToHSV(color, hsv)
+            invalidate()
+        }
+
+        fun setValueBrightness(v: Float) {
+            hsv[2] = v.coerceIn(0.08f, 1f)
+            invalidate()
+            onColorChanged?.invoke(getCurrentColor())
+        }
+
+        fun getValueBrightness(): Float = hsv[2]
+
+        fun getCurrentColor(): Int = Color.HSVToColor(hsv)
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            cx = w / 2f
+            cy = h / 2f
+            radius = (min(w, h) / 2f - 18f).coerceAtLeast(24f)
+
+            val hueColors = intArrayOf(
+                Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN,
+                Color.BLUE, Color.MAGENTA, Color.RED
+            )
+            val sweep = SweepGradient(cx, cy, hueColors, null)
+            val satRadial = RadialGradient(
+                cx, cy, radius,
+                Color.WHITE, Color.argb(0, 255, 255, 255),
+                Shader.TileMode.CLAMP
+            )
+            wheelPaint.shader = ComposeShader(sweep, satRadial, PorterDuff.Mode.SRC_OVER)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (radius <= 0f) return
+
+            canvas.drawCircle(cx, cy, radius, wheelPaint)
+            val darkAlpha = ((1f - hsv[2]) * 230f).toInt().coerceIn(0, 230)
+            if (darkAlpha > 2) {
+                darkMaskPaint.color = Color.argb(darkAlpha, 0, 0, 0)
+                canvas.drawCircle(cx, cy, radius, darkMaskPaint)
+            }
+            canvas.drawCircle(cx, cy, radius, rimPaint)
+
+            val angRad = Math.toRadians(hsv[0].toDouble())
+            val dist = hsv[1].coerceIn(0f, 1f) * radius
+            val kx = cx + (cos(angRad) * dist).toFloat()
+            val ky = cy + (sin(angRad) * dist).toFloat()
+
+            knobFill.color = getCurrentColor()
+            canvas.drawCircle(kx, ky, 16f, knobFill)
+            canvas.drawCircle(kx, ky, 16f, knobOuter)
+            canvas.drawCircle(kx, ky, 19f, knobInner)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val dx = event.x - cx
+                    val dy = event.y - cy
+                    var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    if (deg < 0f) deg += 360f
+                    val sat = (hypot(dx, dy) / radius.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    hsv[0] = deg
+                    hsv[1] = sat
+                    invalidate()
+                    onColorChanged?.invoke(getCurrentColor())
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+    }
+
+    /**
+     * Opens the Interactive 360-degree Color Wheel + Brightness Slider + Live #HEX Picker Dialog!
+     */
+    fun showColorWheelPickerDialog(
+        activity: Activity,
+        title: String,
+        initialHex: String,
+        onPicked: (String) -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+
+        var pickedColor = parseColorSafe(initialHex, Color.parseColor("#EF4444"))
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.parseColor("#080D18"))
+            setPadding(px(18), px(14), px(18), px(10))
+        }
+
+        val previewRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = px(12)
+            }
+        }
+        val swatchBox = View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(px(46), px(46)).apply { marginEnd = px(12) }
+            background = GradientDrawable().apply {
+                cornerRadius = px(14).toFloat()
+                setColor(pickedColor)
+                setStroke(px(2), Color.WHITE)
+            }
+        }
+        val etHex = EditText(activity).apply {
+            setText(colorToHex(pickedColor))
+            hint = "#EF4444"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = px(12).toFloat()
+                setColor(Color.parseColor("#141E32"))
+                setStroke(px(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(px(12), px(10), px(12), px(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        previewRow.addView(swatchBox)
+        previewRow.addView(etHex)
+        root.addView(previewRow)
+
+        val wheel = ColorWheelView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(px(236), px(236)).apply {
+                topMargin = px(2); bottomMargin = px(10)
+            }
+            setColor(pickedColor)
+        }
+        root.addView(wheel)
+
+        val lblVal = TextView(activity).apply {
+            text = "Brightness: ${(wheel.getValueBrightness() * 100).toInt()}%"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 11f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val sbVal = SeekBar(activity).apply {
+            max = 92
+            progress = ((wheel.getValueBrightness() - 0.08f) * 100f).toInt().coerceIn(0, 92)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = px(4); bottomMargin = px(6)
+            }
+        }
+        root.addView(lblVal)
+        root.addView(sbVal)
+
+        fun updateVisuals(col: Int) {
+            pickedColor = col
+            swatchBox.background = GradientDrawable().apply {
+                cornerRadius = px(14).toFloat()
+                setColor(col)
+                setStroke(px(2), Color.WHITE)
+            }
+            val hx = colorToHex(col)
+            if (etHex.text.toString() != hx) {
+                etHex.setText(hx)
+                etHex.setSelection(hx.length)
+            }
+        }
+
+        wheel.onColorChanged = { col -> updateVisuals(col) }
+        sbVal.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                val v = (0.08f + p / 100f).coerceIn(0.08f, 1f)
+                lblVal.text = "Brightness: ${(v * 100).toInt()}%"
+                if (fromUser) wheel.setValueBrightness(v)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setView(root)
+            .setPositiveButton("Use Colour") { _, _ ->
+                val typed = etHex.text.toString().trim()
+                val finalCol = parseColorSafe(typed, pickedColor)
+                onPicked(colorToHex(finalCol))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ================= FREE EFFECTS PICKER DIALOG =================
 
     fun showEffectsPickerDialog(activity: Activity, onEffectSelected: () -> Unit) {
         val current = getActiveEffectId(activity)
@@ -232,7 +617,7 @@ object NovaWidgetEffectsEngine {
             .show()
     }
 
-    // ================= REAL VISUAL PARTICLE EFFECT RENDERERS (CRISP 3D SNOW + CINEMATIC EFFECTS) =================
+    // ================= REAL VISUAL PARTICLE EFFECT RENDERERS =================
 
     fun drawWidgetEffectOverlay(
         c: Canvas,
@@ -307,16 +692,12 @@ object NovaWidgetEffectsEngine {
             .coerceIn(8f, if (heavy) 34f else 22f)
 
         val snowCap = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(w, 0f)
-            lineTo(w, capDepth * 0.88f)
+            moveTo(0f, 0f); lineTo(w, 0f); lineTo(w, capDepth * 0.88f)
             cubicTo(w * 0.82f, capDepth * 1.60f, w * 0.64f, capDepth * 0.42f, w * 0.44f, capDepth * 1.44f)
-            cubicTo(w * 0.25f, capDepth * 1.85f, w * 0.11f, capDepth * 0.60f, 0f, capDepth * 1.12f)
-            close()
+            cubicTo(w * 0.25f, capDepth * 1.85f, w * 0.11f, capDepth * 0.60f, 0f, capDepth * 1.12f); close()
         }
 
-        c.save()
-        c.translate(0f, 3.2f)
+        c.save(); c.translate(0f, 3.2f)
         c.drawPath(snowCap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(((if (heavy) 92 else 55) * mult).toInt().coerceIn(18, 108), 56, 189, 248)
         })
@@ -330,8 +711,7 @@ object NovaWidgetEffectsEngine {
                     Color.argb(((if (heavy) 232 else 165) * mult).toInt().coerceIn(70, 240), 232, 246, 255),
                     Color.argb(((if (heavy) 145 else 82) * mult).toInt().coerceIn(30, 165), 186, 230, 253)
                 ),
-                floatArrayOf(0f, 0.62f, 1f),
-                Shader.TileMode.CLAMP
+                floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP
             )
         })
 
@@ -339,44 +719,32 @@ object NovaWidgetEffectsEngine {
             shader = LinearGradient(
                 0f, 0f, 0f, capDepth * 2.8f,
                 Color.argb((242 * mult).toInt().coerceIn(100, 250), 250, 253, 255),
-                Color.argb((110 * mult).toInt().coerceIn(38, 140), 125, 211, 252),
-                Shader.TileMode.CLAMP
+                Color.argb((110 * mult).toInt().coerceIn(38, 140), 125, 211, 252), Shader.TileMode.CLAMP
             )
         }
         val glintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb((220 * mult).toInt().coerceIn(80, 235), 255, 255, 255)
-            strokeWidth = 1.6f
-            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 1.6f; strokeCap = Paint.Cap.ROUND
         }
         val icicleXs = if (heavy) {
             if (isSlim) floatArrayOf(0.09f, 0.25f, 0.44f, 0.66f, 0.87f)
             else floatArrayOf(0.08f, 0.21f, 0.36f, 0.54f, 0.73f, 0.89f)
-        } else {
-            floatArrayOf(0.16f, 0.56f, 0.85f)
-        }
+        } else floatArrayOf(0.16f, 0.56f, 0.85f)
         icicleXs.forEachIndexed { idx, frac ->
             val ix = w * frac
             val iw = (capDepth * (if (heavy) 0.27f else 0.19f)).coerceIn(3.4f, 8.6f)
             val ih = capDepth * (if (heavy) (if (idx % 2 == 0) 1.52f else 1.05f) else 0.84f)
             val topY = capDepth * 0.76f
-            val ic = Path().apply {
-                moveTo(ix - iw, topY)
-                lineTo(ix + iw, topY)
-                lineTo(ix, topY + ih)
-                close()
-            }
+            val ic = Path().apply { moveTo(ix - iw, topY); lineTo(ix + iw, topY); lineTo(ix, topY + ih); close() }
             c.drawPath(ic, icPaint)
             c.drawLine(ix - iw * 0.26f, topY + 2f, ix - 0.4f, topY + ih * 0.75f, glintPaint)
         }
 
         val flakeR = (minOf(w, h) * (if (isSlim) 0.086f else if (heavy) 0.058f else 0.048f)).coerceIn(9f, 26f)
         val flakes = arrayOf(
-            floatArrayOf(0.92f, 0.22f, 1.06f, 215f),
-            floatArrayOf(0.07f, 0.24f, 0.84f, 190f),
-            floatArrayOf(0.91f, 0.82f, 0.78f, 175f),
-            floatArrayOf(0.09f, 0.84f, 0.74f, 165f),
-            floatArrayOf(0.49f, 0.14f, 0.68f, 155f),
-            floatArrayOf(0.75f, 0.86f, 0.64f, 150f)
+            floatArrayOf(0.92f, 0.22f, 1.06f, 215f), floatArrayOf(0.07f, 0.24f, 0.84f, 190f),
+            floatArrayOf(0.91f, 0.82f, 0.78f, 175f), floatArrayOf(0.09f, 0.84f, 0.74f, 165f),
+            floatArrayOf(0.49f, 0.14f, 0.68f, 155f), floatArrayOf(0.75f, 0.86f, 0.64f, 150f)
         )
         val count = if (heavy) flakes.size else 4
         for (i in 0 until count) {
@@ -388,14 +756,10 @@ object NovaWidgetEffectsEngine {
 
         val dotP = Paint(Paint.ANTI_ALIAS_FLAG)
         val specks = arrayOf(
-            floatArrayOf(0.15f, 0.18f, 3.0f, 190f),
-            floatArrayOf(0.34f, 0.12f, 2.5f, 165f),
-            floatArrayOf(0.62f, 0.15f, 2.9f, 175f),
-            floatArrayOf(0.84f, 0.34f, 2.8f, 155f),
-            floatArrayOf(0.06f, 0.62f, 2.6f, 145f),
-            floatArrayOf(0.66f, 0.88f, 3.0f, 155f),
-            floatArrayOf(0.24f, 0.82f, 2.5f, 145f),
-            floatArrayOf(0.94f, 0.64f, 2.7f, 160f)
+            floatArrayOf(0.15f, 0.18f, 3.0f, 190f), floatArrayOf(0.34f, 0.12f, 2.5f, 165f),
+            floatArrayOf(0.62f, 0.15f, 2.9f, 175f), floatArrayOf(0.84f, 0.34f, 2.8f, 155f),
+            floatArrayOf(0.06f, 0.62f, 2.6f, 145f), floatArrayOf(0.66f, 0.88f, 3.0f, 155f),
+            floatArrayOf(0.24f, 0.82f, 2.5f, 145f), floatArrayOf(0.94f, 0.64f, 2.7f, 160f)
         )
         val sc = (minOf(w, h) / 420f).coerceIn(0.65f, 1.30f)
         val spCount = if (heavy) specks.size else 6
@@ -418,27 +782,22 @@ object NovaWidgetEffectsEngine {
         }
     }
 
-    // ================= SAKURA, GALAXY, FIREFLIES, MAGICAL GLOW =================
-
     private fun drawSakuraPetal(c: Canvas, cx: Float, cy: Float, size: Float, rotDeg: Float, alpha: Int) {
         c.save(); c.translate(cx, cy); c.rotate(rotDeg)
         val p = Path().apply {
             moveTo(0f, -size)
             cubicTo(size * 0.92f, -size * 0.55f, size * 0.78f, size * 0.62f, 0f, size)
-            cubicTo(-size * 0.78f, size * 0.62f, -size * 0.92f, -size * 0.55f, 0f, -size)
-            close()
+            cubicTo(-size * 0.78f, size * 0.62f, -size * 0.92f, -size * 0.55f, 0f, -size); close()
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(0f, -size, 0f, size, Color.argb(alpha.coerceIn(40, 255), 255, 232, 244), Color.argb(alpha.coerceIn(40, 255), 244, 114, 182), Shader.TileMode.CLAMP)
         }
-        c.drawPath(p, fill)
-        c.restore()
+        c.drawPath(p, fill); c.restore()
     }
 
     private fun drawSakuraBlossom(c: Canvas, cx: Float, cy: Float, radius: Float, rotOffset: Float, alpha: Int) {
         for (i in 0 until 5) {
-            val ang = rotOffset + i * 72f
-            val rad = Math.toRadians(ang.toDouble())
+            val ang = rotOffset + i * 72f; val rad = Math.toRadians(ang.toDouble())
             drawSakuraPetal(c, cx + (radius * 0.56f * cos(rad)).toFloat(), cy + (radius * 0.56f * sin(rad)).toFloat(), radius * 0.54f, ang + 90f, alpha)
         }
         c.drawCircle(cx, cy, (radius * 0.24f).coerceAtLeast(2.4f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(alpha.coerceIn(110, 255), 254, 240, 138) })
@@ -544,11 +903,15 @@ object NovaWidgetEffectsEngine {
         drawGlowingButterfly(c, w * 0.12f, h * 0.80f, bSize * 0.95f, 18f, flap2, Color.parseColor("#FDE047"), Color.parseColor("#F472B6"))
     }
 
-    // ================= LIVE 60FPS ANIMATED EFFECT & PALETTE PREVIEW VIEW =================
+    // ================= ULTRA-OPTIMIZED LIVE PREVIEW VIEW (ZERO APP LAG!) =================
 
     class WidgetEffectPreviewView(context: Context) : View(context) {
         var previewEffectId: String = "none"
-            set(value) { field = value; invalidate() }
+            set(value) {
+                field = value
+                syncAnimatorState()
+                invalidate()
+            }
         var previewColorConfig: WidgetColorConfig = getWidgetColorConfig(context)
             set(value) { field = value; invalidate() }
         var previewPlayerName: String = "NovaPulse"
@@ -556,21 +919,46 @@ object NovaWidgetEffectsEngine {
 
         private var animPhase: Float = 0f
         private var animator: ValueAnimator? = null
+        private var lastFrameMs: Long = 0L
 
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            animator?.cancel()
-            animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 5200L
-                repeatCount = ValueAnimator.INFINITE
-                interpolator = LinearInterpolator()
-                addUpdateListener { animPhase = it.animatedValue as Float; invalidate() }
-                start()
+        private fun syncAnimatorState() {
+            val needsAnim = isAttachedToWindow && isShown && previewEffectId != "none" && previewEffectId.isNotBlank()
+            if (needsAnim) {
+                if (animator == null) {
+                    animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 6000L
+                        repeatCount = ValueAnimator.INFINITE
+                        interpolator = LinearInterpolator()
+                        addUpdateListener {
+                            val now = System.currentTimeMillis()
+                            if (now - lastFrameMs >= 42L) { // Smooth ~24fps cap -> ultra low CPU/GPU usage!
+                                lastFrameMs = now
+                                animPhase = it.animatedValue as Float
+                                invalidate()
+                            }
+                        }
+                        start()
+                    }
+                }
+            } else {
+                animator?.cancel()
+                animator = null
             }
         }
 
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            syncAnimatorState()
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            syncAnimatorState()
+        }
+
         override fun onDetachedFromWindow() {
-            animator?.cancel(); animator = null; super.onDetachedFromWindow()
+            animator?.cancel(); animator = null
+            super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -673,7 +1061,7 @@ object NovaWidgetEffectsEngine {
         }
     }
 
-    // ================= IN-APP OMEGA-22 WIDGET STUDIO CARD (ZERO SYSTEM, ZERO COINS, ZERO EMOJIS) =================
+    // ================= REDESIGNED IN-APP OMEGA-MAX STUDIO CARD WITH INTERACTIVE COLOR WHEEL =================
 
     fun buildColorStudioCard(
         activity: Activity,
@@ -692,7 +1080,7 @@ object NovaWidgetEffectsEngine {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F40B1120"), Color.parseColor("#FA04050A"))
+                intArrayOf(Color.parseColor("#F50B1120"), Color.parseColor("#FA04050A"))
             ).apply {
                 cornerRadius = dp(24).toFloat()
                 setStroke(dp(1), Color.parseColor("#88EF4444"))
@@ -707,11 +1095,11 @@ object NovaWidgetEffectsEngine {
         val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val hCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         hCol.addView(TextView(activity).apply {
-            text = "OMEGA-22 Widget Studio"
-            setTextColor(Color.WHITE); textSize = 15.8f; setTypeface(null, Typeface.BOLD)
+            text = "OMEGA-MAX Studio (30 Widgets)"
+            setTextColor(Color.WHITE); textSize = 15.6f; setTypeface(null, Typeface.BOLD)
         })
         hCol.addView(TextView(activity).apply {
-            text = "Nothing OS + 4 Palettes  |  Darkness 100%  |  All 22 Free"
+            text = "360° Color Wheel  |  Nothing OS  |  Ultra-Fast Preview"
             setTextColor(Color.parseColor("#94A3B8")); textSize = 10.2f
         })
         val btnResetDef = TextView(activity).apply {
@@ -729,7 +1117,7 @@ object NovaWidgetEffectsEngine {
         card.addView(headRow)
 
         val livePreview = WidgetEffectPreviewView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(134)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(126)).apply {
                 topMargin = dp(10); bottomMargin = dp(10)
             }
             previewEffectId = selectedEffectId
@@ -739,6 +1127,7 @@ object NovaWidgetEffectsEngine {
         }
         card.addView(livePreview)
 
+        // 5 PRO PALETTES
         card.addView(TextView(activity).apply {
             text = "PRO WIDGET PALETTES (1-TAP)"
             setTextColor(Color.parseColor("#FDE047")); textSize = 9.5f
@@ -763,7 +1152,39 @@ object NovaWidgetEffectsEngine {
             addView(palRow)
         })
 
-        card.addView(TextView(activity).apply {
+        // COLLAPSIBLE ADVANCED CUSTOMIZE PANEL (Keeps Widgets Tab ultra-clean & fast!)
+        var advExpanded = false
+        val btnToggleAdv = TextView(activity).apply {
+            text = "COLOR WHEEL, DARKNESS & FX  [OPEN]"
+            setTextColor(Color.parseColor("#7DD3FC")); textSize = 10.2f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#CC081326"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        card.addView(btnToggleAdv)
+
+        val advPanel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+        }
+        card.addView(advPanel)
+
+        btnToggleAdv.setOnClickListener {
+            advExpanded = !advExpanded
+            advPanel.visibility = if (advExpanded) View.VISIBLE else View.GONE
+            btnToggleAdv.text = if (advExpanded) "COLOR WHEEL, DARKNESS & FX  [HIDE]" else "COLOR WHEEL, DARKNESS & FX  [OPEN]"
+        }
+
+        // SNOW & ICICLES BAR
+        advPanel.addView(TextView(activity).apply {
             text = "3D SNOW & ICICLES (OPTIONAL)"
             setTextColor(Color.parseColor("#BAE6FD")); textSize = 9.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -779,12 +1200,7 @@ object NovaWidgetEffectsEngine {
             setPadding(dp(4), dp(4), dp(4), dp(4))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
         }
-        val snowModes = listOf(
-            "none" to "OFF",
-            "snow_free" to "FLUFFY SNOW",
-            "extra_snow_drifts" to "SNOW + ICICLES",
-            "snow_white_frost" to "WHITE ICE"
-        )
+        val snowModes = listOf("none" to "OFF", "snow_free" to "FLUFFY SNOW", "extra_snow_drifts" to "SNOW + ICICLES", "snow_white_frost" to "WHITE ICE")
         val snowBtns = LinkedHashMap<String, TextView>()
         for ((mId, mLbl) in snowModes) {
             val tv = TextView(activity).apply {
@@ -795,8 +1211,9 @@ object NovaWidgetEffectsEngine {
             snowBtns[mId] = tv
             snowRow.addView(tv)
         }
-        card.addView(snowRow)
+        advPanel.addView(snowRow)
 
+        // COLOR MODE ROW + DEDICATED COLOR WHEEL LAUNCH BUTTONS
         val modeRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             background = GradientDrawable().apply {
@@ -817,16 +1234,16 @@ object NovaWidgetEffectsEngine {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         modeRow.addView(btnNormal); modeRow.addView(btnGradient)
-        card.addView(modeRow)
+        advPanel.addView(modeRow)
 
         val lblC1 = TextView(activity).apply {
             text = "COLOUR 1 (${cfg.primaryHex})"
             setTextColor(Color.parseColor("#7DD3FC")); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setPadding(dp(2), dp(10), 0, dp(5))
         }
-        card.addView(lblC1)
+        advPanel.addView(lblC1)
         val rowC1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        card.addView(HorizontalScrollView(activity).apply {
+        advPanel.addView(HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(rowC1)
         })
 
@@ -835,12 +1252,12 @@ object NovaWidgetEffectsEngine {
             setTextColor(Color.parseColor("#FDE047")); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             setPadding(dp(2), dp(10), 0, dp(5))
         }
-        card.addView(lblC2)
+        advPanel.addView(lblC2)
         val rowC2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         val scrollC2 = HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(rowC2)
         }
-        card.addView(scrollC2)
+        advPanel.addView(scrollC2)
 
         val lblOpacity = TextView(activity).apply {
             text = "Glass Darkness / Contrast: ${cfg.glassOpacityPct}%"
@@ -866,39 +1283,40 @@ object NovaWidgetEffectsEngine {
         }
         val seekSnowInt = SeekBar(activity).apply { max = 75; progress = (cfg.snowIntensityPct - 25).coerceIn(0, 75) }
 
-        card.addView(lblOpacity); card.addView(seekOpacity)
-        card.addView(lblGlow); card.addView(seekGlow)
-        card.addView(lblRim); card.addView(seekRim)
-        card.addView(lblSnowInt); card.addView(seekSnowInt)
+        advPanel.addView(lblOpacity); advPanel.addView(seekOpacity)
+        advPanel.addView(lblGlow); advPanel.addView(seekGlow)
+        advPanel.addView(lblRim); advPanel.addView(seekRim)
+        advPanel.addView(lblSnowInt); advPanel.addView(seekSnowInt)
 
         lateinit var refreshStudioUi: () -> Unit
 
-        fun showHexPickerDialog(isSecond: Boolean) {
-            val et = EditText(activity).apply {
-                hint = "#EF4444"
-                setText(if (isSecond) cfg.secondaryHex else cfg.primaryHex)
-                inputType = InputType.TYPE_CLASS_TEXT
-            }
-            AlertDialog.Builder(activity)
-                .setTitle(if (isSecond) "Custom Accent Colour 2 (Hex)" else "Custom Primary Colour (Hex)")
-                .setView(et)
-                .setPositiveButton("Set") { _, _ ->
-                    val raw = et.text.toString().trim().let { if (it.startsWith("#")) it else "#$it" }
-                    try {
-                        Color.parseColor(raw)
-                        cfg = if (isSecond) cfg.copy(useCustom = true, secondaryHex = raw.uppercase(Locale.ENGLISH))
-                        else cfg.copy(useCustom = true, primaryHex = raw.uppercase(Locale.ENGLISH))
-                        refreshStudioUi()
-                    } catch (_: Throwable) {
-                        Toast.makeText(activity, "Invalid Hex colour! Use format #EF4444", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
         fun populateSwatches(container: LinearLayout, selectedHex: String, isSecond: Boolean) {
             container.removeAllViews()
+            // FIRST BUTTON: Full 360-degree Interactive Color Wheel Picker!
+            container.addView(TextView(activity).apply {
+                text = "WHEEL"
+                setTextColor(Color.WHITE); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(58), dp(34)).apply { marginEnd = dp(8) }
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#EF4444"), Color.parseColor("#FACC15"), Color.parseColor("#22C55E"), Color.parseColor("#38BDF8"), Color.parseColor("#A855F7"))
+                ).apply {
+                    cornerRadius = dp(17).toFloat()
+                    setStroke(dp(1), Color.WHITE)
+                }
+                setOnClickListener {
+                    showColorWheelPickerDialog(
+                        activity,
+                        if (isSecond) "Pick Accent Colour 2 (Color Wheel)" else "Pick Primary Colour 1 (Color Wheel)",
+                        selectedHex
+                    ) { chosenHex ->
+                        cfg = if (isSecond) cfg.copy(useCustom = true, secondaryHex = chosenHex)
+                        else cfg.copy(useCustom = true, primaryHex = chosenHex)
+                        refreshStudioUi()
+                    }
+                }
+            })
+
             for ((hex, _) in COLOR_SWATCHES) {
                 val sel = hex.equals(selectedHex, ignoreCase = true) && cfg.useCustom
                 val swatch = View(activity).apply {
@@ -916,23 +1334,12 @@ object NovaWidgetEffectsEngine {
                 }
                 container.addView(swatch)
             }
-            container.addView(TextView(activity).apply {
-                text = "#HEX"
-                setTextColor(Color.WHITE); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(48), dp(34))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(17).toFloat()
-                    setColor(Color.parseColor("#CC0D2345"))
-                    setStroke(dp(1), Color.parseColor("#8838BDF8"))
-                }
-                setOnClickListener { showHexPickerDialog(isSecond) }
-            })
         }
 
         refreshStudioUi = {
             for (pal in PALETTES) {
                 val tv = palBtns[pal.id] ?: continue
-                val sel = cfg.paletteId == pal.id
+                val sel = cfg.paletteId == pal.id && !cfg.useCustom
                 val pc1 = Color.parseColor(pal.c1Hex)
                 val pc2 = Color.parseColor(pal.c2Hex)
                 tv.setTextColor(if (sel) contrastTextOn(pc1) else Color.parseColor("#E2E8F0"))
@@ -965,8 +1372,8 @@ object NovaWidgetEffectsEngine {
                 intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#818CF8"))
             ).apply { cornerRadius = dp(10).toFloat() } else null
 
-            lblC1.text = if (cfg.isGradient) "COLOUR 1 (${cfg.primaryHex})" else "SOLID COLOUR (${cfg.primaryHex})"
-            lblC2.text = "COLOUR 2 (${cfg.secondaryHex})"
+            lblC1.text = if (cfg.isGradient) "COLOUR 1 (${cfg.primaryHex}) — TAP WHEEL FOR ANY COLOUR" else "SOLID COLOUR (${cfg.primaryHex})"
+            lblC2.text = "COLOUR 2 (${cfg.secondaryHex}) — TAP WHEEL FOR ANY COLOUR"
             lblC2.visibility = if (cfg.isGradient) View.VISIBLE else View.GONE
             scrollC2.visibility = if (cfg.isGradient) View.VISIBLE else View.GONE
 
@@ -1064,19 +1471,19 @@ object NovaWidgetEffectsEngine {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
         }
         val btnApply = TextView(activity).apply {
-            text = "APPLY TO ALL WIDGETS"
-            setTextColor(Color.parseColor("#04060A")); textSize = 11.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            text = "APPLY TO ALL 30 WIDGETS"
+            setTextColor(Color.parseColor("#04060A")); textSize = 11.0f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"))
             ).apply { cornerRadius = dp(16).toFloat() }
             setPadding(dp(10), dp(11), dp(10), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f).apply { marginEnd = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
             setOnClickListener {
                 saveWidgetColorConfig(activity, cfg)
                 setActiveEffectId(activity, selectedEffectId)
                 onConfigApplied()
-                Toast.makeText(activity, "OMEGA-22 Widget settings applied!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "OMEGA-MAX settings applied!", Toast.LENGTH_SHORT).show()
             }
         }
         val btnEffects = TextView(activity).apply {
@@ -1088,7 +1495,7 @@ object NovaWidgetEffectsEngine {
                 setStroke(dp(1), Color.parseColor("#99FDE047"))
             }
             setPadding(dp(8), dp(11), dp(8), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.75f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f)
             setOnClickListener {
                 showEffectsPickerDialog(activity) {
                     selectedEffectId = getActiveEffectId(activity)

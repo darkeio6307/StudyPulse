@@ -418,6 +418,7 @@ object NovaPremiumWidgetsHub {
         try { StackedPhotoFolderWidgetProvider.updateAll(ctx) } catch (_: Throwable) {}
         try { QuotePhotoCardWidgetProvider.updateAll(ctx) } catch (_: Throwable) {}
         try { ProfileRankCardWidgetProvider.updateAll(ctx) } catch (_: Throwable) {}
+        try { NovaOmegaMaxHub.refreshAllOmegaWidgets(ctx) } catch (_: Throwable) {}
     }
 
     // ================= EXACT ASPECT-RATIO RESOLVER =================
@@ -1618,7 +1619,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #7: LIQUID PLASMA BATTERY (2x2)
+    // #7: LIQUID PLASMA BATTERY PRO (2x2 — Real-Time Watts + 3-Mode Hyper/Smart/Low-Temp Charging!)
     fun renderBatteryPulseRing(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 600)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1627,14 +1628,16 @@ object NovaPremiumWidgetsHub {
         val m = minOf(w, h).toFloat()
         val pad = m * 0.024f
         val rect = RectF(pad, pad, w - pad, h - pad)
-        val (batPct, charging) = readBatteryPctAndCharging(ctx)
+        val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(ctx)
+        val batPct = pwr.pct
+        val charging = pwr.isCharging
 
         drawPremiumCardShell(ctx, c, rect, m * 0.14f, st) { canvas ->
             val fillFrac = (batPct / 100f).coerceIn(0.14f, 0.94f)
             val surfY = rect.bottom - rect.height() * fillFrac
-            val waveAmp = m * 0.042f
+            val waveAmp = m * (if (charging) 0.052f else 0.038f)
 
-            val cWave1 = if (charging) Color.parseColor("#10B981") else st.c2
+            val cWave1 = if (charging) pwr.modeAccent else st.c2
             val cWave2 = if (charging) Color.parseColor("#34D399") else st.c1
 
             val backWave = Path().apply {
@@ -1643,7 +1646,7 @@ object NovaPremiumWidgetsHub {
                 lineTo(rect.right, rect.bottom); close()
             }
             canvas.drawPath(backWave, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.argb(95, Color.red(cWave2), Color.green(cWave2), Color.blue(cWave2))
+                this.color = Color.argb(105, Color.red(cWave2), Color.green(cWave2), Color.blue(cWave2))
             })
 
             val frontWave = Path().apply {
@@ -1655,11 +1658,11 @@ object NovaPremiumWidgetsHub {
                 this.shader = LinearGradient(
                     0f, surfY, 0f, rect.bottom,
                     intArrayOf(
-                        Color.argb(228, Color.red(cWave1), Color.green(cWave1), Color.blue(cWave1)),
+                        Color.argb(232, Color.red(cWave1), Color.green(cWave1), Color.blue(cWave1)),
                         Color.argb(238, Color.red(cWave2), Color.green(cWave2), Color.blue(cWave2)),
-                        Color.argb(245, 6, 10, 20)
+                        Color.argb(248, 6, 10, 20)
                     ),
-                    floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
+                    floatArrayOf(0f, 0.56f, 1f), Shader.TileMode.CLAMP
                 )
             })
 
@@ -1668,15 +1671,17 @@ object NovaPremiumWidgetsHub {
                 cubicTo(rect.left + rect.width() * 0.32f, surfY - waveAmp * 1.2f, rect.left + rect.width() * 0.68f, surfY + waveAmp * 1.1f, rect.right, surfY - waveAmp * 0.2f)
             }
             canvas.drawPath(rimLine, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE; this.strokeWidth = 4.5f; this.color = Color.argb(215, 255, 255, 255)
+                this.style = Paint.Style.STROKE; this.strokeWidth = if (charging) 5.4f else 4.2f; this.color = Color.argb(230, 255, 255, 255)
             })
 
-            val bubP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(145, 255, 255, 255) }
-            val bubStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.0f; this.color = Color.argb(200, 255, 255, 255) }
+            // Rising Electron Energy Bubbles (extra dense & bright while charging!)
+            val bubP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(if (charging) 185 else 135, 255, 255, 255) }
+            val bubStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.0f; this.color = Color.argb(220, 255, 255, 255) }
             for (b in arrayOf(
-                floatArrayOf(0.22f, 0.26f, 0.022f), floatArrayOf(0.76f, 0.38f, 0.028f),
-                floatArrayOf(0.36f, 0.62f, 0.018f), floatArrayOf(0.66f, 0.72f, 0.020f),
-                floatArrayOf(0.18f, 0.78f, 0.015f), floatArrayOf(0.82f, 0.18f, 0.016f)
+                floatArrayOf(0.22f, 0.24f, 0.022f), floatArrayOf(0.76f, 0.36f, 0.028f),
+                floatArrayOf(0.36f, 0.60f, 0.018f), floatArrayOf(0.66f, 0.70f, 0.022f),
+                floatArrayOf(0.18f, 0.76f, 0.016f), floatArrayOf(0.82f, 0.16f, 0.018f),
+                floatArrayOf(0.50f, 0.84f, 0.020f), floatArrayOf(0.48f, 0.44f, 0.016f)
             )) {
                 val bx = rect.left + rect.width() * b[0]
                 val by = surfY + (rect.bottom - surfY) * b[1]
@@ -1687,35 +1692,53 @@ object NovaPremiumWidgetsHub {
                 }
             }
 
-            canvas.drawText("PLASMA", pad + m * 0.075f, pad + m * 0.115f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.argb(210, 255, 255, 255); this.textSize = m * 0.042f; this.letterSpacing = 0.14f
+            // Top-Left Live Wattage or Core Tag
+            val topTag = if (charging) String.format(Locale.ENGLISH, "%.1fW LIVE", pwr.watts) else String.format(Locale.ENGLISH, "%.1f°C CORE", pwr.tempC)
+            canvas.drawText(topTag, pad + m * 0.072f, pad + m * 0.112f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = if (charging) cWave1 else Color.argb(215, 255, 255, 255)
+                this.textSize = m * 0.042f; this.letterSpacing = 0.10f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                setShadowLayer(8f, 0f, 2f, Color.argb(180, 0, 0, 0))
+                setShadowLayer(8f, 0f, 2f, Color.argb(190, 0, 0, 0))
             })
 
-            val bCx = w - pad - m * 0.115f; val bCy = pad + m * 0.105f; val bR = m * 0.064f
-            canvas.drawCircle(bCx, bCy, bR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(195, 4, 6, 12) })
-            canvas.drawCircle(bCx, bCy, bR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.2f; this.color = cWave1 })
+            val bCx = w - pad - m * 0.112f; val bCy = pad + m * 0.105f; val bR = m * 0.064f
+            if (charging) {
+                canvas.drawCircle(bCx, bCy, bR * 1.65f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = RadialGradient(bCx, bCy, bR * 1.65f, Color.argb(165, Color.red(cWave1), Color.green(cWave1), Color.blue(cWave1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                })
+            }
+            canvas.drawCircle(bCx, bCy, bR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(210, 4, 6, 12) })
+            canvas.drawCircle(bCx, bCy, bR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.4f; this.color = cWave1 })
             val bSc = bR * 0.45f
             val bolt = Path().apply {
                 moveTo(bCx + bSc * 0.25f, bCy - bSc * 1.25f); lineTo(bCx - bSc * 0.75f, bCy + bSc * 0.05f)
                 lineTo(bCx - bSc * 0.05f, bCy + bSc * 0.05f); lineTo(bCx - bSc * 0.30f, bCy + bSc * 1.25f)
                 lineTo(bCx + bSc * 0.78f, bCy - bSc * 0.10f); lineTo(bCx + bSc * 0.08f, bCy - bSc * 0.10f); close()
             }
-            canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = if (charging) Color.parseColor("#34D399") else Color.parseColor("#FACC15") })
+            canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = if (charging) cWave1 else Color.parseColor("#FACC15") })
 
-            val cx = w / 2f; val cy = h * 0.49f
+            // Giant Crisp Percentage + Live V/A Telemetry Subline
+            val cx = w / 2f; val cy = h * 0.46f
             val pctP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.WHITE; this.textSize = m * 0.265f
+                this.color = Color.WHITE; this.textSize = m * 0.255f
                 this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); this.textAlign = Paint.Align.CENTER
                 setShadowLayer(18f, 0f, 5f, Color.argb(225, 0, 0, 0))
             }
             val fm = pctP.fontMetrics
             canvas.drawText("$batPct%", cx, cy - (fm.ascent + fm.descent) / 2f, pctP)
 
-            val pillW = w * 0.68f; val pillH = m * 0.098f
-            val pRect = RectF(cx - pillW / 2f, h - pad - m * 0.068f - pillH, cx + pillW / 2f, h - pad - m * 0.068f)
-            drawGlassPill(canvas, pRect, if (charging) "CHARGING LIVE" else "ENERGY CORE", m * 0.036f, cWave1, isLightCard = false, filledAccent = false)
+            if (charging) {
+                val subStat = String.format(Locale.ENGLISH, "%.1fV  |  %.1fA  |  %.0f°C", pwr.voltageV, pwr.currentA, pwr.tempC)
+                canvas.drawText(subStat, cx, cy + m * 0.185f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.WHITE; this.textSize = m * 0.036f; this.letterSpacing = 0.06f
+                    this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
+                    setShadowLayer(10f, 0f, 2f, Color.argb(220, 0, 0, 0))
+                })
+            }
+
+            val pillW = w * 0.74f; val pillH = m * 0.098f
+            val pRect = RectF(cx - pillW / 2f, h - pad - m * 0.065f - pillH, cx + pillW / 2f, h - pad - m * 0.065f)
+            drawGlassPill(canvas, pRect, if (charging) pwr.modeCode else "ENERGY CORE", m * 0.036f, cWave1, isLightCard = false, filledAccent = charging)
         }
         return bmp
     }
@@ -2245,7 +2268,9 @@ class BatteryPulseRingWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val a = intent.action ?: return
-        if (a == BootReceiver.ACTION_REFRESH_WIDGETS) updateAll(context)
+        if (a == BootReceiver.ACTION_REFRESH_WIDGETS || a == Intent.ACTION_POWER_CONNECTED || a == Intent.ACTION_POWER_DISCONNECTED) {
+            updateAll(context)
+        }
     }
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)

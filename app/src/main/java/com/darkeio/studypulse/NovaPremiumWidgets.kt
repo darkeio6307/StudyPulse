@@ -419,6 +419,7 @@ object NovaPremiumWidgetsHub {
         try { QuotePhotoCardWidgetProvider.updateAll(ctx) } catch (_: Throwable) {}
         try { ProfileRankCardWidgetProvider.updateAll(ctx) } catch (_: Throwable) {}
         try { NovaOmegaMaxHub.refreshAllOmegaWidgets(ctx) } catch (_: Throwable) {}
+        try { NovaRebornHub.refreshAllRebornWidgets(ctx) } catch (_: Throwable) {}
     }
 
     // ================= EXACT ASPECT-RATIO RESOLVER =================
@@ -1171,7 +1172,7 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #3: ROYAL SIGNATURE MONOLITH (4x2 — Zero Emojis)
+    // #3: EDITORIAL SIGNATURE MONOLITH PRO (4x2 — Crisp Title-Case, Auto Year 2026->2027, Editable Name & Motto!)
     fun renderRoyalGreetingBanner(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 960)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1185,7 +1186,13 @@ object NovaPremiumWidgetsHub {
         val fgMain = if (hasPhoto) Color.WHITE else st.textMain
 
         val prefs = PrefsManager(ctx)
-        val fullName = WidgetRefreshHelper.resolveFullUserName(ctx, prefs)
+        val customNameOverride = NovaWidgetEffectsEngine.getWidgetMeta(ctx, "wid_royal_greeting").customTitle
+        val rawName = customNameOverride.ifBlank { WidgetRefreshHelper.resolveFullUserName(ctx, prefs) }
+        // Auto-convert lowercase "moh arshad" -> crisp Title Case "Moh Arshad"
+        val fullName = rawName.trim().split(Regex("\\s+")).joinToString(" ") { word ->
+            if (word.isBlank()) "" else word.lowercase(Locale.ENGLISH).replaceFirstChar { it.uppercaseChar() }
+        }.ifBlank { "NovaPulse" }
+
         val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greetWord = when (hr) {
             in 5..11 -> "GOOD MORNING"
@@ -1193,74 +1200,85 @@ object NovaPremiumWidgetsHub {
             in 17..20 -> "GOOD EVENING"
             else -> "GOOD NIGHT"
         }
+        // Automatically rolls over on Jan 1 every year (2026 -> 2027 -> 2028...)!
         val yrStr = SimpleDateFormat("yyyy", Locale.ENGLISH).format(Date())
-        val tagline = getCustomText(ctx, "wid_royal_greeting", "DREAM  /  LEARN  /  ACHIEVE").uppercase(Locale.ENGLISH)
+        val tagline = getCustomText(ctx, "wid_royal_greeting", "THINK DIFFERENT  •  CREATE INFINITE").uppercase(Locale.ENGLISH)
 
-        drawPremiumCardShell(ctx, c, rect, 56f * sc, st, photoUri = photoUri, scrimAlpha = 152) { canvas ->
+        drawPremiumCardShell(ctx, c, rect, 52f * sc, st, photoUri = photoUri, scrimAlpha = 164) { canvas ->
+            // Subtle architectural diagonal light sheen
             val foilPath = Path().apply {
-                moveTo(w * 0.56f, pad); lineTo(w * 0.76f, pad)
-                lineTo(w * 0.44f, h - pad); lineTo(w * 0.24f, h - pad); close()
+                moveTo(w * 0.60f, pad); lineTo(w * 0.78f, pad)
+                lineTo(w * 0.46f, h - pad); lineTo(w * 0.28f, h - pad); close()
             }
             canvas.drawPath(foilPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.shader = LinearGradient(w * 0.24f, pad, w * 0.76f, h - pad, Color.TRANSPARENT, Color.argb(24, 255, 255, 255), Shader.TileMode.MIRROR)
+                this.shader = LinearGradient(w * 0.28f, pad, w * 0.78f, h - pad, Color.TRANSPARENT, Color.argb(20, 255, 255, 255), Shader.TileMode.MIRROR)
             })
 
-            canvas.drawText(yrStr, w - pad - 24f * sc, h * 0.56f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.argb(18, 255, 255, 255); this.textSize = 186f * sc
+            // Giant subtle auto-year editorial watermark on right
+            canvas.drawText(yrStr, w - pad - 28f * sc, h * 0.56f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(24, 255, 255, 255); this.textSize = 196f * sc
                 this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             })
 
-            val leftX = pad + 42f * sc
-            val sealR = 34f * sc
-            val sealCx = leftX + sealR; val sealCy = pad + 34f * sc + sealR
-            canvas.drawCircle(sealCx, sealCy, sealR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor("#E6060912") })
-            canvas.drawCircle(sealCx, sealCy, sealR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE; this.strokeWidth = 2.4f * sc
-                this.shader = LinearGradient(sealCx - sealR, sealCy - sealR, sealCx + sealR, sealCy + sealR, Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Shader.TileMode.CLAMP)
-            })
-            val cr = Path().apply {
-                moveTo(sealCx - 16f * sc, sealCy + 9f * sc); lineTo(sealCx - 19f * sc, sealCy - 7f * sc)
-                lineTo(sealCx - 7f * sc, sealCy + 1f * sc); lineTo(sealCx, sealCy - 12f * sc)
-                lineTo(sealCx + 7f * sc, sealCy + 1f * sc); lineTo(sealCx + 19f * sc, sealCy - 7f * sc)
-                lineTo(sealCx + 16f * sc, sealCy + 9f * sc); close()
-            }
-            canvas.drawPath(cr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.shader = LinearGradient(sealCx - 19f * sc, sealCy - 12f * sc, sealCx + 19f * sc, sealCy + 9f * sc, Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Shader.TileMode.CLAMP)
+            val leftX = pad + 40f * sc
+
+            // Top Row: Crisp Glowing Accent Dot + Greeting Pill + Right Status Tag
+            val gpTop = pad + 32f * sc
+            val gpH = 44f * sc
+            val gpRect = RectF(leftX, gpTop, leftX + 244f * sc, gpTop + gpH)
+            drawGlassPill(canvas, gpRect, greetWord, 17f * sc, st.c2, st.isWhite, filledAccent = false)
+
+            canvas.drawText("EDITION $yrStr", w - pad - 38f * sc, gpTop + 29f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = st.c2; this.textSize = 17.5f * sc; this.letterSpacing = 0.14f
+                this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             })
 
-            val gpRect = RectF(sealCx + sealR + 18f * sc, sealCy - 22f * sc, sealCx + sealR + 258f * sc, sealCy + 22f * sc)
-            drawGlassPill(canvas, gpRect, greetWord, 17.5f * sc, st.c2, st.isWhite, filledAccent = false)
+            // Glowing vertical accent spine beside the Editorial Display Name
+            val spineTop = h * 0.36f; val spineBot = h * 0.66f
+            canvas.drawRoundRect(RectF(leftX, spineTop, leftX + 8f * sc, spineBot), 4f * sc, 4f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.shader = LinearGradient(0f, spineTop, 0f, spineBot, st.c2, st.c1, Shader.TileMode.CLAMP)
+            })
 
-            val sigTf = CyberWidgetRenderer.loadSafeFont(ctx, "font_signature", Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
+            // Crisp Editorial Display Name (replaces blurry lowercase cursive!)
+            val nameX = leftX + 28f * sc
             val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.typeface = sigTf; this.textSize = 90f * sc
-                this.shader = LinearGradient(leftX, h * 0.44f, w * 0.88f, h * 0.68f, intArrayOf(fgMain, Color.parseColor("#FEF9C3"), st.c1), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-                setShadowLayer(18f * sc, 0f, 4f * sc, Color.argb(190, 0, 0, 0))
+                this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                this.textSize = 98f * sc
+                this.letterSpacing = 0.01f
+                this.shader = LinearGradient(
+                    nameX, spineTop, w * 0.86f, spineBot,
+                    intArrayOf(Color.WHITE, fgMain, st.c1),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                setShadowLayer(16f * sc, 0f, 4f * sc, Color.argb(185, 0, 0, 0))
             }
-            while (nameP.measureText(fullName) > w - leftX - pad - 42f * sc && nameP.textSize > 42f * sc) nameP.textSize -= 2f
-            canvas.drawText(fullName, leftX, h * 0.625f, nameP)
+            val maxNameW = w - nameX - pad - 42f * sc
+            while (nameP.measureText(fullName) > maxNameW && nameP.textSize > 44f * sc) nameP.textSize -= 2f
+            val fmN = nameP.fontMetrics
+            canvas.drawText(fullName, nameX, ((spineTop + spineBot) / 2f) - (fmN.ascent + fmN.descent) / 2f, nameP)
 
-            val tickH = 58f * sc
-            val tickR = RectF(pad + 26f * sc, h - pad - 24f * sc - tickH, w - pad - 26f * sc, h - pad - 24f * sc)
-            canvas.drawRoundRect(tickR, 20f * sc, 20f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(195, 4, 6, 12) })
-            canvas.drawRoundRect(tickR, 20f * sc, 20f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            // Bottom Matte-Carbon Ticker Capsule
+            val tickH = 60f * sc
+            val tickR = RectF(pad + 28f * sc, h - pad - 26f * sc - tickH, w - pad - 28f * sc, h - pad - 26f * sc)
+            canvas.drawRoundRect(tickR, 22f * sc, 22f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(210, 4, 6, 11) })
+            canvas.drawRoundRect(tickR, 22f * sc, 22f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.style = Paint.Style.STROKE; this.strokeWidth = 1.6f * sc; this.color = Color.argb(72, 255, 255, 255)
             })
 
             canvas.drawCircle(tickR.left + 26f * sc, tickR.centerY(), 5.5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2 })
             val tP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.WHITE; this.textSize = 19f * sc; this.letterSpacing = 0.14f
+                this.color = Color.WHITE; this.textSize = 18.5f * sc; this.letterSpacing = 0.14f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             }
             val fmT = tP.fontMetrics
             val tY = tickR.centerY() - (fmT.ascent + fmT.descent) / 2f
-            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(tagline, tP, tickR.width() * 0.62f), tickR.left + 44f * sc, tY, tP)
+            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(tagline, tP, tickR.width() * 0.68f), tickR.left + 44f * sc, tY, tP)
 
             val edP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = st.c1; this.textSize = 17.5f * sc; this.letterSpacing = 0.14f
+                this.color = st.c1; this.textSize = 17f * sc; this.letterSpacing = 0.14f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
             }
-            canvas.drawText("EDITION $yrStr", tickR.right - 22f * sc, tY, edP)
+            canvas.drawText("NOVAPULSE", tickR.right - 22f * sc, tY, edP)
         }
         return bmp
     }

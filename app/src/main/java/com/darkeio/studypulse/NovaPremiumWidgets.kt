@@ -41,16 +41,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * NovaPremiumWidgets v5.0 — True Apple iOS 26 Liquid Glass & Editorial Flagship Edition
+ * NovaPremiumWidgets v5.0 — ULTRA FLAGSHIP LIQUID-GLASS EDITION
  *
- * - ZERO muddy dark-black boxes! Defaults to Crystal Liquid Glass (translucent iOS 26 dock refraction),
- *   plus Frosted White, Vibrant Aurora, and 0% Transparent (NO BG) modes in Widget Colour Studio!
- * - Stacked Photos Folder uses a 100% TRANSPARENT outer canvas — full-bleed fanned photo deck with real shadows!
- * - Device Monitor redesigned with iOS Batteries-style 4 circular mini-gauges!
- * - Weekly Calendar redesigned with Fantastical-style tall glowing active-day capsule!
- * - Quote Card redesigned with Pinterest/Editorial left-aligned typography & accent highlight!
- * - Hunter Profile redesigned with zero empty dead space: DP + Giant Rank Crest + XP Bar!
- * - Exact Aspect-Ratio Locking via AppWidgetManager.getAppWidgetOptions + onAppWidgetOptionsChanged!
+ * All 10 NEW Premium Widgets upgraded to VisionOS / HyperOS / KWGT-Pro precision:
+ * - Zero washed-out glass: rich deep smoked obsidian liquid glass with LIVE Studio Adjust Sliders
+ *   (Glass Darkness 20–98%, Ambient Glow 0–100%, Specular Border Rim 0–100%, OG Snow Strength 25–100%).
+ * - Auto-Contrast Ink Engine (`contrastTextOn`) -> ZERO invisible white-on-white pills on Calendar, Exam, or Quote!
+ * - OG Winter Snowdrifts + Hanging Crystal Icicles layered realistically on top glass rim whenever enabled in Studio!
+ * - True Aspect-Ratio Locking via AppWidgetManager.getAppWidgetOptions + onAppWidgetOptionsChanged.
  */
 object NovaPremiumWidgetsHub {
 
@@ -76,7 +74,7 @@ object NovaPremiumWidgetsHub {
             id = "wid_cyber_flip",
             title = "Cyber Flip Clock",
             sizeTag = "4×2",
-            desc = "Liquid-glass mechanical split flip tiles + date pill & live weather",
+            desc = "3D mechanical obsidian flip cards + floating frosted weather pod",
             costCoins = 55,
             rarity = NovaSystemEngine.RarityTier.RARE,
             supportsPhoto = false,
@@ -88,7 +86,7 @@ object NovaPremiumWidgetsHub {
             id = "wid_orbital_sky",
             title = "Orbital Sky Clock",
             sizeTag = "4×2",
-            desc = "60-tick precision horology ring + glowing tip orb + weather capsule",
+            desc = "60-tick luxury watch dial + orbiting minute glow + photo backdrop",
             costCoins = 65,
             rarity = NovaSystemEngine.RarityTier.RARE,
             supportsPhoto = true,
@@ -100,7 +98,7 @@ object NovaPremiumWidgetsHub {
             id = "wid_royal_greeting",
             title = "Royal Greeting Banner",
             sizeTag = "4×2",
-            desc = "Editorial magazine greeting + luxury name typography + optional photo",
+            desc = "3D golden crown crest + glowing calligraphy + photo-over-text",
             costCoins = 70,
             rarity = NovaSystemEngine.RarityTier.EPIC,
             supportsPhoto = true,
@@ -112,7 +110,7 @@ object NovaPremiumWidgetsHub {
             id = "wid_weekly_calendar",
             title = "Weekly Calendar Strip",
             sizeTag = "4×1",
-            desc = "iOS Fantastical 7-day strip with tall glowing today capsule",
+            desc = "Precision 7-day strip + glowing auto-contrast today capsule",
             costCoins = 50,
             rarity = NovaSystemEngine.RarityTier.RARE,
             supportsPhoto = true,
@@ -122,9 +120,9 @@ object NovaPremiumWidgetsHub {
         ),
         PremiumWidgetSpec(
             id = "wid_exam_hourglass",
-            title = "Exam Countdown Ring",
+            title = "Exam Hourglass HUD",
             sizeTag = "4×1",
-            desc = "Apple Fitness-style days ring + glowing progress bar & target date",
+            desc = "24-tick circular countdown gauge + glowing progress bar",
             costCoins = 60,
             rarity = NovaSystemEngine.RarityTier.EPIC,
             supportsPhoto = false,
@@ -134,9 +132,9 @@ object NovaPremiumWidgetsHub {
         ),
         PremiumWidgetSpec(
             id = "wid_device_monitor",
-            title = "Device Monitor Rings",
+            title = "Device Monitor HUD",
             sizeTag = "4×1",
-            desc = "iOS Batteries-style 4 circular gauges: Battery, Storage, RAM & 5G",
+            desc = "4 circular cockpit telemetry gauges (Battery, Storage, RAM, 5G)",
             costCoins = 75,
             rarity = NovaSystemEngine.RarityTier.EPIC,
             supportsPhoto = false,
@@ -148,7 +146,7 @@ object NovaPremiumWidgetsHub {
             id = "wid_battery_pulse",
             title = "Battery Pulse Ring",
             sizeTag = "2×2",
-            desc = "WatchOS circular dial with inner ticks, luminous arc & charging status",
+            desc = "36-tick arc-reactor battery gauge + bolt + power waveform",
             costCoins = 45,
             rarity = NovaSystemEngine.RarityTier.RARE,
             supportsPhoto = false,
@@ -158,9 +156,9 @@ object NovaPremiumWidgetsHub {
         ),
         PremiumWidgetSpec(
             id = "wid_photo_folder",
-            title = "Floating Photo Stack",
+            title = "Stacked Photos Folder",
             sizeTag = "2×2",
-            desc = "100% transparent floating 3-card photo stack — ZERO black box, tap to flip!",
+            desc = "Full-bleed 3-layer angled glass photo deck — tap to flip!",
             costCoins = 85,
             rarity = NovaSystemEngine.RarityTier.EPIC,
             supportsPhoto = true,
@@ -170,9 +168,9 @@ object NovaPremiumWidgetsHub {
         ),
         PremiumWidgetSpec(
             id = "wid_quote_photo",
-            title = "Editorial Quote Card",
+            title = "Quote & Photo Card",
             sizeTag = "2×2",
-            desc = "Modern poster typography with accent highlight & optional photo backdrop",
+            desc = "Editorial quote poster with frosted tag & custom photo backdrop",
             costCoins = 60,
             rarity = NovaSystemEngine.RarityTier.RARE,
             supportsPhoto = true,
@@ -182,9 +180,9 @@ object NovaPremiumWidgetsHub {
         ),
         PremiumWidgetSpec(
             id = "wid_profile_rank",
-            title = "Hunter Profile Card",
+            title = "Hunter Profile & Rank",
             sizeTag = "2×2",
-            desc = "Circular DP + Giant Rank Crest + Coins + live XP progress bar",
+            desc = "Solo Leveling ID card: glowing DP + Crown + Rank Pod + XP bar",
             costCoins = 95,
             rarity = NovaSystemEngine.RarityTier.LEGENDARY,
             supportsPhoto = true,
@@ -274,7 +272,7 @@ object NovaPremiumWidgetsHub {
         try { ProfileRankCardWidgetProvider.updateAll(ctx) } catch (_: Throwable) {}
     }
 
-    // ================= EXACT ASPECT-RATIO RESOLVER (ZERO STRETCHING!) =================
+    // ================= EXACT ASPECT-RATIO RESOLVER =================
 
     internal fun resolveWidgetDims(
         mgr: AppWidgetManager,
@@ -296,7 +294,7 @@ object NovaPremiumWidgetsHub {
     }
 
     private fun computeCanvasSize(wDp: Int, hDp: Int, maxDimPx: Int): Pair<Int, Int> {
-        val ratio = (wDp.toFloat() / hDp.coerceAtLeast(1).toFloat()).coerceIn(0.68f, 4.4f)
+        val ratio = (wDp.toFloat() / hDp.coerceAtLeast(1).toFloat()).coerceIn(0.65f, 4.4f)
         return if (ratio >= 1f) {
             val w = maxDimPx
             val h = (maxDimPx / ratio).roundToInt().coerceIn(220, maxDimPx)
@@ -308,13 +306,15 @@ object NovaPremiumWidgetsHub {
         }
     }
 
+    // ================= SHARED ULTRA LIQUID-GLASS + OG SNOW ENGINE =================
+
     private val DEFAULT_QUOTES = listOf(
-        "Discipline Beats Motivation.",
-        "Better Things Are Coming.",
-        "Work Quietly. Shock Everyone.",
         "Dream. Learn. Achieve.",
+        "Discipline Beats Motivation.",
+        "Work Quietly. Shock Everyone.",
+        "Better Things Are Coming.",
         "Stay Locked In — 85%+ Is Yours.",
-        "Small Daily Wins Build Greatness."
+        "Small Daily Wins Build S-Rank."
     )
 
     internal fun loadSampledPhoto(ctx: Context, uriStr: String?, reqW: Int, reqH: Int): Bitmap? {
@@ -357,176 +357,162 @@ object NovaPremiumWidgetsHub {
     internal data class StylePack(
         val c1: Int,
         val c2: Int,
-        val isLight: Boolean,
-        val surface: String,
+        val isWhite: Boolean,
         val textMain: Int,
         val textSub: Int,
-        val chipBg: Int,
-        val chipStroke: Int,
-        val shadowCol: Int,
         val effId: String,
         val cfg: NovaWidgetEffectsEngine.WidgetColorConfig
     )
 
     internal fun resolveStyle(ctx: Context): StylePack {
         val effId = try { NovaSystemEngine.getActiveWidgetEffectId(ctx) } catch (_: Throwable) { "none" }
+        val isWhite = effId == "snow_white_frost"
         val cfg = NovaWidgetEffectsEngine.getWidgetColorConfig(ctx)
-        val surface = if (effId == "snow_white_frost") "frost_white" else cfg.surfaceStyle
-        val isLight = surface == "frost_white"
         val (c1, c2) = NovaWidgetEffectsEngine.resolveAccentPair(
             ctx,
             Color.parseColor("#38BDF8"),
-            Color.parseColor("#A78BFA")
+            Color.parseColor("#818CF8")
         )
         return StylePack(
             c1 = c1,
             c2 = c2,
-            isLight = isLight,
-            surface = surface,
-            textMain = if (isLight) Color.parseColor("#0F172A") else Color.WHITE,
-            textSub = if (isLight) Color.parseColor("#475569") else Color.parseColor("#E2E8F0"),
-            chipBg = if (isLight) Color.argb(30, 15, 23, 42) else Color.argb(46, 255, 255, 255),
-            chipStroke = if (isLight) Color.argb(42, 15, 23, 42) else Color.argb(85, 255, 255, 255),
-            shadowCol = if (isLight) Color.TRANSPARENT else Color.argb(150, 0, 0, 0),
+            isWhite = isWhite,
+            textMain = if (isWhite) Color.parseColor("#0B1E3D") else Color.WHITE,
+            textSub = if (isWhite) Color.parseColor("#334155") else Color.parseColor("#CBD5E1"),
             effId = effId,
             cfg = cfg
         )
     }
 
-    private fun Paint.applyReadableShadow(sp: StylePack, radius: Float = 8f, dy: Float = 2f) {
-        if (!sp.isLight) setShadowLayer(radius, 0f, dy, sp.shadowCol)
+    /**
+     * Draws a high-contrast Frosted Accent Pill (NEVER white-on-white!)
+     */
+    private fun drawGlassPill(
+        c: Canvas,
+        rect: RectF,
+        text: String,
+        textSizePx: Float,
+        accentColor: Int,
+        isLightCard: Boolean,
+        filledAccent: Boolean = false
+    ) {
+        val r = rect.height() / 2f
+        if (filledAccent) {
+            c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor })
+        } else {
+            val fillCol = if (isLightCard) Color.argb(215, 11, 24, 48) else Color.argb(185, 6, 13, 28)
+            c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillCol })
+            c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (rect.height() * 0.045f).coerceIn(1.3f, 2.2f)
+                color = Color.argb(165, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            })
+        }
+        val inkColor = if (filledAccent) NovaWidgetEffectsEngine.contrastTextOn(accentColor) else Color.WHITE
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = inkColor
+            textSize = textSizePx
+            letterSpacing = 0.08f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val fm = tp.fontMetrics
+        c.drawText(text, rect.centerX(), rect.centerY() - (fm.ascent + fm.descent) / 2f, tp)
     }
 
     /**
-     * TRUE iOS 26 LIQUID GLASS SHELL (NO MUDDY BLACK BOX!):
-     * - "liquid_glass" (Default): Crystal clear frosted glass matching iOS 26 dock! Soft translucent tint +
-     *   optical specular refraction rim (bright white top-left & bottom-right highlights fading at mid-sides).
-     * - "frost_white": Airy pearl-white Apple frost glass with deep charcoal ink typography!
-     * - "aurora": Rich colorful mesh gradient (Indigo + Electric Blue + Violet/Teal glow — never flat black!).
-     * - "transparent": 0% background box! Pure floating design directly over wallpaper!
+     * ULTRA VisionOS / HyperOS Smoked Liquid-Glass Card Shell:
+     * - Deep rich obsidian glass (respects user's Glass Darkness 20%..98% slider!)
+     * - 3D glass specular top reflection + inner hairline bevel
+     * - Ambient dual-tone neon aura (respects Glow slider)
+     * - 2-Pass Effect Engine:
+     *     - Sakura / Galaxy / Fireflies / Magic render smoothly behind foreground text
+     *     - OG Snowdrifts + Hanging Icicles render ON TOP of top rim like real snow on glass!
+     * - Razor-sharp luminous outer specular rim (respects Border Rim slider)
      */
-    internal fun drawLiquidGlassShell(
+    internal fun drawPremiumCardShell(
         ctx: Context,
         c: Canvas,
         rect: RectF,
         radius: Float,
         sp: StylePack,
         photoUri: String? = null,
-        scrimAlpha: Int = 128,
+        scrimAlpha: Int = 148,
         drawContent: (Canvas) -> Unit
     ) {
         val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
-        val bgPhoto = loadSampledPhoto(ctx, photoUri, rect.width().toInt().coerceAtLeast(320), rect.height().toInt().coerceAtLeast(240))
+        val isSnowEff = NovaWidgetEffectsEngine.isSnowStyleEffect(sp.effId)
 
-        // 1. Background Surface Fill (only when not transparent, or when photo is attached)
-        if (bgPhoto != null) {
-            c.save()
-            c.clipPath(clip)
-            drawCenterCropPhoto(c, bgPhoto, rect, alpha = 250)
-            bgPhoto.recycle()
-            c.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(
-                    rect.left, rect.top, rect.left, rect.bottom,
-                    intArrayOf(
-                        Color.argb((scrimAlpha - 35).coerceAtLeast(45), 6, 10, 22),
-                        Color.argb(scrimAlpha.coerceAtMost(185), 6, 10, 22),
-                        Color.argb((scrimAlpha + 30).coerceAtMost(215), 4, 8, 18)
-                    ),
-                    floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
-                )
-            })
-            c.restore()
-        } else {
-            when (sp.surface) {
-                "transparent" -> Unit // 100% pure floating over wallpaper!
-                "frost_white" -> {
-                    val op = sp.cfg.glassOpacityPct.coerceAtLeast(64)
-                    c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = LinearGradient(
-                            rect.left, rect.top, rect.right, rect.bottom,
-                            intArrayOf(
-                                NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#FFFFFF"), op),
-                                NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#F1F7FF"), op),
-                                NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#E6F0FF"), op)
-                            ),
-                            floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
-                        )
-                    })
-                }
-                "aurora" -> {
-                    val op = sp.cfg.glassOpacityPct.coerceAtLeast(58)
-                    c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = LinearGradient(
-                            rect.left, rect.top, rect.right, rect.bottom,
-                            intArrayOf(
-                                NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#1E295E"), op),
-                                NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#13335C"), op),
-                                NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#351D5E"), op)
-                            ),
-                            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
-                        )
-                    })
-                }
-                else -> {
-                    // iOS 26 CRYSTAL LIQUID GLASS: Translucent smoky-clear frosted glass (NEVER muddy black!)
-                    val op = sp.cfg.glassOpacityPct.coerceIn(6, 95)
-                    val topWhiteAl = ((op * 0.65f) + 22f).toInt().coerceIn(24, 95)
-                    val midTintAl = ((op * 1.45f) + 22f).toInt().coerceIn(30, 178)
-                    val botTintAl = ((op * 1.65f) + 26f).toInt().coerceIn(34, 195)
-                    c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = LinearGradient(
-                            rect.left, rect.top, rect.right, rect.bottom,
-                            intArrayOf(
-                                Color.argb(topWhiteAl, 255, 255, 255),
-                                Color.argb(midTintAl, 24, 38, 64),
-                                Color.argb(botTintAl, 16, 26, 48)
-                            ),
-                            floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP
-                        )
-                    })
-                }
-            }
-        }
+        // 1. Deep Multi-Stop Smoked Obsidian Glass Fill (controlled by live Glass Darkness slider!)
+        val bg1 = if (sp.isWhite) NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#F4FAFF"), sp.cfg.glassOpacityPct)
+        else NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#0D1930"), sp.cfg.glassOpacityPct)
+        val bgMid = if (sp.isWhite) NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#E3F2FE"), sp.cfg.glassOpacityPct)
+        else NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#060C1A"), sp.cfg.glassOpacityPct)
+        val bg2 = if (sp.isWhite) NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#D4EBFD"), sp.cfg.glassOpacityPct)
+        else NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#0A1326"), sp.cfg.glassOpacityPct)
+
+        c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(bg1, bgMid, bg2),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
 
         c.save()
         c.clipPath(clip)
 
-        // 2. Subtle Chromatic Ambient Glow (soft pastel-luminous corner caustics — never garish)
-        if (bgPhoto == null && sp.surface != "transparent") {
-            val gA = ((sp.cfg.glowPct * (if (sp.isLight) 42 else 56)) / 100).coerceIn(0, 62)
+        // 2. Optional Custom Photo Backdrop + Cinematic Adaptive Vignette Scrim
+        val bgPhoto = loadSampledPhoto(ctx, photoUri, rect.width().toInt().coerceAtLeast(320), rect.height().toInt().coerceAtLeast(240))
+        if (bgPhoto != null) {
+            drawCenterCropPhoto(c, bgPhoto, rect, alpha = 246)
+            bgPhoto.recycle()
+            val scrimScale = (sp.cfg.glassOpacityPct / 82f).coerceIn(0.45f, 1.25f)
+            val aTop = ((scrimAlpha - 28) * scrimScale).toInt().coerceIn(50, 215)
+            val aMid = ((scrimAlpha - 8) * scrimScale).toInt().coerceIn(65, 225)
+            val aBot = ((scrimAlpha + 36) * scrimScale).toInt().coerceIn(85, 240)
+            c.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    rect.left, rect.top, rect.left, rect.bottom,
+                    intArrayOf(Color.argb(aTop, 4, 8, 20), Color.argb(aMid, 4, 8, 20), Color.argb(aBot, 2, 6, 16)),
+                    floatArrayOf(0f, 0.48f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+        } else {
+            // Soft Dual-Tone Ambient Neon Orbs (controlled by Glow slider)
+            val gA = ((sp.cfg.glowPct * 78) / 100).coerceIn(0, 88)
             if (gA > 4) {
-                val rG = maxOf(rect.width(), rect.height()) * 0.56f
-                c.drawCircle(rect.left + rect.width() * 0.12f, rect.top + rect.height() * 0.15f, rG, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val rGlow = maxOf(rect.width(), rect.height()) * 0.56f
+                c.drawCircle(rect.left + rect.width() * 0.14f, rect.top + rect.height() * 0.18f, rGlow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = RadialGradient(
-                        rect.left + rect.width() * 0.12f, rect.top + rect.height() * 0.15f, rG,
+                        rect.left + rect.width() * 0.14f, rect.top + rect.height() * 0.18f, rGlow,
                         Color.argb(gA, Color.red(sp.c1), Color.green(sp.c1), Color.blue(sp.c1)),
                         Color.TRANSPARENT, Shader.TileMode.CLAMP
                     )
                 })
-                c.drawCircle(rect.right - rect.width() * 0.12f, rect.bottom - rect.height() * 0.12f, rG * 0.85f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                c.drawCircle(rect.right - rect.width() * 0.12f, rect.bottom - rect.height() * 0.16f, rGlow * 0.92f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = RadialGradient(
-                        rect.right - rect.width() * 0.12f, rect.bottom - rect.height() * 0.12f, rG * 0.85f,
+                        rect.right - rect.width() * 0.12f, rect.bottom - rect.height() * 0.16f, rGlow * 0.92f,
                         Color.argb((gA * 0.85f).toInt(), Color.red(sp.c2), Color.green(sp.c2), Color.blue(sp.c2)),
                         Color.TRANSPARENT, Shader.TileMode.CLAMP
                     )
                 })
             }
-
-            // Ultra-delicate top optical glass sheen (curved specular reflection, NOT harsh white rectangle!)
-            c.drawOval(
-                RectF(rect.left - rect.width() * 0.1f, rect.top - rect.height() * 0.55f, rect.right + rect.width() * 0.1f, rect.top + rect.height() * 0.32f),
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(
-                        0f, rect.top, 0f, rect.top + rect.height() * 0.32f,
-                        Color.argb(if (sp.isLight) 65 else 34, 255, 255, 255),
-                        Color.TRANSPARENT, Shader.TileMode.CLAMP
-                    )
-                }
-            )
         }
 
-        // 3. Universal Particle Effects Layer (drawn softly behind main text!)
-        if (sp.effId != "none" && sp.effId.isNotBlank()) {
+        // Delicate 3D VisionOS curved top glass reflection sheen
+        c.drawRect(RectF(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.36f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, rect.top, 0f, rect.top + rect.height() * 0.36f,
+                Color.argb(if (sp.isWhite) 45 else 28, 255, 255, 255),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+        })
+
+        // 3a. Non-Snow Atmospheric Effects (Sakura / Galaxy / Fireflies / Magic) draw behind text for razor-sharp readability
+        if (sp.effId != "none" && sp.effId.isNotBlank() && !isSnowEff) {
             c.save()
             c.translate(rect.left, rect.top)
             NovaWidgetEffectsEngine.drawWidgetEffectOverlay(
@@ -534,31 +520,61 @@ object NovaPremiumWidgetsHub {
                 w = rect.width(),
                 h = rect.height(),
                 effectId = sp.effId,
-                isWhiteBg = sp.isLight && bgPhoto == null,
-                animPhase = 0f
+                isWhiteBg = sp.isWhite && bgPhoto == null,
+                animPhase = 0f,
+                intensityPct = sp.cfg.snowIntensityPct
             )
             c.restore()
         }
 
-        // 4. Foreground Widget Typography & Graphics
+        // 4. Foreground ULTRA Widget Content
         drawContent(c)
+
+        // 3b. OG Winter Snowdrifts + Hanging Icicles draw along top edge OVER content like real snow on glass!
+        if (isSnowEff) {
+            c.save()
+            c.translate(rect.left, rect.top)
+            NovaWidgetEffectsEngine.drawWidgetEffectOverlay(
+                c = c,
+                w = rect.width(),
+                h = rect.height(),
+                effectId = sp.effId,
+                isWhiteBg = sp.isWhite && bgPhoto == null,
+                animPhase = 0f,
+                intensityPct = sp.cfg.snowIntensityPct
+            )
+            c.restore()
+        }
+
+        // Inner 3D Glass Bevel Hairline
+        val innerRect = RectF(rect.left + 2.5f, rect.top + 2.5f, rect.right - 2.5f, rect.bottom - 2.5f)
+        c.drawRoundRect(innerRect, (radius - 2.5f).coerceAtLeast(8f), (radius - 2.5f).coerceAtLeast(8f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+            shader = LinearGradient(
+                rect.left, rect.top, rect.left, rect.bottom,
+                Color.argb(54, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+        })
+
         c.restore()
 
-        // 5. Optical iOS 26 Liquid Glass Specular Refraction Rim (thin bright diagonal highlight!)
-        if (sp.surface != "transparent" || bgPhoto != null) {
-            val rimW = (minOf(rect.width(), rect.height()) * 0.0046f).coerceIn(1.6f, 2.5f)
+        // 5. Specular Glass Outer Rim (controlled live by Border Rim slider!)
+        val rimAlpha = ((sp.cfg.borderOpacityPct * 225) / 100).coerceIn(0, 235)
+        if (rimAlpha > 6) {
+            val rimW = (minOf(rect.width(), rect.height()) * 0.0056f).coerceIn(1.8f, 3.0f)
             c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE
-                this.strokeWidth = rimW
-                this.shader = LinearGradient(
+                style = Paint.Style.STROKE
+                strokeWidth = rimW
+                shader = LinearGradient(
                     rect.left, rect.top, rect.right, rect.bottom,
                     intArrayOf(
-                        Color.argb(if (sp.isLight) 235 else 210, 255, 255, 255),
-                        Color.argb(if (sp.isLight) 70 else 58, 255, 255, 255),
-                        Color.argb(if (sp.isLight) 85 else 75, Color.red(sp.c1), Color.green(sp.c1), Color.blue(sp.c1)),
-                        Color.argb(if (sp.isLight) 200 else 175, 255, 255, 255)
+                        Color.argb(rimAlpha, 255, 255, 255),
+                        Color.argb((rimAlpha * 0.85f).toInt(), Color.red(sp.c1), Color.green(sp.c1), Color.blue(sp.c1)),
+                        Color.argb((rimAlpha * 0.80f).toInt(), Color.red(sp.c2), Color.green(sp.c2), Color.blue(sp.c2))
                     ),
-                    floatArrayOf(0f, 0.35f, 0.72f, 1f), Shader.TileMode.CLAMP
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
                 )
             })
         }
@@ -629,19 +645,19 @@ object NovaPremiumWidgetsHub {
                 val net = cm.activeNetwork ?: return "OFF" to "Offline"
                 val caps = cm.getNetworkCapabilities(net) ?: return "OFF" to "Offline"
                 when {
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi" to "Fast"
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "5G" to "Active"
-                    else -> "NET" to "Active"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi" to "Network"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "5G" to "Network"
+                    else -> "ON" to "Network"
                 }
             } else {
-                "NET" to "Active"
+                "5G" to "Network"
             }
         } catch (_: Throwable) {
-            "5G" to "Active"
+            "5G" to "Network"
         }
     }
 
-    // ================= 10 FLAGSHIP iOS 26 LIQUID GLASS & EDITORIAL WIDGETS =================
+    // ================= 10 ULTRA FLAGSHIP WIDGET RENDERERS =================
 
     fun renderPreviewOrWidgetBitmap(ctx: Context, widgetIdKey: String): Bitmap {
         return when (widgetIdKey) {
@@ -658,7 +674,7 @@ object NovaPremiumWidgetsHub {
         }
     }
 
-    // #1: Cyber Flip Clock (4x2 — Liquid Glass Dual Mechanical Flip Tiles + Crisp Weather Pill)
+    // #1: Cyber Flip Clock ULTRA (4x2 — 3D Mechanical Split Tiles + Floating Frosted Weather Pod)
     fun renderCyberFlipClock(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 960)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -674,110 +690,107 @@ object NovaPremiumWidgetsHub {
         val dateStr = SimpleDateFormat("EEE • d MMM", Locale.ENGLISH).format(now).uppercase(Locale.ENGLISH)
         val weather = PrefsManager(ctx).getCachedWeather()
 
-        drawLiquidGlassShell(ctx, c, rect, 58f * sc, st) { canvas ->
-            val leftW = w * 0.66f
-            val tileGap = 18f * sc
-            val tileW = ((leftW - 76f * sc - tileGap) / 2f).coerceAtMost(254f * sc)
-            val tileH = (h - pad * 2f - 72f * sc).coerceAtMost(310f * sc)
+        drawPremiumCardShell(ctx, c, rect, 56f * sc, st) { canvas ->
+            val leftArea = w * 0.65f
+            val tileGap = 20f * sc
+            val tileW = ((leftArea - 84f * sc - tileGap) / 2f).coerceAtMost(246f * sc)
+            val tileH = (h - pad * 2f - 82f * sc).coerceAtMost(318f * sc)
             val startX = pad + 34f * sc
-            val tileTop = (h - tileH) / 2f
+            val tileTop = (h - tileH) / 2f + 6f * sc
 
             val t1 = RectF(startX, tileTop, startX + tileW, tileTop + tileH)
             val t2 = RectF(startX + tileW + tileGap, tileTop, startX + tileW * 2f + tileGap, tileTop + tileH)
 
             for ((idx, pair) in listOf(t1 to hrStr, t2 to minStr).withIndex()) {
                 val (tr, numTxt) = pair
-                // Soft drop shadow
-                canvas.drawRoundRect(RectF(tr.left, tr.top + 8f * sc, tr.right, tr.bottom + 8f * sc), 32f * sc, 32f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(if (st.isLight) 42 else 110, 0, 0, 0)
+                // Deep elevation shadow
+                canvas.drawRoundRect(RectF(tr.left, tr.top + 10f * sc, tr.right, tr.bottom + 10f * sc), 32f * sc, 32f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(145, 0, 0, 0)
                 })
-                // Frosted mechanical card fill (light frosted on Frost White, smoked crystal on Liquid Glass)
+                // 3D Sculpted Upper + Lower Flip Card Body
                 canvas.drawRoundRect(tr, 30f * sc, 30f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = if (st.isLight) {
-                        LinearGradient(
-                            tr.left, tr.top, tr.left, tr.bottom,
-                            intArrayOf(Color.parseColor("#FAFFFFFF"), Color.parseColor("#E6EBF5"), Color.parseColor("#F5FFFFFF")),
-                            floatArrayOf(0f, 0.50f, 1f), Shader.TileMode.CLAMP
-                        )
-                    } else {
-                        LinearGradient(
-                            tr.left, tr.top, tr.left, tr.bottom,
-                            intArrayOf(Color.argb(175, 22, 34, 58), Color.argb(195, 10, 18, 34), Color.argb(185, 16, 26, 46)),
-                            floatArrayOf(0f, 0.49f, 1f), Shader.TileMode.CLAMP
-                        )
-                    }
+                    shader = LinearGradient(
+                        tr.left, tr.top, tr.left, tr.bottom,
+                        intArrayOf(Color.parseColor("#FA13223D"), Color.parseColor("#FC091427"), Color.parseColor("#FC050B18"), Color.parseColor("#FA0D1A33")),
+                        floatArrayOf(0f, 0.49f, 0.51f, 1f), Shader.TileMode.CLAMP
+                    )
                 })
-                // Crisp specular glass rim on each tile
+                // Top glass specular strip on upper flap
+                canvas.drawRoundRect(RectF(tr.left + 2f, tr.top + 2f, tr.right - 2f, tr.centerY()), 28f * sc, 28f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(0f, tr.top, 0f, tr.centerY(), Color.argb(26, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                })
+                // Crisp accent-tinted card border
                 canvas.drawRoundRect(tr, 30f * sc, 30f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE; strokeWidth = 1.8f * sc
-                    color = if (st.isLight) Color.argb(120, 148, 163, 184) else Color.argb(115, 255, 255, 255)
+                    style = Paint.Style.STROKE; strokeWidth = 2.0f * sc
+                    shader = LinearGradient(tr.left, tr.top, tr.right, tr.bottom, Color.argb(115, 255, 255, 255), Color.argb(85, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Shader.TileMode.CLAMP)
                 })
 
                 val np = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = st.textMain
-                    textSize = (tileH * 0.62f).coerceAtMost(tileW * 0.74f)
+                    color = Color.WHITE
+                    textSize = (tileH * 0.56f).coerceAtMost(tileW * 0.68f)
                     typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
                     textAlign = Paint.Align.CENTER
+                    setShadowLayer(12f * sc, 0f, 4f * sc, Color.argb(120, 0, 0, 0))
                 }
                 val fm = np.fontMetrics
                 canvas.drawText(numTxt, tr.centerX(), tr.centerY() - (fm.ascent + fm.descent) / 2f, np)
 
-                // Mechanical flip split crease + subtle metallic hinge pins
+                // Mechanical flip hinge groove + dual metallic pins
                 canvas.drawLine(tr.left + 3f * sc, tr.centerY(), tr.right - 3f * sc, tr.centerY(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (st.isLight) Color.argb(70, 15, 23, 42) else Color.argb(195, 2, 6, 16)
-                    strokeWidth = 3.8f * sc
+                    color = Color.parseColor("#EE02050D"); strokeWidth = 5.2f * sc
                 })
-                val pinP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(120, 148, 163, 184) }
-                canvas.drawRoundRect(RectF(tr.left + 6f * sc, tr.centerY() - 9f * sc, tr.left + 12f * sc, tr.centerY() + 9f * sc), 3f * sc, 3f * sc, pinP)
-                canvas.drawRoundRect(RectF(tr.right - 12f * sc, tr.centerY() - 9f * sc, tr.right - 6f * sc, tr.centerY() + 9f * sc), 3f * sc, 3f * sc, pinP)
+                canvas.drawLine(tr.left + 3f * sc, tr.centerY() + 3f * sc, tr.right - 3f * sc, tr.centerY() + 3f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(38, 255, 255, 255); strokeWidth = 1.4f * sc
+                })
+                val pinP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(165, 148, 163, 184) }
+                canvas.drawRoundRect(RectF(tr.left + 7f * sc, tr.centerY() - 12f * sc, tr.left + 15f * sc, tr.centerY() + 12f * sc), 4f * sc, 4f * sc, pinP)
+                canvas.drawRoundRect(RectF(tr.right - 15f * sc, tr.centerY() - 12f * sc, tr.right - 7f * sc, tr.centerY() + 12f * sc), 4f * sc, 4f * sc, pinP)
 
                 if (idx == 1) {
                     canvas.drawText(ampm, tr.right - 18f * sc, tr.bottom - 16f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = st.c1; textSize = 21f * sc; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.RIGHT
+                        color = st.c1; textSize = 22f * sc; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.RIGHT
                     })
                 }
             }
 
-            // Right Weather & Date Editorial Column
-            val rx = t2.right + 28f * sc
-            val rCenter = (rx + w - pad - 18f * sc) / 2f
-            val rightW = (w - pad - 18f * sc) - rx
-
-            // Compact Date Capsule at top
-            val dPill = RectF(rx, tileTop, w - pad - 24f * sc, tileTop + 44f * sc)
-            canvas.drawRoundRect(dPill, 22f * sc, 22f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = st.chipBg })
-            canvas.drawRoundRect(dPill, 22f * sc, 22f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.2f * sc; color = st.chipStroke
+            // Right Floating Frosted Weather Pod
+            val podL = t2.right + 26f * sc
+            val podR = w - pad - 28f * sc
+            val podRect = RectF(podL, tileTop, podR, tileTop + tileH)
+            canvas.drawRoundRect(podRect, 30f * sc, 30f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (st.isWhite) Color.argb(165, 255, 255, 255) else Color.argb(115, 7, 15, 32)
             })
-            val dpP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.textMain; textSize = 18.5f * sc; letterSpacing = 0.08f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
-                applyReadableShadow(st, 6f, 1.5f)
-            }
-            val fmD = dpP.fontMetrics
-            canvas.drawText(dateStr, dPill.centerX(), dPill.centerY() - (fmD.ascent + fmD.descent) / 2f, dpP)
+            canvas.drawRoundRect(podRect, 30f * sc, 30f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.6f * sc; color = Color.argb(55, 255, 255, 255)
+            })
 
-            // Weather Icon + Big Temperature + Condition cleanly stacked
-            val icSz = 104f * sc
-            val icTop = dPill.bottom + 14f * sc
+            val wxCx = podRect.centerX()
+            // Top frosted date pill inside weather pod
+            val datePill = RectF(podRect.left + 16f * sc, podRect.top + 18f * sc, podRect.right - 16f * sc, podRect.top + 56f * sc)
+            drawGlassPill(canvas, datePill, dateStr, 17f * sc, st.c1, st.isWhite, filledAccent = false)
+
+            // Ambient halo behind weather icon
+            val icCy = podRect.top + tileH * 0.42f
+            canvas.drawCircle(wxCx, icCy, 54f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(wxCx, icCy, 54f * sc, Color.argb(72, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+            val iconSz = 98f * sc
             val wIcon = LiquidGlassWidgetPainter.renderPremiumWeatherIconBitmap(weather?.weatherCode ?: 0, weather?.isDay ?: true)
-            canvas.drawBitmap(wIcon, null, RectF(rCenter - icSz / 2f, icTop, rCenter + icSz / 2f, icTop + icSz), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            canvas.drawBitmap(wIcon, null, RectF(wxCx - iconSz / 2f, icCy - iconSz / 2f, wxCx + iconSz / 2f, icCy + iconSz / 2f), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
 
-            canvas.drawText(if (weather != null) "${weather.tempC}°" else "19°", rCenter, icTop + icSz + 52f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.textMain; textSize = 60f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); textAlign = Paint.Align.CENTER
-                applyReadableShadow(st, 10f, 3f)
+            canvas.drawText(if (weather != null) "${weather.tempC}°" else "15°", wxCx, podRect.top + tileH * 0.77f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.textMain; textSize = 58f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); textAlign = Paint.Align.CENTER
             })
-            val desc = weather?.let { WeatherManager.describeCode(it.weatherCode) } ?: "Clear Sky"
-            val cPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.textSub; textSize = 22f * sc; textAlign = Paint.Align.CENTER
-                applyReadableShadow(st, 6f, 2f)
+            val desc = weather?.let { WeatherManager.describeCode(it.weatherCode) } ?: "Partly Cloudy"
+            val dpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.textSub; textSize = 21f * sc; textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(desc, cPaint, rightW), rCenter, tileTop + tileH - 10f * sc, cPaint)
+            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(desc, dpPaint, podRect.width() - 20f * sc), wxCx, podRect.bottom - 22f * sc, dpPaint)
         }
         return bmp
     }
 
-    // #2: Orbital Sky Clock (4x2 — Precision 60-Tick Horology Dial + Glowing Tip Orb + Frosted Weather Capsule)
+    // #2: Orbital Sky Clock ULTRA (4x2 — 60-Tick Precision Chrono Dial + Orbiting Dot + Frosted Weather Pod)
     fun renderOrbitalSkyClock(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 960)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -795,111 +808,107 @@ object NovaPremiumWidgetsHub {
         val now = cal.time
         val timeStr = SimpleDateFormat("h:mm", Locale.ENGLISH).format(now)
         val ampm = SimpleDateFormat("a", Locale.ENGLISH).format(now).uppercase(Locale.ENGLISH)
-        val dayWord = SimpleDateFormat("EEEE", Locale.ENGLISH).format(now)
-        val dateLong = SimpleDateFormat("d MMMM", Locale.ENGLISH).format(now)
-        val minFrac = (cal.get(Calendar.MINUTE) / 60f).coerceIn(0.06f, 1f)
+        val dayName = SimpleDateFormat("EEEE", Locale.ENGLISH).format(now)
+        val dateStr = SimpleDateFormat("d MMMM", Locale.ENGLISH).format(now)
+        val minFrac = (cal.get(Calendar.MINUTE) / 60f).coerceIn(0.03f, 1f)
         val weather = PrefsManager(ctx).getCachedWeather()
 
-        drawLiquidGlassShell(ctx, c, rect, 60f * sc, st, photoUri = photoUri, scrimAlpha = 126) { canvas ->
-            val r = (h * 0.34f).coerceAtMost(w * 0.19f)
+        drawPremiumCardShell(ctx, c, rect, 58f * sc, st, photoUri = photoUri, scrimAlpha = 132) { canvas ->
+            // True Circular 60-Tick Precision Watch Dial
+            val r = (h * 0.36f).coerceAtMost(w * 0.195f)
             val cx = pad + r + 48f * sc
-            val cy = h / 2f
+            val cy = h / 2f + 4f * sc
 
-            // Subtle frosted watch dial disc
-            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.isLight && !hasPhoto) Color.argb(145, 255, 255, 255) else Color.argb(110, 8, 16, 32)
-            })
+            // Recessed translucent obsidian dial backdrop so clock stays crisp even on bright snowy photos
+            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(155, 4, 10, 22) })
 
-            // 60 Precision Watch Bezel Ticks around inner perimeter!
+            // 60 Precision Watch Ticks inside outer bezel
             val tickP = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
             for (i in 0 until 60) {
-                val ang = Math.toRadians(i * 6.0 - 90.0)
                 val isMajor = i % 5 == 0
-                val rOut = r - 11f * sc
-                val rIn = rOut - (if (isMajor) 12f else 6f) * sc
-                tickP.strokeWidth = (if (isMajor) 2.6f else 1.3f) * sc
-                tickP.color = if (st.isLight && !hasPhoto) {
-                    Color.argb(if (isMajor) 140 else 65, 15, 23, 42)
-                } else {
-                    Color.argb(if (isMajor) 175 else 70, 255, 255, 255)
-                }
+                val ang = Math.toRadians((i * 6.0) - 90.0)
+                val rIn = r - (if (isMajor) 16f else 9f) * sc
+                val rOut = r - 4f * sc
+                tickP.strokeWidth = (if (isMajor) 2.6f else 1.2f) * sc
+                tickP.color = if (isMajor) Color.argb(175, 255, 255, 255) else Color.argb(72, 255, 255, 255)
                 canvas.drawLine(
                     cx + (rIn * cos(ang)).toFloat(), cy + (rIn * sin(ang)).toFloat(),
-                    cx + (rOut * cos(ang)).toFloat(), cy + (rOut * sin(ang)).toFloat(), tickP
+                    cx + (rOut * cos(ang)).toFloat(), cy + (rOut * sin(ang)).toFloat(),
+                    tickP
                 )
             }
 
-            // Luminous Minute Progress Arc + Glowing Tip Orb
+            // Outer glowing minute progress sweep + orbiting beacon dot
             val arcR = RectF(cx - r, cy - r, cx + r, cy + r)
             canvas.drawArc(arcR, 0f, 360f, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 5f * sc
-                color = if (st.isLight && !hasPhoto) Color.argb(45, 15, 23, 42) else Color.argb(55, 255, 255, 255)
+                style = Paint.Style.STROKE; strokeWidth = 3.2f * sc; color = Color.argb(45, 255, 255, 255)
             })
             val sweepDeg = 360f * minFrac
             canvas.drawArc(arcR, -90f, sweepDeg, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 7.5f * sc; strokeCap = Paint.Cap.ROUND
+                style = Paint.Style.STROKE; strokeWidth = 6.5f * sc; strokeCap = Paint.Cap.ROUND
                 shader = LinearGradient(arcR.left, arcR.top, arcR.right, arcR.bottom, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
-            val tipRad = Math.toRadians((sweepDeg - 90f).toDouble())
-            val txOrb = cx + (r * cos(tipRad)).toFloat()
-            val tyOrb = cy + (r * sin(tipRad)).toFloat()
-            canvas.drawCircle(txOrb, tyOrb, 13f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(txOrb, tyOrb, 13f * sc, Color.argb(180, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            val dotAng = Math.toRadians((sweepDeg - 90f).toDouble())
+            val dx = cx + (r * cos(dotAng)).toFloat()
+            val dy = cy + (r * sin(dotAng)).toFloat()
+            canvas.drawCircle(dx, dy, 12f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(dx, dy, 12f * sc, Color.argb(190, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
             })
-            canvas.drawCircle(txOrb, tyOrb, 5.2f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+            canvas.drawCircle(dx, dy, 5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
             val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgMain; textSize = r * 0.56f
+                color = Color.WHITE; textSize = r * 0.54f
                 typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); textAlign = Paint.Align.CENTER
-                if (hasPhoto || !st.isLight) setShadowLayer(8f, 0f, 2f, Color.argb(140, 0, 0, 0))
+                setShadowLayer(10f * sc, 0f, 3f * sc, Color.argb(135, 0, 0, 0))
             }
             val fm = tp.fontMetrics
             canvas.drawText(timeStr, cx, (cy - r * 0.08f) - (fm.ascent + fm.descent) / 2f, tp)
             canvas.drawText(ampm, cx, cy + r * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.c1; textSize = r * 0.21f; letterSpacing = 0.14f
+                color = st.c1; textSize = r * 0.19f; letterSpacing = 0.16f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
             })
 
-            // Right Editorial Date + Frosted Weather Capsule
+            // Right Editorial Date + Floating Frosted Weather Capsule
             val rx = cx + r + 52f * sc
-            val rightEdge = w - pad - 36f * sc
+            val rightEdge = w - pad - 34f * sc
 
-            canvas.drawText(dayWord, rx, h * 0.30f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.c1; textSize = 26f * sc; letterSpacing = 0.05f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                if (hasPhoto || !st.isLight) setShadowLayer(6f, 0f, 2f, Color.argb(130, 0, 0, 0))
+            canvas.drawText(dayName, rx, h * 0.30f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.c1; textSize = 28f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setShadowLayer(8f * sc, 0f, 2f * sc, Color.argb(130, 0, 0, 0))
             })
-            canvas.drawText(dateLong, rx, h * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawText(dateStr, rx, h * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = fgMain; textSize = 44f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                if (hasPhoto || !st.isLight) setShadowLayer(10f, 0f, 3f, Color.argb(145, 0, 0, 0))
+                setShadowLayer(10f * sc, 0f, 3f * sc, Color.argb(145, 0, 0, 0))
             })
 
-            // Frosted Weather Capsule Card
-            val capR = RectF(rx, h * 0.52f, rightEdge, h * 0.80f)
-            canvas.drawRoundRect(capR, 28f * sc, 28f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.isLight && !hasPhoto) Color.argb(120, 255, 255, 255) else Color.argb(58, 255, 255, 255)
+            // Floating Frosted Weather Mini-Pod
+            val wPod = RectF(rx, h * 0.53f, rightEdge, h - pad - 34f * sc)
+            canvas.drawRoundRect(wPod, 26f * sc, 26f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(150, 6, 13, 28)
             })
-            canvas.drawRoundRect(capR, 28f * sc, 28f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.4f * sc
-                color = if (st.isLight && !hasPhoto) Color.argb(80, 148, 163, 184) else Color.argb(95, 255, 255, 255)
+            canvas.drawRoundRect(wPod, 26f * sc, 26f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.6f * sc; color = Color.argb(72, 255, 255, 255)
             })
 
-            val icS = (capR.height() * 0.78f)
+            val icS = (wPod.height() * 0.72f).coerceAtMost(92f * sc)
             val wIcon = LiquidGlassWidgetPainter.renderPremiumWeatherIconBitmap(weather?.weatherCode ?: 0, weather?.isDay ?: true)
-            canvas.drawBitmap(wIcon, null, RectF(capR.left + 16f * sc, capR.centerY() - icS / 2f, capR.left + 16f * sc + icS, capR.centerY() + icS / 2f), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-
-            val wxX = capR.left + icS + 28f * sc
-            canvas.drawText(if (weather != null) "${weather.tempC}°C" else "19°C", wxX, capR.centerY() + 2f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgMain; textSize = 40f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            canvas.drawBitmap(
+                wIcon, null,
+                RectF(wPod.left + 16f * sc, wPod.centerY() - icS / 2f, wPod.left + 16f * sc + icS, wPod.centerY() + icS / 2f),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            )
+            val wTx = wPod.left + icS + 28f * sc
+            canvas.drawText(if (weather != null) "${weather.tempC}°C" else "15°C", wTx, wPod.centerY() - 2f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; textSize = 38f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             })
-            val desc = weather?.let { WeatherManager.describeCode(it.weatherCode) } ?: "Clear Sky"
-            val dP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fgSub; textSize = 22f * sc }
-            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(desc, dP, capR.right - wxX - 14f * sc), wxX, capR.bottom - 18f * sc, dP)
+            val desc = weather?.let { WeatherManager.describeCode(it.weatherCode) } ?: "Partly Cloudy"
+            val dP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); textSize = 22f * sc }
+            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(desc, dP, wPod.right - wTx - 14f * sc), wTx, wPod.centerY() + 30f * sc, dP)
         }
         return bmp
     }
 
-    // #3: Royal Greeting Banner (4x2 — Editorial Lockscreen Poster + Optional Photo!)
+    // #3: Royal Greeting Banner ULTRA (4x2 — Sculpted Golden Crown + Frosted Greeting Pill + Glowing Calligraphy)
     fun renderRoyalGreetingBanner(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 960)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -911,74 +920,67 @@ object NovaPremiumWidgetsHub {
         val photoUri = getWidgetPhotoUri(ctx, "wid_royal_greeting")
         val hasPhoto = photoUri.isNotBlank()
         val fgMain = if (hasPhoto) Color.WHITE else st.textMain
-        val fgSub = if (hasPhoto) Color.parseColor("#E2E8F0") else st.textSub
 
         val prefs = PrefsManager(ctx)
         val fullName = WidgetRefreshHelper.resolveFullUserName(ctx, prefs)
         val hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greetWord = when (hr) {
-            in 5..11 -> "GOOD MORNING"
-            in 12..16 -> "GOOD AFTERNOON"
-            in 17..20 -> "GOOD EVENING"
-            else -> "GOOD NIGHT"
+            in 5..11 -> "✦  GOOD MORNING  ✦"
+            in 12..16 -> "✦  GOOD AFTERNOON  ✦"
+            in 17..20 -> "✦  GOOD EVENING  ✦"
+            else -> "✦  GOOD NIGHT  ✦"
         }
         val tagline = getCustomText(ctx, "wid_royal_greeting", "DREAM  •  LEARN  •  ACHIEVE").uppercase(Locale.ENGLISH)
 
-        drawLiquidGlassShell(ctx, c, rect, 58f * sc, st, photoUri = photoUri, scrimAlpha = 130) { canvas ->
+        drawPremiumCardShell(ctx, c, rect, 56f * sc, st, photoUri = photoUri, scrimAlpha = 136) { canvas ->
             val cx = w / 2f
 
-            // Top Frosted Greeting Capsule with refined mini sparkle-crown
-            val greetP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgMain; textSize = 21f * sc; letterSpacing = 0.22f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); textAlign = Paint.Align.CENTER
+            // Top Mini Golden Crown Crest
+            val crY = pad + 56f * sc
+            val cr = Path().apply {
+                moveTo(cx - 20f * sc, crY + 10f * sc); lineTo(cx - 24f * sc, crY - 8f * sc)
+                lineTo(cx - 9f * sc, crY + 2f * sc); lineTo(cx, crY - 13f * sc)
+                lineTo(cx + 9f * sc, crY + 2f * sc); lineTo(cx + 24f * sc, crY - 8f * sc)
+                lineTo(cx + 20f * sc, crY + 10f * sc); close()
             }
-            val gTxt = "✦  $greetWord  ✦"
-            val gw = (greetP.measureText(gTxt) + 54f * sc).coerceIn(220f * sc, w - 120f * sc)
-            val gh = 46f * sc
-            val gRect = RectF(cx - gw / 2f, pad + 44f * sc, cx + gw / 2f, pad + 44f * sc + gh)
-            canvas.drawRoundRect(gRect, gh / 2f, gh / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.isLight && !hasPhoto) Color.argb(120, 255, 255, 255) else Color.argb(56, 255, 255, 255)
+            canvas.drawPath(cr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(cx - 24f * sc, crY - 13f * sc, cx + 24f * sc, crY + 10f * sc, Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Shader.TileMode.CLAMP)
             })
-            canvas.drawRoundRect(gRect, gh / 2f, gh / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.4f * sc; color = st.chipStroke
-            })
-            val fmG = greetP.fontMetrics
-            canvas.drawText(gTxt, cx, gRect.centerY() - (fmG.ascent + fmG.descent) / 2f, greetP)
 
-            // Large Expressive Name Typography
+            // Frosted Greeting Capsule Pill
+            val gpW = 310f * sc; val gpH = 44f * sc
+            val gpRect = RectF(cx - gpW / 2f, crY + 24f * sc, cx + gpW / 2f, crY + 24f * sc + gpH)
+            drawGlassPill(canvas, gpRect, greetWord, 18.5f * sc, st.c1, st.isWhite, filledAccent = false)
+
+            // Hero Metallic-Glow Calligraphy Name
             val sigTf = CyberWidgetRenderer.loadSafeFont(ctx, "font_signature", Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC))
             val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = sigTf; textSize = 94f * sc; textAlign = Paint.Align.CENTER
-                if (st.isLight && !hasPhoto) {
-                    shader = LinearGradient(w * 0.2f, 0f, w * 0.8f, 0f, Color.parseColor("#0F172A"), st.c1, Shader.TileMode.CLAMP)
-                } else {
-                    shader = LinearGradient(w * 0.2f, h * 0.35f, w * 0.8f, h * 0.65f, intArrayOf(Color.WHITE, Color.parseColor("#FEF9C3"), Color.WHITE), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
-                    setShadowLayer(16f * sc, 0f, 4f * sc, Color.argb(175, 0, 0, 0))
-                }
+                typeface = sigTf; textSize = 86f * sc; textAlign = Paint.Align.CENTER
+                shader = LinearGradient(w * 0.18f, h * 0.42f, w * 0.82f, h * 0.68f, intArrayOf(fgMain, Color.parseColor("#FEF9C3"), st.c1), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                setShadowLayer(18f * sc, 0f, 4f * sc, Color.argb(180, 0, 0, 0))
             }
-            while (nameP.measureText(fullName) > w - 108f * sc && nameP.textSize > 42f * sc) nameP.textSize -= 2f
-            val fmN = nameP.fontMetrics
-            canvas.drawText(fullName, cx, h * 0.55f - (fmN.ascent + fmN.descent) / 2f, nameP)
+            while (nameP.measureText(fullName) > w - 108f * sc && nameP.textSize > 40f * sc) nameP.textSize -= 2f
+            canvas.drawText(fullName, cx, h * 0.63f, nameP)
 
-            // Minimal Accent Rule + Tracked Tagline
-            val ruleW = 110f * sc
+            // Delicate glowing gradient rule below name
             val ruleY = h * 0.72f
-            canvas.drawLine(cx - ruleW / 2f, ruleY, cx + ruleW / 2f, ruleY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawLine(cx - 72f * sc, ruleY, cx + 72f * sc, ruleY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 strokeWidth = 3.2f * sc; strokeCap = Paint.Cap.ROUND
-                shader = LinearGradient(cx - ruleW / 2f, 0f, cx + ruleW / 2f, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
+                shader = LinearGradient(cx - 72f * sc, ruleY, cx + 72f * sc, ruleY, Color.TRANSPARENT, st.c1, Shader.TileMode.MIRROR)
             })
 
+            // Sleek Motto Tagline
             val tagP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgSub; textSize = 21f * sc; letterSpacing = 0.18f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); textAlign = Paint.Align.CENTER
-                if (hasPhoto || !st.isLight) setShadowLayer(8f, 0f, 2f, Color.argb(150, 0, 0, 0))
+                color = Color.parseColor("#E2E8F0"); textSize = 21f * sc; letterSpacing = 0.22f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+                setShadowLayer(8f * sc, 0f, 2f * sc, Color.argb(150, 0, 0, 0))
             }
-            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(tagline, tagP, w - 120f * sc), cx, h - pad - 44f * sc, tagP)
+            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(tagline, tagP, w - 120f * sc), cx, h - pad - 42f * sc, tagP)
         }
         return bmp
     }
 
-    // #4: Weekly Calendar Strip (4x1 — iOS Fantastical Style with Tall Glowing Today Capsule!)
+    // #4: Weekly Calendar Strip ULTRA (4x1 — FIXES ALL WHITE-ON-WHITE PILLS + GLOWING TODAY CAPSULE!)
     fun renderWeeklyCalendarStrip(ctx: Context, wDp: Int = 320, hDp: Int = 96): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 1040)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -990,91 +992,88 @@ object NovaPremiumWidgetsHub {
         val photoUri = getWidgetPhotoUri(ctx, "wid_weekly_calendar")
         val hasPhoto = photoUri.isNotBlank()
         val fgMain = if (hasPhoto) Color.WHITE else st.textMain
-        val fgSub = if (hasPhoto) Color.parseColor("#E2E8F0") else st.textSub
+        val fgSub = if (hasPhoto) Color.parseColor("#CBD5E1") else st.textSub
 
         val cal = Calendar.getInstance()
         val todayDay = cal.get(Calendar.DAY_OF_MONTH)
         val monthStr = SimpleDateFormat("MMMM", Locale.ENGLISH).format(cal.time)
         val yearStr = SimpleDateFormat("yyyy", Locale.ENGLISH).format(cal.time)
-        val todayTag = SimpleDateFormat("EEE • d", Locale.ENGLISH).format(cal.time).uppercase(Locale.ENGLISH)
+        val todayPillStr = SimpleDateFormat("EEE • d", Locale.ENGLISH).format(cal.time).uppercase(Locale.ENGLISH)
         val weekStart = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_WEEK, Calendar.SUNDAY) }
-        val dayLabels = arrayOf("S", "M", "T", "W", "T", "F", "S")
+        val dayLabels = arrayOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
 
-        drawLiquidGlassShell(ctx, c, rect, 50f * sc, st, photoUri = photoUri, scrimAlpha = 135) { canvas ->
-            // Header: Bold Month + Light Year on Left, Accent Capsule on Right
+        drawPremiumCardShell(ctx, c, rect, 48f * sc, st, photoUri = photoUri, scrimAlpha = 158) { canvas ->
             val headY = pad + 56f * sc
-            val mPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgMain; textSize = 36f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                if (hasPhoto || !st.isLight) setShadowLayer(8f, 0f, 2f, Color.argb(140, 0, 0, 0))
+            val mP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = fgMain; textSize = 35f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             }
-            canvas.drawText(monthStr, pad + 40f * sc, headY, mPaint)
-            val mW = mPaint.measureText(monthStr)
-            canvas.drawText(" $yearStr", pad + 40f * sc + mW, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgSub; textSize = 32f * sc; typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            canvas.drawText(monthStr, pad + 38f * sc, headY, mP)
+            canvas.drawText(" $yearStr", pad + 38f * sc + mP.measureText(monthStr), headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.c1; textSize = 30f * sc; typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             })
 
-            val pillTxtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE; textSize = 21f * sc; letterSpacing = 0.08f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
-            }
-            val pw = pillTxtP.measureText(todayTag) + 34f * sc
-            val ph = 38f * sc
-            val pRect = RectF(w - pad - 38f * sc - pw, headY - 30f * sc, w - pad - 38f * sc, headY - 30f * sc + ph)
-            canvas.drawRoundRect(pRect, ph / 2f, ph / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(pRect.left, 0f, pRect.right, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
-            })
-            val fmP = pillTxtP.fontMetrics
-            canvas.drawText(todayTag, pRect.centerX(), pRect.centerY() - (fmP.ascent + fmP.descent) / 2f, pillTxtP)
+            // High-Contrast Frosted Today Tag Pill top-right (ZERO white-on-white!)
+            val pillW = 148f * sc; val pillH = 40f * sc
+            val topPillR = RectF(w - pad - 34f * sc - pillW, headY - 30f * sc, w - pad - 34f * sc, headY - 30f * sc + pillH)
+            drawGlassPill(canvas, topPillR, todayPillStr, 18.5f * sc, st.c1, st.isWhite, filledAccent = false)
 
-            // 7 Crisp Columns with Tall Vertical Active-Day Capsule (iOS Fantastical Look!)
-            val colStep = (w - pad * 2f - 52f * sc) / 7f
+            // Gradient Hairline Divider
+            canvas.drawLine(pad + 36f * sc, headY + 24f * sc, w - pad - 36f * sc, headY + 24f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                strokeWidth = 1.6f * sc
+                shader = LinearGradient(pad + 36f * sc, 0f, w - pad - 36f * sc, 0f, Color.argb(115, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.argb(25, 255, 255, 255), Shader.TileMode.CLAMP)
+            })
+
+            val colStep = (w - pad * 2f - 56f * sc) / 7f
             val tmp = weekStart.clone() as Calendar
-            val capTop = headY + 26f * sc
-            val capBot = h - pad - 22f * sc
-            val dayLblY = capTop + 44f * sc
-            val numY = capBot - 38f * sc
+            val dayLblY = headY + 66f * sc
+            val numCy = h - pad - 58f * sc
 
             for (i in 0 until 7) {
-                val cx = pad + 26f * sc + colStep * i + colStep / 2f
+                val cx = pad + 28f * sc + colStep * i + colStep / 2f
                 val dNum = tmp.get(Calendar.DAY_OF_MONTH)
                 val isToday = dNum == todayDay && tmp.get(Calendar.MONTH) == cal.get(Calendar.MONTH)
+                val isWeekend = (i == 0 || i == 6)
 
                 if (isToday) {
-                    val capW = (colStep * 0.72f).coerceIn(72f * sc, 96f * sc)
-                    val todayCap = RectF(cx - capW / 2f, capTop, cx + capW / 2f, capBot)
-                    canvas.drawRoundRect(todayCap, 30f * sc, 30f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = LinearGradient(todayCap.left, todayCap.top, todayCap.right, todayCap.bottom, st.c1, st.c2, Shader.TileMode.CLAMP)
+                    // Glowing Vertical Glass Capsule enclosing BOTH Day & Date with Auto-Contrast Ink!
+                    val capR = RectF(cx - 46f * sc, headY + 34f * sc, cx + 46f * sc, h - pad - 18f * sc)
+                    canvas.drawCircle(cx, capR.centerY(), 64f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(cx, capR.centerY(), 64f * sc, Color.argb(92, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                     })
-                    canvas.drawRoundRect(todayCap, 30f * sc, 30f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        style = Paint.Style.STROKE; strokeWidth = 2f * sc; color = Color.argb(175, 255, 255, 255)
+                    canvas.drawRoundRect(capR, 26f * sc, 26f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(capR.left, capR.top, capR.right, capR.bottom, st.c1, st.c2, Shader.TileMode.CLAMP)
                     })
-                    // Tiny dot beneath today's number
-                    canvas.drawCircle(cx, capBot - 15f * sc, 4.2f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+                    val inkToday = NovaWidgetEffectsEngine.contrastTextOn(st.c1)
+                    canvas.drawText(dayLabels[i], cx, dayLblY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = inkToday; textSize = 20f * sc; letterSpacing = 0.08f
+                        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+                    })
+                    val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = inkToday; textSize = 38f * sc
+                        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); textAlign = Paint.Align.CENTER
+                    }
+                    val fm = numP.fontMetrics
+                    canvas.drawText(dNum.toString(), cx, numCy - (fm.ascent + fm.descent) / 2f, numP)
+                } else {
+                    canvas.drawText(dayLabels[i], cx, dayLblY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = if (isWeekend) st.c2 else fgSub
+                        textSize = 19.5f * sc; letterSpacing = 0.08f
+                        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+                    })
+                    val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = fgMain; textSize = 35f * sc
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); textAlign = Paint.Align.CENTER
+                    }
+                    val fm = numP.fontMetrics
+                    canvas.drawText(dNum.toString(), cx, numCy - (fm.ascent + fm.descent) / 2f, numP)
                 }
-
-                canvas.drawText(dayLabels[i], cx, dayLblY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (isToday) Color.argb(230, 255, 255, 255) else fgSub
-                    textSize = 25f * sc
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    textAlign = Paint.Align.CENTER
-                    if (!isToday && (hasPhoto || !st.isLight)) setShadowLayer(6f, 0f, 1.5f, Color.argb(120, 0, 0, 0))
-                })
-
-                val numP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (isToday) Color.WHITE else fgMain
-                    textSize = if (isToday) 42f * sc else 38f * sc
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    textAlign = Paint.Align.CENTER
-                    if (!isToday && (hasPhoto || !st.isLight)) setShadowLayer(8f, 0f, 2f, Color.argb(145, 0, 0, 0))
-                }
-                canvas.drawText(dNum.toString(), cx, numY, numP)
                 tmp.add(Calendar.DAY_OF_YEAR, 1)
             }
         }
         return bmp
     }
 
-    // #5: Exam Countdown Ring (4x1 — Apple Fitness Style Ring + Glowing Days Counter + Thick Bar!)
+    // #5: Exam Hourglass HUD ULTRA (4x1 — 24-Tick Countdown Gauge + High-Contrast Badge + Glowing Progress Bar)
     fun renderExamHourglassHud(ctx: Context, wDp: Int = 320, hDp: Int = 96): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 1040)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1087,94 +1086,91 @@ object NovaPremiumWidgetsHub {
         val daysLeft = prefs.getDaysUntilExam()
         val pct = prefs.getCountdownProgress().coerceIn(0, 100)
 
-        drawLiquidGlassShell(ctx, c, rect, 54f * sc, st) { canvas ->
-            // Left Chunky Apple-Fitness Progress Ring with BIG Days Count Inside!
-            val r = (h * 0.34f).coerceAtMost(94f * sc)
-            val cx = pad + r + 36f * sc
+        drawPremiumCardShell(ctx, c, rect, 52f * sc, st) { canvas ->
+            val r = (h * 0.34f).coerceAtMost(96f * sc)
+            val cx = pad + r + 38f * sc
             val cy = h / 2f
 
-            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.isLight) Color.argb(140, 255, 255, 255) else Color.argb(85, 8, 16, 32)
+            // Ambient aura behind countdown ring
+            canvas.drawCircle(cx, cy, r * 1.24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(cx, cy, r * 1.24f, Color.argb(82, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
             })
+            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DD040A18") })
+
+            // 24 subtle precision ticks inside ring
+            val tP = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.8f * sc; color = Color.argb(58, 255, 255, 255) }
+            for (i in 0 until 24) {
+                val a = Math.toRadians(i * 15.0)
+                canvas.drawLine(
+                    cx + ((r - 12f * sc) * cos(a)).toFloat(), cy + ((r - 12f * sc) * sin(a)).toFloat(),
+                    cx + ((r - 5f * sc) * cos(a)).toFloat(), cy + ((r - 5f * sc) * sin(a)).toFloat(), tP
+                )
+            }
+
             val arcR = RectF(cx - r, cy - r, cx + r, cy + r)
             canvas.drawArc(arcR, 0f, 360f, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 11f * sc
-                color = if (st.isLight) Color.argb(38, 15, 23, 42) else Color.argb(46, 255, 255, 255)
+                style = Paint.Style.STROKE; strokeWidth = 7.5f * sc; color = Color.argb(46, 255, 255, 255)
             })
-            val sweep = (360f * pct / 100f).coerceAtLeast(24f)
-            canvas.drawArc(arcR, -90f, sweep, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 11.5f * sc; strokeCap = Paint.Cap.ROUND
+            canvas.drawArc(arcR, -90f, (360f * pct / 100f).coerceAtLeast(18f), false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 8.5f * sc; strokeCap = Paint.Cap.ROUND
                 shader = LinearGradient(arcR.left, arcR.top, arcR.right, arcR.bottom, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
-            val tipRad = Math.toRadians((sweep - 90f).toDouble())
-            canvas.drawCircle(cx + (r * cos(tipRad)).toFloat(), cy + (r * sin(tipRad)).toFloat(), 5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
-            val bigNumP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.textMain; textSize = r * 0.72f
+            // Giant Crisp Days Counter centered inside ring
+            val dP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; textSize = r * 0.68f
                 typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); textAlign = Paint.Align.CENTER
-                applyReadableShadow(st, 8f, 2f)
             }
-            val fmN = bigNumP.fontMetrics
-            canvas.drawText(daysLeft.toString(), cx, (cy - r * 0.10f) - (fmN.ascent + fmN.descent) / 2f, bigNumP)
-            canvas.drawText("DAYS", cx, cy + r * 0.48f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.c1; textSize = r * 0.22f; letterSpacing = 0.14f
+            val fm = dP.fontMetrics
+            canvas.drawText(daysLeft.toString(), cx, (cy - r * 0.12f) - (fm.ascent + fm.descent) / 2f, dP)
+            canvas.drawText("DAYS", cx, cy + r * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.c1; textSize = r * 0.21f; letterSpacing = 0.14f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
             })
 
-            // Right Info Block
+            // Right Mission Details
             val tx = cx + r + 38f * sc
             val rightEdge = w - pad - 42f * sc
 
-            // Accent Pill Tag
-            val tagTxt = "NEXT EXAM"
-            val tagP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE; textSize = 18f * sc; letterSpacing = 0.12f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
-            }
-            val tw = tagP.measureText(tagTxt) + 28f * sc
-            val th = 32f * sc
-            val tagR = RectF(tx, h * 0.16f, tx + tw, h * 0.16f + th)
-            canvas.drawRoundRect(tagR, th / 2f, th / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(tagR.left, 0f, tagR.right, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
-            })
-            val fmT = tagP.fontMetrics
-            canvas.drawText(tagTxt, tagR.centerX(), tagR.centerY() - (fmT.ascent + fmT.descent) / 2f, tagP)
+            // High-Contrast Frosted Pill Badge (NEVER blank white!)
+            val pillR = RectF(tx, pad + 34f * sc, tx + 194f * sc, pad + 72f * sc)
+            drawGlassPill(canvas, pillR, "NEXT EXAM • LIVE", 16.5f * sc, st.c1, st.isWhite, filledAccent = false)
 
-            canvas.drawText(prefs.getFormattedExamDate(), rightEdge, tagR.centerY() + 7f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.textSub; textSize = 22f * sc; textAlign = Paint.Align.RIGHT
-                applyReadableShadow(st, 6f, 1.5f)
+            // Right-aligned target date
+            canvas.drawText(prefs.getFormattedExamDate(), rightEdge, pad + 60f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.textSub; textSize = 23f * sc; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.RIGHT
             })
 
+            // Exam Title
             val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.textMain; textSize = 42f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                applyReadableShadow(st, 10f, 3f)
+                color = st.textMain; textSize = 40f * sc; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             }
-            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(prefs.boardExamTitle, titleP, rightEdge - tx), tx, h * 0.56f, titleP)
+            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(prefs.boardExamTitle, titleP, rightEdge - tx), tx, h * 0.57f, titleP)
 
-            // Thick Pill Progress Bar + Right Percentage
-            val pctP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.textMain; textSize = 25f * sc; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.RIGHT
-                applyReadableShadow(st, 6f, 1.5f)
-            }
-            val pctTxt = "$pct%"
-            val pctW = pctP.measureText(pctTxt) + 18f * sc
-            val barH = 16f * sc
+            // Glowing Progress Bar + Tip Beacon + Percentage
             val barTop = h * 0.72f
-            val barR = RectF(tx, barTop, rightEdge - pctW, barTop + barH)
-            canvas.drawRoundRect(barR, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.isLight) Color.argb(36, 15, 23, 42) else Color.argb(50, 255, 255, 255)
-            })
-            val fillR = RectF(barR.left, barR.top, barR.left + barR.width() * (pct / 100f).coerceAtLeast(0.06f), barR.bottom)
+            val barH = 14f * sc
+            val barRight = rightEdge - 86f * sc
+            val barR = RectF(tx, barTop, barRight, barTop + barH)
+            canvas.drawRoundRect(barR, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(52, 255, 255, 255) })
+            val fillEnd = barR.left + barR.width() * (pct / 100f).coerceAtLeast(0.05f)
+            val fillR = RectF(barR.left, barR.top, fillEnd, barR.bottom)
             canvas.drawRoundRect(fillR, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(fillR.left, 0f, fillR.right, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
-            val fmPct = pctP.fontMetrics
-            canvas.drawText(pctTxt, rightEdge, barR.centerY() - (fmPct.ascent + fmPct.descent) / 2f, pctP)
+            canvas.drawCircle(fillEnd, barR.centerY(), 10f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(fillEnd, barR.centerY(), 10f * sc, Color.argb(210, Color.red(st.c2), Color.green(st.c2), Color.blue(st.c2)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+            canvas.drawCircle(fillEnd, barR.centerY(), 4.5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+
+            canvas.drawText("$pct%", rightEdge, barR.centerY() + 9f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.c1; textSize = 26f * sc; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.RIGHT
+            })
         }
         return bmp
     }
 
-    // #6: Device Monitor Rings (4x1 — APPLE BATTERIES WIDGET STYLE: 4 CRISP CIRCULAR MINI-GAUGES!)
+    // #6: Device Monitor HUD ULTRA (4x1 — 4 Cockpit Circular Telemetry Gauges with Glow & Beacon Dots!)
     fun renderDeviceMonitorHud(ctx: Context, wDp: Int = 320, hDp: Int = 96): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 1040)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1187,63 +1183,68 @@ object NovaPremiumWidgetsHub {
         val (batPct, charging) = readBatteryPctAndCharging(ctx)
         val storPct = readStorageUsedPct()
         val ramPct = readRamUsedPct(ctx)
-        val (netTitle, _) = readNetworkLabel(ctx)
+        val (netTitle, netSub) = readNetworkLabel(ctx)
 
-        drawLiquidGlassShell(ctx, c, rect, 52f * sc, st) { canvas ->
-            val gauges = listOf(
-                Triple("$batPct%", if (charging) "Charging" else "Battery", Color.parseColor(if (batPct <= 15 && !charging) "#FB7185" else "#34D399") to batPct),
-                Triple("$storPct%", "Storage", Color.parseColor("#38BDF8") to storPct),
+        drawPremiumCardShell(ctx, c, rect, 50f * sc, st) { canvas ->
+            val cols = listOf(
+                Triple("$batPct%", if (charging) "CHARGING" else "BATTERY", Color.parseColor("#34D399") to batPct),
+                Triple("$storPct%", "STORAGE", Color.parseColor("#38BDF8") to storPct),
                 Triple("$ramPct%", "RAM", Color.parseColor("#A78BFA") to ramPct),
-                Triple(netTitle, "Network", Color.parseColor("#2DD4BF") to if (netTitle == "OFF") 15 else 92)
+                Triple(netTitle, netSub.uppercase(Locale.ENGLISH), Color.parseColor("#2DD4BF") to (if (netTitle == "OFF") 12 else 100))
             )
             val colW = (w - pad * 2f - 28f * sc) / 4f
-            val ringR = (h * 0.25f).coerceAtMost(colW * 0.30f)
-            val ringCy = h * 0.42f
+            val r = (h * 0.295f).coerceAtMost(colW * 0.34f)
+            val cy = h * 0.44f
 
-            gauges.forEachIndexed { idx, (valStr, lblStr, colAndPct) ->
-                val (colTint, pctVal) = colAndPct
+            cols.forEachIndexed { idx, (bigVal, subLbl, tintPct) ->
+                val (colTint, pctVal) = tintPct
                 val cx = pad + 14f * sc + colW * idx + colW / 2f
-                val arcRect = RectF(cx - ringR, ringCy - ringR, cx + ringR, ringCy + ringR)
 
-                // Soft ring inner frosted disc
-                canvas.drawCircle(cx, ringCy, ringR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (st.isLight) Color.argb(135, 255, 255, 255) else Color.argb(72, 8, 16, 32)
+                if (idx > 0) {
+                    val divX = pad + 14f * sc + colW * idx
+                    canvas.drawLine(divX, pad + 38f * sc, divX, h - pad - 38f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(30, 255, 255, 255); strokeWidth = 1.6f * sc
+                    })
+                }
+
+                // Soft metric-colored ambient aura behind gauge
+                canvas.drawCircle(cx, cy, r * 1.32f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(cx, cy, r * 1.32f, Color.argb(66, Color.red(colTint), Color.green(colTint), Color.blue(colTint)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                 })
-                // Track ring
-                canvas.drawArc(arcRect, 0f, 360f, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE; strokeWidth = 10f * sc
-                    color = if (st.isLight) Color.argb(32, 15, 23, 42) else Color.argb(45, 255, 255, 255)
+                // Recessed dark cockpit dial
+                canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(175, 4, 10, 22) })
+
+                val arcR = RectF(cx - r, cy - r, cx + r, cy + r)
+                canvas.drawArc(arcR, 0f, 360f, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeWidth = 8.5f * sc; color = Color.argb(42, 255, 255, 255)
                 })
-                // Glowing Colored Progress Arc
-                canvas.drawArc(arcRect, -90f, (360f * pctVal / 100f).coerceAtLeast(20f), false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE; strokeWidth = 10.5f * sc; strokeCap = Paint.Cap.ROUND
-                    color = colTint
+                val sweep = (360f * pctVal / 100f).coerceIn(18f, 360f)
+                canvas.drawArc(arcR, -90f, sweep, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeWidth = 9.2f * sc; strokeCap = Paint.Cap.ROUND; color = colTint
                 })
 
-                // Crisp Centered Value inside Ring!
+                // Value centered inside ring
                 val vp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = st.textMain
-                    textSize = if (valStr.length > 4) ringR * 0.48f else ringR * 0.58f
+                    color = Color.WHITE
+                    textSize = if (bigVal.length > 4) r * 0.44f else r * 0.50f
                     typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
                     textAlign = Paint.Align.CENTER
-                    applyReadableShadow(st, 6f, 1.5f)
                 }
-                val fmV = vp.fontMetrics
-                canvas.drawText(valStr, cx, ringCy - (fmV.ascent + fmV.descent) / 2f, vp)
+                val fm = vp.fontMetrics
+                canvas.drawText(bigVal, cx, cy - (fm.ascent + fm.descent) / 2f, vp)
 
-                // Clean Readable Label Below Ring
-                canvas.drawText(lblStr, cx, h - pad - 24f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = st.textSub; textSize = 23f * sc
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    textAlign = Paint.Align.CENTER
-                    applyReadableShadow(st, 6f, 1.5f)
+                // Tracked uppercase label below ring
+                canvas.drawText(subLbl, cx, h - pad - 28f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (idx == 0 && charging) colTint else st.textSub
+                    textSize = 18f * sc; letterSpacing = 0.10f
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
                 })
             }
         }
         return bmp
     }
 
-    // #7: Battery Pulse Ring (2x2 — WatchOS Flagship Circular Dial with Inner Ticks & Tip Orb!)
+    // #7: Battery Pulse Ring ULTRA (2x2 — 36-Tick Arc Reactor Power Gauge + Waveform)
     fun renderBatteryPulseRing(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 600)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1254,103 +1255,90 @@ object NovaPremiumWidgetsHub {
         val rect = RectF(pad, pad, w - pad, h - pad)
         val (batPct, charging) = readBatteryPctAndCharging(ctx)
 
-        drawLiquidGlassShell(ctx, c, rect, m * 0.16f, st) { canvas ->
+        drawPremiumCardShell(ctx, c, rect, m * 0.14f, st) { canvas ->
             val cx = w / 2f
-            val cy = h * 0.45f
-            val r = m * 0.30f
+            val cy = h * 0.44f
+            val r = m * 0.285f
             val ringR = RectF(cx - r, cy - r, cx + r, cy + r)
 
-            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.isLight) Color.argb(145, 255, 255, 255) else Color.argb(80, 8, 16, 32)
+            canvas.drawCircle(cx, cy, r * 1.25f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(cx, cy, r * 1.25f, Color.argb(75, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
             })
-            // 36 Inner Dial Micro-Ticks
-            val tP = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeWidth = m * 0.0045f }
+            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(185, 4, 10, 22) })
+
+            // 36 precision ticks inside dial
+            val tkP = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = m * 0.0045f; color = Color.argb(60, 255, 255, 255) }
             for (i in 0 until 36) {
-                val a = Math.toRadians(i * 10.0 - 90.0)
-                val r1 = r - m * 0.055f; val r2 = r - m * 0.036f
-                tP.color = if (st.isLight) Color.argb(55, 15, 23, 42) else Color.argb(72, 255, 255, 255)
-                canvas.drawLine(cx + (r1 * cos(a)).toFloat(), cy + (r1 * sin(a)).toFloat(), cx + (r2 * cos(a)).toFloat(), cy + (r2 * sin(a)).toFloat(), tP)
+                val a = Math.toRadians(i * 10.0)
+                canvas.drawLine(
+                    cx + ((r - m * 0.045f) * cos(a)).toFloat(), cy + ((r - m * 0.045f) * sin(a)).toFloat(),
+                    cx + ((r - m * 0.024f) * cos(a)).toFloat(), cy + ((r - m * 0.024f) * sin(a)).toFloat(), tkP
+                )
             }
 
             canvas.drawArc(ringR, 0f, 360f, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = m * 0.044f
-                color = if (st.isLight) Color.argb(35, 15, 23, 42) else Color.argb(46, 255, 255, 255)
+                style = Paint.Style.STROKE; strokeWidth = m * 0.036f; color = Color.argb(44, 255, 255, 255)
             })
-            val sweep = (360f * batPct / 100f).coerceAtLeast(18f)
-            val arcStartCol = if (charging) Color.parseColor("#34D399") else st.c1
-            val arcEndCol = if (charging) Color.parseColor("#38BDF8") else st.c2
+            val sweep = (360f * batPct / 100f).coerceAtLeast(16f)
             canvas.drawArc(ringR, -90f, sweep, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = m * 0.046f; strokeCap = Paint.Cap.ROUND
-                shader = LinearGradient(ringR.left, ringR.top, ringR.right, ringR.bottom, arcStartCol, arcEndCol, Shader.TileMode.CLAMP)
+                style = Paint.Style.STROKE; strokeWidth = m * 0.040f; strokeCap = Paint.Cap.ROUND
+                shader = LinearGradient(ringR.left, ringR.top, ringR.right, ringR.bottom, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
-            val tipRad = Math.toRadians((sweep - 90f).toDouble())
-            canvas.drawCircle(cx + (r * cos(tipRad)).toFloat(), cy + (r * sin(tipRad)).toFloat(), m * 0.016f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
-            val bScale = r * 0.25f
+            val bScale = r * 0.27f
             val bolt = Path().apply {
-                moveTo(cx + bScale * 0.25f, cy - r * 0.52f); lineTo(cx - bScale * 0.52f, cy - r * 0.16f)
-                lineTo(cx - bScale * 0.05f, cy - r * 0.16f); lineTo(cx - bScale * 0.24f, cy + r * 0.08f)
-                lineTo(cx + bScale * 0.56f, cy - r * 0.26f); lineTo(cx + bScale * 0.08f, cy - r * 0.26f); close()
+                moveTo(cx + bScale * 0.25f, cy - r * 0.56f)
+                lineTo(cx - bScale * 0.55f, cy - r * 0.18f)
+                lineTo(cx - bScale * 0.05f, cy - r * 0.18f)
+                lineTo(cx - bScale * 0.25f, cy + r * 0.08f)
+                lineTo(cx + bScale * 0.58f, cy - r * 0.28f)
+                lineTo(cx + bScale * 0.10f, cy - r * 0.28f)
+                close()
             }
             canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (charging) Color.parseColor("#34D399") else Color.parseColor("#FACC15")
+                color = if (charging) Color.parseColor("#34D399") else Color.parseColor("#FDE047")
             })
 
-            canvas.drawText("$batPct%", cx, cy + r * 0.46f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.textMain; textSize = r * 0.50f
+            canvas.drawText("$batPct%", cx, cy + r * 0.50f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; textSize = r * 0.48f
                 typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); textAlign = Paint.Align.CENTER
-                applyReadableShadow(st, 8f, 2f)
             })
 
-            // Compact Bottom Pill
-            val pillW = w * 0.62f; val pillH = m * 0.098f
-            val pRect = RectF(cx - pillW / 2f, h - pad - m * 0.065f - pillH, cx + pillW / 2f, h - pad - m * 0.065f)
-            canvas.drawRoundRect(pRect, pillH / 2f, pillH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = st.chipBg })
-            canvas.drawRoundRect(pRect, pillH / 2f, pillH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.5f; color = st.chipStroke
-            })
-            val lblP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (charging) Color.parseColor("#34D399") else st.textMain
-                textSize = m * 0.042f; letterSpacing = 0.12f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
-            }
-            val fm = lblP.fontMetrics
-            canvas.drawText(if (charging) "CHARGING" else "BATTERY", cx, pRect.centerY() - (fm.ascent + fm.descent) / 2f, lblP)
+            // Sleek Bottom Frosted Status Pill
+            val pillW = w * 0.66f; val pillH = m * 0.105f
+            val pRect = RectF(cx - pillW / 2f, h - pad - m * 0.075f - pillH, cx + pillW / 2f, h - pad - m * 0.075f)
+            drawGlassPill(canvas, pRect, if (charging) "FAST CHARGING" else "BATTERY OK", m * 0.038f, if (charging) Color.parseColor("#34D399") else st.c1, st.isWhite, filledAccent = false)
         }
         return bmp
     }
 
-    // #8: Floating Photo Stack (2x2 — 100% TRANSPARENT CANVAS! ZERO BLACK BOX BEHIND PHOTOS!)
+    // #8: Stacked Photos Folder ULTRA (2x2 — Full-Bleed 3-Layer Angled Glass Photo Stack + Minimal Counter Pill)
     fun renderStackedPhotoFolder(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 640)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = resolveStyle(ctx)
         val m = minOf(w, h).toFloat()
+        val pad = m * 0.024f
+        val rect = RectF(pad, pad, w - pad, h - pad)
         val uris = getFolderPhotoUris(ctx)
         val idx = if (uris.isNotEmpty()) prefs(ctx).getInt("folder_photo_index", 0) % uris.size else 0
 
         if (uris.isEmpty()) {
-            // Clean Liquid Glass empty state (NO dark black box!)
-            val pad = m * 0.024f
-            drawLiquidGlassShell(ctx, c, RectF(pad, pad, w - pad, h - pad), m * 0.16f, st) { canvas ->
+            drawPremiumCardShell(ctx, c, rect, m * 0.14f, st) { canvas ->
                 val cx = w / 2f; val cy = h * 0.44f
-                val cw = m * 0.36f; val ch = m * 0.42f
-                for ((rot, ox, al) in listOf(
-                    floatArrayOf(-9f, -m * 0.06f, 80f),
-                    floatArrayOf(0f, 0f, 130f),
-                    floatArrayOf(8f, m * 0.06f, 195f)
+                val cw = m * 0.38f; val ch = m * 0.44f
+                for ((rot, ox, oy, al) in listOf(
+                    floatArrayOf(-10f, -m * 0.06f, 0f, 95f),
+                    floatArrayOf(0f, 0f, 0f, 150f),
+                    floatArrayOf(9f, m * 0.06f, 0f, 225f)
                 )) {
                     canvas.save()
-                    canvas.translate(cx + ox, cy)
+                    canvas.translate(cx + ox, cy + oy)
                     canvas.rotate(rot)
                     val r = RectF(-cw / 2f, -ch / 2f, cw / 2f, ch / 2f)
-                    canvas.drawRoundRect(r, m * 0.05f, m * 0.05f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.argb((al * 0.35f).toInt(), 255, 255, 255)
-                    })
-                    canvas.drawRoundRect(r, m * 0.05f, m * 0.05f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        style = Paint.Style.STROKE; strokeWidth = 2.4f; color = Color.argb(al.toInt(), 255, 255, 255)
-                    })
+                    canvas.drawRoundRect(r, m * 0.05f, m * 0.05f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(al.toInt(), 15, 29, 58) })
+                    canvas.drawRoundRect(r, m * 0.05f, m * 0.05f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.4f; color = Color.argb(al.toInt(), 255, 255, 255) })
                     canvas.restore()
                 }
                 val plusP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = st.c1; strokeWidth = 5.5f; strokeCap = Paint.Cap.ROUND }
@@ -1358,85 +1346,70 @@ object NovaPremiumWidgetsHub {
                 canvas.drawLine(cx + m * 0.06f - pr, cy, cx + m * 0.06f + pr, cy, plusP)
                 canvas.drawLine(cx + m * 0.06f, cy - pr, cx + m * 0.06f, cy + pr, plusP)
 
-                canvas.drawText("Add Photos", cx, h - pad - m * 0.10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = st.textMain; textSize = m * 0.056f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); textAlign = Paint.Align.CENTER
-                    applyReadableShadow(st, 8f, 2f)
+                canvas.drawText("Add Photos in App", cx, h - pad - m * 0.10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = st.textSub; textSize = m * 0.050f; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); textAlign = Paint.Align.CENTER
                 })
             }
             return bmp
         }
 
-        // POPULATED STATE: 100% PURE FLOATING PHOTO STACK (ZERO OUTER BOX — PHOTOS FLOAT DIRECTLY ON WALLPAPER!)
-        val cx = w / 2f
-        val cy = h / 2f
-        val cardW = w * 0.80f
-        val cardH = h * 0.80f
-        val cardR = m * 0.12f
+        drawPremiumCardShell(ctx, c, rect, m * 0.14f, st) { canvas ->
+            val cx = w / 2f
+            val cy = h / 2f
+            val cardW = w * 0.80f
+            val cardH = h * 0.80f
+            val cardR = m * 0.10f
 
-        fun drawFloatingPhoto(rotDeg: Float, offX: Float, offY: Float, photoUri: String?, scale: Float, borderAl: Int, addGloss: Boolean) {
-            if (photoUri == null) return
-            c.save()
-            c.translate(cx + offX, cy + offY)
-            c.rotate(rotDeg)
-            c.scale(scale, scale)
-            val cr = RectF(-cardW / 2f, -cardH / 2f, cardW / 2f, cardH / 2f)
-            val cp = Path().apply { addRoundRect(cr, cardR, cardR, Path.Direction.CW) }
+            fun drawDeckLayer(rotDeg: Float, offX: Float, offY: Float, photoUri: String?, scale: Float, borderAl: Int, addGloss: Boolean) {
+                if (photoUri == null) return
+                canvas.save()
+                canvas.translate(cx + offX, cy + offY)
+                canvas.rotate(rotDeg)
+                canvas.scale(scale, scale)
+                val cr = RectF(-cardW / 2f, -cardH / 2f, cardW / 2f, cardH / 2f)
+                val cp = Path().apply { addRoundRect(cr, cardR, cardR, Path.Direction.CW) }
 
-            // Real layered soft drop shadow directly onto the wallpaper
-            c.drawRoundRect(RectF(cr.left, cr.top + 12f, cr.right, cr.bottom + 12f), cardR, cardR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(120, 0, 0, 0)
-                maskFilter = BlurMaskFilter(18f, BlurMaskFilter.Blur.NORMAL)
-            })
-
-            c.save()
-            c.clipPath(cp)
-            val photo = loadSampledPhoto(ctx, photoUri, cardW.toInt().coerceAtLeast(420), cardH.toInt().coerceAtLeast(420))
-            if (photo != null) {
-                drawCenterCropPhoto(c, photo, cr, alpha = 255)
-                photo.recycle()
-            }
-            if (addGloss) {
-                // Delicate top-left optical glass reflection on front photo
-                c.drawRect(RectF(cr.left, cr.top, cr.right, cr.top + cr.height() * 0.34f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(cr.left, cr.top, cr.right * 0.5f, cr.top + cr.height() * 0.34f, Color.argb(38, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(RectF(cr.left, cr.top + 12f, cr.right, cr.bottom + 12f), cardR, cardR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(155, 0, 0, 0)
+                    maskFilter = BlurMaskFilter(16f, BlurMaskFilter.Blur.NORMAL)
                 })
+
+                canvas.save()
+                canvas.clipPath(cp)
+                val photo = loadSampledPhoto(ctx, photoUri, cardW.toInt().coerceAtLeast(360), cardH.toInt().coerceAtLeast(360))
+                if (photo != null) {
+                    drawCenterCropPhoto(canvas, photo, cr, alpha = 255)
+                    photo.recycle()
+                }
+                if (addGloss) {
+                    canvas.drawRect(RectF(cr.left, cr.top, cr.right, cr.top + cardH * 0.25f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(0f, cr.top, 0f, cr.top + cardH * 0.25f, Color.argb(34, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                    })
+                }
+                canvas.restore()
+
+                canvas.drawPath(cp, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeWidth = 3.2f
+                    color = Color.argb(borderAl, 255, 255, 255)
+                })
+                canvas.restore()
             }
-            c.restore()
 
-            // Thin crisp specular glass rim
-            c.drawPath(cp, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 3.0f
-                shader = LinearGradient(cr.left, cr.top, cr.right, cr.bottom, Color.argb(borderAl, 255, 255, 255), Color.argb((borderAl * 0.5f).toInt(), 255, 255, 255), Shader.TileMode.CLAMP)
-            })
-            c.restore()
-        }
+            if (uris.size >= 3) drawDeckLayer(-7.5f, -m * 0.045f, m * 0.015f, uris[(idx + 2) % uris.size], 0.91f, 120, false)
+            if (uris.size >= 2) drawDeckLayer(5.8f, m * 0.042f, m * 0.010f, uris[(idx + 1) % uris.size], 0.95f, 170, false)
+            drawDeckLayer(0f, 0f, -m * 0.008f, uris[idx], 1.0f, 235, true)
 
-        if (uris.size >= 3) drawFloatingPhoto(-7.5f, -m * 0.052f, m * 0.015f, uris[(idx + 2) % uris.size], 0.90f, 155, false)
-        if (uris.size >= 2) drawFloatingPhoto(5.5f, m * 0.048f, m * 0.012f, uris[(idx + 1) % uris.size], 0.95f, 195, false)
-        drawFloatingPhoto(0f, 0f, -m * 0.008f, uris[idx], 1.0f, 240, true)
-
-        // Tiny sleek frosted glass counter pill tucked cleanly inside front photo's bottom-right corner
-        if (uris.size > 1) {
-            val badgeTxt = "${idx + 1}/${uris.size}"
-            val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE; textSize = m * 0.044f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+            if (uris.size > 1) {
+                val badgeTxt = "${idx + 1}/${uris.size}"
+                val bw = m * 0.165f; val bh = m * 0.082f
+                val br = RectF(w - pad - m * 0.07f - bw, h - pad - m * 0.07f - bh, w - pad - m * 0.07f, h - pad - m * 0.07f)
+                drawGlassPill(canvas, br, badgeTxt, m * 0.040f, st.c1, isLightCard = false, filledAccent = false)
             }
-            val bw = bp.measureText(badgeTxt) + m * 0.075f
-            val bh = m * 0.084f
-            val br = RectF(cx + cardW / 2f - m * 0.045f - bw, cy + cardH / 2f - m * 0.045f - bh, cx + cardW / 2f - m * 0.045f, cy + cardH / 2f - m * 0.045f)
-            c.drawRoundRect(br, bh / 2f, bh / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(130, 8, 14, 28) })
-            c.drawRoundRect(br, bh / 2f, bh / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.5f; color = Color.argb(135, 255, 255, 255)
-            })
-            val fm = bp.fontMetrics
-            c.drawText(badgeTxt, br.centerX(), br.centerY() - (fm.ascent + fm.descent) / 2f, bp)
         }
         return bmp
     }
 
-    // #9: Editorial Quote Card (2x2 — Modern Pinterest Poster Layout: Left-Aligned Bold Typography + Accent Word!)
+    // #9: Quote & Photo Card ULTRA (2x2 — FIXES BLANK WHITE PILL + EDITORIAL POSTER TYPOGRAPHY!)
     fun renderQuotePhotoCard(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 600)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1448,72 +1421,53 @@ object NovaPremiumWidgetsHub {
         val photoUri = getWidgetPhotoUri(ctx, "wid_quote_photo")
         val hasPhoto = photoUri.isNotBlank()
         val fgMain = if (hasPhoto) Color.WHITE else st.textMain
-        val fgSub = if (hasPhoto) Color.parseColor("#E2E8F0") else st.textSub
 
         val qIdx = prefs(ctx).getInt("quote_card_idx", 0) % DEFAULT_QUOTES.size
         val customQ = prefs(ctx).getString("custom_text_wid_quote_photo", "")?.trim().orEmpty()
         val quoteTxt = if (customQ.isNotBlank()) customQ else DEFAULT_QUOTES[qIdx]
 
-        drawLiquidGlassShell(ctx, c, rect, m * 0.16f, st, photoUri = photoUri, scrimAlpha = 136) { canvas ->
-            val leftX = pad + m * 0.10f
+        drawPremiumCardShell(ctx, c, rect, m * 0.14f, st, photoUri = photoUri, scrimAlpha = 148) { canvas ->
+            // Top-Left High-Contrast Frosted Pill (NEVER invisible white!)
+            val tagR = RectF(pad + m * 0.075f, pad + m * 0.085f, pad + m * 0.44f, pad + m * 0.165f)
+            drawGlassPill(canvas, tagR, "✦ QUOTE", m * 0.036f, st.c1, st.isWhite, filledAccent = false)
 
-            // Subtle Oversized Decorative Watermark Quote in Top-Right
-            canvas.drawText("”", w - pad - m * 0.08f, pad + m * 0.30f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(if (st.isLight && !hasPhoto) 38 else 42, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1))
-                textSize = m * 0.38f; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD); textAlign = Paint.Align.RIGHT
+            // Decorative subtle quote glyph top-right
+            canvas.drawText("”", w - pad - m * 0.08f, pad + m * 0.25f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(72, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1))
+                textSize = m * 0.24f; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD); textAlign = Paint.Align.RIGHT
             })
 
-            // Crisp Top Eyebrow Pill ("MINDSET")
-            val pillTxt = "MINDSET"
-            val pTxtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE; textSize = m * 0.036f; letterSpacing = 0.14f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
-            }
-            val pw = pTxtP.measureText(pillTxt) + m * 0.08f
-            val ph = m * 0.074f
-            val pRect = RectF(leftX, pad + m * 0.095f, leftX + pw, pad + m * 0.095f + ph)
-            canvas.drawRoundRect(pRect, ph / 2f, ph / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = LinearGradient(pRect.left, 0f, pRect.right, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
-            })
-            val fmP = pTxtP.fontMetrics
-            canvas.drawText(pillTxt, pRect.centerX(), pRect.centerY() - (fmP.ascent + fmP.descent) / 2f, pTxtP)
-
-            // Big Bold Left-Aligned Editorial Quote (last line highlighted in Accent!)
+            // Left-aligned Bold Modern Editorial Quote Typography
             val qPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = fgMain
-                textSize = m * 0.105f
+                textSize = m * 0.086f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                if (hasPhoto || !st.isLight) setShadowLayer(12f, 0f, 3f, Color.argb(150, 0, 0, 0))
+                setShadowLayer(12f, 0f, 3f, Color.argb(145, 0, 0, 0))
             }
-            val lines = LiquidGlassWidgetPainter.wrapLines(quoteTxt, qPaint, w - m * 0.22f, maxLines = 4)
-            val lineH = m * 0.128f
-            val startY = (h * 0.54f) - ((lines.size - 1) * lineH / 2f) + m * 0.02f
-            lines.forEachIndexed { idx, ln ->
-                val isLastHighlight = lines.size > 1 && idx == lines.lastIndex
-                if (isLastHighlight) {
-                    qPaint.shader = LinearGradient(leftX, 0f, w - leftX, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
-                } else {
-                    qPaint.shader = null
-                    qPaint.color = fgMain
-                }
-                canvas.drawText(ln, leftX, startY + idx * lineH, qPaint)
+            val lines = LiquidGlassWidgetPainter.wrapLines(quoteTxt, qPaint, w - m * 0.20f, maxLines = 4)
+            val lineH = m * 0.115f
+            val totalH = lines.size * lineH
+            var y = (h * 0.53f) - (totalH / 2f) + lineH * 0.72f
+            for (ln in lines) {
+                canvas.drawText(ln, pad + m * 0.085f, y, qPaint)
+                y += lineH
             }
 
-            // Bottom Accent Rule + Subtle Signature
-            val botY = h - pad - m * 0.095f
-            canvas.drawLine(leftX, botY - m * 0.012f, leftX + m * 0.14f, botY - m * 0.012f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                strokeWidth = 5f; strokeCap = Paint.Cap.ROUND
-                shader = LinearGradient(leftX, 0f, leftX + m * 0.14f, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
+            // Bottom Accent Rule + Tap Micro-Label
+            val footY = h - pad - m * 0.092f
+            canvas.drawLine(pad + m * 0.085f, footY - m * 0.012f, pad + m * 0.22f, footY - m * 0.012f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                strokeWidth = 4.2f; strokeCap = Paint.Cap.ROUND
+                shader = LinearGradient(pad + m * 0.085f, 0f, pad + m * 0.22f, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
-            canvas.drawText("TAP FOR NEXT", leftX + m * 0.18f, botY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgSub; textSize = m * 0.036f; letterSpacing = 0.12f
+            canvas.drawText("TAP FOR NEXT", pad + m * 0.255f, footY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.textSub; textSize = m * 0.032f; letterSpacing = 0.12f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             })
         }
         return bmp
     }
 
-    // #10: Hunter Profile Card (2x2 — Balanced Collector Card: DP + Giant Rank Crest + Name + XP Bar!)
+    // #10: Hunter Profile & Rank ULTRA (2x2 — Solo Leveling Flagship ID Card!)
     fun renderProfileRankCard(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 600)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1530,19 +1484,23 @@ object NovaPremiumWidgetsHub {
         val snap = NovaSystemEngine.getSnapshot(ctx)
         val prefs = PrefsManager(ctx)
         val dpUri = prefs.devPhotoUri
+
         val xpSpan = (snap.rank.nextXp - snap.rank.minXp).coerceAtLeast(1)
         val xpFrac = ((snap.totalXp - snap.rank.minXp).toFloat() / xpSpan.toFloat()).coerceIn(0.06f, 1f)
 
-        drawLiquidGlassShell(ctx, c, rect, m * 0.16f, st, photoUri = bgPhotoUri, scrimAlpha = 135) { canvas ->
-            val leftX = pad + m * 0.085f
-            val rightX = w - pad - m * 0.085f
+        drawPremiumCardShell(ctx, c, rect, m * 0.14f, st, photoUri = bgPhotoUri, scrimAlpha = 152) { canvas ->
+            val leftX = pad + m * 0.075f
+            val rightX = w - pad - m * 0.075f
 
-            // Top-Left: Circular DP Avatar with Glowing Halo Ring + Mini Crown
-            val r = m * 0.185f
-            val dpCx = leftX + r
+            // Top-Left: Circular DP Avatar with Glowing Halo + Sculpted Mini Golden Crown
+            val r = m * 0.165f
+            val dpCx = leftX + r + m * 0.01f
             val dpCy = pad + m * 0.125f + r
 
-            val dpPath = Path().apply { addCircle(dpCx, dpCy, r - 4f, Path.Direction.CW) }
+            canvas.drawCircle(dpCx, dpCy, r * 1.28f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(dpCx, dpCy, r * 1.28f, Color.argb(95, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+            val dpPath = Path().apply { addCircle(dpCx, dpCy, r - 3f, Path.Direction.CW) }
             canvas.save()
             canvas.clipPath(dpPath)
             val dpBmp = loadSampledPhoto(ctx, dpUri, (r * 2.4f).toInt(), (r * 2.4f).toInt())
@@ -1551,90 +1509,91 @@ object NovaPremiumWidgetsHub {
                 dpBmp.recycle()
             } else {
                 canvas.drawRect(RectF(dpCx - r, dpCy - r, dpCx + r, dpCy + r), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(dpCx - r, dpCy - r, dpCx + r, dpCy + r, st.c1, st.c2, Shader.TileMode.CLAMP)
+                    shader = LinearGradient(dpCx - r, dpCy - r, dpCx + r, dpCy + r, Color.parseColor("#112D56"), Color.parseColor("#050D1E"), Shader.TileMode.CLAMP)
                 })
                 val initP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.WHITE; textSize = r * 0.85f
                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
                 }
-                val fm = initP.fontMetrics
-                canvas.drawText(snap.playerName.take(1).uppercase(Locale.ENGLISH), dpCx, dpCy - (fm.ascent + fm.descent) / 2f, initP)
+                val fmI = initP.fontMetrics
+                canvas.drawText(snap.playerName.take(1).uppercase(Locale.ENGLISH), dpCx, dpCy - (fmI.ascent + fmI.descent) / 2f, initP)
             }
             canvas.restore()
 
             canvas.drawCircle(dpCx, dpCy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = m * 0.012f
+                style = Paint.Style.STROKE; strokeWidth = m * 0.011f
                 shader = LinearGradient(dpCx - r, dpCy - r, dpCx + r, dpCy + r, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
 
-            // Sleek Mini Crown atop DP
+            // Golden Crown perched cleanly above DP
             val crS = m * 0.042f
-            val crY = dpCy - r - crS * 0.55f
+            val crY = dpCy - r - crS * 0.58f
             val cr = Path().apply {
-                moveTo(dpCx - crS * 0.9f, crY + crS * 0.45f); lineTo(dpCx - crS * 1.05f, crY - crS * 0.42f)
-                lineTo(dpCx - crS * 0.38f, crY + crS * 0.05f); lineTo(dpCx, crY - crS * 0.68f)
-                lineTo(dpCx + crS * 0.38f, crY + crS * 0.05f); lineTo(dpCx + crS * 1.05f, crY - crS * 0.42f)
-                lineTo(dpCx + crS * 0.9f, crY + crS * 0.45f); close()
+                moveTo(dpCx - crS * 0.95f, crY + crS * 0.45f); lineTo(dpCx - crS * 1.1f, crY - crS * 0.45f)
+                lineTo(dpCx - crS * 0.38f, crY + crS * 0.06f); lineTo(dpCx, crY - crS * 0.72f)
+                lineTo(dpCx + crS * 0.38f, crY + crS * 0.06f); lineTo(dpCx + crS * 1.1f, crY - crS * 0.45f)
+                lineTo(dpCx + crS * 0.95f, crY + crS * 0.45f); close()
             }
             canvas.drawPath(cr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(dpCx - crS, crY - crS, dpCx + crS, crY + crS, Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Shader.TileMode.CLAMP)
             })
 
-            // Top-Right: Giant Stylized Rank Badge + Coins Pill (uses horizontal space cleanly — ZERO empty void!)
-            val rankBoxR = RectF(dpCx + r + m * 0.055f, dpCy - r, rightX, dpCy + r)
-            canvas.drawRoundRect(rankBoxR, m * 0.07f, m * 0.07f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.isLight && !hasBg) Color.argb(125, 255, 255, 255) else Color.argb(52, 255, 255, 255)
+            // Top-Right: Frosted Obsidian Rank Crest Pod (Rank Letter + Coins!)
+            val podL = dpCx + r + m * 0.055f
+            val podRect = RectF(podL, dpCy - r, rightX, dpCy + r)
+            canvas.drawRoundRect(podRect, m * 0.065f, m * 0.065f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(155, 6, 13, 28)
             })
-            canvas.drawRoundRect(rankBoxR, m * 0.07f, m * 0.07f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.6f; color = st.chipStroke
+            canvas.drawRoundRect(podRect, m * 0.065f, m * 0.065f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 2.0f
+                shader = LinearGradient(podRect.left, podRect.top, podRect.right, podRect.bottom, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
 
-            val bigRankP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = r * 0.84f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
-                shader = LinearGradient(rankBoxR.left, rankBoxR.top, rankBoxR.right, rankBoxR.bottom, st.c1, st.c2, Shader.TileMode.CLAMP)
+            val rkP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; textSize = m * 0.14f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+                setShadowLayer(10f, 0f, 0f, st.c1)
             }
-            val fmRank = bigRankP.fontMetrics
-            canvas.drawText(snap.rank.code, rankBoxR.centerX(), (rankBoxR.top + rankBoxR.height() * 0.40f) - (fmRank.ascent + fmRank.descent) / 2f, bigRankP)
-
-            canvas.drawText("${snap.coins} C", rankBoxR.centerX(), rankBoxR.bottom - m * 0.042f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor(if (st.isLight && !hasBg) "#B45309" else "#FDE047")
-                textSize = m * 0.048f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
+            val fmR = rkP.fontMetrics
+            canvas.drawText(snap.rank.code, podRect.centerX(), (podRect.top + podRect.height() * 0.42f) - (fmR.ascent + fmR.descent) / 2f, rkP)
+            canvas.drawText("${snap.coins} C", podRect.centerX(), podRect.bottom - m * 0.042f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#FDE047"); textSize = m * 0.044f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.CENTER
             })
 
-            // Middle: Full Bold Player Name + Rank Title
-            val nameY = dpCy + r + m * 0.135f
+            // Middle: Bold Player Name + Hunter Title
+            val nameY = dpCy + r + m * 0.115f
             val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgMain; textSize = m * 0.078f
+                color = fgMain; textSize = m * 0.072f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                if (hasBg || !st.isLight) setShadowLayer(10f, 0f, 3f, Color.argb(145, 0, 0, 0))
             }
             canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(snap.playerName, nameP, rightX - leftX), leftX, nameY, nameP)
 
-            canvas.drawText(snap.rank.title.uppercase(Locale.ENGLISH), leftX, nameY + m * 0.068f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = st.c1; textSize = m * 0.036f; letterSpacing = 0.10f
+            val subTitle = snap.equippedTitle.uppercase(Locale.ENGLISH)
+            val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = st.c1; textSize = m * 0.036f; letterSpacing = 0.08f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            })
+            }
+            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(subTitle, subP, rightX - leftX), leftX, nameY + m * 0.056f, subP)
 
-            // Bottom: Sleek XP Progress Bar + XP / Streak Footer
-            val barH = m * 0.026f
+            // Bottom: Glowing XP Progress Bar + Stats Footer
             val barY = h - pad - m * 0.145f
+            val barH = m * 0.022f
             val barR = RectF(leftX, barY, rightX, barY + barH)
-            canvas.drawRoundRect(barR, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (st.isLight && !hasBg) Color.argb(38, 15, 23, 42) else Color.argb(55, 255, 255, 255)
-            })
-            canvas.drawRoundRect(RectF(barR.left, barR.top, barR.left + barR.width() * xpFrac, barR.bottom), barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawRoundRect(barR, barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 255, 255, 255) })
+            val fillEnd = barR.left + barR.width() * xpFrac
+            canvas.drawRoundRect(RectF(barR.left, barR.top, fillEnd, barR.bottom), barH / 2f, barH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(barR.left, 0f, barR.right, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
             })
+            canvas.drawCircle(fillEnd, barR.centerY(), barH * 0.65f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
             val footY = h - pad - m * 0.062f
-            canvas.drawText("${snap.totalXp} XP", leftX, footY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgMain; textSize = m * 0.044f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                if (hasBg || !st.isLight) setShadowLayer(6f, 0f, 1.5f, Color.argb(130, 0, 0, 0))
-            })
-            canvas.drawText("${snap.streakDays}d Streak", rightX, footY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = fgSub; textSize = m * 0.044f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textAlign = Paint.Align.RIGHT
-                if (hasBg || !st.isLight) setShadowLayer(6f, 0f, 1.5f, Color.argb(130, 0, 0, 0))
-            })
+            val footP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = fgSub; textSize = m * 0.040f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            canvas.drawText("${snap.totalXp} XP", leftX, footY, footP)
+            footP.textAlign = Paint.Align.RIGHT
+            canvas.drawText("${snap.streakDays}d Streak", rightX, footY, footP)
         }
         return bmp
     }

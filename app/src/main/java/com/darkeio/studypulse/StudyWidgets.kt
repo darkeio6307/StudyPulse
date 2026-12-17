@@ -466,6 +466,8 @@ internal object LiquidGlassWidgetPainter {
     @Volatile
     var activeEffectId: String = "none"
     @Volatile
+    var activeWatermarkText: String = "NOVAPULSE"
+    @Volatile
     var activeColorConfig: NovaWidgetEffectsEngine.WidgetColorConfig = NovaWidgetEffectsEngine.WidgetColorConfig(
         useCustom = false, isGradient = true, primaryHex = "#00E5FF", secondaryHex = "#FDE047", glassOpacityPct = 88, glowPct = 75
     )
@@ -475,6 +477,7 @@ internal object LiquidGlassWidgetPainter {
         activeExtraSnowy = activeEffectId == "extra_snow_drifts"
         activeSnowWhite = activeEffectId == "snow_white_frost"
         activeColorConfig = try { NovaWidgetEffectsEngine.getWidgetColorConfig(context) } catch (_: Throwable) { activeColorConfig }
+        activeWatermarkText = try { NovaPremiumSystem.resolveWatermarkText(context) } catch (_: Throwable) { "NOVAPULSE" }
     }
 
     fun palette(themeStyle: String): GlassPalette {
@@ -743,6 +746,19 @@ internal object LiquidGlassWidgetPainter {
             c.restore()
         }
 
+        val wmTxt = activeWatermarkText
+        if (wmTxt.isNotBlank() && rect.width() >= 260f && rect.height() >= 210f) {
+            val mDim = minOf(rect.width(), rect.height())
+            val wmP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (useSnowWhite) Color.argb(105, 15, 23, 42) else Color.argb(108, 255, 255, 255)
+                textSize = (mDim * 0.032f).coerceIn(11f, 15.5f)
+                letterSpacing = 0.24f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            c.drawText(wmTxt, rect.centerX(), rect.bottom - (mDim * 0.025f).coerceIn(9f, 15f), wmP)
+        }
+
         c.restore()
 
         val rimAlpha = ((cfgNow.borderOpacityPct * 220) / 100).coerceIn(0, 232)
@@ -916,12 +932,33 @@ internal object LiquidGlassWidgetPainter {
     }
 
     /**
-     * Palette-Synced Vertical Live Second-Dot Pill for the right edge of 4x2 Clock & Weather Widget!
-     * Matches Nothing OS / active palette & leaves clean bottom space for live ticking `tvStarPillSec` TextClock.
+     * Bespoke 540x336 Sleek Horizontal Weather Capsule Background for Pod 2 of the 112dp Tri-Pod Clock!
+     * Includes crisp Nothing OS hairline divider between top date strip & bottom live weather readout.
+     */
+    fun renderClockWeatherPanelBg(themeStyle: String): Bitmap {
+        val w = 540; val h = 336
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val pal = palette(themeStyle)
+        val pad = 6f
+        val rect = RectF(pad, pad, w - pad, h - pad)
+        drawObsidianCard(c, rect, 58f, pal, strokeW = 2.8f, glow1Alpha = 44, glow2Alpha = 34)
+
+        // Sleek horizontal hairline divider separating top Date strip from bottom Weather block
+        c.drawLine(36f, 150f, w - 36f, 150f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = 1.8f
+            shader = LinearGradient(36f, 0f, w - 36f, 0f, Color.argb(95, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)), Color.argb(28, 255, 255, 255), Shader.TileMode.CLAMP)
+        })
+        return bmp
+    }
+
+    /**
+     * Precision 114x336 (Exact 38dp x 112dp ratio!) Live Second-Dot Pill for Pod 3 of Tri-Pod Clock!
+     * Bottom circular capsule is mathematically centered at exact 7dp margin behind `tvStarPillSec`.
      */
     fun renderLiquidVerticalStarPill(themeStyle: String): Bitmap {
-        val w = 112
-        val h = 360
+        val w = 114
+        val h = 336
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val pal = palette(themeStyle)
@@ -932,33 +969,32 @@ internal object LiquidGlassWidgetPainter {
         drawObsidianCard(c, rect, r, pal, strokeW = 2.8f, glow1Alpha = 48, glow2Alpha = 36)
 
         val cx = w / 2f
-        // Top glowing pulse beacon dot (Nothing OS red / active accent2)
+        // Top glowing pulse beacon dot
         c.drawCircle(cx, 54f, 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(cx, 54f, 22f, Color.argb(175, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            shader = RadialGradient(cx, 54f, 22f, Color.argb(185, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         })
         c.drawCircle(cx, 54f, 9.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.accent2 })
         c.drawCircle(cx, 54f, 4.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
 
-        // 5 vertical Nothing-style micro pulse dots descending toward live seconds readout
+        // 4 clean balanced vertical Nothing-style micro dots
         val dotP = Paint(Paint.ANTI_ALIAS_FLAG)
-        val ys = floatArrayOf(104f, 134f, 164f, 194f, 224f)
+        val ys = floatArrayOf(104f, 134f, 164f, 194f)
         ys.forEachIndexed { idx, yPos ->
-            val rad = if (idx == 4) 6.5f else 4.0f
+            val rad = if (idx == 3) 6.2f else 4.0f
             dotP.color = when (idx) {
-                0 -> Color.argb(72, 255, 255, 255)
-                1 -> Color.argb(115, 255, 255, 255)
-                2 -> Color.argb(175, 255, 255, 255)
-                3 -> pal.accent1
+                0 -> Color.argb(75, 255, 255, 255)
+                1 -> Color.argb(135, 255, 255, 255)
+                2 -> pal.accent1
                 else -> pal.accent2
             }
             c.drawCircle(cx, yPos, rad, dotP)
         }
 
-        // Recessed pill frame at bottom for live TextClock seconds ("ss")
-        val secRect = RectF(18f, 260f, w - 18f, 336f)
-        c.drawRoundRect(secRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CC04060A") })
-        c.drawRoundRect(secRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = Color.argb(115, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
+        // Perfectly centered circular badge at bottom (matches layout_height=26dp + marginBottom=7dp!)
+        val secRect = RectF(18f, 236f, w - 18f, 314f)
+        c.drawRoundRect(secRect, 39f, 39f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D904060A") })
+        c.drawRoundRect(secRect, 39f, 39f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2.0f; color = Color.argb(135, Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
         })
         return bmp
     }
@@ -1829,7 +1865,7 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
             views.setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
-            views.setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderFrostedCardBg(480, 320, prefs.themeStyle, 48f))
+            views.setImageViewBitmap(R.id.ivWeatherPanelBg, LiquidGlassWidgetPainter.renderClockWeatherPanelBg(prefs.themeStyle))
             views.setImageViewBitmap(R.id.ivStarPillBg, LiquidGlassWidgetPainter.renderLiquidVerticalStarPill(prefs.themeStyle))
             views.setViewVisibility(R.id.ivWidgetWeatherIcon, View.VISIBLE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

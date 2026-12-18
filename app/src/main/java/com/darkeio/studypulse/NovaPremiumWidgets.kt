@@ -724,9 +724,12 @@ object NovaPremiumWidgetsHub {
         }
 
         val proGoldShell = NovaPremiumSystem.isProGoldActive(ctx) && !(sp.isWhite && bgPhoto == null)
+        val snowyFrostShell = !proGoldShell && !(sp.isWhite && bgPhoto == null) && NovaWidgetEffectsEngine.isSnowyFrostConfig(sp.cfg)
         val hasActiveWm = showWatermark && NovaPremiumSystem.resolveWatermarkText(ctx).isNotBlank()
         if (proGoldShell) {
             NovaPremiumSystem.drawProGoldInnerFinish(c, rect, radius, customClipPath, hasWatermark = hasActiveWm)
+        } else if (snowyFrostShell) {
+            NovaWidgetEffectsEngine.drawSnowyFrostFinish(c, rect, radius, customClipPath, hasWatermark = hasActiveWm)
         }
 
         drawContent(c)
@@ -757,6 +760,9 @@ object NovaPremiumWidgetsHub {
         if (proGoldShell) {
             val goldRimW = (minOf(rect.width(), rect.height()) * 0.0066f).coerceIn(2.2f, 3.6f)
             NovaPremiumSystem.drawProGoldOuterRim(c, rect, radius, goldRimW, customClipPath)
+        } else if (snowyFrostShell) {
+            val frostRimW = (minOf(rect.width(), rect.height()) * 0.0062f).coerceIn(2.0f, 3.4f)
+            NovaWidgetEffectsEngine.drawSnowyFrostOuterRim(c, rect, radius, frostRimW, customClipPath)
         } else {
             val rimAlpha = ((sp.cfg.borderOpacityPct * 220) / 100).coerceIn(0, 230)
             if (rimAlpha > 6) {
@@ -1678,9 +1684,15 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #7: LIQUID PLASMA BATTERY PRO (2x2 — Real-Time Watts + 3-Mode Hyper/Smart/Low-Temp Charging!)
-    fun renderBatteryPulseRing(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
-        val (w, h) = computeCanvasSize(wDp, hDp, 600)
+    // #7: LIQUID PLASMA BATTERY PRO (2x2 — LIVE Sloshing Plasma Wave + Rising Bubbles when Charging!)
+    fun renderBatteryPulseRing(
+        ctx: Context,
+        wDp: Int = 168,
+        hDp: Int = 168,
+        animPhase: Float = 0f,
+        maxDimPx: Int = 600
+    ): Bitmap {
+        val (w, h) = computeCanvasSize(wDp, hDp, maxDimPx)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = resolveStyle(ctx)
@@ -1690,27 +1702,43 @@ object NovaPremiumWidgetsHub {
         val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(ctx)
         val batPct = pwr.pct
         val charging = pwr.isCharging
+        val ph = ((animPhase % 1f) + 1f) % 1f
+        val ang = ph * 2.0 * PI
 
         drawPremiumCardShell(ctx, c, rect, m * 0.14f, st) { canvas ->
             val fillFrac = (batPct / 100f).coerceIn(0.14f, 0.94f)
             val surfY = rect.bottom - rect.height() * fillFrac
-            val waveAmp = m * (if (charging) 0.052f else 0.038f)
+            val waveAmp = m * (if (charging) 0.052f else 0.036f)
 
             val cWave1 = if (charging) pwr.modeAccent else st.c2
             val cWave2 = if (charging) Color.parseColor("#34D399") else st.c1
 
+            // Phase-locked continuous sloshing dual plasma waves!
+            val sinA = sin(ang).toFloat()
+            val cosA = cos(ang).toFloat()
+
             val backWave = Path().apply {
-                moveTo(rect.left, rect.bottom); lineTo(rect.left, surfY - waveAmp * 0.3f)
-                cubicTo(rect.left + rect.width() * 0.30f, surfY + waveAmp * 1.15f, rect.left + rect.width() * 0.70f, surfY - waveAmp * 1.25f, rect.right, surfY + waveAmp * 0.25f)
+                moveTo(rect.left, rect.bottom)
+                lineTo(rect.left, surfY - waveAmp * 0.45f * cosA)
+                cubicTo(
+                    rect.left + rect.width() * 0.32f, surfY + waveAmp * (0.95f * sinA + 0.35f * cosA),
+                    rect.left + rect.width() * 0.68f, surfY - waveAmp * (1.05f * sinA - 0.25f * cosA),
+                    rect.right, surfY - waveAmp * 0.45f * cosA
+                )
                 lineTo(rect.right, rect.bottom); close()
             }
             canvas.drawPath(backWave, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.argb(105, Color.red(cWave2), Color.green(cWave2), Color.blue(cWave2))
+                this.color = Color.argb(115, Color.red(cWave2), Color.green(cWave2), Color.blue(cWave2))
             })
 
             val frontWave = Path().apply {
-                moveTo(rect.left, rect.bottom); lineTo(rect.left, surfY + waveAmp * 0.2f)
-                cubicTo(rect.left + rect.width() * 0.32f, surfY - waveAmp * 1.2f, rect.left + rect.width() * 0.68f, surfY + waveAmp * 1.1f, rect.right, surfY - waveAmp * 0.2f)
+                moveTo(rect.left, rect.bottom)
+                lineTo(rect.left, surfY + waveAmp * 0.42f * sinA)
+                cubicTo(
+                    rect.left + rect.width() * 0.34f, surfY - waveAmp * (1.15f * cosA - 0.25f * sinA),
+                    rect.left + rect.width() * 0.66f, surfY + waveAmp * (1.10f * cosA + 0.30f * sinA),
+                    rect.right, surfY + waveAmp * 0.42f * sinA
+                )
                 lineTo(rect.right, rect.bottom); close()
             }
             canvas.drawPath(frontWave, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1726,26 +1754,34 @@ object NovaPremiumWidgetsHub {
             })
 
             val rimLine = Path().apply {
-                moveTo(rect.left, surfY + waveAmp * 0.2f)
-                cubicTo(rect.left + rect.width() * 0.32f, surfY - waveAmp * 1.2f, rect.left + rect.width() * 0.68f, surfY + waveAmp * 1.1f, rect.right, surfY - waveAmp * 0.2f)
+                moveTo(rect.left, surfY + waveAmp * 0.42f * sinA)
+                cubicTo(
+                    rect.left + rect.width() * 0.34f, surfY - waveAmp * (1.15f * cosA - 0.25f * sinA),
+                    rect.left + rect.width() * 0.66f, surfY + waveAmp * (1.10f * cosA + 0.30f * sinA),
+                    rect.right, surfY + waveAmp * 0.42f * sinA
+                )
             }
             canvas.drawPath(rimLine, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE; this.strokeWidth = if (charging) 5.4f else 4.2f; this.color = Color.argb(230, 255, 255, 255)
+                this.style = Paint.Style.STROKE; this.strokeWidth = (m * (if (charging) 0.009f else 0.007f)).coerceIn(2.4f, 5.4f)
+                this.color = Color.argb(235, 255, 255, 255)
             })
 
-            // Rising Electron Energy Bubbles (extra dense & bright while charging!)
-            val bubP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(if (charging) 185 else 135, 255, 255, 255) }
-            val bubStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.0f; this.color = Color.argb(220, 255, 255, 255) }
-            for (b in arrayOf(
+            // Continuously rising electron energy bubbles!
+            val bubP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(if (charging) 195 else 135, 255, 255, 255) }
+            val bubStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = (m * 0.0034f).coerceIn(1.2f, 2.2f); this.color = Color.argb(225, 255, 255, 255) }
+            val bubbleSeeds = arrayOf(
                 floatArrayOf(0.22f, 0.24f, 0.022f), floatArrayOf(0.76f, 0.36f, 0.028f),
                 floatArrayOf(0.36f, 0.60f, 0.018f), floatArrayOf(0.66f, 0.70f, 0.022f),
                 floatArrayOf(0.18f, 0.76f, 0.016f), floatArrayOf(0.82f, 0.16f, 0.018f),
                 floatArrayOf(0.50f, 0.84f, 0.020f), floatArrayOf(0.48f, 0.44f, 0.016f)
-            )) {
-                val bx = rect.left + rect.width() * b[0]
-                val by = surfY + (rect.bottom - surfY) * b[1]
+            )
+            for ((idx, b) in bubbleSeeds.withIndex()) {
+                val riseFrac = if (charging) ((b[1] - ph + 1f) % 1f) else b[1]
+                val swayX = if (charging) (sin(ang + idx * 1.1).toFloat() * 0.024f) else 0f
+                val bx = rect.left + rect.width() * (b[0] + swayX).coerceIn(0.08f, 0.92f)
+                val by = surfY + (rect.bottom - surfY) * riseFrac
                 val br = m * b[2]
-                if (by < rect.bottom - br * 1.5f) {
+                if (by < rect.bottom - br * 1.5f && by > surfY + br * 0.8f) {
                     canvas.drawCircle(bx, by, br, bubP)
                     canvas.drawCircle(bx, by, br, bubStroke)
                 }
@@ -1762,12 +1798,13 @@ object NovaPremiumWidgetsHub {
 
             val bCx = w - pad - m * 0.112f; val bCy = pad + m * 0.105f; val bR = m * 0.064f
             if (charging) {
-                canvas.drawCircle(bCx, bCy, bR * 1.65f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = RadialGradient(bCx, bCy, bR * 1.65f, Color.argb(165, Color.red(cWave1), Color.green(cWave1), Color.blue(cWave1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                val pulseScale = 1.48f + 0.35f * (0.5f + 0.5f * sinA)
+                canvas.drawCircle(bCx, bCy, bR * pulseScale, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = RadialGradient(bCx, bCy, bR * pulseScale, Color.argb(185, Color.red(cWave1), Color.green(cWave1), Color.blue(cWave1)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                 })
             }
             canvas.drawCircle(bCx, bCy, bR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(210, 4, 6, 12) })
-            canvas.drawCircle(bCx, bCy, bR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.4f; this.color = cWave1 })
+            canvas.drawCircle(bCx, bCy, bR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.style = Paint.Style.STROKE; this.strokeWidth = 2.2f; this.color = cWave1 })
             val bSc = bR * 0.45f
             val bolt = Path().apply {
                 moveTo(bCx + bSc * 0.25f, bCy - bSc * 1.25f); lineTo(bCx - bSc * 0.75f, bCy + bSc * 0.05f)
@@ -1776,12 +1813,11 @@ object NovaPremiumWidgetsHub {
             }
             canvas.drawPath(bolt, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = if (charging) cWave1 else Color.parseColor("#FACC15") })
 
-            // Giant Crisp Percentage + Live V/A Telemetry Subline
             val cx = w / 2f; val cy = h * 0.46f
             val pctP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = Color.WHITE; this.textSize = m * 0.255f
                 this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); this.textAlign = Paint.Align.CENTER
-                setShadowLayer(18f, 0f, 5f, Color.argb(225, 0, 0, 0))
+                setShadowLayer(16f, 0f, 4f, Color.argb(225, 0, 0, 0))
             }
             val fm = pctP.fontMetrics
             canvas.drawText("$batPct%", cx, cy - (fm.ascent + fm.descent) / 2f, pctP)
@@ -2616,7 +2652,32 @@ class BatteryPulseRingWidgetProvider : AppWidgetProvider() {
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
             val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderBatteryPulseRing(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11601 + id))
+            val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(ctx)
+            val views = RemoteViews(ctx.packageName, R.layout.widget_live_charging)
+            val pi = PendingIntent.getBroadcast(
+                ctx, 11601 + id,
+                Intent(ctx, BatteryPulseRingWidgetProvider::class.java).apply { action = BootReceiver.ACTION_REFRESH_WIDGETS },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.chargeAnimRoot, pi)
+            if (pwr.isCharging) {
+                views.setViewVisibility(R.id.ivChargeStatic, View.GONE)
+                views.setViewVisibility(R.id.vfChargeLive, View.VISIBLE)
+                views.setInt(R.id.vfChargeLive, "setFlipInterval", 115)
+                val fIds = intArrayOf(
+                    R.id.ivChargeF0, R.id.ivChargeF1, R.id.ivChargeF2, R.id.ivChargeF3,
+                    R.id.ivChargeF4, R.id.ivChargeF5, R.id.ivChargeF6, R.id.ivChargeF7
+                )
+                for (i in 0 until 8) {
+                    val bmp = NovaPremiumWidgetsHub.renderBatteryPulseRing(ctx, wDp, hDp, animPhase = i / 8f, maxDimPx = 260)
+                    views.setImageViewBitmap(fIds[i], bmp)
+                }
+            } else {
+                views.setViewVisibility(R.id.vfChargeLive, View.GONE)
+                views.setViewVisibility(R.id.ivChargeStatic, View.VISIBLE)
+                views.setImageViewBitmap(R.id.ivChargeStatic, NovaPremiumWidgetsHub.renderBatteryPulseRing(ctx, wDp, hDp, animPhase = 0f, maxDimPx = 600))
+            }
+            WidgetRefreshHelper.safeUpdate(mgr, id, views)
         }
     }
 }

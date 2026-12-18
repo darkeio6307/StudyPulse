@@ -79,6 +79,16 @@ object NovaSpotifyTasteEngine {
         val timestamp: Long
     )
 
+    data class LrcLine(
+        val timeMs: Int,
+        val text: String
+    )
+
+    data class LyricsPayload(
+        val synced: List<LrcLine>,
+        val plain: String
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExec = Executors.newSingleThreadExecutor()
     private val lyricsExec = Executors.newSingleThreadExecutor()
@@ -99,6 +109,8 @@ object NovaSpotifyTasteEngine {
     private val langCountsMem = ConcurrentHashMap<String, Int>()
     private val sessionMoodsMem = ArrayList<String>()
     private val lyricsCache = ConcurrentHashMap<String, String>()
+    private val syncedLyricsCache = ConcurrentHashMap<String, LyricsPayload>()
+    private val lyricsMissSet = ConcurrentHashMap.newKeySet<String>()
 
     // Live Official Trending Titles & Artists (background refreshed, cached 6 hours)
     private val liveTrendingTitles = ConcurrentHashMap.newKeySet<String>()
@@ -251,15 +263,7 @@ object NovaSpotifyTasteEngine {
                             trackedOwnerDone = true
                             addTrackToOwnerPlaylist(ctx, cur)
                         }
-                        if (!autoAdvancingNow && !NovaMusicEngine.repeatOneEnabled && dur > 12_000L && pos >= dur - 950L) {
-                            val prefs = PrefsManager(ctx)
-                            if (manualQueue.isNotEmpty() || prefs.musicAutoNextSimilar) {
-                                autoAdvancingNow = true
-                                finalizeCurrentTrackSession(ctx)
-                                playNextSmartOrQueued(ctx)
-                                mainHandler.postDelayed({ autoAdvancingNow = false }, 2200L)
-                            }
-                        }
+                        // Auto-next is handled via NovaMusicEngine.externalAutoNextHandler (single source of truth -> 0 race bugs!)
                     }
                 }
                 mainHandler.postDelayed(this, 1000L)
@@ -296,6 +300,16 @@ object NovaSpotifyTasteEngine {
         hydrateSavedArtMap(app)
         ownerPlaylistCache = loadLocalOwnerPlaylist(app)
         NovaMusicEngine.addListener(engineListener)
+        NovaMusicEngine.externalAutoNextHandler = { ctxNow, _ ->
+            val p = PrefsManager(ctxNow)
+            if (manualQueue.isNotEmpty() || p.musicAutoNextSimilar) {
+                finalizeCurrentTrackSession(ctxNow)
+                playNextSmartOrQueued(ctxNow)
+                true
+            } else {
+                false
+            }
+        }
         syncOwnerPlaylistFromCloud(app)
         // Defer live trending chart fetch by 3s so Music opening has 0% network contention!
         mainHandler.postDelayed({ refreshLiveTrendingChartsAsync(app) }, 3000L)
@@ -903,19 +917,34 @@ object NovaSpotifyTasteEngine {
                 .distinctBy { it.id }
                 .sortedByDescending { scoreTrackForUser(ctx, it) }
 
-            // Diversify so the same album cover / same artist never repeats back-to-back!
-            val primary = ArrayList<NovaTrack>()
-            val overflow = ArrayList<NovaTrack>()
-            val seenArt = HashSet<String>()
-            for (t in sorted) {
-                val ak = t.artworkUrl?.trim().orEmpty()
-                if (ak.isEmpty() || seenArt.add(ak)) primary.add(t) else overflow.add(t)
+            fun diversifyAndDeliver(allRaw: List<NovaTrack>) {
+                val ranked = allRaw
+                    .filter { it.id !in excludeIds }
+                    .filter { isTrackAllowedByLanguageAndQuality(ctx, it) }
+                    .distinctBy { it.id }
+                    .sortedByDescending { scoreTrackForUser(ctx, it) }
+                val primary = ArrayList<NovaTrack>()
+                val overflow = ArrayList<NovaTrack>()
+                val seenArt = HashSet<String>()
+                for (t in ranked) {
+                    val ak = t.artworkUrl?.trim().orEmpty()
+                    if (ak.isEmpty() || seenArt.add(ak)) primary.add(t) else overflow.add(t)
+                }
+                val finalOut = primary + overflow
+                finalOut.forEach { resolvedTrackCache[it.id] = it }
+                seedSmartPoolFromFeed(finalOut)
+                onResult(finalOut)
             }
-            val filtered = primary + overflow
 
-            filtered.forEach { resolvedTrackCache[it.id] = it }
-            seedSmartPoolFromFeed(filtered)
-            onResult(filtered)
+            val uniqueCovers = sorted.mapNotNull { it.artworkUrl?.takeIf { u -> u.isNotBlank() } }.distinct().size
+            if (batchIndex == 0 && uniqueCovers < 6) {
+                val q2 = pickVerifiedStudioQuery(ctx, targetLang, batchIndex + 2)
+                NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, q2, 1) { raw2 ->
+                    diversifyAndDeliver(raw + raw2)
+                }
+            } else {
+                diversifyAndDeliver(raw)
+            }
         }
     }
 
@@ -1122,6 +1151,125 @@ object NovaSpotifyTasteEngine {
         val synced = o.optString("syncedLyrics", "").trim()
         if (synced.length >= 28) return synced.replace(Regex("\\[\\d+:\\d+(?:\\.\\d+)?]\\s*"), "").trim()
         return null
+    }
+
+    /**
+     * Fetches Real-Time Time-Synced Lyrics (LRC timestamps) with automatic Plain Lyrics fallback!
+     */
+    fun fetchSyncedLyricsForTrack(
+        title: String,
+        artist: String,
+        durationSec: Int,
+        onResult: (LyricsPayload?) -> Unit
+    ) {
+        val cleanTitle = title
+            .replace(Regex("\\(From .*?\\)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\[.*?]"), "")
+            .replace(Regex("\\s*-\\s*(Lofi|Slowed|Reverb|Remix|Unplugged|Acoustic).*", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val mainArtist = artist.split(",", "&", "feat.", "ft.").firstOrNull()?.trim().orEmpty()
+        val cacheKey = "${cleanTitle.lowercase(Locale.ENGLISH)}|${mainArtist.lowercase(Locale.ENGLISH)}"
+
+        syncedLyricsCache[cacheKey]?.let { hit ->
+            mainHandler.post { onResult(hit) }
+            return
+        }
+        if (lyricsMissSet.contains(cacheKey)) {
+            mainHandler.post { onResult(null) }
+            return
+        }
+
+        lyricsExec.execute {
+            var payload: LyricsPayload? = null
+            try {
+                val encT = URLEncoder.encode(cleanTitle, "UTF-8")
+                val encA = URLEncoder.encode(mainArtist, "UTF-8")
+                val durParam = if (durationSec > 15) "&duration=$durationSec" else ""
+                payload = requestLyricsPayload("https://lrclib.net/api/get?track_name=$encT&artist_name=$encA$durParam", isArray = false)
+                if (payload == null || payload.synced.isEmpty()) {
+                    val searchQ = URLEncoder.encode("$cleanTitle $mainArtist".trim(), "UTF-8")
+                    val searchPay = requestLyricsPayload("https://lrclib.net/api/search?q=$searchQ", isArray = true)
+                    if (searchPay != null && (payload == null || searchPay.synced.isNotEmpty())) {
+                        payload = searchPay
+                    }
+                }
+            } catch (_: Throwable) {}
+
+            if (payload != null) {
+                syncedLyricsCache[cacheKey] = payload!!
+            } else {
+                lyricsMissSet.add(cacheKey)
+            }
+            val finalPayload = payload
+            mainHandler.post { onResult(finalPayload) }
+        }
+    }
+
+    private fun requestLyricsPayload(urlStr: String, isArray: Boolean): LyricsPayload? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 4500; readTimeout = 4500
+                setRequestProperty("User-Agent", "NovaPulseMusic/12.0")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            if (isArray) {
+                val arr = JSONArray(body)
+                var plainFallback: LyricsPayload? = null
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val p = parseLyricsPayloadObj(o) ?: continue
+                    if (p.synced.isNotEmpty()) return p
+                    if (plainFallback == null) plainFallback = p
+                }
+                plainFallback
+            } else {
+                parseLyricsPayloadObj(JSONObject(body))
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun parseLyricsPayloadObj(o: JSONObject): LyricsPayload? {
+        val syncedRaw = o.optString("syncedLyrics", "").trim()
+        val plainRaw = o.optString("plainLyrics", "").trim()
+        val parsedLines = if (syncedRaw.length >= 24) parseLrcLines(syncedRaw) else emptyList()
+        val cleanPlain = if (plainRaw.length >= 24) {
+            plainRaw
+        } else if (parsedLines.isNotEmpty()) {
+            parsedLines.joinToString("
+") { it.text }
+        } else ""
+        if (parsedLines.isEmpty() && cleanPlain.isEmpty()) return null
+        return LyricsPayload(synced = parsedLines, plain = cleanPlain)
+    }
+
+    private fun parseLrcLines(raw: String): List<LrcLine> {
+        val out = ArrayList<LrcLine>()
+        val tagRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?]")
+        for (line in raw.lines()) {
+            val matches = tagRegex.findAll(line).toList()
+            if (matches.isEmpty()) continue
+            val text = line.replace(tagRegex, "").trim()
+            if (text.isEmpty()) continue
+            for (m in matches) {
+                val min = m.groupValues[1].toIntOrNull() ?: 0
+                val sec = m.groupValues[2].toIntOrNull() ?: 0
+                val fracRaw = m.groupValues[3]
+                val msPart = when (fracRaw.length) {
+                    1 -> (fracRaw.toIntOrNull() ?: 0) * 100
+                    2 -> (fracRaw.toIntOrNull() ?: 0) * 10
+                    3 -> (fracRaw.toIntOrNull() ?: 0)
+                    else -> 0
+                }
+                out.add(LrcLine(min * 60_000 + sec * 1000 + msPart, text))
+            }
+        }
+        return out.sortedBy { it.timeMs }
     }
 
     // ================= EDITABLE PRIORITY QUEUE =================

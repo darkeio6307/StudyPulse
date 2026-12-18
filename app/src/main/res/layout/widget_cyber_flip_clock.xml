@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cyberFlipRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="2dp">
+
+    <!-- Layer 1: Sky / Custom Photo + Moon + Top Date & Weather Pills -->
+    <ImageView
+        android:id="@+id/ivCyberFlipSky"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:contentDescription="Hyper-Depth Sky Backdrop" />
+
+    <!-- Layer 2: NATIVE LIVE OS TextClock (Updates Exact 00s Every Minute — NEVER Freezes!) -->
+    <TextClock
+        android:id="@+id/tcCyberFlipTime"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_marginTop="4dp"
+        android:gravity="center"
+        android:format12Hour="hh:mm"
+        android:format24Hour="HH:mm"
+        android:textColor="#F8FAFC"
+        android:textSize="76sp"
+        android:textStyle="bold"
+        android:fontFamily="sans-serif-condensed"
+        android:letterSpacing="-0.02"
+        android:includeFontPadding="false"
+        android:shadowColor="#B8000000"
+        android:shadowDx="0"
+        android:shadowDy="5"
+        android:shadowRadius="14"
+        android:maxLines="1" />
+
+    <!-- Layer 3: Transparent 3D Alpine Peaks Foreground + Glowing Ridge + Watermark + Outer Rim -->
+    <ImageView
+        android:id="@+id/ivCyberFlipPeaks"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:contentDescription="Hyper-Depth Peaks Foreground" />
+
+    <!-- Live AM/PM Strip -->
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="20dp"
+        android:layout_marginBottom="10dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/tvCyberFlipTag"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="HYPER-DEPTH  |  "
+            android:textColor="#CBD5E1"
+            android:textSize="8.5sp"
+            android:textStyle="bold"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.12"
+            android:includeFontPadding="false" />
+
+        <TextClock
+            android:id="@+id/tcCyberFlipAmPm"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format12Hour="a"
+            android:format24Hour="24H"
+            android:textColor="#F8FAFC"
+            android:textSize="8.5sp"
+            android:textStyle="bold"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.12"
+            android:includeFontPadding="false" />
+    </LinearLayout>
+
+</FrameLayout>

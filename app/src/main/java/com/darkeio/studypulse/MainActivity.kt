@@ -3192,7 +3192,6 @@ class MainActivity : AppCompatActivity() {
         headerRow.addView(btnMenu)
         headerRow.addView(titleCol)
         headerRow.addView(btnHeaderRooms)
-        headerRow.addView(btnHeaderRadio)
         headerRow.addView(btnApiCircle)
         musicRootLinear.addView(headerRow)
 
@@ -4240,11 +4239,15 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
-        Toast.makeText(this, "Saving \"${track.title}\" to Music/NovaPulse...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Saving \"${track.title}\" with album cover...", Toast.LENGTH_SHORT).show()
+        NovaSpotifyTasteEngine.saveTrackArtworkLocally(this, track)
         NovaMusicEngine.downloadTrackToDevice(this, track) { ok, msg ->
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            if (ok && hasAudioPermission()) {
-                loadLocalSongsIntoUnifiedList(forceShow = false)
+            if (ok) {
+                NovaSpotifyTasteEngine.embedArtIntoDownloadedMp3IfSafe(this, track)
+                if (hasAudioPermission()) {
+                    mainHandler.postDelayed({ loadLocalSongsIntoUnifiedList(forceShow = false) }, 650L)
+                }
             }
         }
     }
@@ -5498,7 +5501,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(makeSideRow("Widgets & Style Studio", "30 OMEGA-MAX widgets, Color Wheel & Editors", "grid", "#FDE047") {
             switchTab(5)
         })
-        content.addView(makeSideRow("Live Music Rooms & Radio", "Listen together in real-time sync", "music", "#38BDF8") {
+        content.addView(makeSideRow("Live Music Rooms", "Listen together in real-time sync", "music", "#38BDF8") {
             openLiveRoomsAndRadio(0)
         })
         content.addView(makeSideRow("Bell Notification Inbox", "Announcements, tags & live timers", "bell", "#FDE047") {
@@ -6036,69 +6039,6 @@ class MainActivity : AppCompatActivity() {
         return ov
     }
 
-    /**
-     * Ambient Liquid-Glass Aurora Backdrop for the Rooms & Live Radio Bottom-Sheet (0% Lag, 1-Pass Canvas!)
-     */
-    private class GlassSheetAuroraDrawable(private val cornerPx: Float, private val strokePx: Float) : Drawable() {
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val orb1Paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val orb2Paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokePx
-        }
-        private val path = Path()
-        private var lastW = -1; private var lastH = -1
-
-        override fun draw(canvas: Canvas) {
-            val b = bounds
-            val w = b.width(); val h = b.height()
-            if (w <= 0 || h <= 0) return
-            if (w != lastW || h != lastH) {
-                lastW = w; lastH = h
-                path.reset()
-                path.addRoundRect(
-                    RectF(0f, 0f, w.toFloat(), h.toFloat()),
-                    floatArrayOf(cornerPx, cornerPx, cornerPx, cornerPx, 0f, 0f, 0f, 0f),
-                    Path.Direction.CW
-                )
-                bgPaint.shader = LinearGradient(
-                    0f, 0f, 0f, h.toFloat(),
-                    intArrayOf(Color.parseColor("#EB131D1A"), Color.parseColor("#F20E1115"), Color.parseColor("#FA090B0E")),
-                    floatArrayOf(0f, 0.35f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                orb1Paint.shader = android.graphics.RadialGradient(
-                    w * 0.18f, h * 0.04f, w * 0.65f,
-                    Color.argb(72, 29, 185, 84), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                orb2Paint.shader = android.graphics.RadialGradient(
-                    w * 0.88f, h * 0.16f, w * 0.55f,
-                    Color.argb(56, 16, 185, 129), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                rimPaint.shader = LinearGradient(
-                    0f, 0f, w.toFloat(), 0f,
-                    intArrayOf(Color.parseColor("#22FFFFFF"), Color.parseColor("#66FFFFFF"), Color.parseColor("#661DB954"), Color.parseColor("#22FFFFFF")),
-                    floatArrayOf(0f, 0.32f, 0.68f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            canvas.save()
-            canvas.clipPath(path)
-            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
-            canvas.drawCircle(w * 0.18f, h * 0.04f, w * 0.65f, orb1Paint)
-            canvas.drawCircle(w * 0.88f, h * 0.16f, w * 0.55f, orb2Paint)
-            canvas.restore()
-            canvas.drawPath(path, rimPaint)
-        }
-        override fun setAlpha(alpha: Int) {}
-        override fun setColorFilter(cf: ColorFilter?) {}
-        @Suppress("OVERRIDE_DEPRECATION")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    }
-
-    private var liveRoomsGlassRunnable: Runnable? = null
-
     private fun ensureLiveRoomsOverlay(): FrameLayout? {
         liveRoomsOverlay?.let { return it }
         val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
@@ -6115,258 +6055,11 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Play any online song — it syncs live to your room!", Toast.LENGTH_SHORT).show()
             }
         )
-        // Wrap Live Rooms & Radio inside a TRUE Full-Glassmorphism Slide-Up Mini-Window!
-        val detachedChildren = mutableListOf<View>()
-        for (i in 0 until ov.childCount) detachedChildren.add(ov.getChildAt(i))
-        ov.removeAllViews()
-        ov.setBackgroundColor(Color.parseColor("#B504060A"))
-        ov.setOnClickListener { closeLiveRoomsAndRadio() }
-
-        val sheetH = (resources.displayMetrics.heightPixels * 0.85f).toInt()
-        val sheet = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            isClickable = true
-            isFocusable = true
-            background = GlassSheetAuroraDrawable(dp(28).toFloat(), dp(1).coerceAtLeast(2).toFloat())
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                sheetH,
-                Gravity.BOTTOM
-            )
-            setPadding(0, dp(10), 0, 0)
-        }
-        // Frosted Specular Drag Handle Pill
-        sheet.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(6)
-            }
-            background = GradientDrawable().apply {
-                cornerRadius = dp(2).toFloat()
-                setColor(Color.parseColor("#77FFFFFF"))
-            }
-        })
-        val host = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        for (ch in detachedChildren) {
-            host.addView(ch)
-        }
-        sheet.addView(host)
-        ov.addView(sheet)
-        liveRoomsSheetCard = sheet
-
-        fun scheduleGlassReskin() {
-            liveRoomsGlassRunnable?.let { mainHandler.removeCallbacks(it) }
-            val r = Runnable {
-                if (uiInitialized && !isFinishing && !isDestroyed) {
-                    applyFullGlassRedesignToLiveHub(sheet)
-                }
-            }
-            liveRoomsGlassRunnable = r
-            mainHandler.postDelayed(r, 45L)
-        }
-
-        // Auto-re-glass whenever NovaLiveHub switches tabs (Music Rooms <-> Live Radio) or updates Firebase list!
-        host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (ov.visibility == View.VISIBLE) scheduleGlassReskin()
-        }
-
-        val wrappedRefresh: () -> Unit = {
-            refreshFn.invoke()
-            scheduleGlassReskin()
-        }
-        val wrappedSelect: (Int) -> Unit = { sec ->
-            selectFn.invoke(sec)
-            scheduleGlassReskin()
-        }
-
-        // Sit cleanly above NovaSpotifyMusicUi
-        rootFrame.removeView(ov)
-        rootFrame.addView(ov)
-        applyFullGlassRedesignToLiveHub(sheet)
-
+        liveRoomsSheetCard = ov.findViewWithTag("nova_rooms_sheet_card") as? LinearLayout
         liveRoomsOverlay = ov
-        selectLiveHubSectionFn = wrappedSelect
-        refreshLiveHubFn = wrappedRefresh
+        selectLiveHubSectionFn = selectFn
+        refreshLiveHubFn = refreshFn
         return ov
-    }
-
-    /**
-     * Deep Full-Glassmorphism Redesigner for Rooms & Live Radio:
-     * Unwraps RippleDrawable / LayerDrawable / GradientDrawable, reads child button text,
-     * and transforms every blue button, tab, badge, icon & card into True Smoked Frosted Glass + Emerald Accent!
-     */
-    private fun applyFullGlassRedesignToLiveHub(root: View) {
-        val spGreen = Color.parseColor("#1DB954")
-        val spEmerald = Color.parseColor("#10B981")
-
-        fun isBluish(col: Int): Boolean {
-            if (Color.alpha(col) < 18) return false
-            val r = Color.red(col); val g = Color.green(col); val b = Color.blue(col)
-            return b > r + 10 && b >= g - 4
-        }
-
-        fun isBrightBlueOrCyan(col: Int): Boolean {
-            if (Color.alpha(col) < 35) return false
-            val r = Color.red(col); val g = Color.green(col); val b = Color.blue(col)
-            return (b >= 165 && r <= 155) || (g >= 155 && b >= 185 && r <= 145)
-        }
-
-        fun unwrapGradient(bg: Drawable?): GradientDrawable? = when (bg) {
-            is GradientDrawable -> bg
-            is RippleDrawable -> (0 until bg.numberOfLayers).firstNotNullOfOrNull { unwrapGradient(bg.getDrawable(it)) }
-            is LayerDrawable -> (0 until bg.numberOfLayers).firstNotNullOfOrNull { unwrapGradient(bg.getDrawable(it)) }
-            else -> null
-        }
-
-        fun collectDirectText(v: View): String {
-            if (v is TextView) return v.text?.toString()?.trim().orEmpty()
-            if (v is ViewGroup && v.childCount <= 4) {
-                val sb = StringBuilder()
-                for (i in 0 until v.childCount) {
-                    val ch = v.getChildAt(i)
-                    if (ch is TextView) sb.append(ch.text?.toString().orEmpty()).append(' ')
-                }
-                return sb.toString().trim()
-            }
-            return ""
-        }
-
-        fun setChildTextsColor(v: View, col: Int) {
-            if (v is TextView) v.setTextColor(col)
-            else if (v is ViewGroup) {
-                for (i in 0 until v.childCount) {
-                    val ch = v.getChildAt(i)
-                    if (ch is TextView) ch.setTextColor(col)
-                    if (ch is ImageView) ch.setColorFilter(col)
-                }
-            }
-        }
-
-        fun makeFrostedGlassCard(radiusDp: Int = 20, highlightGreen: Boolean = false): GradientDrawable =
-            GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                if (highlightGreen) {
-                    intArrayOf(Color.parseColor("#421DB954"), Color.parseColor("#5C151B1F"), Color.parseColor("#660E1216"))
-                } else {
-                    intArrayOf(Color.parseColor("#6E1D242B"), Color.parseColor("#5413171D"))
-                }
-            ).apply {
-                cornerRadius = dp(radiusDp).toFloat()
-                setStroke(dp(1), Color.parseColor(if (highlightGreen) "#521DB954" else "#33FFFFFF"))
-            }
-
-        fun makeEmeraldGlassPill(radiusDp: Int = 22): GradientDrawable =
-            GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(spGreen, spEmerald)
-            ).apply {
-                cornerRadius = dp(radiusDp).toFloat()
-                setStroke(dp(1), Color.parseColor("#66FFFFFF"))
-            }
-
-        fun makeFrostedClearPill(radiusDp: Int = 22): GradientDrawable =
-            GradientDrawable().apply {
-                cornerRadius = dp(radiusDp).toFloat()
-                setColor(Color.parseColor("#1EFFFFFF"))
-                setStroke(dp(1), Color.parseColor("#42FFFFFF"))
-            }
-
-        fun walk(v: View, depth: Int) {
-            // Trim legacy status-bar top padding inside the bottom-sheet
-            if (depth in 1..4 && v.paddingTop > dp(24)) {
-                v.setPadding(v.paddingLeft, dp(4), v.paddingRight, v.paddingBottom)
-            }
-            if (v is ScrollView) {
-                v.setBackgroundColor(Color.TRANSPARENT)
-                v.overScrollMode = View.OVER_SCROLL_NEVER
-            }
-
-            if (depth > 0 && v.tag != "np_glass_done") {
-                val bg = v.background
-                val gd = unwrapGradient(bg)
-                val label = collectDirectText(v)
-                val isSmallPill = label.isNotEmpty() && label.length <= 24
-
-                if (bg is android.graphics.drawable.ColorDrawable && isBluish(bg.color)) {
-                    v.setBackgroundColor(Color.TRANSPARENT)
-                } else if (gd != null) {
-                    val colorsArr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) gd.colors else null
-                    val fillCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) gd.color?.defaultColor else null
-                    val hasBrightBlue = (colorsArr?.any { isBrightBlueOrCyan(it) } == true) ||
-                        (fillCol != null && isBrightBlueOrCyan(fillCol))
-                    val hasAnyBlue = hasBrightBlue ||
-                        (colorsArr?.any { isBluish(it) } == true) ||
-                        (fillCol != null && isBluish(fillCol))
-
-                    val isPrimaryCta = label.contains("Create Room", true) ||
-                        label.contains("Start Radio", true) ||
-                        label.equals("Play", true)
-                    val isSecondaryBtn = label.contains("Join Code", true) || label.contains("Join Room", true)
-                    val isSegTab = label.contains("Music Rooms", true) || label.contains("Live Radio", true)
-                    val isStatusBadge = label.contains("LIVE", true) || label.contains("Active", true)
-
-                    when {
-                        isPrimaryCta || (isSegTab && hasBrightBlue) || (isSmallPill && hasBrightBlue && !isStatusBadge) -> {
-                            v.background = makeEmeraldGlassPill(22)
-                            setChildTextsColor(v, Color.parseColor("#04120A"))
-                        }
-                        isSecondaryBtn -> {
-                            v.background = makeFrostedClearPill(22)
-                            setChildTextsColor(v, Color.WHITE)
-                        }
-                        isStatusBadge -> {
-                            v.background = GradientDrawable().apply {
-                                cornerRadius = dp(16).toFloat()
-                                setColor(Color.parseColor("#241DB954"))
-                                setStroke(dp(1), Color.parseColor("#661DB954"))
-                            }
-                            setChildTextsColor(v, Color.parseColor("#4ADE80"))
-                        }
-                        v is EditText -> {
-                            v.background = makeFrostedClearPill(14)
-                            v.setTextColor(Color.WHITE)
-                            v.setHintTextColor(Color.parseColor("#94A3B8"))
-                        }
-                        gd.shape == GradientDrawable.OVAL -> {
-                            v.background = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(Color.parseColor("#20FFFFFF"))
-                                setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
-                            }
-                        }
-                        hasAnyBlue || (v is ViewGroup && v.height > dp(72)) -> {
-                            val isHero = v is ViewGroup && (v.childCount >= 3)
-                            v.background = makeFrostedGlassCard(if (isSegTab) 22 else 20, highlightGreen = isHero)
-                        }
-                    }
-                }
-            }
-
-            // Recolor any leftover blue text or blue icons to crisp emerald/white
-            if (v is TextView) {
-                val tc = v.currentTextColor
-                if (isBrightBlueOrCyan(tc)) {
-                    v.setTextColor(Color.parseColor("#4ADE80"))
-                }
-            } else if (v is ImageView) {
-                // Keep headphone / radio icons crisp emerald-tinted white instead of harsh blue
-                val p = v.parent as? View
-                val pTxt = p?.let { collectDirectText(it) }.orEmpty()
-                if (pTxt.contains("No Live Rooms", true) || (v.width >= dp(28) && pTxt.isEmpty())) {
-                    v.setColorFilter(Color.parseColor("#4ADE80"))
-                }
-            }
-
-            if (v is ViewGroup) {
-                for (i in 0 until v.childCount) walk(v.getChildAt(i), depth + 1)
-            }
-        }
-
-        try {
-            walk(root, 0)
-        } catch (_: Throwable) {}
     }
 
     private fun openNotificationInbox() {
@@ -7395,8 +7088,16 @@ class MainActivity : AppCompatActivity() {
     private fun resolveTrackArtSource(track: NovaTrack?): Any? {
         if (track != null) {
             val cachedPath = NovaMusicEngine.getCachedArtPath(this, track)
-            if (!cachedPath.isNullOrBlank()) return File(cachedPath)
+            if (!cachedPath.isNullOrBlank() && File(cachedPath).exists()) return File(cachedPath)
+            NovaSpotifyTasteEngine.resolveSavedLocalArtFile(this, track)?.let { return it }
             if (!track.artworkUrl.isNullOrBlank()) return track.artworkUrl
+            if (track.isLocal) {
+                NovaSpotifyTasteEngine.resolveLocalTrackArtAsync(this, track) {
+                    if (uiInitialized && !isFinishing && !isDestroyed && !mainAppSuspendedForMusic) {
+                        updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
+                    }
+                }
+            }
         }
         val custom = prefs.defaultMusicCoverUri
         return if (!custom.isNullOrBlank()) Uri.parse(custom) else null
@@ -10245,6 +9946,14 @@ class MainActivity : AppCompatActivity() {
             statusBarTopPx = cachedStatusBarTop,
             onExitToAppHome = { switchTab(0) },
             onOpenLiveRooms = { sec -> openLiveRoomsAndRadio(sec) },
+            onPreWarmRooms = {
+                mainHandler.postDelayed({
+                    if (uiInitialized && !isFinishing && !isDestroyed && liveRoomsOverlay == null) {
+                        ensureLiveRoomsOverlay()
+                        NovaLiveHub.attachDirectoryListeners()
+                    }
+                }, 480L)
+            },
             onDownloadTrack = { trk -> triggerDownloadToDevice(trk) },
             onOpenApiDialog = { showCustomMusicApiDialog() },
             getLocalSongs = { localSongsCache },

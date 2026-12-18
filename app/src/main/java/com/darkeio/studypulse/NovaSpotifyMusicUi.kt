@@ -150,7 +150,8 @@ class NovaSpotifyMusicUi(
     private lateinit var btnMiniPlay: ImageView
     private lateinit var miniProgressFill: View
     private lateinit var miniProgressTrack: FrameLayout
-    private val navTabs = LinkedHashMap<Int, Triple<LinearLayout, ImageView, TextView>>()
+    private data class NavTabHolder(val indicator: View, val icon: ImageView, val label: TextView)
+    private val navTabs = LinkedHashMap<Int, NavTabHolder>()
 
     // Anchored Glassmorphism 3-Dots Popup Layer
     private lateinit var popupBackdrop: FrameLayout
@@ -513,10 +514,11 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#2EFFFFFF"))
+                setColor(SP_CARD_2)
+                setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
             }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
                 setImageDrawable(glyph("back", Color.WHITE))
             })
             setOnClickListener { onExitToAppHome() }
@@ -554,7 +556,8 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#24FFFFFF"))
+                setColor(SP_CARD_2)
+                setStroke(dp(1), Color.parseColor("#261ED760"))
             }
             addView(ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
@@ -567,7 +570,8 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#24FFFFFF"))
+                setColor(SP_CARD_2)
+                setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
             }
             addView(ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
@@ -924,12 +928,12 @@ class NovaSpotifyMusicUi(
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(7).toFloat()
-                        setColor(Color.parseColor("#FF202025"))
-                        setStroke(dp(1), Color.parseColor("#14FFFFFF"))
+                        cornerRadius = dp(10).toFloat()
+                        setColor(SP_CARD)
+                        setStroke(dp(1), Color.parseColor("#18FFFFFF"))
                     }
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                        if (cIdx == 0) marginEnd = dp(7)
+                        if (cIdx == 0) marginEnd = dp(8)
                     }
                     setOnClickListener { t.onClick() }
                 }
@@ -939,7 +943,7 @@ class NovaSpotifyMusicUi(
                         GradientDrawable.Orientation.TL_BR,
                         intArrayOf(Color.parseColor(t.cStart), Color.parseColor(t.cEnd))
                     ).apply {
-                        cornerRadii = floatArrayOf(dp(7).toFloat(), dp(7).toFloat(), 0f, 0f, 0f, 0f, dp(7).toFloat(), dp(7).toFloat())
+                        cornerRadii = floatArrayOf(dp(10).toFloat(), dp(10).toFloat(), 0f, 0f, 0f, 0f, dp(10).toFloat(), dp(10).toFloat())
                     }
                     addView(ImageView(activity).apply {
                         layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
@@ -977,12 +981,24 @@ class NovaSpotifyMusicUi(
 
     private fun renderTrendingVibeShelfFrom(tracks: List<NovaTrack>) {
         trendingRow.removeAllViews()
-        if (tracks.isEmpty()) {
+        val seenArt = HashSet<String>()
+        val seenArtist = HashSet<String>()
+        val uniqueCards = ArrayList<NovaTrack>()
+        for (t in tracks) {
+            val artKey = t.artworkUrl?.trim().orEmpty()
+            val primaryArt = t.artist.split(",", "&").firstOrNull()?.trim()?.lowercase(Locale.ENGLISH).orEmpty()
+            if ((artKey.isEmpty() || seenArt.add(artKey)) && (primaryArt.isEmpty() || seenArtist.add(primaryArt))) {
+                uniqueCards.add(t)
+                if (uniqueCards.size >= 6) break
+            }
+        }
+        val finalCards = if (uniqueCards.size >= 3) uniqueCards else tracks.distinctBy { it.artworkUrl ?: it.id }.take(6)
+        if (finalCards.isEmpty()) {
             trendingSection.visibility = View.GONE
             return
         }
         trendingSection.visibility = View.VISIBLE
-        for (trk in tracks.take(6)) {
+        for (trk in finalCards) {
                 val card = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(dp(136), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1149,7 +1165,7 @@ class NovaSpotifyMusicUi(
             isFetchingFeed = false
             if (batch.isNotEmpty()) {
                 if (reset) {
-                    renderTrendingVibeShelfFrom(batch.take(6))
+                    renderTrendingVibeShelfFrom(batch)
                 }
                 val rowsToAdd = if (reset && batch.size > 6) batch.drop(6) else batch
                 feedTracks.addAll(rowsToAdd)
@@ -3360,17 +3376,17 @@ class NovaSpotifyMusicUi(
             setBackgroundColor(SP_BAR)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        // Subtle 1px Spotify top divider hairline
+        // Subtle 1px top divider hairline
         outer.addView(View(activity).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-            setBackgroundColor(Color.parseColor("#18FFFFFF"))
+            setBackgroundColor(Color.parseColor("#1AFFFFFF"))
         })
 
         val bar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(14))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64))
+            setPadding(dp(8), dp(6), dp(8), dp(12))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val items = listOf(
             Triple(0, "home", "Home"),
@@ -3379,53 +3395,55 @@ class NovaSpotifyMusicUi(
             Triple(99, "rooms", "Rooms")
         )
         navTabs.clear()
-        for ((idx, glyph, label) in items) {
+        for ((idx, glyphKey, label) in items) {
             val slot = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                    marginStart = dp(4); marginEnd = dp(4)
-                }
-                setPadding(dp(4), dp(5), dp(4), dp(5))
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setPadding(dp(4), dp(2), dp(4), dp(4))
                 setOnClickListener {
                     if (idx == 99) onOpenLiveRooms(0)
                     else switchSubPage(idx)
                 }
             }
+            val indicator = View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(3)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = dp(5)
+                }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(2).toFloat()
+                    setColor(SP_GREEN)
+                }
+                alpha = 0f
+                scaleX = 0.2f
+            }
             val iv = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(23), dp(23)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
-                setImageDrawable(glyph(glyph, SP_SUB))
+                setImageDrawable(glyph(glyphKey, SP_SUB))
             }
             val tv = TextView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = dp(3)
+                    topMargin = dp(4)
                 }
                 gravity = Gravity.CENTER
                 maxLines = 1
-                includeFontPadding = false
                 text = label
-                textSize = 10.2f
+                textSize = 10.5f
                 setTextColor(SP_SUB)
             }
             applySmoothSpring(slot, 0.90f)
+            slot.addView(indicator)
             slot.addView(iv)
             slot.addView(tv)
-            navTabs[idx] = Triple(slot, iv, tv)
+            navTabs[idx] = NavTabHolder(indicator, iv, tv)
             bar.addView(slot)
         }
         outer.addView(bar)
         return outer
-    }
-
-    private val activeNavPillBg: GradientDrawable by lazy {
-        GradientDrawable().apply {
-            cornerRadius = dp(16).toFloat()
-            setColor(Color.parseColor("#1A1ED760"))
-            setStroke(dp(1), Color.parseColor("#3B1ED760"))
-        }
     }
 
     private fun switchSubPage(target: Int) {
@@ -3447,27 +3465,31 @@ class NovaSpotifyMusicUi(
                 else -> pageHome
             }
             activePage.animate().cancel()
-            activePage.alpha = 0.82f
-            activePage.translationY = dp(10).toFloat()
+            activePage.alpha = 0.85f
+            activePage.translationY = dp(8).toFloat()
             activePage.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .setDuration(155L)
+                .setDuration(145L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
         }
 
-        val glyphFor = mapOf(0 to "home", 1 to "search", 2 to "library", 99 to "rooms")
-        for ((idx, triple) in navTabs) {
-            val (slot, iv, tv) = triple
+        val glyphIdle = mapOf(0 to "home", 1 to "search", 2 to "library", 99 to "rooms")
+        val glyphActive = mapOf(0 to "home_filled", 1 to "search_filled", 2 to "library_filled", 99 to "rooms_filled")
+        for ((idx, h) in navTabs) {
             val active = (idx == target) || ((target == 3 || target == 4) && idx == 0)
-            val col = if (active) Color.WHITE else SP_SUB
-            slot.background = if (active) activeNavPillBg else null
-            iv.setImageDrawable(glyph(glyphFor[idx] ?: "home", if (active) SP_GREEN else SP_SUB))
-            tv.setTextColor(col)
-            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            iv.animate().cancel()
-            iv.animate().translationY(if (active) -dp(1).toFloat() else 0f).setDuration(140L).start()
+            val key = if (active) (glyphActive[idx] ?: "home_filled") else (glyphIdle[idx] ?: "home")
+            h.icon.setImageDrawable(glyph(key, if (active) Color.WHITE else SP_SUB))
+            h.label.setTextColor(if (active) Color.WHITE else SP_SUB)
+            h.label.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            h.indicator.animate().cancel()
+            h.indicator.animate()
+                .alpha(if (active) 1f else 0f)
+                .scaleX(if (active) 1f else 0.2f)
+                .setDuration(150L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
         }
         when (target) {
             0 -> refreshHomeShelvesIfNeeded()
@@ -3545,15 +3567,19 @@ class NovaSpotifyMusicUi(
         return String.format(Locale.ENGLISH, "%d:%02d", totalSec / 60, totalSec % 60)
     }
 
-    // Advanced Duotone Precision Vector Icon Set (Dual-Layer Translucent Fill + Crisp Anti-Aliased Geometry!)
+    // Razor-Sharp Spotify / iOS Grade Precision Vector Icon Set (Clean Active-Filled + Crisp Stroke!)
     private class SpGlyph(private val kind: String, tint: Int) : Drawable() {
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint; style = Paint.Style.STROKE; strokeWidth = 2.0f
+            color = tint; style = Paint.Style.STROKE; strokeWidth = 1.95f
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        private val boldStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint; style = Paint.Style.STROKE; strokeWidth = 2.35f
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.FILL }
-        private val duotone = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(62, Color.red(tint), Color.green(tint), Color.blue(tint))
+        private val softFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(52, Color.red(tint), Color.green(tint), Color.blue(tint))
             style = Paint.Style.FILL
         }
 
@@ -3566,155 +3592,150 @@ class NovaSpotifyMusicUi(
             canvas.scale(s / 24f, s / 24f)
             when (kind) {
                 "plus" -> {
-                    canvas.drawCircle(12f, 12f, 8.5f, duotone)
-                    canvas.drawLine(12f, 7.2f, 12f, 16.8f, stroke)
-                    canvas.drawLine(7.2f, 12f, 16.8f, 12f, stroke)
+                    canvas.drawLine(12f, 5.5f, 12f, 18.5f, stroke)
+                    canvas.drawLine(5.5f, 12f, 18.5f, 12f, stroke)
                 }
                 "back" -> {
-                    canvas.drawCircle(12f, 12f, 9f, duotone)
-                    canvas.drawLine(16.8f, 12f, 7.4f, 12f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(11.6f, 7.6f); lineTo(7.2f, 12f); lineTo(11.6f, 16.4f) }, stroke)
+                    canvas.drawLine(18.5f, 12f, 6.2f, 12f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(11.4f, 6.8f); lineTo(6.0f, 12f); lineTo(11.4f, 17.2f) }, stroke)
                 }
                 "chevron_down" -> {
                     canvas.drawPath(Path().apply { moveTo(5.8f, 9.2f); lineTo(12f, 15.6f); lineTo(18.2f, 9.2f) }, stroke)
                 }
                 "home" -> {
-                    val house = Path().apply {
-                        moveTo(3.6f, 10.6f); lineTo(12f, 3.6f); lineTo(20.4f, 10.6f)
-                        lineTo(20.4f, 19.6f); lineTo(14.6f, 19.6f); lineTo(14.6f, 14.2f)
-                        lineTo(9.4f, 14.2f); lineTo(9.4f, 19.6f); lineTo(3.6f, 19.6f); close()
+                    val p = Path().apply {
+                        moveTo(3.8f, 10.6f); lineTo(12f, 3.8f); lineTo(20.2f, 10.6f)
+                        lineTo(20.2f, 19.6f); lineTo(14.5f, 19.6f); lineTo(14.5f, 14.4f)
+                        lineTo(9.5f, 14.4f); lineTo(9.5f, 19.6f); lineTo(3.8f, 19.6f); close()
                     }
-                    canvas.drawPath(house, duotone)
-                    canvas.drawPath(house, stroke)
-                    canvas.drawRoundRect(RectF(10.2f, 14.5f, 13.8f, 19.5f), 1.4f, 1.4f, fill)
+                    canvas.drawPath(p, stroke)
+                }
+                "home_filled" -> {
+                    val p = Path().apply {
+                        moveTo(3.5f, 10.4f); lineTo(12f, 3.4f); lineTo(20.5f, 10.4f)
+                        lineTo(20.5f, 19.8f); lineTo(14.6f, 19.8f); lineTo(14.6f, 14.2f)
+                        lineTo(9.4f, 14.2f); lineTo(9.4f, 19.8f); lineTo(3.5f, 19.8f); close()
+                    }
+                    canvas.drawPath(p, fill)
                 }
                 "search" -> {
-                    canvas.drawCircle(10.6f, 10.6f, 6.6f, duotone)
-                    canvas.drawCircle(10.6f, 10.6f, 6.6f, stroke)
-                    canvas.drawArc(RectF(7.2f, 7.2f, 14f, 14f), 205f, 65f, false, stroke)
-                    canvas.drawLine(15.6f, 15.6f, 20.4f, 20.4f, stroke)
+                    canvas.drawCircle(10.6f, 10.6f, 6.5f, stroke)
+                    canvas.drawLine(15.5f, 15.5f, 20.2f, 20.2f, stroke)
+                }
+                "search_filled" -> {
+                    canvas.drawCircle(10.6f, 10.6f, 6.5f, softFill)
+                    canvas.drawCircle(10.6f, 10.6f, 6.5f, boldStroke)
+                    canvas.drawLine(15.5f, 15.5f, 20.4f, 20.4f, boldStroke)
                 }
                 "library" -> {
-                    canvas.drawRoundRect(RectF(3.8f, 4.4f, 7.6f, 19.6f), 1.4f, 1.4f, duotone)
-                    canvas.drawRoundRect(RectF(3.8f, 4.4f, 7.6f, 19.6f), 1.4f, 1.4f, stroke)
-                    canvas.drawRoundRect(RectF(9.6f, 4.4f, 13.4f, 19.6f), 1.4f, 1.4f, stroke)
+                    canvas.drawLine(4.8f, 4.5f, 4.8f, 19.5f, stroke)
+                    canvas.drawLine(10.2f, 4.5f, 10.2f, 19.5f, stroke)
+                    canvas.drawLine(15.2f, 5.2f, 19.6f, 19.4f, stroke)
+                }
+                "library_filled" -> {
+                    canvas.drawRoundRect(RectF(3.6f, 4.2f, 6.4f, 19.8f), 1.3f, 1.3f, fill)
+                    canvas.drawRoundRect(RectF(9.0f, 4.2f, 11.8f, 19.8f), 1.3f, 1.3f, fill)
                     val slant = Path().apply {
-                        moveTo(15.4f, 5.2f); lineTo(18.9f, 4.4f); lineTo(21.4f, 18.8f); lineTo(17.9f, 19.6f); close()
+                        moveTo(14.2f, 5.0f); lineTo(16.8f, 4.3f); lineTo(20.6f, 19.1f); lineTo(18.0f, 19.8f); close()
                     }
-                    canvas.drawPath(slant, duotone)
-                    canvas.drawPath(slant, stroke)
+                    canvas.drawPath(slant, fill)
                 }
                 "rooms" -> {
-                    canvas.drawCircle(12f, 12f, 4.6f, duotone)
-                    canvas.drawCircle(12f, 12f, 2.4f, fill)
-                    canvas.drawArc(RectF(6.8f, 6.8f, 17.2f, 17.2f), -48f, 96f, false, stroke)
-                    canvas.drawArc(RectF(6.8f, 6.8f, 17.2f, 17.2f), 132f, 96f, false, stroke)
-                    canvas.drawArc(RectF(3.2f, 3.2f, 20.8f, 20.8f), -48f, 96f, false, stroke)
-                    canvas.drawArc(RectF(3.2f, 3.2f, 20.8f, 20.8f), 132f, 96f, false, stroke)
+                    canvas.drawCircle(12f, 12f, 2.2f, fill)
+                    canvas.drawArc(RectF(7.2f, 7.2f, 16.8f, 16.8f), -46f, 92f, false, stroke)
+                    canvas.drawArc(RectF(7.2f, 7.2f, 16.8f, 16.8f), 134f, 92f, false, stroke)
+                    canvas.drawArc(RectF(3.6f, 3.6f, 20.4f, 20.4f), -46f, 92f, false, stroke)
+                    canvas.drawArc(RectF(3.6f, 3.6f, 20.4f, 20.4f), 134f, 92f, false, stroke)
+                }
+                "rooms_filled" -> {
+                    canvas.drawCircle(12f, 12f, 3.0f, fill)
+                    canvas.drawArc(RectF(7.0f, 7.0f, 17.0f, 17.0f), -46f, 92f, false, boldStroke)
+                    canvas.drawArc(RectF(7.0f, 7.0f, 17.0f, 17.0f), 134f, 92f, false, boldStroke)
+                    canvas.drawArc(RectF(3.4f, 3.4f, 20.6f, 20.6f), -46f, 92f, false, boldStroke)
+                    canvas.drawArc(RectF(3.4f, 3.4f, 20.6f, 20.6f), 134f, 92f, false, boldStroke)
                 }
                 "crown" -> {
                     val cPath = Path().apply {
-                        moveTo(3.8f, 18.2f); lineTo(2.8f, 8.2f); lineTo(8.3f, 12.2f)
-                        lineTo(12f, 5.4f); lineTo(15.7f, 12.2f); lineTo(21.2f, 8.2f); lineTo(20.2f, 18.2f); close()
+                        moveTo(3.8f, 17.8f); lineTo(3.0f, 8.2f); lineTo(8.4f, 12.0f)
+                        lineTo(12f, 5.4f); lineTo(15.6f, 12.0f); lineTo(21.0f, 8.2f); lineTo(20.2f, 17.8f); close()
                     }
-                    canvas.drawPath(cPath, duotone)
-                    canvas.drawPath(cPath, stroke)
-                    canvas.drawCircle(12f, 5.2f, 1.5f, fill)
-                    canvas.drawRoundRect(RectF(4.2f, 19.4f, 19.8f, 21f), 0.8f, 0.8f, fill)
+                    canvas.drawPath(cPath, fill)
+                    canvas.drawRoundRect(RectF(4.2f, 19.2f, 19.8f, 20.8f), 0.8f, 0.8f, fill)
                 }
                 "heart", "heart_outline" -> {
                     val p = Path().apply {
-                        moveTo(12f, 20.2f)
-                        cubicTo(4.8f, 14.9f, 2.8f, 10.6f, 2.8f, 7.8f)
-                        cubicTo(2.8f, 4.8f, 5.3f, 3.0f, 8.0f, 3.0f)
-                        cubicTo(9.9f, 3.0f, 11.3f, 4.0f, 12f, 5.4f)
-                        cubicTo(12.7f, 4.0f, 14.1f, 3.0f, 16.0f, 3.0f)
-                        cubicTo(18.7f, 3.0f, 21.2f, 4.8f, 21.2f, 7.8f)
-                        cubicTo(21.2f, 10.6f, 19.2f, 14.9f, 12f, 20.2f); close()
+                        moveTo(12f, 20.0f)
+                        cubicTo(4.8f, 14.8f, 2.8f, 10.6f, 2.8f, 7.8f)
+                        cubicTo(2.8f, 4.9f, 5.3f, 3.1f, 8.0f, 3.1f)
+                        cubicTo(9.9f, 3.1f, 11.3f, 4.0f, 12f, 5.4f)
+                        cubicTo(12.7f, 4.0f, 14.1f, 3.1f, 16.0f, 3.1f)
+                        cubicTo(18.7f, 3.1f, 21.2f, 4.9f, 21.2f, 7.8f)
+                        cubicTo(21.2f, 10.6f, 19.2f, 14.8f, 12f, 20.0f); close()
                     }
-                    if (kind == "heart") {
-                        canvas.drawPath(p, fill)
-                    } else {
-                        canvas.drawPath(p, duotone)
-                        canvas.drawPath(p, stroke)
-                    }
+                    canvas.drawPath(p, if (kind == "heart") fill else stroke)
                 }
                 "queue" -> {
-                    canvas.drawRoundRect(RectF(3.5f, 5.4f, 16.5f, 7.4f), 1f, 1f, fill)
-                    canvas.drawRoundRect(RectF(3.5f, 10.5f, 14.2f, 12.5f), 1f, 1f, duotone)
-                    canvas.drawLine(4f, 11.5f, 13.8f, 11.5f, stroke)
+                    canvas.drawLine(4f, 6.5f, 16.5f, 6.5f, stroke)
+                    canvas.drawLine(4f, 11.5f, 14.0f, 11.5f, stroke)
                     canvas.drawLine(4f, 16.5f, 10.8f, 16.5f, stroke)
-                    val tri = Path().apply { moveTo(14.8f, 13.0f); lineTo(20.8f, 16.5f); lineTo(14.8f, 20.0f); close() }
-                    canvas.drawPath(tri, fill)
+                    canvas.drawPath(Path().apply { moveTo(14.8f, 13.0f); lineTo(20.6f, 16.5f); lineTo(14.8f, 20.0f); close() }, fill)
                 }
                 "play_next" -> {
-                    val tri = Path().apply { moveTo(4.6f, 5.8f); lineTo(14.2f, 12f); lineTo(4.6f, 18.2f); close() }
-                    canvas.drawPath(tri, duotone)
-                    canvas.drawPath(tri, stroke)
-                    canvas.drawRoundRect(RectF(17.2f, 6.0f, 19.6f, 18.0f), 1.2f, 1.2f, fill)
+                    canvas.drawPath(Path().apply { moveTo(4.8f, 5.8f); lineTo(14.4f, 12f); lineTo(4.8f, 18.2f); close() }, fill)
+                    canvas.drawRoundRect(RectF(17.0f, 6.0f, 19.2f, 18.0f), 1.1f, 1.1f, fill)
                 }
                 "download" -> {
-                    canvas.drawRoundRect(RectF(4.2f, 15.2f, 19.8f, 20.2f), 2.5f, 2.5f, duotone)
-                    canvas.drawLine(12f, 3.8f, 12f, 14.8f, stroke)
+                    canvas.drawLine(12f, 4.0f, 12f, 14.8f, stroke)
                     canvas.drawPath(Path().apply { moveTo(7.6f, 10.8f); lineTo(12f, 15.4f); lineTo(16.4f, 10.8f) }, stroke)
-                    canvas.drawPath(Path().apply { moveTo(4.6f, 17.4f); lineTo(4.6f, 19.6f); lineTo(19.4f, 19.6f); lineTo(19.4f, 17.4f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(4.8f, 17.4f); lineTo(4.8f, 19.6f); lineTo(19.2f, 19.6f); lineTo(19.2f, 17.4f) }, stroke)
                 }
                 "headphones" -> {
-                    canvas.drawArc(RectF(4.2f, 4.6f, 19.8f, 19.8f), 180f, 180f, false, stroke)
-                    canvas.drawRoundRect(RectF(3.6f, 12.2f, 8.0f, 19.4f), 2.2f, 2.2f, duotone)
-                    canvas.drawRoundRect(RectF(3.6f, 12.2f, 8.0f, 19.4f), 2.2f, 2.2f, stroke)
-                    canvas.drawRoundRect(RectF(16.0f, 12.2f, 20.4f, 19.4f), 2.2f, 2.2f, duotone)
-                    canvas.drawRoundRect(RectF(16.0f, 12.2f, 20.4f, 19.4f), 2.2f, 2.2f, stroke)
+                    canvas.drawArc(RectF(4.4f, 4.8f, 19.6f, 19.6f), 180f, 180f, false, stroke)
+                    canvas.drawRoundRect(RectF(3.8f, 12.2f, 7.8f, 19.2f), 2.0f, 2.0f, fill)
+                    canvas.drawRoundRect(RectF(16.2f, 12.2f, 20.2f, 19.2f), 2.0f, 2.0f, fill)
                 }
                 "sliders" -> {
-                    canvas.drawLine(4f, 6.8f, 20f, 6.8f, stroke)
+                    canvas.drawLine(4f, 7f, 20f, 7f, stroke)
                     canvas.drawLine(4f, 12f, 20f, 12f, stroke)
-                    canvas.drawLine(4f, 17.2f, 20f, 17.2f, stroke)
-                    canvas.drawCircle(9.2f, 6.8f, 2.8f, duotone); canvas.drawCircle(9.2f, 6.8f, 2.1f, fill)
-                    canvas.drawCircle(15.6f, 12f, 2.8f, duotone); canvas.drawCircle(15.6f, 12f, 2.1f, fill)
-                    canvas.drawCircle(10.6f, 17.2f, 2.8f, duotone); canvas.drawCircle(10.6f, 17.2f, 2.1f, fill)
+                    canvas.drawLine(4f, 17f, 20f, 17f, stroke)
+                    canvas.drawCircle(9.2f, 7f, 2.2f, fill)
+                    canvas.drawCircle(15.4f, 12f, 2.2f, fill)
+                    canvas.drawCircle(10.6f, 17f, 2.2f, fill)
                 }
                 "eq_bars" -> {
-                    canvas.drawRoundRect(RectF(3.5f, 11f, 7.2f, 20.5f), 1.6f, 1.6f, fill)
-                    canvas.drawRoundRect(RectF(10.1f, 4.2f, 13.9f, 20.5f), 1.6f, 1.6f, fill)
-                    canvas.drawRoundRect(RectF(16.8f, 8.5f, 20.5f, 20.5f), 1.6f, 1.6f, fill)
+                    canvas.drawRoundRect(RectF(3.6f, 11f, 7.2f, 20.4f), 1.5f, 1.5f, fill)
+                    canvas.drawRoundRect(RectF(10.2f, 4.4f, 13.8f, 20.4f), 1.5f, 1.5f, fill)
+                    canvas.drawRoundRect(RectF(16.8f, 8.6f, 20.4f, 20.4f), 1.5f, 1.5f, fill)
                 }
                 "music_only" -> {
-                    canvas.drawCircle(12f, 12f, 9f, duotone)
-                    canvas.drawCircle(12f, 12f, 9f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(10.2f, 15.2f); lineTo(10.2f, 8.2f); lineTo(16.2f, 6.8f); lineTo(16.2f, 13.6f) }, stroke)
-                    canvas.drawCircle(8.8f, 15.2f, 1.7f, fill)
-                    canvas.drawCircle(14.8f, 13.8f, 1.7f, fill)
+                    canvas.drawPath(Path().apply { moveTo(9.5f, 16.4f); lineTo(9.5f, 6.4f); lineTo(18.2f, 4.6f); lineTo(18.2f, 14.4f) }, stroke)
+                    canvas.drawCircle(7.4f, 16.4f, 2.3f, fill)
+                    canvas.drawCircle(16.1f, 14.6f, 2.3f, fill)
                 }
                 "clock" -> {
-                    canvas.drawCircle(12f, 12f, 8.4f, duotone)
                     canvas.drawCircle(12f, 12f, 8.4f, stroke)
                     canvas.drawLine(12f, 7.4f, 12f, 12f, stroke)
                     canvas.drawLine(12f, 12f, 15.4f, 14.2f, stroke)
                 }
                 "more" -> {
-                    canvas.drawCircle(12f, 5.5f, 2.0f, fill)
-                    canvas.drawCircle(12f, 12f, 2.0f, fill)
-                    canvas.drawCircle(12f, 18.5f, 2.0f, fill)
+                    canvas.drawCircle(12f, 5.6f, 1.85f, fill)
+                    canvas.drawCircle(12f, 12f, 1.85f, fill)
+                    canvas.drawCircle(12f, 18.4f, 1.85f, fill)
                 }
                 "ban" -> {
-                    canvas.drawCircle(12f, 12f, 8.4f, duotone)
-                    canvas.drawCircle(12f, 12f, 8.4f, stroke)
-                    canvas.drawLine(6.2f, 6.2f, 17.8f, 17.8f, stroke)
+                    canvas.drawCircle(12f, 12f, 8.2f, stroke)
+                    canvas.drawLine(6.3f, 6.3f, 17.7f, 17.7f, stroke)
                 }
                 "up" -> {
-                    canvas.drawCircle(12f, 12f, 8.5f, duotone)
-                    canvas.drawPath(Path().apply { moveTo(7.2f, 14f); lineTo(12f, 9f); lineTo(16.8f, 14f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(6.8f, 14.2f); lineTo(12f, 8.8f); lineTo(17.2f, 14.2f) }, stroke)
                 }
                 "down" -> {
-                    canvas.drawCircle(12f, 12f, 8.5f, duotone)
-                    canvas.drawPath(Path().apply { moveTo(7.2f, 10f); lineTo(12f, 15f); lineTo(16.8f, 10f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(6.8f, 9.8f); lineTo(12f, 15.2f); lineTo(17.2f, 9.8f) }, stroke)
                 }
                 "trash" -> {
-                    canvas.drawRoundRect(RectF(6.8f, 7.2f, 17.2f, 19.6f), 2f, 2f, duotone)
-                    canvas.drawLine(5.2f, 6.6f, 18.8f, 6.6f, stroke)
-                    canvas.drawLine(9.5f, 4f, 14.5f, 4f, stroke)
-                    canvas.drawRoundRect(RectF(6.8f, 6.6f, 17.2f, 19.6f), 2f, 2f, stroke)
+                    canvas.drawLine(5.4f, 6.6f, 18.6f, 6.6f, stroke)
+                    canvas.drawLine(9.5f, 4.0f, 14.5f, 4.0f, stroke)
+                    canvas.drawRoundRect(RectF(7.0f, 6.6f, 17.0f, 19.6f), 1.8f, 1.8f, stroke)
                 }
                 "shuffle" -> {
                     canvas.drawPath(Path().apply { moveTo(4f, 7f); lineTo(9.2f, 7f); lineTo(14.8f, 17f); lineTo(20f, 17f) }, stroke)
@@ -3733,8 +3754,8 @@ class NovaSpotifyMusicUi(
             }
             canvas.restore()
         }
-        override fun setAlpha(a: Int) { stroke.alpha = a; fill.alpha = a; duotone.alpha = (a * 62) / 255 }
-        override fun setColorFilter(cf: ColorFilter?) { stroke.colorFilter = cf; fill.colorFilter = cf; duotone.colorFilter = cf }
+        override fun setAlpha(a: Int) { stroke.alpha = a; boldStroke.alpha = a; fill.alpha = a; softFill.alpha = (a * 52) / 255 }
+        override fun setColorFilter(cf: ColorFilter?) { stroke.colorFilter = cf; boldStroke.colorFilter = cf; fill.colorFilter = cf; softFill.colorFilter = cf }
         @Suppress("OVERRIDE_DEPRECATION")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }

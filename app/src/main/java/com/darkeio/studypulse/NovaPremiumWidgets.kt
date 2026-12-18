@@ -1105,6 +1105,131 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
+
+    // #1-LIVE-SKY: Layer 1 (Sky + Moon + Date/Weather Pills — NO frozen clock text!)
+    fun renderCyberFlipSkyLayer(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
+        val (w, h) = computeCanvasSize(wDp, hDp, 900)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val st = resolveStyle(ctx)
+        val pad = minOf(w, h) * 0.020f
+        val rect = RectF(pad, pad, w - pad, h - pad)
+        val sc = h / 460f
+        val photoUri = getWidgetPhotoUri(ctx, "wid_cyber_flip")
+
+        val now = Date()
+        val dateStr = SimpleDateFormat("EEE, d MMM", Locale.ENGLISH).format(now).uppercase(Locale.ENGLISH)
+        val weather = PrefsManager(ctx).getCachedWeather()
+        val tempStr = if (weather != null) "${weather.tempC}°C" else "15°C"
+        val condStr = weather?.let { WeatherManager.describeCode(it.weatherCode) } ?: "Clear Sky"
+
+        drawPremiumCardShell(ctx, c, rect, 56f * sc, st, photoUri = photoUri, scrimAlpha = 148, showWatermark = false) { canvas ->
+            if (photoUri.isBlank()) {
+                val moonCx = w * 0.80f; val moonCy = h * 0.25f
+                canvas.drawCircle(moonCx, moonCy, 118f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = RadialGradient(moonCx, moonCy, 118f * sc, Color.argb(65, Color.red(st.c2), Color.green(st.c2), Color.blue(st.c2)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                })
+                canvas.drawCircle(moonCx, moonCy, 28f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = RadialGradient(moonCx - 6f * sc, moonCy - 6f * sc, 36f * sc, Color.argb(220, 255, 255, 255), Color.argb(95, Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)), Shader.TileMode.CLAMP)
+                })
+                val stP = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(125, 255, 255, 255) }
+                for (pt in arrayOf(floatArrayOf(0.14f, 0.28f), floatArrayOf(0.28f, 0.16f), floatArrayOf(0.54f, 0.18f), floatArrayOf(0.67f, 0.28f), floatArrayOf(0.90f, 0.19f))) {
+                    canvas.drawCircle(w * pt[0], h * pt[1], 2.4f * sc, stP)
+                }
+            }
+
+            val topY = pad + 26f * sc
+            val datePill = RectF(pad + 30f * sc, topY, pad + 258f * sc, topY + 46f * sc)
+            drawGlassPill(canvas, datePill, dateStr, 18.5f * sc, st.c1, st.isWhite, filledAccent = false)
+
+            val wxText = "$tempStr  |  ${condStr.uppercase(Locale.ENGLISH).take(10)}"
+            val wxPillW = 256f * sc
+            val wxPill = RectF(w - pad - 30f * sc - wxPillW, topY, w - pad - 30f * sc, topY + 46f * sc)
+            drawGlassPill(canvas, wxPill, wxText, 16.5f * sc, st.c2, st.isWhite, filledAccent = false)
+        }
+        return bmp
+    }
+
+    // #1-LIVE-PEAKS: Layer 3 Transparent 3D Alpine Peaks Foreground (Sits OVER Native Live TextClock!)
+    fun renderCyberFlipPeaksLayer(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
+        val (w, h) = computeCanvasSize(wDp, hDp, 900)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val st = resolveStyle(ctx)
+        val pad = minOf(w, h) * 0.020f
+        val rect = RectF(pad, pad, w - pad, h - pad)
+        val sc = h / 460f
+        val radius = 56f * sc
+        val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+
+        c.save()
+        c.clipPath(clip)
+
+        val backPeak = Path().apply {
+            moveTo(pad, h - pad); lineTo(pad, h * 0.72f); lineTo(w * 0.17f, h * 0.58f)
+            lineTo(w * 0.34f, h * 0.75f); lineTo(w * 0.53f, h * 0.64f); lineTo(w * 0.71f, h * 0.76f)
+            lineTo(w * 0.86f, h * 0.56f); lineTo(w - pad, h * 0.69f); lineTo(w - pad, h - pad); close()
+        }
+        c.drawPath(backPeak, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = LinearGradient(0f, h * 0.56f, 0f, h.toFloat(), Color.argb(215, 16, 22, 34), Color.argb(248, 4, 6, 12), Shader.TileMode.CLAMP)
+        })
+
+        val frontPeak = Path().apply {
+            moveTo(pad, h - pad); lineTo(pad, h * 0.80f); lineTo(w * 0.12f, h * 0.69f)
+            lineTo(w * 0.27f, h * 0.82f); lineTo(w * 0.45f, h * 0.71f); lineTo(w * 0.64f, h * 0.83f)
+            lineTo(w * 0.80f, h * 0.66f); lineTo(w - pad, h * 0.78f); lineTo(w - pad, h - pad); close()
+        }
+        c.drawPath(frontPeak, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = LinearGradient(0f, h * 0.66f, 0f, h.toFloat(), Color.parseColor("#FA07090F"), Color.parseColor("#FF020306"), Shader.TileMode.CLAMP)
+        })
+
+        val ridgeStroke = Path().apply {
+            moveTo(pad, h * 0.80f); lineTo(w * 0.12f, h * 0.69f); lineTo(w * 0.27f, h * 0.82f)
+            lineTo(w * 0.45f, h * 0.71f); lineTo(w * 0.64f, h * 0.83f); lineTo(w * 0.80f, h * 0.66f); lineTo(w - pad, h * 0.78f)
+        }
+        c.drawPath(ridgeStroke, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE; this.strokeWidth = 2.6f * sc; this.strokeJoin = Paint.Join.ROUND
+            this.shader = LinearGradient(pad, 0f, w - pad, 0f, st.c1, st.c2, Shader.TileMode.CLAMP)
+        })
+
+        val botY = h - pad - 28f * sc
+        c.drawCircle(pad + 34f * sc, botY - 8f * sc, 5f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = st.c2 })
+
+        val cfBrand = NovaPremiumSystem.resolveWatermarkText(ctx)
+        if (cfBrand.isNotBlank()) c.drawText(cfBrand, w - pad - 34f * sc, botY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = st.c1; this.textSize = 18.5f * sc; this.letterSpacing = 0.16f
+            this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
+        })
+
+        c.restore()
+
+        val proGoldShell = NovaPremiumSystem.isProGoldActive(ctx)
+        val snowyFrostShell = !proGoldShell && NovaWidgetEffectsEngine.isSnowyFrostConfig(st.cfg)
+        if (proGoldShell) {
+            NovaPremiumSystem.drawProGoldOuterRim(c, rect, radius, (minOf(rect.width(), rect.height()) * 0.0066f).coerceIn(2.2f, 3.6f), null)
+        } else if (snowyFrostShell) {
+            NovaWidgetEffectsEngine.drawSnowyFrostOuterRim(c, rect, radius, (minOf(rect.width(), rect.height()) * 0.0062f).coerceIn(2.0f, 3.4f), null)
+        } else {
+            val rimAlpha = ((st.cfg.borderOpacityPct * 220) / 100).coerceIn(0, 230)
+            if (rimAlpha > 6) {
+                c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = (minOf(rect.width(), rect.height()) * 0.0056f).coerceIn(1.8f, 3.0f)
+                    this.shader = LinearGradient(
+                        rect.left, rect.top, rect.right, rect.bottom,
+                        intArrayOf(
+                            Color.argb(rimAlpha, 255, 255, 255),
+                            Color.argb((rimAlpha * 0.72f).toInt(), Color.red(st.c1), Color.green(st.c1), Color.blue(st.c1)),
+                            Color.argb((rimAlpha * 0.85f).toInt(), Color.red(st.c2), Color.green(st.c2), Color.blue(st.c2))
+                        ),
+                        floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+                    )
+                })
+            }
+        }
+        return bmp
+    }
+
     // #2a: Right Weather + Hourly Sparkline Pod ONLY (paired with live 1-sec native AnalogClock on Android 12+!)
     fun renderDualPodWeatherPodOnly(ctx: Context, wDp: Int = 180, hDp: Int = 160): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 540)
@@ -2472,7 +2597,11 @@ class CyberFlipClockWidgetProvider : AppWidgetProvider() {
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
             val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderCyberFlipClock(ctx, wDp, hDp), WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 11001 + id))
+            val views = RemoteViews(ctx.packageName, R.layout.widget_cyber_flip_clock)
+            views.setImageViewBitmap(R.id.ivCyberFlipSky, NovaPremiumWidgetsHub.renderCyberFlipSkyLayer(ctx, wDp, hDp))
+            views.setImageViewBitmap(R.id.ivCyberFlipPeaks, NovaPremiumWidgetsHub.renderCyberFlipPeaksLayer(ctx, wDp, hDp))
+            views.setOnClickPendingIntent(R.id.cyberFlipRoot, WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 11001 + id))
+            WidgetRefreshHelper.safeUpdate(mgr, id, views)
         }
     }
 }

@@ -881,7 +881,7 @@ object NovaFriendZone {
             setImageDrawable(glyph("copy", GREEN))
         }
         val myIdFillSweep = View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            layoutParams = FrameLayout.LayoutParams(0, 0)
             setBackgroundColor(GREEN)
             pivotX = 0f
             scaleX = 0f
@@ -889,13 +889,19 @@ object NovaFriendZone {
         }
         val myIdFgRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
             setPadding(dp(12), dp(7), dp(11), dp(7))
             addView(tvMyIdPillText)
             addView(ivMyIdCopyIcon)
         }
         var myIdResetTask: Runnable? = null
-        val myIdPill = FrameLayout(activity).apply {
+        val myIdPill = object : FrameLayout(activity) {
+            override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                super.onLayout(changed, left, top, right, bottom)
+                myIdFillSweep.layout(0, 0, right - left, bottom - top)
+            }
+        }.apply {
             background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
                 setColor(SOLID_CARD_2)
@@ -907,7 +913,8 @@ object NovaFriendZone {
             clipToOutline = true
             addView(myIdFillSweep)
             addView(myIdFgRow)
-            setOnClickListener {
+            setOnClickListener { v ->
+                if (v.width > 0) v.minimumWidth = v.width
                 val code = getMyFriendCode(activity)
                 val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("NovaMusic User ID", code))
@@ -1240,11 +1247,21 @@ object NovaFriendZone {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            metaCol.addView(TextView(activity).apply {
+            val profNameRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            profNameRow.addView(TextView(activity).apply {
                 text = friend.name
                 setTextColor(Color.WHITE); textSize = 19.5f; setTypeface(null, Typeface.BOLD)
-                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(172)
             })
+            NovaPremiumSystem.createVerifiedBadgeDrawable(friend.planTier)?.let { vb ->
+                profNameRow.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginStart = dp(6) }
+                    setImageDrawable(vb)
+                })
+            }
+            metaCol.addView(profNameRow)
 
             val subChipsRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1794,15 +1811,24 @@ object NovaFriendZone {
                 val fNameRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                 fNameRow.addView(TextView(activity).apply {
                     text = f.name; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(156)
                 })
+                NovaPremiumSystem.createVerifiedBadgeDrawable(f.planTier)?.let { vb ->
+                    fNameRow.addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginStart = dp(5) }
+                        setImageDrawable(vb)
+                    })
+                }
                 if (f.planTier != NovaPremiumSystem.TIER_FREE) {
                     val pCol = NovaPremiumSystem.getPlanAccentColor(f.planTier)
                     fNameRow.addView(TextView(activity).apply {
                         text = NovaPremiumSystem.getPlanBadgeText(f.planTier).removePrefix("NOVA ")
-                        setTextColor(Color.parseColor("#0B0C10")); textSize = 8.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
-                        background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(pCol) }
+                        setTextColor(pCol); textSize = 8.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(6).toFloat()
+                            setColor(Color.argb(28, Color.red(pCol), Color.green(pCol), Color.blue(pCol)))
+                            setStroke(dp(1), Color.argb(80, Color.red(pCol), Color.green(pCol), Color.blue(pCol)))
+                        }
                         setPadding(dp(5), dp(2), dp(5), dp(2))
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) }
                     })

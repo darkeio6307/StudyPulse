@@ -423,22 +423,33 @@ object WidgetRefreshHelper {
                 canvas.restore()
             }
 
-            val (bStart, bEnd) = NovaWidgetEffectsEngine.resolveAccentPair(
-                context,
-                Color.parseColor("#38BDF8"),
-                Color.parseColor("#FDE047")
-            )
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = stroke
-                shader = LinearGradient(
-                    0f, 0f, targetW.toFloat(), targetH.toFloat(),
-                    intArrayOf(bStart, Color.parseColor("#E0F2FE"), bEnd),
-                    floatArrayOf(0f, 0.52f, 1f),
-                    Shader.TileMode.CLAMP
+            if (NovaPremiumSystem.isProGoldActive(context)) {
+                NovaPremiumSystem.drawProGoldOuterRim(canvas, photoRect, radius, stroke.coerceAtLeast(7f), null)
+                val inOff = stroke * 1.45f
+                val innerR = RectF(photoRect.left + inOff, photoRect.top + inOff, photoRect.right - inOff, photoRect.bottom - inOff)
+                canvas.drawRoundRect(innerR, (radius - inOff * 0.6f).coerceAtLeast(10f), (radius - inOff * 0.6f).coerceAtLeast(10f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.0f
+                    color = Color.argb(145, 254, 240, 138)
+                })
+            } else {
+                val (bStart, bEnd) = NovaWidgetEffectsEngine.resolveAccentPair(
+                    context,
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#FDE047")
                 )
+                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = stroke
+                    shader = LinearGradient(
+                        0f, 0f, targetW.toFloat(), targetH.toFloat(),
+                        intArrayOf(bStart, Color.parseColor("#E0F2FE"), bEnd),
+                        floatArrayOf(0f, 0.52f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRoundRect(photoRect, radius, radius, borderPaint)
             }
-            canvas.drawRoundRect(photoRect, radius, radius, borderPaint)
             out
         } catch (_: Throwable) {
             null
@@ -468,6 +479,8 @@ internal object LiquidGlassWidgetPainter {
     @Volatile
     var activeWatermarkText: String = "NOVAPULSE"
     @Volatile
+    var activeProGold: Boolean = false
+    @Volatile
     var activeColorConfig: NovaWidgetEffectsEngine.WidgetColorConfig = NovaWidgetEffectsEngine.WidgetColorConfig(
         useCustom = false, isGradient = true, primaryHex = "#00E5FF", secondaryHex = "#FDE047", glassOpacityPct = 88, glowPct = 75
     )
@@ -478,10 +491,20 @@ internal object LiquidGlassWidgetPainter {
         activeSnowWhite = activeEffectId == "snow_white_frost"
         activeColorConfig = try { NovaWidgetEffectsEngine.getWidgetColorConfig(context) } catch (_: Throwable) { activeColorConfig }
         activeWatermarkText = try { NovaPremiumSystem.resolveWatermarkText(context) } catch (_: Throwable) { "NOVAPULSE" }
+        activeProGold = try { NovaPremiumSystem.isProGoldActive(context) } catch (_: Throwable) { false }
     }
 
     fun palette(themeStyle: String): GlassPalette {
         val cfg = activeColorConfig
+        if (activeProGold && !activeSnowWhite) {
+            return GlassPalette(
+                accent1 = NovaPremiumSystem.GOLD_ACCENT_SOFT,
+                accent2 = NovaPremiumSystem.GOLD_MID,
+                bgLeft = NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#181308"), cfg.glassOpacityPct),
+                bgMid = NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#0A0804"), cfg.glassOpacityPct),
+                bgRight = NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#130E05"), cfg.glassOpacityPct)
+            )
+        }
         val preset = NovaWidgetEffectsEngine.getPaletteById(cfg.paletteId)
         val pC1 = NovaWidgetEffectsEngine.parseColorSafe(preset.c1Hex, Color.parseColor("#F8FAFC"))
         val pC2 = NovaWidgetEffectsEngine.parseColorSafe(preset.c2Hex, Color.parseColor("#EF4444"))
@@ -680,7 +703,12 @@ internal object LiquidGlassWidgetPainter {
         c.clipPath(path)
 
         val cfgNow = activeColorConfig
-        val isNothing = cfgNow.paletteId == "nothing_os" && !cfgNow.useCustom && !useSnowWhite
+        val proGoldCard = activeProGold && !useSnowWhite
+        val isNothing = !proGoldCard && cfgNow.paletteId == "nothing_os" && !cfgNow.useCustom && !useSnowWhite
+        val willDrawWm = activeWatermarkText.isNotBlank() && rect.width() >= 260f && rect.height() >= 210f
+        if (proGoldCard) {
+            NovaPremiumSystem.drawProGoldInnerFinish(c, rect, radius, null, hasWatermark = willDrawWm)
+        }
         if (isNothing) {
             val step = (minOf(rect.width(), rect.height()) * 0.068f).coerceIn(20f, 34f)
             val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(24, 255, 255, 255) }
@@ -761,22 +789,26 @@ internal object LiquidGlassWidgetPainter {
 
         c.restore()
 
-        val rimAlpha = ((cfgNow.borderOpacityPct * 220) / 100).coerceIn(0, 232)
-        if (rimAlpha > 6) {
-            c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = strokeW
-                shader = LinearGradient(
-                    rect.left, rect.top, rect.right, rect.bottom,
-                    intArrayOf(
-                        Color.argb(rimAlpha, 255, 255, 255),
-                        Color.argb((rimAlpha * 0.78f).toInt(), Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
-                        Color.argb((rimAlpha * 0.86f).toInt(), Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
-                    ),
-                    floatArrayOf(0f, 0.48f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            })
+        if (proGoldCard) {
+            NovaPremiumSystem.drawProGoldOuterRim(c, rect, radius, strokeW.coerceAtLeast(2.6f), null)
+        } else {
+            val rimAlpha = ((cfgNow.borderOpacityPct * 220) / 100).coerceIn(0, 232)
+            if (rimAlpha > 6) {
+                c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = strokeW
+                    shader = LinearGradient(
+                        rect.left, rect.top, rect.right, rect.bottom,
+                        intArrayOf(
+                            Color.argb(rimAlpha, 255, 255, 255),
+                            Color.argb((rimAlpha * 0.78f).toInt(), Color.red(pal.accent1), Color.green(pal.accent1), Color.blue(pal.accent1)),
+                            Color.argb((rimAlpha * 0.86f).toInt(), Color.red(pal.accent2), Color.green(pal.accent2), Color.blue(pal.accent2))
+                        ),
+                        floatArrayOf(0f, 0.48f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
+            }
         }
     }
 
@@ -1491,16 +1523,34 @@ internal object LiquidGlassWidgetPainter {
         }
         c.restore()
 
-        c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3.8f
-            shader = LinearGradient(
-                cx - outerR, cy - outerR, cx + outerR, cy + outerR,
-                intArrayOf(Color.parseColor("#E0F2FE"), pal.accent1, pal.accent2),
-                floatArrayOf(0f, 0.5f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        })
+        if (activeProGold) {
+            c.drawCircle(cx, cy, outerR - 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.8f
+                color = Color.argb(120, 254, 240, 138)
+            })
+            c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 4.6f
+                shader = LinearGradient(
+                    cx - outerR, cy - outerR, cx + outerR, cy + outerR,
+                    intArrayOf(NovaPremiumSystem.GOLD_BRIGHT, NovaPremiumSystem.GOLD_MID, NovaPremiumSystem.GOLD_DEEP, NovaPremiumSystem.GOLD_LIGHT),
+                    floatArrayOf(0f, 0.36f, 0.70f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+        } else {
+            c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 3.8f
+                shader = LinearGradient(
+                    cx - outerR, cy - outerR, cx + outerR, cy + outerR,
+                    intArrayOf(Color.parseColor("#E0F2FE"), pal.accent1, pal.accent2),
+                    floatArrayOf(0f, 0.5f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+        }
         return bmp
     }
 

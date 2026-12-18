@@ -1,10 +1,20 @@
 package com.darkeio.studypulse
 
+import android.content.ContentUris
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import android.util.Size
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import java.net.HttpURLConnection
@@ -29,6 +39,7 @@ object NovaSpotifyTasteEngine {
     private const val PREFS_NAME = "novapulse_spotify_taste_v1"
     private const val OWNER_CACHE_PREFS = "novapulse_owner_playlist_v1"
     private const val SEARCH_HIST_PREFS = "novapulse_spotify_search_hist_v1"
+    private const val ART_MAP_PREFS = "novapulse_downloaded_art_map_v1"
 
     val SUPPORTED_LANGUAGES = listOf(
         "Hindi", "Punjabi", "English", "Bhojpuri", "Haryanvi",
@@ -71,6 +82,11 @@ object NovaSpotifyTasteEngine {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExec = Executors.newSingleThreadExecutor()
     private val lyricsExec = Executors.newSingleThreadExecutor()
+    private val artExec = Executors.newSingleThreadExecutor()
+
+    // Persistent Downloaded & Local Song Cover Art Cache (0ms sync hits!)
+    private val savedArtPathByKey = ConcurrentHashMap<String, String>()
+    private val artLookupAttempted = ConcurrentHashMap.newKeySet<String>()
 
     private var initialized = false
     private var appCtx: Context? = null
@@ -277,6 +293,7 @@ object NovaSpotifyTasteEngine {
         if (initialized) return
         initialized = true
         hydrateMemoryFromPrefs(app)
+        hydrateSavedArtMap(app)
         ownerPlaylistCache = loadLocalOwnerPlaylist(app)
         NovaMusicEngine.addListener(engineListener)
         syncOwnerPlaylistFromCloud(app)
@@ -1375,5 +1392,412 @@ object NovaSpotifyTasteEngine {
 
     private fun normalizeArtist(raw: String): String {
         return raw.split(",", "&", "feat.", "ft.", "x ").firstOrNull()?.trim()?.lowercase(Locale.ENGLISH)?.take(32).orEmpty()
+    }
+
+    // ================= DOWNLOADED & LOCAL SONG OWN-PHOTO ENGINE =================
+
+    private fun artMapPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(ART_MAP_PREFS, Context.MODE_PRIVATE)
+
+    private fun artStorageDir(ctx: Context): File {
+        val dir = File(ctx.applicationContext.filesDir, "novapulse_song_art")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun hydrateSavedArtMap(ctx: Context) {
+        try {
+            val all = artMapPrefs(ctx).all
+            for ((k, v) in all) {
+                val path = v as? String
+                if (!path.isNullOrBlank()) savedArtPathByKey[k] = path
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun normalizeSongArtKey(raw: String): String {
+        return raw
+            .replace(Regex("\\.(mp3|m4a|wav|flac|aac|ogg|opus)$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\(From .*?\\)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\[.*?]"), "")
+            .replace(Regex("\\s*\\(feat\\..*?\\)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("[^A-Za-z0-9\\u0900-\\u097F]+"), " ")
+            .trim()
+            .lowercase(Locale.ENGLISH)
+    }
+
+    private fun candidateArtKeys(track: NovaTrack): List<String> {
+        val out = ArrayList<String>(5)
+        if (track.id.isNotBlank()) out.add("id:${track.id}")
+        val normTitle = normalizeSongArtKey(track.title)
+        val normArtist = normalizeSongArtKey(track.artist.split(",", "&").firstOrNull().orEmpty())
+        if (normTitle.isNotBlank() && normArtist.isNotBlank()) out.add("ta:$normTitle|$normArtist")
+        if (normTitle.isNotBlank()) out.add("t:$normTitle")
+        // Downloaded MP3 filenames are often "Song Title - Artist Name.mp3"
+        val dashIdx = track.title.indexOf(" - ")
+        if (dashIdx > 2) {
+            val beforeDash = normalizeSongArtKey(track.title.substring(0, dashIdx))
+            if (beforeDash.length >= 2) out.add("t:$beforeDash")
+        }
+        val underIdx = track.title.indexOf("__")
+        if (underIdx > 2) {
+            val beforeUnder = normalizeSongArtKey(track.title.substring(0, underIdx))
+            if (beforeUnder.length >= 2) out.add("t:$beforeUnder")
+        }
+        return out
+    }
+
+    private fun registerSavedArtFile(ctx: Context, track: NovaTrack, file: File) {
+        if (!file.exists() || file.length() < 400L) return
+        val path = file.absolutePath
+        val ed = artMapPrefs(ctx).edit()
+        for (k in candidateArtKeys(track)) {
+            savedArtPathByKey[k] = path
+            ed.putString(k, path)
+        }
+        ed.apply()
+    }
+
+    /**
+     * 0ms synchronous check for a downloaded or previously extracted local song's OWN cover photo!
+     */
+    fun resolveSavedLocalArtFile(ctx: Context, track: NovaTrack): File? {
+        if (savedArtPathByKey.isEmpty()) hydrateSavedArtMap(ctx)
+        for (k in candidateArtKeys(track)) {
+            val p = savedArtPathByKey[k]
+            if (!p.isNullOrBlank()) {
+                val f = File(p)
+                if (f.exists() && f.length() > 400L) return f
+            }
+        }
+        // Prefix/contains match for downloaded filenames like "Zaroor Aparshakti Khurana"
+        val normTitle = normalizeSongArtKey(track.title)
+        if (normTitle.length >= 4) {
+            for ((k, p) in savedArtPathByKey) {
+                if (k.startsWith("t:")) {
+                    val storedTitle = k.removePrefix("t:")
+                    if (storedTitle.length >= 4 && (normTitle.startsWith(storedTitle) || storedTitle.startsWith(normTitle))) {
+                        val f = File(p)
+                        if (f.exists() && f.length() > 400L) return f
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Call when downloading a song so its exact HD cover photo is saved permanently offline!
+     */
+    fun saveTrackArtworkLocally(ctx: Context, track: NovaTrack, onSaved: ((File?) -> Unit)? = null) {
+        val app = ctx.applicationContext
+        artExec.execute {
+            var savedFile: File? = null
+            try {
+                val normTitle = normalizeSongArtKey(track.title).ifBlank { track.id }
+                val dest = File(artStorageDir(app), "dl_${safeKey(normTitle)}.jpg")
+                if (dest.exists() && dest.length() > 800L) {
+                    savedFile = dest
+                } else {
+                    val cached = try { NovaMusicEngine.getCachedArtPath(app, track) } catch (_: Throwable) { null }
+                    if (!cached.isNullOrBlank() && File(cached).exists() && File(cached).length() > 500L) {
+                        File(cached).copyTo(dest, overwrite = true)
+                        savedFile = dest
+                    } else if (!track.artworkUrl.isNullOrBlank() && track.artworkUrl!!.startsWith("http", true)) {
+                        val bytes = downloadImageBytes(track.artworkUrl!!)
+                        if (bytes != null && bytes.size > 500) {
+                            FileOutputStream(dest).use { it.write(bytes) }
+                            savedFile = dest
+                        }
+                    }
+                }
+                if (savedFile != null) {
+                    registerSavedArtFile(app, track, savedFile!!)
+                }
+            } catch (_: Throwable) {}
+            if (onSaved != null) {
+                val finalF = savedFile
+                mainHandler.post { onSaved(finalF) }
+            }
+        }
+    }
+
+    /**
+     * Safely embeds ID3v2.3 APIC cover artwork into a freshly downloaded genuine MP3 in Music/NovaPulse
+     * (Strict magic-byte check: NEVER touches M4A/MP4 containers so playback can never break!)
+     */
+    fun embedArtIntoDownloadedMp3IfSafe(ctx: Context, track: NovaTrack) {
+        val app = ctx.applicationContext
+        artExec.execute {
+            try {
+                val artFile = resolveSavedLocalArtFile(app, track) ?: run {
+                    val bytes = track.artworkUrl?.takeIf { it.startsWith("http", true) }?.let { downloadImageBytes(it) }
+                    if (bytes != null && bytes.size > 500) {
+                        val dest = File(artStorageDir(app), "dl_${safeKey(normalizeSongArtKey(track.title).ifBlank { track.id })}.jpg")
+                        FileOutputStream(dest).use { it.write(bytes) }
+                        registerSavedArtFile(app, track, dest)
+                        dest
+                    } else null
+                } ?: return@execute
+                val jpgBytes = artFile.readBytes()
+                if (jpgBytes.size < 500 || jpgBytes.size > 2_000_000) return@execute
+
+                val audioUri = findLocalAudioUriInMediaStore(app, track, preferNovaPulseFolder = true) ?: return@execute
+                val original = app.contentResolver.openInputStream(audioUri)?.use { it.readBytes() } ?: return@execute
+                if (original.size < 4096) return@execute
+
+                // STRICT MAGIC BYTE CHECK:
+                // Skip MP4/M4A containers (bytes 4..7 == "ftyp") so we NEVER corrupt AAC streams!
+                val isMp4 = original.size >= 8 &&
+                    original[4].toInt() == 'f'.code && original[5].toInt() == 't'.code &&
+                    original[6].toInt() == 'y'.code && original[7].toInt() == 'p'.code
+                if (isMp4) return@execute
+
+                val hasId3 = original[0].toInt() == 'I'.code && original[1].toInt() == 'D'.code && original[2].toInt() == '3'.code
+                val isRawMp3 = (original[0].toInt() and 0xFF) == 0xFF && ((original[1].toInt() and 0xE0) == 0xE0)
+                if (!hasId3 && !isRawMp3) return@execute
+
+                // Strip existing ID3v2 header if present so we write a clean ID3v2.3 tag with Title + Artist + APIC
+                var audioStart = 0
+                if (hasId3 && original.size > 10) {
+                    val tagSize = ((original[6].toInt() and 0x7F) shl 21) or
+                        ((original[7].toInt() and 0x7F) shl 14) or
+                        ((original[8].toInt() and 0x7F) shl 7) or
+                        (original[9].toInt() and 0x7F)
+                    if (10 + tagSize < original.size) audioStart = 10 + tagSize
+                }
+
+                val id3Tag = buildMinimalId3v23WithCover(track.title, track.artist, jpgBytes)
+                app.contentResolver.openOutputStream(audioUri, "wt")?.use { out ->
+                    out.write(id3Tag)
+                    out.write(original, audioStart, original.size - audioStart)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun buildMinimalId3v23WithCover(title: String, artist: String, jpgBytes: ByteArray): ByteArray {
+        fun intBE(v: Int): ByteArray = byteArrayOf(
+            ((v ushr 24) and 0xFF).toByte(),
+            ((v ushr 16) and 0xFF).toByte(),
+            ((v ushr 8) and 0xFF).toByte(),
+            (v and 0xFF).toByte()
+        )
+        fun textFrame(id: String, value: String): ByteArray {
+            val payload = ByteArrayOutputStream().apply {
+                write(0x03) // UTF-8
+                write(value.toByteArray(Charsets.UTF_8))
+            }.toByteArray()
+            return ByteArrayOutputStream().apply {
+                write(id.toByteArray(Charsets.US_ASCII))
+                write(intBE(payload.size))
+                write(byteArrayOf(0, 0))
+                write(payload)
+            }.toByteArray()
+        }
+        val apicPayload = ByteArrayOutputStream().apply {
+            write(0x00) // ISO-8859-1
+            write("image/jpeg".toByteArray(Charsets.US_ASCII))
+            write(0x00)
+            write(0x03) // Front Cover
+            write(0x00) // Empty description
+            write(jpgBytes)
+        }.toByteArray()
+        val apicFrame = ByteArrayOutputStream().apply {
+            write("APIC".toByteArray(Charsets.US_ASCII))
+            write(intBE(apicPayload.size))
+            write(byteArrayOf(0, 0))
+            write(apicPayload)
+        }.toByteArray()
+
+        val frames = ByteArrayOutputStream().apply {
+            write(textFrame("TIT2", title.take(120)))
+            write(textFrame("TPE1", artist.take(120)))
+            write(apicFrame)
+        }.toByteArray()
+
+        val s = frames.size
+        val syncSafe = byteArrayOf(
+            ((s ushr 21) and 0x7F).toByte(),
+            ((s ushr 14) and 0x7F).toByte(),
+            ((s ushr 7) and 0x7F).toByte(),
+            (s and 0x7F).toByte()
+        )
+        return ByteArrayOutputStream().apply {
+            write("ID3".toByteArray(Charsets.US_ASCII))
+            write(byteArrayOf(0x03, 0x00, 0x00)) // ID3v2.3.0
+            write(syncSafe)
+            write(frames)
+        }.toByteArray()
+    }
+
+    /**
+     * Asynchronously resolves a local/downloaded song's OWN cover photo:
+     * 1) Saved Download Art Cache -> 2) Embedded MP3 ID3/MediaStore Art -> 3) Recent/Liked Match -> 4) 1-Time Online Cover Match (cached permanently!)
+     */
+    fun resolveLocalTrackArtAsync(ctx: Context, track: NovaTrack, onFound: (File) -> Unit) {
+        val app = ctx.applicationContext
+        val syncHit = resolveSavedLocalArtFile(app, track)
+        if (syncHit != null) {
+            mainHandler.post { onFound(syncHit) }
+            return
+        }
+        val attemptKey = track.id.ifBlank { normalizeSongArtKey(track.title) }
+        if (!artLookupAttempted.add(attemptKey)) return
+
+        artExec.execute {
+            try {
+                // 1. Try native MediaStore thumbnail / MediaMetadataRetriever embedded picture
+                val audioUri = findLocalAudioUriInMediaStore(app, track, preferNovaPulseFolder = false)
+                if (audioUri != null) {
+                    val extracted = extractEmbeddedArtToFile(app, audioUri, track)
+                    if (extracted != null) {
+                        registerSavedArtFile(app, track, extracted)
+                        mainHandler.post { onFound(extracted) }
+                        return@execute
+                    }
+                }
+
+                // 2. Match against persisted Recent / Liked tracks (has online artworkUrl!)
+                val normTitle = normalizeSongArtKey(track.title)
+                val dashTitle = track.title.substringBefore(" - ").let { normalizeSongArtKey(it) }
+                val prefsMgr = PrefsManager(app)
+                val historyMatch = (prefsMgr.getRecentTracks() + prefsMgr.getLikedTracks()).firstOrNull { cand ->
+                    !cand.artworkUrl.isNullOrBlank() && cand.artworkUrl!!.startsWith("http", true) && (
+                        normalizeSongArtKey(cand.title) == normTitle ||
+                            (dashTitle.length >= 3 && normalizeSongArtKey(cand.title) == dashTitle)
+                        )
+                }
+                if (historyMatch != null && !historyMatch.artworkUrl.isNullOrBlank()) {
+                    val bytes = downloadImageBytes(historyMatch.artworkUrl!!)
+                    if (bytes != null && bytes.size > 500) {
+                        val dest = File(artStorageDir(app), "loc_${safeKey(normTitle.ifBlank { track.id })}.jpg")
+                        FileOutputStream(dest).use { it.write(bytes) }
+                        registerSavedArtFile(app, track, dest)
+                        mainHandler.post { onFound(dest) }
+                        return@execute
+                    }
+                }
+
+                // 3. 1-time background cover match from JioSaavn (for older downloaded songs without embedded cover!)
+                val cleanQ = track.title
+                    .replace(Regex("\\.(mp3|m4a|wav|flac|aac|ogg)$", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\(From .*?\\)", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\[.*?]"), "")
+                    .replace("_", " ")
+                    .trim()
+                val artHint = track.artist.takeIf { it.isNotBlank() && !it.equals("<unknown>", true) && !it.equals("unknown", true) }.orEmpty()
+                val query = "$cleanQ $artHint".trim()
+                if (query.length >= 2) {
+                    NovaMusicEngine.searchOnlineJioSaavnPaged(app, query, 1) { results ->
+                        val best = results.firstOrNull { !it.artworkUrl.isNullOrBlank() && normalizeSongArtKey(it.title) == normTitle }
+                            ?: results.firstOrNull { !it.artworkUrl.isNullOrBlank() }
+                        val url = best?.artworkUrl
+                        if (!url.isNullOrBlank() && url.startsWith("http", true)) {
+                            artExec.execute {
+                                val bytes = downloadImageBytes(url)
+                                if (bytes != null && bytes.size > 500) {
+                                    val dest = File(artStorageDir(app), "loc_${safeKey(normTitle.ifBlank { track.id })}.jpg")
+                                    try {
+                                        FileOutputStream(dest).use { it.write(bytes) }
+                                        registerSavedArtFile(app, track, dest)
+                                        mainHandler.post { onFound(dest) }
+                                    } catch (_: Throwable) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun findLocalAudioUriInMediaStore(ctx: Context, track: NovaTrack, preferNovaPulseFolder: Boolean): Uri? {
+        try {
+            // Fast path: if track.id itself is a numeric MediaStore Audio ID or "local_12345"
+            val digitsOnly = track.id.removePrefix("local_").removePrefix("audio_")
+            if (digitsOnly.isNotBlank() && digitsOnly.all { it.isDigit() }) {
+                return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, digitsOnly.toLong())
+            }
+            val normTarget = normalizeSongArtKey(track.title)
+            if (normTarget.length < 2) return null
+            val proj = arrayOf(
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.TITLE,
+                MediaStore.Audio.Media.DISPLAY_NAME
+            )
+            val sort = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+            ctx.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj, null, null, sort)?.use { c ->
+                val idCol = c.getColumnIndex(MediaStore.Audio.Media._ID)
+                val tCol = c.getColumnIndex(MediaStore.Audio.Media.TITLE)
+                val dCol = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                var checked = 0
+                while (c.moveToNext() && checked < 250) {
+                    checked++
+                    val id = if (idCol >= 0) c.getLong(idCol) else continue
+                    val t = if (tCol >= 0) c.getString(tCol).orEmpty() else ""
+                    val dn = if (dCol >= 0) c.getString(dCol).orEmpty() else ""
+                    val nt = normalizeSongArtKey(t)
+                    val nd = normalizeSongArtKey(dn)
+                    if (nt == normTarget || nd == normTarget ||
+                        (normTarget.length >= 4 && (nd.startsWith(normTarget) || nt.startsWith(normTarget)))
+                    ) {
+                        return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        return null
+    }
+
+    private fun extractEmbeddedArtToFile(ctx: Context, audioUri: Uri, track: NovaTrack): File? {
+        val normTitle = normalizeSongArtKey(track.title).ifBlank { track.id }
+        val dest = File(artStorageDir(ctx), "emb_${safeKey(normTitle)}.jpg")
+        if (dest.exists() && dest.length() > 500L) return dest
+
+        // Method A: MediaMetadataRetriever embedded ID3 picture
+        val mmr = MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(ctx, audioUri)
+            val pic = mmr.embeddedPicture
+            if (pic != null && pic.size > 400) {
+                FileOutputStream(dest).use { it.write(pic) }
+                return dest
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try { mmr.release() } catch (_: Throwable) {}
+        }
+
+        // Method B: Android 10+ native ContentResolver.loadThumbnail (fast album-art provider!)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val bmp = ctx.contentResolver.loadThumbnail(audioUri, Size(320, 320), null)
+                if (bmp != null) {
+                    FileOutputStream(dest).use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    }
+                    bmp.recycle()
+                    if (dest.exists() && dest.length() > 400L) return dest
+                }
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    private fun downloadImageBytes(urlStr: String): ByteArray? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"; connectTimeout = 5000; readTimeout = 5000
+                setRequestProperty("User-Agent", "NovaPulseMusic/11.0")
+            }
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.use { it.readBytes() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
     }
 }

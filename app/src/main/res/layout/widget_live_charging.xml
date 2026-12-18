@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/chargeAnimRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="2dp">
+
+    <!-- Full-HD Static View when unplugged (0% battery drain) -->
+    <ImageView
+        android:id="@+id/ivChargeStatic"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:contentDescription="Charging Widget" />
+
+    <!-- Live 8-Frame Continuous Charging Animation ViewFlipper when plugged in -->
+    <ViewFlipper
+        android:id="@+id/vfChargeLive"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:autoStart="true"
+        android:flipInterval="110"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/ivChargeF0"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:contentDescription="Charge Frame 0" />
+
+        <ImageView
+            android:id="@+id/ivChargeF1"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:contentDescription="Charge Frame 1" />
+
+        <ImageView
+            android:id="@+id/ivChargeF2"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:contentDescription="Charge Frame 2" />
+
+        <ImageView
+            android:id="@+id/ivChargeF3"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:contentDescription="Charge Frame 3" />
+
+        <ImageView
+            android:id="@+id/ivChargeF4"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:contentDescription="Charge Frame 4" />
+
+        <ImageView
+            android:id="@+id/ivChargeF5"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:contentDescription="Charge Frame 5" />
+
+        <ImageView
+            android:id="@+id/ivChargeF6"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:contentDescription="Charge Frame 6" />
+
+        <ImageView
+            android:id="@+id/ivChargeF7"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitXY"
+            android:contentDescription="Charge Frame 7" />
+    </ViewFlipper>
+
+</FrameLayout>

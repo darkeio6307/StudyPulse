@@ -43,6 +43,15 @@ data class NovaTrack(
     val durationMs: Long = 0L
 )
 
+data class NovaAlbum(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artworkUrl: String?,
+    val year: String = "",
+    val songCount: Int = 0
+)
+
 /**
  * NovaMusicEngine v5.1 — Spotify & YouTube Music Style Smart Autoplay Engine:
  * - Zero repeats: tracks both IDs AND normalized song titles (prevents remix/re-upload loops)
@@ -116,7 +125,13 @@ object NovaMusicEngine {
 
     @Volatile
     private var player: MediaPlayer? = null
+    private val playerLock = Any()
     private val queueLock = Any()
+    private var lastSkipTapMs: Long = 0L
+
+    // Single-source-of-truth external auto-next hook (used by NovaSpotifyTasteEngine -> zero race condition!)
+    @Volatile
+    var externalAutoNextHandler: ((Context, NovaTrack) -> Boolean)? = null
     private var queue: MutableList<NovaTrack> = mutableListOf()
     private var currentIndex: Int = -1
     private var cachedLocalTracks: List<NovaTrack> = emptyList()
@@ -387,8 +402,8 @@ object NovaMusicEngine {
                         dur in 10_000..7_200_000 &&
                         (playedEnoughMs >= 2500L || userSeekedNearEnd)
                     ) {
-                        val reachedEnd = (pos >= dur - 2800 && pos <= dur + 2000)
-                        val stuckNearEnd = (pos > 4000 && pos >= dur - 6000 && pos <= dur + 2000 && pos == lastObservedPos)
+                        val reachedEnd = (pos >= dur - 1200 && pos <= dur + 2000)
+                        val stuckNearEnd = (pos > 4000 && pos >= dur - 3500 && pos <= dur + 2000 && pos == lastObservedPos)
                         if (reachedEnd || (stuckNearEnd && ++nearEndStallTicks >= 2)) {
                             triggerTrackFinishedOnce(appCtx, cur, watchedToken, forceAutoNext = false)
                             return
@@ -545,7 +560,7 @@ object NovaMusicEngine {
             } else {
                 isPlaying
             }
-            if (context != null && appCtx != null) {
+            if (appCtx != null) {
                 try {
                     MusicPlaybackService.syncService(appCtx)
                 } catch (_: Throwable) {
@@ -1115,7 +1130,11 @@ object NovaMusicEngine {
     }
 
     fun getCachedArtPath(context: Context, track: NovaTrack): String? {
-        return null
+        return try {
+            NovaSpotifyTasteEngine.resolveSavedLocalArtFile(context, track)?.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun cleanupExpiredCacheAsync(context: Context) {
@@ -1392,6 +1411,123 @@ object NovaMusicEngine {
             val found = searchOnlineSync(mirrors, cleanQ, 16, page.coerceAtLeast(1))
             mainHandler.post { onResult(found) }
         }
+    }
+
+    fun searchOnlineAlbums(
+        context: Context,
+        query: String,
+        page: Int = 1,
+        onResult: (List<NovaAlbum>) -> Unit
+    ) {
+        val cleanQ = query.trim()
+        if (cleanQ.isEmpty()) {
+            onResult(emptyList())
+            return
+        }
+        val mirrors = getBaseApiMirrors(context)
+        val encoded = URLEncoder.encode(cleanQ, "UTF-8")
+        val pg = page.coerceAtLeast(1)
+        executor.execute {
+            var found: List<NovaAlbum> = emptyList()
+            for (base in mirrors) {
+                val urls = listOf(
+                    "$base/api/search/albums?query=$encoded&limit=14&page=$pg",
+                    "$base/search/albums?query=$encoded&limit=14&page=$pg"
+                )
+                for (u in urls) {
+                    val body = httpGet(u) ?: continue
+                    val parsed = parseSaavnAlbumsResponse(body)
+                    if (parsed.isNotEmpty()) {
+                        fastestWorkingMirror = base.trimEnd('/')
+                        found = parsed
+                        break
+                    }
+                }
+                if (found.isNotEmpty()) break
+            }
+            mainHandler.post { onResult(found) }
+        }
+    }
+
+    fun fetchAlbumSongs(
+        context: Context,
+        albumId: String,
+        onResult: (List<NovaTrack>) -> Unit
+    ) {
+        val cleanId = albumId.trim()
+        if (cleanId.isEmpty()) {
+            onResult(emptyList())
+            return
+        }
+        val mirrors = getBaseApiMirrors(context)
+        val encoded = URLEncoder.encode(cleanId, "UTF-8")
+        executor.execute {
+            var found: List<NovaTrack> = emptyList()
+            for (base in mirrors) {
+                val urls = listOf(
+                    "$base/api/albums?id=$encoded",
+                    "$base/albums?id=$encoded"
+                )
+                for (u in urls) {
+                    val body = httpGet(u) ?: continue
+                    val parsed = parseSaavnAlbumDetailSongs(body)
+                    if (parsed.isNotEmpty()) {
+                        fastestWorkingMirror = base.trimEnd('/')
+                        found = parsed
+                        break
+                    }
+                }
+                if (found.isNotEmpty()) break
+            }
+            mainHandler.post { onResult(found) }
+        }
+    }
+
+    private fun parseSaavnAlbumsResponse(body: String): List<NovaAlbum> {
+        val list = mutableListOf<NovaAlbum>()
+        try {
+            val root = JSONObject(body)
+            val dataObj = root.optJSONObject("data")
+            val results = dataObj?.optJSONArray("results")
+                ?: root.optJSONArray("data")
+                ?: root.optJSONArray("results")
+                ?: return emptyList()
+            val seen = HashSet<String>()
+            for (i in 0 until results.length()) {
+                val obj = results.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                if (id.isBlank() || !seen.add(id)) continue
+                val title = decodeHtml(obj.optString("name", obj.optString("title", "Album")))
+                val artist = extractArtist(obj).takeIf { it != "JioSaavn Stream" } ?: "Various Artists"
+                val artUrl = extractBestMediaUrl(obj.optJSONArray("image"))
+                val year = obj.optString("year", "").trim()
+                val sc = obj.optInt("songCount", 0)
+                list.add(NovaAlbum(id, title, artist, artUrl, year, sc))
+            }
+        } catch (_: Exception) {}
+        return list
+    }
+
+    private fun parseSaavnAlbumDetailSongs(body: String): List<NovaTrack> {
+        val list = mutableListOf<NovaTrack>()
+        try {
+            val root = JSONObject(body)
+            val dataObj = root.optJSONObject("data") ?: root
+            val songs = dataObj.optJSONArray("songs") ?: return emptyList()
+            val seenIds = HashSet<String>()
+            for (i in 0 until songs.length()) {
+                val obj = songs.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "alb_s_$i")
+                if (!seenIds.add(id)) continue
+                val title = decodeHtml(obj.optString("name", obj.optString("title", "Unknown")))
+                val artist = extractArtist(obj)
+                val streamUrl = extractFastAudioStreamUrl(obj.optJSONArray("downloadUrl")) ?: continue
+                val artUrl = extractBestMediaUrl(obj.optJSONArray("image"))
+                val durSec = obj.optLong("duration", 0L)
+                list.add(NovaTrack(id, title, artist, streamUrl, artUrl, isLocal = false, durationMs = durSec * 1000L))
+            }
+        } catch (_: Exception) {}
+        return list
     }
 
     /**
@@ -2142,12 +2278,22 @@ object NovaMusicEngine {
 
             setMediaPlayerSourceSafely(mp, appContext, track)
 
+            mp.setOnSeekCompleteListener { seekedMp ->
+                if (token != playbackToken.get() || seekedMp !== player) return@setOnSeekCompleteListener
+                try {
+                    val pNow = seekedMp.currentPosition
+                    if (pNow >= 0) lastKnownPlayPosMs = pNow
+                } catch (_: Throwable) {}
+                notifyState(appContext)
+            }
+
             mp.setOnPreparedListener { readyPlayer ->
-                if (token != playbackToken.get() || readyPlayer !== player) {
-                    try {
-                        readyPlayer.release()
-                    } catch (_: Exception) {
-                    }
+                val stillValid = synchronized(playerLock) {
+                    token == playbackToken.get() && readyPlayer === player
+                }
+                if (!stillValid) {
+                    try { readyPlayer.stop() } catch (_: Exception) {}
+                    try { readyPlayer.release() } catch (_: Exception) {}
                     return@setOnPreparedListener
                 }
                 try {
@@ -2174,13 +2320,23 @@ object NovaMusicEngine {
                     isPlaying = true
                     notifyState(appContext)
                     startStateSyncWatchdog(appContext)
+                    // Sync MediaSession notification position & PLAYING state reliably after native pipeline starts
                     mainHandler.postDelayed({
-                        if (token == playbackToken.get() && isMediaPlayerActuallyPlaying()) {
+                        if (token == playbackToken.get() && readyPlayer === player) {
+                            if (isMediaPlayerActuallyPlaying()) {
+                                isLoading = false
+                                isPlaying = true
+                            }
+                            notifyState(appContext)
+                        }
+                    }, 300L)
+                    mainHandler.postDelayed({
+                        if (token == playbackToken.get() && readyPlayer === player && isMediaPlayerActuallyPlaying()) {
                             isLoading = false
                             isPlaying = true
                             notifyState(appContext)
                         }
-                    }, 650L)
+                    }, 950L)
                 } catch (_: Exception) {
                     cancelPrepareTimeout()
                     isLoading = false
@@ -2223,7 +2379,18 @@ object NovaMusicEngine {
                 recoverFailedTrackSafely(appContext, track, token, resumePosMs)
                 true
             }
-            player = mp
+            val accepted = synchronized(playerLock) {
+                if (token != playbackToken.get()) {
+                    false
+                } else {
+                    player = mp
+                    true
+                }
+            }
+            if (!accepted) {
+                try { mp.release() } catch (_: Exception) {}
+                return
+            }
             mainHandler.post { schedulePrepareTimeout(appContext, track, token) }
             mp.prepareAsync()
         } catch (_: Exception) {
@@ -2288,8 +2455,13 @@ object NovaMusicEngine {
                 } catch (_: Throwable) {
                 }
                 setMediaPlayerSourceSafely(mp, appContext, track)
+                mp.setOnSeekCompleteListener { seekedMp ->
+                    if (token == playbackToken.get() && seekedMp === player) notifyState(appContext)
+                }
                 mp.setOnPreparedListener { ready ->
-                    if (token != playbackToken.get() || ready !== player) {
+                    val stillValid = synchronized(playerLock) { token == playbackToken.get() && ready === player }
+                    if (!stillValid) {
+                        try { ready.stop() } catch (_: Exception) {}
                         try { ready.release() } catch (_: Exception) {}
                         return@setOnPreparedListener
                     }
@@ -2404,6 +2576,14 @@ object NovaMusicEngine {
 
         val prefs = PrefsManager(appContext)
         val autoNextOn = forceAutoNext || prefs.musicAutoNextSimilar
+
+        // Single-source-of-truth delegation to NovaSpotifyTasteEngine when enabled (ZERO competing players!)
+        if (autoNextOn) {
+            val ext = externalAutoNextHandler
+            if (ext != null && ext.invoke(appContext, finishedTrack)) {
+                return
+            }
+        }
 
         // Advanced Listen-Ratio Engagement Learning (Completion >=75% = +5, Partial >=35% = +2)
         if (!finishedTrack.isLocal) {
@@ -2585,9 +2765,9 @@ object NovaMusicEngine {
     }
 
     fun togglePlayPause(context: Context) {
-        if (isTransitionLocked()) return
         val appCtx = context.applicationContext
-        val mp = player
+        focusAppContext = appCtx
+        val mp = synchronized(playerLock) { player }
         if (mp != null) {
             try {
                 if (mp.isPlaying) {
@@ -2595,16 +2775,19 @@ object NovaMusicEngine {
                     pausedByTransientFocus = false
                     mp.pause()
                     isPlaying = false
-                } else {
+                    isLoading = false
+                    notifyState(appCtx)
+                    return
+                } else if (currentTrackStartedPlaying && !isLoading) {
                     userExplicitlyPaused = false
                     pausedByTransientFocus = false
                     requestAudioFocus(appCtx)
                     mp.start()
                     isPlaying = true
                     startStateSyncWatchdog(appCtx)
+                    notifyState(appCtx)
+                    return
                 }
-                notifyState(appCtx)
-                return
             } catch (_: Exception) {
             }
         }
@@ -2618,10 +2801,12 @@ object NovaMusicEngine {
     }
 
     /**
-     * Strict 1-click = 1-song skip! Advances through prefetched Smart Radio Queue seamlessly (never loops same song!)
+     * Strict 1-click = 1-song skip! Never freezes controls (light 280ms tap debounce only!)
      */
     fun playNext(context: Context) {
-        if (isTransitionLocked()) return
+        val now = System.currentTimeMillis()
+        if (now - lastSkipTapMs < 280L) return
+        lastSkipTapMs = now
         val appCtx = context.applicationContext
         consecutiveErrorSkips.set(0)
         consecutiveAutoSkips.set(0)
@@ -2642,7 +2827,9 @@ object NovaMusicEngine {
     }
 
     fun playPrevious(context: Context) {
-        if (isTransitionLocked()) return
+        val now = System.currentTimeMillis()
+        if (now - lastSkipTapMs < 280L) return
+        lastSkipTapMs = now
         val appCtx = context.applicationContext
         val prevTrack: NovaTrack? = synchronized(queueLock) {
             if (queue.isNotEmpty() && currentIndex > 0) {
@@ -2668,9 +2855,15 @@ object NovaMusicEngine {
         }
     }
 
-    fun getCurrentPositionMs(): Int = try { player?.currentPosition ?: 0 } catch (_: Exception) { 0 }
+    fun getCurrentPositionMs(): Int = try {
+        val p = player?.currentPosition ?: lastKnownPlayPosMs
+        if (p >= 0) p else lastKnownPlayPosMs
+    } catch (_: Exception) { lastKnownPlayPosMs }
 
-    fun getDurationMs(): Int = try { player?.duration ?: 0 } catch (_: Exception) { 0 }
+    fun getDurationMs(): Int = try {
+        val d = player?.duration ?: 0
+        if (d > 0) d else lastKnownDurationMs.takeIf { it > 0 } ?: (currentTrack?.durationMs?.toInt() ?: 0)
+    } catch (_: Exception) { lastKnownDurationMs }
 
     fun seekTo(ms: Int) {
         if (isLoading) return
@@ -2680,6 +2873,8 @@ object NovaMusicEngine {
             userSeekedNearEnd = (dur > 5000 && target >= dur - 12_000)
             lastKnownPlayPosMs = target
             player?.seekTo(target)
+            // Immediately sync notification & MediaSession progress bar!
+            notifyState(focusAppContext)
         } catch (_: Exception) {
         }
     }
@@ -2706,14 +2901,18 @@ object NovaMusicEngine {
 
     private fun releasePlayerOnly() {
         releaseAudioFx()
-        try {
-            player?.stop()
-        } catch (_: Exception) {
+        val oldMp = synchronized(playerLock) {
+            val ref = player
+            player = null
+            ref
         }
-        try {
-            player?.release()
-        } catch (_: Exception) {
+        if (oldMp != null) {
+            try { oldMp.setOnPreparedListener(null) } catch (_: Exception) {}
+            try { oldMp.setOnCompletionListener(null) } catch (_: Exception) {}
+            try { oldMp.setOnErrorListener(null) } catch (_: Exception) {}
+            try { oldMp.setOnSeekCompleteListener(null) } catch (_: Exception) {}
+            try { if (oldMp.isPlaying) oldMp.stop() } catch (_: Exception) {}
+            try { oldMp.release() } catch (_: Exception) {}
         }
-        player = null
     }
 }

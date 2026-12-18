@@ -2281,11 +2281,20 @@ object NovaMusicEngine {
      * Picks crystal-clear 160kbps AAC/MP4 first for 2.5x-3x faster buffering on mobile networks,
      * falling back automatically to 96kbps or 320kbps if unavailable.
      */
+    fun clearSearchCacheForQualityChange() {
+        synchronized(searchCacheLock) { searchCache.clear() }
+    }
+
+    /**
+     * Real Audio Bitrate Selector synced with NovaMusic Lifetime Plans:
+     * Free -> 96 kbps (SD) | Nova Lite -> 160 kbps (High) | Nova Plus / Pro / Ultra -> 320 kbps (HD / Ultra HD)
+     */
     private fun extractFastAudioStreamUrl(arr: JSONArray?): String? {
         if (arr == null || arr.length() == 0) return null
+        var url320: String? = null
         var url160: String? = null
         var url96: String? = null
-        var urlBest: String? = null
+        var urlAny: String? = null
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
             var u = item.optString("url").ifBlank { item.optString("link") }.trim()
@@ -2294,11 +2303,19 @@ object NovaMusicEngine {
                 u = "https://" + u.removePrefix("http://")
             }
             val q = item.optString("quality", "").lowercase(Locale.ENGLISH)
-            if (q.contains("160")) url160 = u
-            else if (q.contains("96")) url96 = u
-            urlBest = u
+            when {
+                q.contains("320") -> url320 = u
+                q.contains("160") -> url160 = u
+                q.contains("96") -> url96 = u
+            }
+            urlAny = u
         }
-        return url160 ?: url96 ?: urlBest
+        val maxKbps = try { NovaPremiumSystem.getCachedMaxBitrateKbps() } catch (_: Throwable) { 160 }
+        return when {
+            maxKbps >= 320 -> url320 ?: url160 ?: url96 ?: urlAny
+            maxKbps >= 160 -> url160 ?: url96 ?: urlAny
+            else -> url96 ?: url160 ?: urlAny
+        }
     }
 
     private fun extractBestMediaUrl(arr: JSONArray?): String? {

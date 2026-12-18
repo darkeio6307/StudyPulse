@@ -968,10 +968,13 @@ object NovaWidgetEffectsEngine {
             val d = resources.displayMetrics.density
 
             val isWhite = previewEffectId == "snow_white_frost"
+            val proGoldPrev = NovaPremiumSystem.isProGoldActive(context) && !isWhite
             val pal = getPaletteById(previewColorConfig.paletteId)
-            val c1 = if (previewColorConfig.useCustom) parseColorSafe(previewColorConfig.primaryHex, parseColorSafe(pal.c1Hex, Color.WHITE))
+            val c1 = if (proGoldPrev) NovaPremiumSystem.GOLD_ACCENT_SOFT
+            else if (previewColorConfig.useCustom) parseColorSafe(previewColorConfig.primaryHex, parseColorSafe(pal.c1Hex, Color.WHITE))
             else parseColorSafe(pal.c1Hex, Color.WHITE)
-            val c2 = if (previewColorConfig.useCustom) {
+            val c2 = if (proGoldPrev) NovaPremiumSystem.GOLD_MID
+            else if (previewColorConfig.useCustom) {
                 if (previewColorConfig.isGradient) parseColorSafe(previewColorConfig.secondaryHex, parseColorSafe(pal.c2Hex, Color.RED)) else c1
             } else parseColorSafe(pal.c2Hex, Color.RED)
 
@@ -985,8 +988,10 @@ object NovaWidgetEffectsEngine {
             })
 
             val bgTop = if (isWhite) applyGlassAlpha(Color.parseColor("#F4FAFF"), previewColorConfig.glassOpacityPct)
+            else if (proGoldPrev) applyGlassAlpha(Color.parseColor("#181308"), previewColorConfig.glassOpacityPct)
             else applyGlassAlpha(parseColorSafe(pal.bgTopHex, Color.parseColor("#0C0C0F")), previewColorConfig.glassOpacityPct)
             val bgBot = if (isWhite) applyGlassAlpha(Color.parseColor("#DCEEFF"), previewColorConfig.glassOpacityPct)
+            else if (proGoldPrev) applyGlassAlpha(Color.parseColor("#0A0804"), previewColorConfig.glassOpacityPct)
             else applyGlassAlpha(parseColorSafe(pal.bgBotHex, Color.parseColor("#050507")), previewColorConfig.glassOpacityPct)
 
             canvas.drawPath(clipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -994,6 +999,9 @@ object NovaWidgetEffectsEngine {
             })
 
             canvas.save(); canvas.clipPath(clipPath)
+            if (proGoldPrev) {
+                NovaPremiumSystem.drawProGoldInnerFinish(canvas, rect, corner, null, hasWatermark = false)
+            }
 
             val glowAlpha = ((previewColorConfig.glowPct * 72) / 100).coerceIn(0, 82)
             if (glowAlpha > 4) {
@@ -1034,7 +1042,7 @@ object NovaWidgetEffectsEngine {
             val timeStr = SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())
             canvas.drawText(timeStr, textX, rect.top + h * 0.37f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fgMain; textSize = 18f * d; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) })
             canvas.drawText(previewPlayerName, textX, rect.top + h * 0.56f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c1; textSize = 11.5f * d; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
-            canvas.drawText("${pal.label}  |  ${previewColorConfig.glassOpacityPct}% Dark", textX, rect.top + h * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fgSub; textSize = 10f * d })
+            canvas.drawText("${if (proGoldPrev) "PRO VIP GOLD" else pal.label}  |  ${previewColorConfig.glassOpacityPct}% Dark", textX, rect.top + h * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (proGoldPrev) Color.parseColor("#FDE68A") else fgSub; textSize = 10f * d })
             val barRect = RectF(textX, rect.top + h * 0.79f, rect.right - 16f * d, rect.top + h * 0.79f + 5.5f * d)
             canvas.drawRoundRect(barRect, 3f * d, 3f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 148, 163, 184) })
             val fillRect = RectF(barRect.left, barRect.top, barRect.left + barRect.width() * 0.72f, barRect.bottom)
@@ -1043,20 +1051,24 @@ object NovaWidgetEffectsEngine {
             drawWidgetEffectOverlay(canvas, w, h, previewEffectId, isWhiteBg = isWhite, animPhase = animPhase, intensityPct = previewColorConfig.snowIntensityPct)
             canvas.restore()
 
-            val rimAlpha = ((previewColorConfig.borderOpacityPct * 225) / 100).coerceIn(0, 235)
-            if (rimAlpha > 6) {
-                canvas.drawPath(clipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE; strokeWidth = 1.8f * d
-                    shader = LinearGradient(
-                        rect.left, rect.top, rect.right, rect.bottom,
-                        intArrayOf(
-                            Color.argb(rimAlpha, 255, 255, 255),
-                            Color.argb((rimAlpha * 0.85f).toInt(), Color.red(c1), Color.green(c1), Color.blue(c1)),
-                            Color.argb((rimAlpha * 0.80f).toInt(), Color.red(c2), Color.green(c2), Color.blue(c2))
-                        ),
-                        floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
-                    )
-                })
+            if (proGoldPrev) {
+                NovaPremiumSystem.drawProGoldOuterRim(canvas, rect, corner, 2.2f * d, null)
+            } else {
+                val rimAlpha = ((previewColorConfig.borderOpacityPct * 225) / 100).coerceIn(0, 235)
+                if (rimAlpha > 6) {
+                    canvas.drawPath(clipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 1.8f * d
+                        shader = LinearGradient(
+                            rect.left, rect.top, rect.right, rect.bottom,
+                            intArrayOf(
+                                Color.argb(rimAlpha, 255, 255, 255),
+                                Color.argb((rimAlpha * 0.85f).toInt(), Color.red(c1), Color.green(c1), Color.blue(c1)),
+                                Color.argb((rimAlpha * 0.80f).toInt(), Color.red(c2), Color.green(c2), Color.blue(c2))
+                            ),
+                            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+                        )
+                    })
+                }
             }
         }
     }

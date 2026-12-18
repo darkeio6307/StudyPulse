@@ -1013,6 +1013,7 @@ class MainActivity : AppCompatActivity() {
         safeRun("backNav") { setupBackNavigation() }
 
         safeRun("musicEngine") {
+            NovaMusicEngine.syncGlobalApiMirrorFromCloud(this)
             NovaMusicEngine.addListener(novaMusicListener)
             NovaSpotifyTasteEngine.init(this)
             NovaSpotifyTasteEngine.addUiListener(ownerHomeSyncListener)
@@ -11452,21 +11453,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCustomMusicApiDialog() {
+        if (!NovaCloudHub.isCurrentUserAdmin()) {
+            Toast.makeText(this, "Admin access required", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val activeUrl = NovaMusicEngine.getActiveGlobalApiUrl(this)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(14), dp(20), dp(8))
         }
         val info = TextView(this).apply {
-            text = "If default JioSaavn servers go down, paste any working JioSaavn API base URL below and tap Test & Save."
+            text = "Admin Global Music API: Any verified URL you save here syncs via Firebase to EVERY user's app in real time."
             textSize = 12f
         }
         val etUrl = EditText(this).apply {
             hint = "https://saavn.dev"
-            setText(prefs.customMusicApiUrl)
+            setText(activeUrl)
             setSingleLine(true)
         }
         val tvTestStatus = TextView(this).apply {
-            text = if (prefs.customMusicApiUrl.isBlank()) "Active: Built-in Fallback Mirrors" else "Custom API: ${prefs.customMusicApiUrl}"
+            text = if (activeUrl.isBlank()) "Active Globally: Built-in Default Mirrors" else "Active Globally: $activeUrl"
             textSize = 12f
             setPadding(0, dp(8), 0, 0)
         }
@@ -11475,12 +11481,13 @@ class MainActivity : AppCompatActivity() {
         layout.addView(tvTestStatus)
 
         val dlg = AlertDialog.Builder(this)
-            .setTitle("NovaMusic API Server")
+            .setTitle("Global Music API (Admin)")
             .setView(layout)
-            .setPositiveButton("Test & Save", null)
-            .setNeutralButton("Reset Default") { _, _ ->
-                prefs.customMusicApiUrl = ""
-                Toast.makeText(this, "Default API mirrors restored", Toast.LENGTH_SHORT).show()
+            .setPositiveButton("Test & Push to All Users", null)
+            .setNeutralButton("Reset Default (All)") { _, _ ->
+                NovaMusicEngine.publishGlobalApiMirror(this, "") { _, msg ->
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
             }
             .setNegativeButton("Close", null)
             .create()
@@ -11489,16 +11496,20 @@ class MainActivity : AppCompatActivity() {
             dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val url = etUrl.text.toString().trim()
                 if (url.isEmpty()) {
-                    prefs.customMusicApiUrl = ""
-                    tvTestStatus.text = "Saved: Using default mirrors"
+                    NovaMusicEngine.publishGlobalApiMirror(this, "") { _, msg ->
+                        tvTestStatus.text = msg
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
                     return@setOnClickListener
                 }
                 tvTestStatus.text = "Testing API connection..."
                 NovaMusicEngine.testApiMirror(url) { ok, msg ->
                     tvTestStatus.text = msg
                     if (ok) {
-                        prefs.customMusicApiUrl = url
-                        Toast.makeText(this, "Custom API saved!", Toast.LENGTH_SHORT).show()
+                        NovaMusicEngine.publishGlobalApiMirror(this, url) { _, pubMsg ->
+                            tvTestStatus.text = pubMsg
+                            Toast.makeText(this, pubMsg, Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
             }

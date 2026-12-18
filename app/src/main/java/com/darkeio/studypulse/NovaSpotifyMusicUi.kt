@@ -1,14 +1,17 @@
 package com.darkeio.studypulse
 
 import android.app.Activity
+import android.annotation.SuppressLint
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.Drawable
@@ -25,6 +28,8 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -41,6 +46,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.SwitchCompat
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
@@ -71,14 +77,16 @@ class NovaSpotifyMusicUi(
     private val requestLoadLocalSongs: () -> Unit,
     private val onToggleAutoNext: () -> Unit,
     private val onCycleSleepTimer: () -> Unit,
-    private val onCycleSoundFx: () -> Unit
+    private val onCycleSoundFx: () -> Unit,
+    private val isOnlyMusicMode: () -> Boolean = { false },
+    private val onSetOnlyMusicMode: (Boolean) -> Unit = {}
 ) {
-    private val SP_BG = Color.parseColor("#121212")
-    private val SP_CARD = Color.parseColor("#1B1B1E")
-    private val SP_CARD_2 = Color.parseColor("#26262A")
-    private val SP_GREEN = Color.parseColor("#1DB954")
-    private val SP_SUB = Color.parseColor("#B3B3B3")
-    private val SP_BAR = Color.parseColor("#F50D0D0F")
+    private val SP_BG = Color.parseColor("#0B0C10")
+    private val SP_CARD = Color.parseColor("#15171E")
+    private val SP_CARD_2 = Color.parseColor("#20232D")
+    private val SP_GREEN = Color.parseColor("#1ED760")
+    private val SP_SUB = Color.parseColor("#9DA3B4")
+    private val SP_BAR = Color.parseColor("#F70B0C10")
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val d = activity.resources.displayMetrics.density
@@ -142,7 +150,7 @@ class NovaSpotifyMusicUi(
     private lateinit var btnMiniPlay: ImageView
     private lateinit var miniProgressFill: View
     private lateinit var miniProgressTrack: FrameLayout
-    private val navTabs = LinkedHashMap<Int, Pair<ImageView, TextView>>()
+    private val navTabs = LinkedHashMap<Int, Triple<LinearLayout, ImageView, TextView>>()
 
     // Anchored Glassmorphism 3-Dots Popup Layer
     private lateinit var popupBackdrop: FrameLayout
@@ -203,8 +211,6 @@ class NovaSpotifyMusicUi(
     private var searchPage = 1
     private var isFetchingSearch = false
     private var hasMoreSearch = true
-    private var lastSearchScrollCheckMs = 0L
-    private var lastHomeScrollCheckMs = 0L
     private var hasLoadedInitialFeed = false
 
     // Diff signatures for 0% lag (never rebuild unchanged sections!)
@@ -221,8 +227,28 @@ class NovaSpotifyMusicUi(
      * First-open Pre-Warm Cache: warms vector glyphs, outlines & Rooms glass sheet once
      * so every scroll, tab switch & Rooms open afterwards is 100% smooth with 0% lag!
      */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun applySmoothSpring(v: View, scaleDown: Float = 0.94f) {
+        v.setOnTouchListener { target, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    target.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    target.animate().cancel()
+                    target.animate().scaleX(scaleDown).scaleY(scaleDown).alpha(0.88f)
+                        .setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    target.animate().cancel()
+                    target.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                        .setDuration(155L).setInterpolator(OvershootInterpolator(1.75f)).start()
+                }
+            }
+            false
+        }
+    }
+
     private fun preWarmMusicCaches() {
-        for (k in listOf("home", "search", "library", "rooms", "plus", "more", "heart", "heart_outline", "queue", "back", "sliders")) {
+        for (k in listOf("home", "search", "library", "rooms", "plus", "more", "heart", "heart_outline", "queue", "back", "sliders", "play_next", "crown", "ban", "download", "music_only")) {
             glyph(k, Color.WHITE)
             glyph(k, SP_SUB)
             glyph(k, SP_GREEN)
@@ -550,6 +576,10 @@ class NovaSpotifyMusicUi(
             setOnClickListener { showEditableQueueSheet() }
         }
 
+        applySmoothSpring(btnBack, 0.88f)
+        applySmoothSpring(avatarRing, 0.90f)
+        applySmoothSpring(btnTastePill, 0.88f)
+        applySmoothSpring(btnQueueTop, 0.88f)
         topBar.addView(btnBack)
         topBar.addView(avatarRing)
         topBar.addView(tvBrand)
@@ -817,18 +847,8 @@ class NovaSpotifyMusicUi(
         }
         homeContent.addView(tvFeedLoader)
 
+        applySmoothSpring(tvFeedLoader, 0.96f)
         sv.addView(homeContent)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            sv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                if (subPage != 0 || isFetchingFeed) return@setOnScrollChangeListener
-                val now = System.currentTimeMillis()
-                if (now - lastHomeScrollCheckMs < 200L) return@setOnScrollChangeListener
-                lastHomeScrollCheckMs = now
-                if (homeContent.measuredHeight > 0 && (scrollY + sv.height) >= (homeContent.measuredHeight - dp(520))) {
-                    loadFreshHomeFeed(reset = false)
-                }
-            }
-        }
         return sv
     }
 
@@ -948,6 +968,7 @@ class NovaSpotifyMusicUi(
                 })
                 card.addView(iconTile)
                 card.addView(txtCol)
+                applySmoothSpring(card, 0.95f)
                 row.addView(card)
             }
             homeQuickGrid.addView(row)
@@ -1203,28 +1224,45 @@ class NovaSpotifyMusicUi(
         })
         col.addView(headRow)
 
+        val searchPillBgIdle = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor("#1D202A"), Color.parseColor("#161820"))
+        ).apply {
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), Color.parseColor("#30FFFFFF"))
+        }
+        val searchPillBgFocused = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor("#212633"), Color.parseColor("#181C26"))
+        ).apply {
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), Color.parseColor("#AA1ED760"))
+        }
         val searchPill = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.WHITE) }
-            setPadding(dp(12), dp(2), dp(10), dp(2))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+            background = searchPillBgIdle
+            setPadding(dp(14), dp(2), dp(8), dp(2))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
                 topMargin = dp(14)
             }
         }
         searchPill.addView(ImageView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) }
-            setImageDrawable(glyph("search", Color.parseColor("#121212")))
+            setImageDrawable(glyph("search", SP_GREEN))
         })
         etSearch = EditText(activity).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             background = null
-            hint = "What do you want to listen to?"
-            setHintTextColor(Color.parseColor("#535353"))
-            setTextColor(Color.parseColor("#121212"))
+            hint = "Search songs, artists, moods..."
+            setHintTextColor(Color.parseColor("#7D8597"))
+            setTextColor(Color.WHITE)
             textSize = 14f
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnFocusChangeListener { _, hasFocus ->
+                searchPill.background = if (hasFocus) searchPillBgFocused else searchPillBgIdle
+            }
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                     runSpotifySearch(text.toString())
@@ -1252,13 +1290,19 @@ class NovaSpotifyMusicUi(
         }
         btnSearchClear = TextView(activity).apply {
             text = "✕"
-            setTextColor(Color.parseColor("#121212"))
-            textSize = 16f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setPadding(dp(8), dp(4), dp(6), dp(4))
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#24FFFFFF"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(4) }
             visibility = View.GONE
             setOnClickListener { etSearch.setText("") }
         }
+        applySmoothSpring(btnSearchClear, 0.88f)
         searchPill.addView(etSearch)
         searchPill.addView(btnSearchClear)
         col.addView(searchPill)
@@ -1350,9 +1394,10 @@ class NovaSpotifyMusicUi(
                     setTypeface(null, Typeface.BOLD)
                 })
                 card.addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.BOTTOM or Gravity.END)
-                    setImageDrawable(glyph("headphones", Color.argb(95, 255, 255, 255)))
+                    layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.BOTTOM or Gravity.END)
+                    setImageDrawable(glyph("headphones", Color.argb(115, 255, 255, 255)))
                 })
+                applySmoothSpring(card, 0.94f)
                 row.addView(card)
             }
             searchBrowseGrid.addView(row)
@@ -1366,37 +1411,29 @@ class NovaSpotifyMusicUi(
         col.addView(searchResultsList)
 
         tvSearchLoader = TextView(activity).apply {
-            text = "Scroll down for more songs..."
-            setTextColor(SP_GREEN)
-            textSize = 12f
+            text = "Load More Results"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             visibility = View.GONE
-            background = GradientDrawable().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#241ED760"), Color.parseColor("#141ED760"))
+            ).apply {
                 cornerRadius = dp(20).toFloat()
-                setColor(SP_CARD)
-                setStroke(dp(1), Color.parseColor("#331DB954"))
+                setStroke(dp(1), Color.parseColor("#551ED760"))
             }
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(14), dp(11), dp(14), dp(11))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10); bottomMargin = dp(8)
+                topMargin = dp(12); bottomMargin = dp(10)
             }
             setOnClickListener { loadNextSearchPage() }
         }
+        applySmoothSpring(tvSearchLoader, 0.96f)
         col.addView(tvSearchLoader)
 
         sv.addView(col)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            sv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                if (subPage != 1 || isFetchingSearch || !hasMoreSearch || activeSearchQuery.isBlank()) return@setOnScrollChangeListener
-                val now = System.currentTimeMillis()
-                if (now - lastSearchScrollCheckMs < 180L) return@setOnScrollChangeListener
-                lastSearchScrollCheckMs = now
-                if (searchContent.measuredHeight > 0 && (scrollY + sv.height) >= (searchContent.measuredHeight - dp(540))) {
-                    loadNextSearchPage()
-                }
-            }
-        }
         return sv
     }
 
@@ -1513,11 +1550,7 @@ class NovaSpotifyMusicUi(
                 searchPage = pageNow + 1
                 tvSearchHeading.text = "Top Results (${searchTracks.size})"
                 appendSpotifyRows(searchResultsList, fresh, searchRowHolders, searchTracks, fromSearch = true)
-                tvSearchLoader.text = "Scroll down for more songs..."
-                // Auto-prefetch page 2 if page 1 didn't fill the screen so infinite scroll feels seamless!
-                if (pageNow == 1 && searchTracks.size < 10) {
-                    loadNextSearchPage()
-                }
+                tvSearchLoader.text = "Load More Songs"
             } else {
                 hasMoreSearch = false
                 if (searchTracks.isEmpty()) {
@@ -1859,6 +1892,41 @@ class NovaSpotifyMusicUi(
         hero.addView(ivDp); hero.addView(pCol)
         profileTasteContent.addView(hero)
 
+        // SECTION 0: ONLY MUSIC MODE (0% LAG • NO OTHER NOTIFICATIONS)
+        val onlyMusicCard = makeProfileSectionCard("Only Music Mode (0% Lag)")
+        val omRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val omTextCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+        }
+        val omActiveNow = isOnlyMusicMode()
+        omTextCol.addView(TextView(activity).apply {
+            text = if (omActiveNow) "Active: Pure NovaMusic Only" else "Open directly in NovaMusic only"
+            setTextColor(if (omActiveNow) SP_GREEN else Color.WHITE)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+        })
+        omTextCol.addView(TextView(activity).apply {
+            text = "Disables widgets, weather, exam alerts, news popups & all other notifications. Turn OFF anytime to return to full NovaPulse."
+            setTextColor(SP_SUB)
+            textSize = 11f
+            setPadding(0, dp(3), 0, 0)
+        })
+        val swOnlyMusic = SwitchCompat(activity).apply {
+            isChecked = omActiveNow
+            setOnCheckedChangeListener { _, checked ->
+                onSetOnlyMusicMode(checked)
+                renderProfileTastePage()
+            }
+        }
+        omRow.addView(omTextCol)
+        omRow.addView(swOnlyMusic)
+        onlyMusicCard.addView(omRow)
+        profileTasteContent.addView(onlyMusicCard)
+
         // SECTION 1: EDITABLE LANGUAGE BALANCE ENGINE (95/5 -> 60/40)
         val langCard = makeProfileSectionCard("Language Balance (95/5 → 60/40 Max)")
         val ratioTxt = if (lp.secondaryLanguage.isNotBlank()) {
@@ -2159,7 +2227,15 @@ class NovaSpotifyMusicUi(
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(7), 0, dp(7))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (isNow) Color.parseColor("#1D1ED760") else Color.parseColor("#12141B"))
+                    setStroke(dp(1), Color.parseColor(if (isNow) "#441ED760" else "#12FFFFFF"))
+                }
+                setPadding(dp(8), dp(7), dp(6), dp(7))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6)
+                }
                 setOnClickListener {
                     if (fromSearch) NovaSpotifyTasteEngine.addSearchSongHistory(activity, track)
                     if (NovaMusicEngine.currentTrack?.id == track.id) {
@@ -2169,29 +2245,31 @@ class NovaSpotifyMusicUi(
                     }
                 }
             }
+            applySmoothSpring(row, 0.97f)
 
             val iv = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(11) }
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(11) }
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
+            clipRounded(iv, 9)
             loadTrackThumb(iv, track, 96)
 
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(4)
+                    marginEnd = dp(6)
                 }
             }
             val titleRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            val eqDot = View(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) }
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_GREEN) }
+            val eqDot = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(5) }
+                setImageDrawable(glyph("eq_bars", SP_GREEN))
                 visibility = if (isNow) View.VISIBLE else View.GONE
             }
             val tvTitle = TextView(activity).apply {
                 text = track.title
                 setTextColor(if (isNow) SP_GREEN else Color.WHITE)
-                textSize = 14f
+                textSize = 13.8f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -2206,38 +2284,45 @@ class NovaSpotifyMusicUi(
             tCol.addView(TextView(activity).apply {
                 text = "${track.artist}$tagStr"
                 setTextColor(SP_SUB)
-                textSize = 11.5f
+                textSize = 11.2f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, dp(2), 0, 0)
             })
 
             val btnAddQ = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(2) }
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(4) }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.parseColor("#1AFFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#24FFFFFF"))
                 }
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
-                    setImageDrawable(glyph("plus", Color.parseColor("#D4D4D8")))
+                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                    setImageDrawable(glyph("plus", Color.parseColor("#E4E4E7")))
                 })
                 setOnClickListener {
                     val pos = NovaSpotifyTasteEngine.addToQueue(track)
                     Toast.makeText(activity, "Added to Queue (#$pos): ${track.title}", Toast.LENGTH_SHORT).show()
                 }
             }
+            applySmoothSpring(btnAddQ, 0.86f)
 
             val btnMore = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(34), dp(36))
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#12FFFFFF"))
+                }
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                    layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                     setImageDrawable(glyph("more", SP_SUB))
                 })
                 setOnClickListener { anchor ->
                     showAnchoredGlassMenu(anchor, track)
                 }
             }
+            applySmoothSpring(btnMore, 0.86f)
 
             row.addView(iv)
             row.addView(tCol)
@@ -2272,13 +2357,13 @@ class NovaSpotifyMusicUi(
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F019202B"), Color.parseColor("#F410131A"))
+                intArrayOf(Color.parseColor("#F41A1D27"), Color.parseColor("#F70F1118"))
             ).apply {
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#48FFFFFF"))
             }
-            elevation = dp(16).toFloat()
-            setPadding(dp(6), dp(8), dp(6), dp(8))
+            elevation = dp(18).toFloat()
+            setPadding(dp(8), dp(10), dp(8), dp(10))
             isClickable = true
         }
         popupBackdrop.addView(popupCard)
@@ -2288,45 +2373,79 @@ class NovaSpotifyMusicUi(
         popupCard.removeAllViews()
         val liked = prefs.isTrackLiked(track.id)
 
-        // Compact Track Header inside Glass Popup
+        // Premium Track Header with Real Album Art inside Smoked-Glass Popup
         val head = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(6), dp(12), dp(8))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(9))
         }
-        head.addView(TextView(activity).apply {
-            text = track.title; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+        val ivPopArt = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        clipRounded(ivPopArt, 8)
+        loadTrackThumb(ivPopArt, track, 84)
+        val headTxt = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headTxt.addView(TextView(activity).apply {
+            text = track.title; setTextColor(Color.WHITE); textSize = 13.2f; setTypeface(null, Typeface.BOLD)
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         })
-        head.addView(TextView(activity).apply {
+        headTxt.addView(TextView(activity).apply {
             text = track.artist; setTextColor(SP_SUB); textSize = 10.5f
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         })
+        head.addView(ivPopArt)
+        head.addView(headTxt)
         popupCard.addView(head)
+
         popupCard.addView(View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { bottomMargin = dp(4) }
-            setBackgroundColor(Color.parseColor("#24FFFFFF"))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                marginStart = dp(6); marginEnd = dp(6); bottomMargin = dp(6)
+            }
+            setBackgroundColor(Color.parseColor("#22FFFFFF"))
         })
 
         fun addMenuAction(icon: String, label: String, tint: Int, onTap: () -> Unit) {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(10), dp(14), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(Color.parseColor("#0DFFFFFF"))
+                }
+                setPadding(dp(8), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(4)
+                }
                 setOnClickListener {
                     dismissGlassPopup()
                     onTap()
                 }
             }
-            row.addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(11) }
-                setImageDrawable(glyph(icon, tint))
-            })
+            val badgeBg = Color.argb(36, Color.red(tint), Color.green(tint), Color.blue(tint))
+            val iconBadge = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(badgeBg)
+                    setStroke(dp(1), Color.argb(65, Color.red(tint), Color.green(tint), Color.blue(tint)))
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                    setImageDrawable(glyph(icon, tint))
+                })
+            }
+            row.addView(iconBadge)
             row.addView(TextView(activity).apply {
                 text = label
                 setTextColor(if (tint == Color.parseColor("#F87171")) tint else Color.WHITE)
-                textSize = 13f
+                textSize = 12.8f
                 setTypeface(null, Typeface.BOLD)
             })
+            applySmoothSpring(row, 0.95f)
             popupCard.addView(row)
         }
 
@@ -2363,7 +2482,7 @@ class NovaSpotifyMusicUi(
         val loc = IntArray(2)
         anchor.getLocationInWindow(loc)
         val dm = activity.resources.displayMetrics
-        val cardW = dp(228)
+        val cardW = dp(244)
         popupCard.measure(
             View.MeasureSpec.makeMeasureSpec(cardW, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.AT_MOST)
@@ -3264,14 +3383,17 @@ class NovaSpotifyMusicUi(
             val slot = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginStart = dp(4); marginEnd = dp(4)
+                }
+                setPadding(dp(4), dp(5), dp(4), dp(5))
                 setOnClickListener {
                     if (idx == 99) onOpenLiveRooms(0)
                     else switchSubPage(idx)
                 }
             }
             val iv = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(23), dp(23)).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
                 setImageDrawable(glyph(glyph, SP_SUB))
@@ -3279,25 +3401,35 @@ class NovaSpotifyMusicUi(
             val tv = TextView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = dp(4)
+                    topMargin = dp(3)
                 }
                 gravity = Gravity.CENTER
                 maxLines = 1
                 includeFontPadding = false
                 text = label
-                textSize = 10.5f
+                textSize = 10.2f
                 setTextColor(SP_SUB)
             }
+            applySmoothSpring(slot, 0.90f)
             slot.addView(iv)
             slot.addView(tv)
-            navTabs[idx] = iv to tv
+            navTabs[idx] = Triple(slot, iv, tv)
             bar.addView(slot)
         }
         outer.addView(bar)
         return outer
     }
 
+    private val activeNavPillBg: GradientDrawable by lazy {
+        GradientDrawable().apply {
+            cornerRadius = dp(16).toFloat()
+            setColor(Color.parseColor("#1A1ED760"))
+            setStroke(dp(1), Color.parseColor("#3B1ED760"))
+        }
+    }
+
     private fun switchSubPage(target: Int) {
+        val changed = (subPage != target)
         subPage = target
         pageHome.visibility = if (target == 0) View.VISIBLE else View.GONE
         pageSearch.visibility = if (target == 1) View.VISIBLE else View.GONE
@@ -3305,13 +3437,37 @@ class NovaSpotifyMusicUi(
         pageOwnerDetail.visibility = if (target == 3) View.VISIBLE else View.GONE
         pageProfileTaste.visibility = if (target == 4) View.VISIBLE else View.GONE
 
+        // Silky GPU-Only Page Glide Transition (0% lag on 144Hz!)
+        if (changed) {
+            val activePage: View = when (target) {
+                1 -> pageSearch
+                2 -> pageLibrary
+                3 -> pageOwnerDetail
+                4 -> pageProfileTaste
+                else -> pageHome
+            }
+            activePage.animate().cancel()
+            activePage.alpha = 0.82f
+            activePage.translationY = dp(10).toFloat()
+            activePage.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(155L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+
         val glyphFor = mapOf(0 to "home", 1 to "search", 2 to "library", 99 to "rooms")
-        for ((idx, pair) in navTabs) {
+        for ((idx, triple) in navTabs) {
+            val (slot, iv, tv) = triple
             val active = (idx == target) || ((target == 3 || target == 4) && idx == 0)
             val col = if (active) Color.WHITE else SP_SUB
-            pair.first.setImageDrawable(glyph(glyphFor[idx] ?: "home", col))
-            pair.second.setTextColor(col)
-            pair.second.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            slot.background = if (active) activeNavPillBg else null
+            iv.setImageDrawable(glyph(glyphFor[idx] ?: "home", if (active) SP_GREEN else SP_SUB))
+            tv.setTextColor(col)
+            tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            iv.animate().cancel()
+            iv.animate().translationY(if (active) -dp(1).toFloat() else 0f).setDuration(140L).start()
         }
         when (target) {
             0 -> refreshHomeShelvesIfNeeded()
@@ -3389,13 +3545,17 @@ class NovaSpotifyMusicUi(
         return String.format(Locale.ENGLISH, "%d:%02d", totalSec / 60, totalSec % 60)
     }
 
-    // Complete Pure-Canvas Vector Glyph Set (ZERO Emojis, ZERO Single-Letter Boxes!)
+    // Advanced Duotone Precision Vector Icon Set (Dual-Layer Translucent Fill + Crisp Anti-Aliased Geometry!)
     private class SpGlyph(private val kind: String, tint: Int) : Drawable() {
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint; style = Paint.Style.STROKE; strokeWidth = 2.1f
+            color = tint; style = Paint.Style.STROKE; strokeWidth = 2.0f
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.FILL }
+        private val duotone = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(62, Color.red(tint), Color.green(tint), Color.blue(tint))
+            style = Paint.Style.FILL
+        }
 
         override fun draw(canvas: Canvas) {
             val b = bounds
@@ -3406,127 +3566,175 @@ class NovaSpotifyMusicUi(
             canvas.scale(s / 24f, s / 24f)
             when (kind) {
                 "plus" -> {
-                    canvas.drawLine(12f, 5.5f, 12f, 18.5f, stroke)
-                    canvas.drawLine(5.5f, 12f, 18.5f, 12f, stroke)
+                    canvas.drawCircle(12f, 12f, 8.5f, duotone)
+                    canvas.drawLine(12f, 7.2f, 12f, 16.8f, stroke)
+                    canvas.drawLine(7.2f, 12f, 16.8f, 12f, stroke)
                 }
                 "back" -> {
-                    canvas.drawLine(19f, 12f, 5f, 12f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(11f, 6f); lineTo(5f, 12f); lineTo(11f, 18f) }, stroke)
+                    canvas.drawCircle(12f, 12f, 9f, duotone)
+                    canvas.drawLine(16.8f, 12f, 7.4f, 12f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(11.6f, 7.6f); lineTo(7.2f, 12f); lineTo(11.6f, 16.4f) }, stroke)
                 }
                 "chevron_down" -> {
-                    canvas.drawPath(Path().apply { moveTo(6f, 9f); lineTo(12f, 15.5f); lineTo(18f, 9f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(5.8f, 9.2f); lineTo(12f, 15.6f); lineTo(18.2f, 9.2f) }, stroke)
                 }
                 "home" -> {
-                    canvas.drawPath(Path().apply {
-                        moveTo(3.5f, 10.5f); lineTo(12f, 3.5f); lineTo(20.5f, 10.5f)
-                        lineTo(20.5f, 20f); lineTo(14.5f, 20f); lineTo(14.5f, 14f)
-                        lineTo(9.5f, 14f); lineTo(9.5f, 20f); lineTo(3.5f, 20f); close()
-                    }, stroke)
+                    val house = Path().apply {
+                        moveTo(3.6f, 10.6f); lineTo(12f, 3.6f); lineTo(20.4f, 10.6f)
+                        lineTo(20.4f, 19.6f); lineTo(14.6f, 19.6f); lineTo(14.6f, 14.2f)
+                        lineTo(9.4f, 14.2f); lineTo(9.4f, 19.6f); lineTo(3.6f, 19.6f); close()
+                    }
+                    canvas.drawPath(house, duotone)
+                    canvas.drawPath(house, stroke)
+                    canvas.drawRoundRect(RectF(10.2f, 14.5f, 13.8f, 19.5f), 1.4f, 1.4f, fill)
                 }
                 "search" -> {
-                    canvas.drawCircle(10.5f, 10.5f, 6.4f, stroke)
-                    canvas.drawLine(15.4f, 15.4f, 20.5f, 20.5f, stroke)
+                    canvas.drawCircle(10.6f, 10.6f, 6.6f, duotone)
+                    canvas.drawCircle(10.6f, 10.6f, 6.6f, stroke)
+                    canvas.drawArc(RectF(7.2f, 7.2f, 14f, 14f), 205f, 65f, false, stroke)
+                    canvas.drawLine(15.6f, 15.6f, 20.4f, 20.4f, stroke)
                 }
                 "library" -> {
-                    canvas.drawLine(5f, 4.5f, 5f, 19.5f, stroke)
-                    canvas.drawLine(10.5f, 4.5f, 10.5f, 19.5f, stroke)
-                    canvas.drawLine(15.5f, 5.2f, 19.8f, 19.5f, stroke)
+                    canvas.drawRoundRect(RectF(3.8f, 4.4f, 7.6f, 19.6f), 1.4f, 1.4f, duotone)
+                    canvas.drawRoundRect(RectF(3.8f, 4.4f, 7.6f, 19.6f), 1.4f, 1.4f, stroke)
+                    canvas.drawRoundRect(RectF(9.6f, 4.4f, 13.4f, 19.6f), 1.4f, 1.4f, stroke)
+                    val slant = Path().apply {
+                        moveTo(15.4f, 5.2f); lineTo(18.9f, 4.4f); lineTo(21.4f, 18.8f); lineTo(17.9f, 19.6f); close()
+                    }
+                    canvas.drawPath(slant, duotone)
+                    canvas.drawPath(slant, stroke)
                 }
                 "rooms" -> {
-                    canvas.drawCircle(12f, 12f, 2.3f, fill)
-                    canvas.drawArc(RectF(7f, 7f, 17f, 17f), -45f, 90f, false, stroke)
-                    canvas.drawArc(RectF(7f, 7f, 17f, 17f), 135f, 90f, false, stroke)
-                    canvas.drawArc(RectF(3.5f, 3.5f, 20.5f, 20.5f), -45f, 90f, false, stroke)
-                    canvas.drawArc(RectF(3.5f, 3.5f, 20.5f, 20.5f), 135f, 90f, false, stroke)
+                    canvas.drawCircle(12f, 12f, 4.6f, duotone)
+                    canvas.drawCircle(12f, 12f, 2.4f, fill)
+                    canvas.drawArc(RectF(6.8f, 6.8f, 17.2f, 17.2f), -48f, 96f, false, stroke)
+                    canvas.drawArc(RectF(6.8f, 6.8f, 17.2f, 17.2f), 132f, 96f, false, stroke)
+                    canvas.drawArc(RectF(3.2f, 3.2f, 20.8f, 20.8f), -48f, 96f, false, stroke)
+                    canvas.drawArc(RectF(3.2f, 3.2f, 20.8f, 20.8f), 132f, 96f, false, stroke)
                 }
                 "crown" -> {
-                    canvas.drawPath(Path().apply {
-                        moveTo(4f, 18f); lineTo(3.2f, 8.5f); lineTo(8.5f, 12.2f)
-                        lineTo(12f, 6f); lineTo(15.5f, 12.2f); lineTo(20.8f, 8.5f); lineTo(20f, 18f); close()
-                    }, fill)
+                    val cPath = Path().apply {
+                        moveTo(3.8f, 18.2f); lineTo(2.8f, 8.2f); lineTo(8.3f, 12.2f)
+                        lineTo(12f, 5.4f); lineTo(15.7f, 12.2f); lineTo(21.2f, 8.2f); lineTo(20.2f, 18.2f); close()
+                    }
+                    canvas.drawPath(cPath, duotone)
+                    canvas.drawPath(cPath, stroke)
+                    canvas.drawCircle(12f, 5.2f, 1.5f, fill)
+                    canvas.drawRoundRect(RectF(4.2f, 19.4f, 19.8f, 21f), 0.8f, 0.8f, fill)
                 }
                 "heart", "heart_outline" -> {
                     val p = Path().apply {
-                        moveTo(12f, 20f)
-                        cubicTo(5f, 14.8f, 3f, 10.6f, 3f, 7.8f)
-                        cubicTo(3f, 4.9f, 5.4f, 3.2f, 8.1f, 3.2f)
-                        cubicTo(9.9f, 3.2f, 11.3f, 4.1f, 12f, 5.4f)
-                        cubicTo(12.7f, 4.1f, 14.1f, 3.2f, 15.9f, 3.2f)
-                        cubicTo(18.6f, 3.2f, 21f, 4.9f, 21f, 7.8f)
-                        cubicTo(21f, 10.6f, 19f, 14.8f, 12f, 20f); close()
+                        moveTo(12f, 20.2f)
+                        cubicTo(4.8f, 14.9f, 2.8f, 10.6f, 2.8f, 7.8f)
+                        cubicTo(2.8f, 4.8f, 5.3f, 3.0f, 8.0f, 3.0f)
+                        cubicTo(9.9f, 3.0f, 11.3f, 4.0f, 12f, 5.4f)
+                        cubicTo(12.7f, 4.0f, 14.1f, 3.0f, 16.0f, 3.0f)
+                        cubicTo(18.7f, 3.0f, 21.2f, 4.8f, 21.2f, 7.8f)
+                        cubicTo(21.2f, 10.6f, 19.2f, 14.9f, 12f, 20.2f); close()
                     }
-                    canvas.drawPath(p, if (kind == "heart") fill else stroke)
+                    if (kind == "heart") {
+                        canvas.drawPath(p, fill)
+                    } else {
+                        canvas.drawPath(p, duotone)
+                        canvas.drawPath(p, stroke)
+                    }
                 }
                 "queue" -> {
-                    canvas.drawLine(4f, 6.5f, 16f, 6.5f, stroke)
-                    canvas.drawLine(4f, 11.5f, 14f, 11.5f, stroke)
-                    canvas.drawLine(4f, 16.5f, 11f, 16.5f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(15f, 13.5f); lineTo(20.5f, 16.8f); lineTo(15f, 20f); close() }, fill)
+                    canvas.drawRoundRect(RectF(3.5f, 5.4f, 16.5f, 7.4f), 1f, 1f, fill)
+                    canvas.drawRoundRect(RectF(3.5f, 10.5f, 14.2f, 12.5f), 1f, 1f, duotone)
+                    canvas.drawLine(4f, 11.5f, 13.8f, 11.5f, stroke)
+                    canvas.drawLine(4f, 16.5f, 10.8f, 16.5f, stroke)
+                    val tri = Path().apply { moveTo(14.8f, 13.0f); lineTo(20.8f, 16.5f); lineTo(14.8f, 20.0f); close() }
+                    canvas.drawPath(tri, fill)
                 }
                 "play_next" -> {
-                    canvas.drawPath(Path().apply { moveTo(4.5f, 6f); lineTo(13.5f, 12f); lineTo(4.5f, 18f); close() }, fill)
-                    canvas.drawLine(17.5f, 6.5f, 17.5f, 17.5f, stroke)
+                    val tri = Path().apply { moveTo(4.6f, 5.8f); lineTo(14.2f, 12f); lineTo(4.6f, 18.2f); close() }
+                    canvas.drawPath(tri, duotone)
+                    canvas.drawPath(tri, stroke)
+                    canvas.drawRoundRect(RectF(17.2f, 6.0f, 19.6f, 18.0f), 1.2f, 1.2f, fill)
                 }
                 "download" -> {
-                    canvas.drawLine(12f, 4f, 12f, 14.8f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(7.5f, 10.8f); lineTo(12f, 15.4f); lineTo(16.5f, 10.8f) }, stroke)
-                    canvas.drawPath(Path().apply { moveTo(5f, 17.5f); lineTo(5f, 19.5f); lineTo(19f, 19.5f); lineTo(19f, 17.5f) }, stroke)
+                    canvas.drawRoundRect(RectF(4.2f, 15.2f, 19.8f, 20.2f), 2.5f, 2.5f, duotone)
+                    canvas.drawLine(12f, 3.8f, 12f, 14.8f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(7.6f, 10.8f); lineTo(12f, 15.4f); lineTo(16.4f, 10.8f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(4.6f, 17.4f); lineTo(4.6f, 19.6f); lineTo(19.4f, 19.6f); lineTo(19.4f, 17.4f) }, stroke)
                 }
                 "headphones" -> {
-                    canvas.drawArc(RectF(4.5f, 5f, 19.5f, 20f), 180f, 180f, false, stroke)
-                    canvas.drawRoundRect(RectF(4f, 12.5f, 7.8f, 19f), 1.8f, 1.8f, fill)
-                    canvas.drawRoundRect(RectF(16.2f, 12.5f, 20f, 19f), 1.8f, 1.8f, fill)
+                    canvas.drawArc(RectF(4.2f, 4.6f, 19.8f, 19.8f), 180f, 180f, false, stroke)
+                    canvas.drawRoundRect(RectF(3.6f, 12.2f, 8.0f, 19.4f), 2.2f, 2.2f, duotone)
+                    canvas.drawRoundRect(RectF(3.6f, 12.2f, 8.0f, 19.4f), 2.2f, 2.2f, stroke)
+                    canvas.drawRoundRect(RectF(16.0f, 12.2f, 20.4f, 19.4f), 2.2f, 2.2f, duotone)
+                    canvas.drawRoundRect(RectF(16.0f, 12.2f, 20.4f, 19.4f), 2.2f, 2.2f, stroke)
                 }
                 "sliders" -> {
-                    canvas.drawLine(4f, 7f, 20f, 7f, stroke)
+                    canvas.drawLine(4f, 6.8f, 20f, 6.8f, stroke)
                     canvas.drawLine(4f, 12f, 20f, 12f, stroke)
-                    canvas.drawLine(4f, 17f, 20f, 17f, stroke)
-                    canvas.drawCircle(9f, 7f, 2.2f, fill)
-                    canvas.drawCircle(15.5f, 12f, 2.2f, fill)
-                    canvas.drawCircle(10.5f, 17f, 2.2f, fill)
+                    canvas.drawLine(4f, 17.2f, 20f, 17.2f, stroke)
+                    canvas.drawCircle(9.2f, 6.8f, 2.8f, duotone); canvas.drawCircle(9.2f, 6.8f, 2.1f, fill)
+                    canvas.drawCircle(15.6f, 12f, 2.8f, duotone); canvas.drawCircle(15.6f, 12f, 2.1f, fill)
+                    canvas.drawCircle(10.6f, 17.2f, 2.8f, duotone); canvas.drawCircle(10.6f, 17.2f, 2.1f, fill)
+                }
+                "eq_bars" -> {
+                    canvas.drawRoundRect(RectF(3.5f, 11f, 7.2f, 20.5f), 1.6f, 1.6f, fill)
+                    canvas.drawRoundRect(RectF(10.1f, 4.2f, 13.9f, 20.5f), 1.6f, 1.6f, fill)
+                    canvas.drawRoundRect(RectF(16.8f, 8.5f, 20.5f, 20.5f), 1.6f, 1.6f, fill)
+                }
+                "music_only" -> {
+                    canvas.drawCircle(12f, 12f, 9f, duotone)
+                    canvas.drawCircle(12f, 12f, 9f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(10.2f, 15.2f); lineTo(10.2f, 8.2f); lineTo(16.2f, 6.8f); lineTo(16.2f, 13.6f) }, stroke)
+                    canvas.drawCircle(8.8f, 15.2f, 1.7f, fill)
+                    canvas.drawCircle(14.8f, 13.8f, 1.7f, fill)
                 }
                 "clock" -> {
-                    canvas.drawCircle(12f, 12f, 8.2f, stroke)
-                    canvas.drawLine(12f, 7.5f, 12f, 12f, stroke)
-                    canvas.drawLine(12f, 12f, 15.2f, 14f, stroke)
+                    canvas.drawCircle(12f, 12f, 8.4f, duotone)
+                    canvas.drawCircle(12f, 12f, 8.4f, stroke)
+                    canvas.drawLine(12f, 7.4f, 12f, 12f, stroke)
+                    canvas.drawLine(12f, 12f, 15.4f, 14.2f, stroke)
                 }
                 "more" -> {
-                    canvas.drawCircle(12f, 5.5f, 1.8f, fill)
-                    canvas.drawCircle(12f, 12f, 1.8f, fill)
-                    canvas.drawCircle(12f, 18.5f, 1.8f, fill)
+                    canvas.drawCircle(12f, 5.5f, 2.0f, fill)
+                    canvas.drawCircle(12f, 12f, 2.0f, fill)
+                    canvas.drawCircle(12f, 18.5f, 2.0f, fill)
                 }
                 "ban" -> {
-                    canvas.drawCircle(12f, 12f, 8.2f, stroke)
-                    canvas.drawLine(6.4f, 6.4f, 17.6f, 17.6f, stroke)
+                    canvas.drawCircle(12f, 12f, 8.4f, duotone)
+                    canvas.drawCircle(12f, 12f, 8.4f, stroke)
+                    canvas.drawLine(6.2f, 6.2f, 17.8f, 17.8f, stroke)
                 }
                 "up" -> {
-                    canvas.drawPath(Path().apply { moveTo(6.5f, 14.5f); lineTo(12f, 8.5f); lineTo(17.5f, 14.5f) }, stroke)
+                    canvas.drawCircle(12f, 12f, 8.5f, duotone)
+                    canvas.drawPath(Path().apply { moveTo(7.2f, 14f); lineTo(12f, 9f); lineTo(16.8f, 14f) }, stroke)
                 }
                 "down" -> {
-                    canvas.drawPath(Path().apply { moveTo(6.5f, 9.5f); lineTo(12f, 15.5f); lineTo(17.5f, 9.5f) }, stroke)
+                    canvas.drawCircle(12f, 12f, 8.5f, duotone)
+                    canvas.drawPath(Path().apply { moveTo(7.2f, 10f); lineTo(12f, 15f); lineTo(16.8f, 10f) }, stroke)
                 }
                 "trash" -> {
-                    canvas.drawLine(5.5f, 6.5f, 18.5f, 6.5f, stroke)
+                    canvas.drawRoundRect(RectF(6.8f, 7.2f, 17.2f, 19.6f), 2f, 2f, duotone)
+                    canvas.drawLine(5.2f, 6.6f, 18.8f, 6.6f, stroke)
                     canvas.drawLine(9.5f, 4f, 14.5f, 4f, stroke)
-                    canvas.drawRoundRect(RectF(7f, 6.5f, 17f, 19.5f), 1.6f, 1.6f, stroke)
+                    canvas.drawRoundRect(RectF(6.8f, 6.6f, 17.2f, 19.6f), 2f, 2f, stroke)
                 }
                 "shuffle" -> {
-                    canvas.drawPath(Path().apply { moveTo(4f, 7f); lineTo(9f, 7f); lineTo(15f, 17f); lineTo(20f, 17f) }, stroke)
-                    canvas.drawPath(Path().apply { moveTo(4f, 17f); lineTo(9f, 17f); lineTo(15f, 7f); lineTo(20f, 7f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(4f, 7f); lineTo(9.2f, 7f); lineTo(14.8f, 17f); lineTo(20f, 17f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(4f, 17f); lineTo(9.2f, 17f); lineTo(14.8f, 7f); lineTo(20f, 7f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(17.5f, 4.8f); lineTo(20.2f, 7f); lineTo(17.5f, 9.2f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(17.5f, 14.8f); lineTo(20.2f, 17f); lineTo(17.5f, 19.2f) }, stroke)
                 }
                 "repeat" -> {
                     canvas.drawPath(Path().apply {
-                        moveTo(17f, 5f); lineTo(20f, 8f); lineTo(17f, 11f)
-                        moveTo(4f, 12f); lineTo(4f, 8f); lineTo(19.5f, 8f)
-                        moveTo(7f, 19f); lineTo(4f, 16f); lineTo(7f, 13f)
-                        moveTo(20f, 12f); lineTo(20f, 16f); lineTo(4.5f, 16f)
+                        moveTo(17f, 4.8f); lineTo(20.2f, 7.8f); lineTo(17f, 10.8f)
+                        moveTo(4f, 12f); lineTo(4f, 7.8f); lineTo(19.6f, 7.8f)
+                        moveTo(7f, 19.2f); lineTo(3.8f, 16.2f); lineTo(7f, 13.2f)
+                        moveTo(20f, 12f); lineTo(20f, 16.2f); lineTo(4.4f, 16.2f)
                     }, stroke)
                 }
             }
             canvas.restore()
         }
-        override fun setAlpha(a: Int) { stroke.alpha = a; fill.alpha = a }
-        override fun setColorFilter(cf: ColorFilter?) { stroke.colorFilter = cf; fill.colorFilter = cf }
+        override fun setAlpha(a: Int) { stroke.alpha = a; fill.alpha = a; duotone.alpha = (a * 62) / 255 }
+        override fun setColorFilter(cf: ColorFilter?) { stroke.colorFilter = cf; fill.colorFilter = cf; duotone.colorFilter = cf }
         @Suppress("OVERRIDE_DEPRECATION")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }

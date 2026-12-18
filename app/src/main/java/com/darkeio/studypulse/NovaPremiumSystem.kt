@@ -12,21 +12,31 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.ColorFilter
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -114,13 +124,14 @@ object NovaPremiumSystem {
             priceLabel = "₹49 / month",
             durationDays = 30,
             maxWidgets = 5,
-            badgeText = "WIDGETS+",
+            badgeText = "CUSTOMIZE+",
             accentHex = "#38BDF8",
             highlights = listOf(
-                "Up to 5 widgets on Home Screen (vs 3 Free)",
-                "Custom BG Photo, Animated GIF & Video Polaroid",
-                "Remove NOVAPULSE watermark or set Custom Text",
-                "Unlocks 10 extra Editorial & Photo widgets"
+                "Unlock Full Widget Customization (Customization Lock OFF)",
+                "360° Color Wheel, Pro Palettes, Glass Sliders & Visual FX",
+                "Custom BG Photos, Animated GIF & Video Polaroid",
+                "Edit Widget Logos, ID Card, Text & Hide/Custom Watermark",
+                "Up to 5 Active Home Screen Widgets (vs 3 Free)"
             )
         ),
         PlanSpec(
@@ -129,13 +140,13 @@ object NovaPremiumSystem {
             priceLabel = "₹99 / month",
             durationDays = 30,
             maxWidgets = 999,
-            badgeText = "POPULAR",
+            badgeText = "MOST POPULAR",
             accentHex = "#FACC15",
             highlights = listOf(
-                "Everything in Basic + UNLIMITED Home Widgets",
-                "Unlock ALL 36 Flagship Widgets (Dynamic Island, 45W Reactor, Radar)",
-                "Download Music (Save MP3 to device) unlocked",
-                "Luxury Gold & Holographic VIP ID Card Widget"
+                "Everything in Basic + UNLIMITED Home Screen Widgets",
+                "Luxury Brushed-Gold Metal VIP ID Card Widget",
+                "Download Music (Save MP3 directly to phone storage)",
+                "All 36 Flagship Widgets + Full Studio Customization"
             )
         ),
         PlanSpec(
@@ -147,10 +158,10 @@ object NovaPremiumSystem {
             badgeText = "SAVE 58%",
             accentHex = "#34D399",
             highlights = listOf(
-                "Full Pro access for 12 full months (only ₹41/mo)",
-                "Unlimited Widgets + All 36 Widgets + Save MP3",
+                "Full Pro & Customization access for 12 months (₹41/mo)",
+                "Unlimited Widgets + Brushed-Gold VIP ID Card + Save MP3",
                 "Custom Watermark + Animated Video/GIF Polaroid",
-                "Luxury Gold VIP ID Card + Priority Updates"
+                "Priority Cloud Sync & Future Flagship Widgets"
             )
         ),
         PlanSpec(
@@ -163,9 +174,9 @@ object NovaPremiumSystem {
             accentHex = "#F472B6",
             highlights = listOf(
                 "One-time activation — NEVER expires",
-                "Permanent Unlimited Access to all current & future widgets",
-                "Exclusive LIFETIME VIP Gold Holographic ID Card",
-                "All Pro Music, Custom Watermark & Motion Media unlocked"
+                "Permanent Unlimited Access to all current & future features",
+                "Exclusive LIFETIME VIP Gold Metal ID Card",
+                "Full Customization, Save MP3 & Custom Branding forever"
             )
         )
     )
@@ -307,21 +318,12 @@ object NovaPremiumSystem {
         else -> "FREE"
     }
 
-    fun getRequiredTierForWidget(widgetId: String): String = when {
-        widgetId in FREE_WIDGET_IDS -> TIER_FREE
-        widgetId in BASIC_WIDGET_IDS -> TIER_BASIC
-        else -> TIER_PRO_MONTHLY
-    }
+    // ALL 36 widgets are free to add; Customization Lock protects editing, custom media, color studio & branding!
+    fun getRequiredTierForWidget(widgetId: String): String = TIER_FREE
 
-    fun canUseWidget(ctx: Context, widgetId: String): Boolean {
-        val req = getRequiredTierForWidget(widgetId)
-        return when (req) {
-            TIER_FREE -> true
-            TIER_BASIC -> hasBasicAccess(ctx)
-            else -> hasProAccess(ctx)
-        }
-    }
+    fun canUseWidget(ctx: Context, widgetId: String): Boolean = true
 
+    fun canCustomizeWidgets(ctx: Context): Boolean = hasBasicAccess(ctx)
     fun canUseCustomMediaOnWidgets(ctx: Context): Boolean = hasBasicAccess(ctx)
     fun canCustomizeWatermark(ctx: Context): Boolean = hasBasicAccess(ctx)
     fun canDownloadMusic(ctx: Context): Boolean = hasProAccess(ctx)
@@ -451,12 +453,309 @@ object NovaPremiumSystem {
         canvas.drawText(txt, x, y, p)
     }
 
+    // ================= RAZOR-SHARP VECTOR GLYPHS & LUXURY GLASS HELPERS =================
+
+    private class PremiumGlyphDrawable(
+        private val kind: String,
+        private val tintColor: Int,
+        private val strokeW: Float = 2.1f
+    ) : Drawable() {
+        private val strokeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = tintColor
+            this.style = Paint.Style.STROKE
+            this.strokeCap = Paint.Cap.ROUND
+            this.strokeJoin = Paint.Join.ROUND
+            this.strokeWidth = strokeW
+        }
+        private val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = tintColor
+            this.style = Paint.Style.FILL
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val side = minOf(b.width(), b.height()).toFloat()
+            val sc = side / 24f
+            canvas.save()
+            canvas.translate(b.left + (b.width() - side) / 2f, b.top + (b.height() - side) / 2f)
+            canvas.scale(sc, sc)
+            when (kind) {
+                "lock" -> {
+                    canvas.drawRoundRect(RectF(5f, 10.5f, 19f, 20.5f), 2.5f, 2.5f, strokeP)
+                    val arc = Path().apply {
+                        moveTo(8f, 10.5f)
+                        lineTo(8f, 7.2f)
+                        arcTo(RectF(8f, 3.2f, 16f, 11.2f), 180f, 180f, false)
+                        lineTo(16f, 10.5f)
+                    }
+                    canvas.drawPath(arc, strokeP)
+                    canvas.drawCircle(12f, 15.2f, 1.35f, fillP)
+                }
+                "crown" -> {
+                    val cr = Path().apply {
+                        moveTo(4f, 17.5f)
+                        lineTo(3.2f, 8.2f)
+                        lineTo(8.5f, 12.2f)
+                        lineTo(12f, 5.5f)
+                        lineTo(15.5f, 12.2f)
+                        lineTo(20.8f, 8.2f)
+                        lineTo(20f, 17.5f)
+                        close()
+                    }
+                    canvas.drawPath(cr, fillP)
+                    canvas.drawLine(4.5f, 20f, 19.5f, 20f, strokeP)
+                }
+                "check" -> {
+                    val p = Path().apply {
+                        moveTo(5.2f, 12.5f)
+                        lineTo(10.0f, 17.2f)
+                        lineTo(18.8f, 7.2f)
+                    }
+                    canvas.drawPath(p, strokeP)
+                }
+                "close" -> {
+                    canvas.drawLine(6.5f, 6.5f, 17.5f, 17.5f, strokeP)
+                    canvas.drawLine(17.5f, 6.5f, 6.5f, 17.5f, strokeP)
+                }
+                "sync" -> {
+                    canvas.drawArc(RectF(4.5f, 4.5f, 19.5f, 19.5f), -35f, 255f, false, strokeP)
+                    val arr = Path().apply {
+                        moveTo(16.8f, 4.2f)
+                        lineTo(19.6f, 7.6f)
+                        lineTo(15.4f, 8.4f)
+                    }
+                    canvas.drawPath(arr, strokeP)
+                }
+                "sparkle" -> {
+                    val sp = Path().apply {
+                        moveTo(12f, 2.5f)
+                        lineTo(14.5f, 9.5f)
+                        lineTo(21.5f, 12f)
+                        lineTo(14.5f, 14.5f)
+                        lineTo(12f, 21.5f)
+                        lineTo(9.5f, 14.5f)
+                        lineTo(2.5f, 12f)
+                        lineTo(9.5f, 9.5f)
+                        close()
+                    }
+                    canvas.drawPath(sp, fillP)
+                }
+            }
+            canvas.restore()
+        }
+
+        override fun setAlpha(alpha: Int) {
+            strokeP.alpha = alpha
+            fillP.alpha = alpha
+        }
+
+        override fun setColorFilter(cf: ColorFilter?) {
+            strokeP.colorFilter = cf
+            fillP.colorFilter = cf
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private fun makeGlyphView(ctx: Context, kind: String, sizeDp: Int, color: Int, strokeW: Float = 2.2f): ImageView {
+        val d = ctx.resources.displayMetrics.density
+        val sz = (sizeDp * d).toInt()
+        return ImageView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(sz, sz)
+            setImageDrawable(PremiumGlyphDrawable(kind, color, strokeW))
+        }
+    }
+
+    private fun styleFloatingGlassDialog(dlg: AlertDialog, activity: Activity, maxWidthFraction: Float = 0.94f) {
+        try {
+            dlg.window?.let { win ->
+                win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                val dm = activity.resources.displayMetrics
+                val lp = win.attributes
+                lp.width = (dm.widthPixels * maxWidthFraction).toInt()
+                lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+                lp.dimAmount = 0.78f
+                win.attributes = lp
+                win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private class MembershipHeroCardView(
+        ctx: Context,
+        private val tierTitle: String,
+        private val statusSubtitle: String,
+        private val emailLabel: String,
+        private val slotsVal: String,
+        private val customizeVal: String,
+        private val brandVal: String,
+        private val isVipTier: Boolean,
+        private val isBasicTier: Boolean
+    ) : View(ctx) {
+
+        private val d = ctx.resources.displayMetrics.density
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val h = (168f * d).toInt()
+            setMeasuredDimension(w, h)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val r = 22f * d
+            val rect = RectF(1.5f * d, 1.5f * d, w - 1.5f * d, h - 1.5f * d)
+
+            val accLight = when {
+                isVipTier -> Color.parseColor("#FEF08A")
+                isBasicTier -> Color.parseColor("#7DD3FC")
+                else -> Color.parseColor("#94A3B8")
+            }
+            val accMain = when {
+                isVipTier -> Color.parseColor("#EAB308")
+                isBasicTier -> Color.parseColor("#38BDF8")
+                else -> Color.parseColor("#64748B")
+            }
+            val accDeep = when {
+                isVipTier -> Color.parseColor("#854D0E")
+                isBasicTier -> Color.parseColor("#0369A1")
+                else -> Color.parseColor("#334155")
+            }
+
+            val clip = Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) }
+            canvas.save()
+            canvas.clipPath(clip)
+
+            canvas.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.shader = LinearGradient(
+                    0f, 0f, w, h,
+                    intArrayOf(
+                        if (isVipTier) Color.parseColor("#181409") else if (isBasicTier) Color.parseColor("#0A1A32") else Color.parseColor("#0E1422"),
+                        Color.parseColor("#070B14"),
+                        if (isVipTier) Color.parseColor("#140E05") else Color.parseColor("#050811")
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+
+            canvas.drawCircle(w * 0.86f, h * 0.16f, w * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.shader = RadialGradient(
+                    w * 0.86f, h * 0.16f, w * 0.42f,
+                    Color.argb(if (isVipTier) 64 else 52, Color.red(accMain), Color.green(accMain), Color.blue(accMain)),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+            })
+
+            val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(30, Color.red(accLight), Color.green(accLight), Color.blue(accLight))
+            }
+            val step = 11f * d
+            var gx = w * 0.54f
+            while (gx < w - 12f * d) {
+                var gy = 14f * d
+                while (gy < h * 0.55f) {
+                    canvas.drawCircle(gx, gy, 1.15f * d, dotP)
+                    gy += step
+                }
+                gx += step
+            }
+
+            val beam = Path().apply {
+                moveTo(w * 0.62f, 0f); lineTo(w * 0.78f, 0f)
+                lineTo(w * 0.46f, h); lineTo(w * 0.30f, h); close()
+            }
+            canvas.drawPath(beam, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.argb(14, 255, 255, 255)
+            })
+
+            val padX = 16f * d
+            canvas.drawText("ACTIVE PASS", padX, 24f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = accLight
+                this.textSize = 9.5f * d
+                this.letterSpacing = 0.18f
+                this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            })
+
+            val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.textSize = 20f * d
+                this.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                this.shader = LinearGradient(padX, 26f * d, w * 0.7f, 52f * d, Color.WHITE, accLight, Shader.TileMode.CLAMP)
+            }
+            canvas.drawText(tierTitle, padX, 48f * d, titleP)
+
+            canvas.drawText(statusSubtitle, padX, 66f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.parseColor("#CBD5E1")
+                this.textSize = 10.8f * d
+            })
+            if (emailLabel.isNotBlank()) {
+                canvas.drawText(emailLabel, padX, 82f * d, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.parseColor("#64748B")
+                    this.textSize = 9.5f * d
+                    this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+                })
+            }
+
+            val boxTop = 98f * d
+            val boxBot = h - 14f * d
+            val gap = 8f * d
+            val boxW = (w - padX * 2f - gap * 2f) / 3f
+            val metrics = listOf(
+                Triple("WIDGET SLOTS", slotsVal, "#38BDF8"),
+                Triple("CUSTOMIZATION", customizeVal, if (customizeVal == "UNLOCKED") "#34D399" else "#FBBF24"),
+                Triple("WATERMARK", brandVal, "#FDE047")
+            )
+            val boxFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(155, 3, 7, 16) }
+            val boxRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE; this.strokeWidth = 1f * d
+                this.color = Color.argb(58, Color.red(accLight), Color.green(accLight), Color.blue(accLight))
+            }
+            val lblP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.parseColor("#64748B"); this.textSize = 7.8f * d
+                this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
+            }
+            val valP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.textSize = 11.2f * d; this.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                this.textAlign = Paint.Align.CENTER
+            }
+            metrics.forEachIndexed { idx, (lbl, vStr, hex) ->
+                val bx = padX + idx * (boxW + gap)
+                val br = RectF(bx, boxTop, bx + boxW, boxBot)
+                canvas.drawRoundRect(br, 12f * d, 12f * d, boxFill)
+                canvas.drawRoundRect(br, 12f * d, 12f * d, boxRim)
+                canvas.drawText(lbl, br.centerX(), br.top + 18f * d, lblP)
+                valP.color = Color.parseColor(hex)
+                canvas.drawText(vStr.take(10), br.centerX(), br.bottom - 13f * d, valP)
+            }
+
+            canvas.restore()
+
+            canvas.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                this.strokeWidth = 1.6f * d
+                this.shader = LinearGradient(
+                    rect.left, rect.top, rect.right, rect.bottom,
+                    intArrayOf(accLight, accMain, accDeep, accLight),
+                    floatArrayOf(0f, 0.38f, 0.72f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+        }
+    }
+
     fun showWatermarkEditorDialog(activity: Activity, onSaved: () -> Unit) {
         if (!canCustomizeWatermark(activity)) {
             showUpgradePromptDialog(
                 activity,
-                featureTitle = "Custom Watermark & Hide Branding",
-                reason = "Free plan widgets include the subtle NOVAPULSE mark. Upgrade to Basic (₹49/mo) or Pro (₹99/mo) to remove it or put your own custom name/brand on every widget!",
+                featureTitle = "Custom Watermark & Branding",
+                reason = "Watermark customization is behind Customization Lock on Free plan. Upgrade to Basic (₹49/mo) or Pro (₹99/mo) to remove NOVAPULSE or engrave your own custom brand text on every widget!",
                 recommendedTier = TIER_BASIC
             )
             return
@@ -465,41 +764,166 @@ object NovaPremiumSystem {
         val d = activity.resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
 
-        val root = LinearLayout(activity).apply {
+        lateinit var dlg: AlertDialog
+        val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(18), px(12), px(18), px(8))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FF0B1528"), Color.parseColor("#FF04070F"))
+            ).apply {
+                cornerRadius = px(26).toFloat()
+                setStroke(px(1), Color.parseColor("#8838BDF8"))
+            }
+            setPadding(px(18), px(18), px(18), px(16))
         }
+
+        val headRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        val iconRing = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(px(36), px(36)).apply { marginEnd = px(10) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#2438BDF8"))
+                setStroke(px(1), Color.parseColor("#7738BDF8"))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(px(18), px(18), Gravity.CENTER)
+                setImageDrawable(PremiumGlyphDrawable("sparkle", Color.parseColor("#7DD3FC")))
+            })
+        }
+        val titleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(activity).apply {
+            text = "WIDGET BRANDING"
+            setTextColor(Color.parseColor("#38BDF8")); textSize = 9.2f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.14f
+        })
+        titleCol.addView(TextView(activity).apply {
+            text = "Watermark & Custom Mark"
+            setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+        })
+        val btnX = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(px(32), px(32))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1FFFFFFF")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER)
+                setImageDrawable(PremiumGlyphDrawable("close", Color.parseColor("#CBD5E1"), 2.3f))
+            })
+            setOnClickListener { dlg.dismiss() }
+        }
+        headRow.addView(iconRing); headRow.addView(titleCol); headRow.addView(btnX)
+        card.addView(headRow)
+
+        val previewBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = px(16).toFloat(); setColor(Color.parseColor("#FF050812"))
+                setStroke(px(1), Color.parseColor("#33FFFFFF"))
+            }
+            setPadding(px(14), px(12), px(14), px(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = px(14) }
+        }
+        previewBox.addView(TextView(activity).apply {
+            text = "LIVE ENGRAVED PREVIEW"
+            setTextColor(Color.parseColor("#475569")); textSize = 8.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.14f
+        })
+        val tvLiveWm = TextView(activity).apply {
+            setTextColor(Color.argb(180, 255, 255, 255)); textSize = 12f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.24f
+            setPadding(0, px(5), 0, 0)
+        }
+        previewBox.addView(tvLiveWm)
+        card.addView(previewBox)
+
         val cbHide = CheckBox(activity).apply {
             text = "Hide watermark completely on all widgets"
+            setTextColor(Color.parseColor("#E2E8F0")); textSize = 12.2f
             isChecked = cur.hideWatermark
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = px(12) }
         }
         val etText = EditText(activity).apply {
-            hint = "Custom watermark (e.g. MOH ARSHAD, blank = NOVAPULSE)"
+            hint = "Custom text (e.g. DARK_EIO, blank = NOVAPULSE)"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.WHITE); textSize = 13.2f; setSingleLine(true)
             setText(cur.customText)
-            setSingleLine(true)
             isEnabled = !cur.hideWatermark
+            alpha = if (cur.hideWatermark) 0.45f else 1f
+            background = GradientDrawable().apply {
+                cornerRadius = px(14).toFloat(); setColor(Color.parseColor("#CC050A14"))
+                setStroke(px(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(px(14), px(11), px(14), px(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = px(8) }
         }
+        fun syncPreview() {
+            tvLiveWm.text = if (cbHide.isChecked) "— HIDDEN (CLEAN EDGE) —"
+            else etText.text.toString().trim().ifBlank { "NOVAPULSE" }.uppercase(Locale.ENGLISH).take(18)
+        }
+        syncPreview()
         cbHide.setOnCheckedChangeListener { _, checked ->
             etText.isEnabled = !checked
             etText.alpha = if (checked) 0.45f else 1f
+            syncPreview()
         }
-        root.addView(cbHide)
-        root.addView(etText)
+        etText.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { syncPreview() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        card.addView(cbHide)
+        card.addView(etText)
 
-        AlertDialog.Builder(activity)
-            .setTitle("Widget Watermark & Custom Brand")
-            .setView(root)
-            .setPositiveButton("Save & Apply") { _, _ ->
+        val btnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = px(16) }
+        }
+        val btnReset = TextView(activity).apply {
+            text = "Reset Default"
+            setTextColor(Color.parseColor("#94A3B8")); textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = px(14).toFloat(); setColor(Color.parseColor("#18FFFFFF"))
+                setStroke(px(1), Color.parseColor("#33FFFFFF"))
+            }
+            setPadding(px(10), px(12), px(10), px(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = px(8) }
+            setOnClickListener {
+                saveWatermarkConfig(activity, WatermarkConfig(false, ""))
+                onSaved(); dlg.dismiss()
+                Toast.makeText(activity, "Watermark reset to NOVAPULSE", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val btnSave = TextView(activity).apply {
+            text = "Save & Apply"
+            setTextColor(Color.parseColor("#040812")); textSize = 12.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            ).apply { cornerRadius = px(14).toFloat() }
+            setPadding(px(12), px(12), px(12), px(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f)
+            setOnClickListener {
                 saveWatermarkConfig(activity, WatermarkConfig(cbHide.isChecked, etText.text.toString()))
-                onSaved()
+                onSaved(); dlg.dismiss()
                 Toast.makeText(activity, "Widget watermark updated!", Toast.LENGTH_SHORT).show()
             }
-            .setNeutralButton("Reset to NOVAPULSE") { _, _ ->
-                saveWatermarkConfig(activity, WatermarkConfig(false, ""))
-                onSaved()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+        btnRow.addView(btnReset); btnRow.addView(btnSave)
+        card.addView(btnRow)
+
+        dlg = AlertDialog.Builder(activity).setView(card).create()
+        dlg.show()
+        styleFloatingGlassDialog(dlg, activity, 0.92f)
     }
 
     // ================= CLOUD SYNC ENGINE (SAFE REFLECTION FOR FIRESTORE & REALTIME DB!) =================
@@ -794,114 +1218,355 @@ object NovaPremiumSystem {
         }
     }
 
-    // ================= SLEEK UPGRADE PROMPT & FULL-SCREEN PREMIUM PLANS OVERLAY =================
+    // ================= FLAGSHIP OBSIDIAN-GLASS CUSTOMIZATION LOCK & PREMIUM PLANS UI =================
 
     fun showUpgradePromptDialog(
         activity: Activity,
         featureTitle: String,
         reason: String,
-        recommendedTier: String = TIER_PRO_MONTHLY,
+        recommendedTier: String = TIER_BASIC,
         onOpenPlans: (() -> Unit)? = null
     ) {
-        AlertDialog.Builder(activity)
-            .setTitle("Unlock $featureTitle")
-            .setMessage(reason)
-            .setPositiveButton("View Plans (${if (recommendedTier == TIER_BASIC) "from ₹49" else "from ₹99"})") { _, _ ->
-                if (onOpenPlans != null) onOpenPlans()
-                else openPremiumPlansDialog(activity)
+        val d = activity.resources.displayMetrics.density
+        fun px(v: Int) = (v * d).toInt()
+        val isBasicRec = recommendedTier == TIER_BASIC
+        val accentHex = if (isBasicRec) "#38BDF8" else "#FACC15"
+        val accentCol = Color.parseColor(accentHex)
+
+        lateinit var dlg: AlertDialog
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FF0D1A30"), Color.parseColor("#FF040710"))
+            ).apply {
+                cornerRadius = px(28).toFloat()
+                setStroke(px(1), Color.argb(185, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
             }
-            .setNegativeButton("Later", null)
-            .show()
+            setPadding(px(20), px(20), px(20), px(18))
+        }
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        val badgeChip = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = px(14).toFloat(); setColor(accentCol)
+            }
+            setPadding(px(10), px(5), px(11), px(5))
+            addView(makeGlyphView(activity, if (isBasicRec) "lock" else "crown", 13, Color.parseColor("#040812"), 2.4f).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = px(6)
+            })
+            addView(TextView(activity).apply {
+                text = if (isBasicRec) "CUSTOMIZATION LOCK" else "PRO VIP FEATURE"
+                setTextColor(Color.parseColor("#040812")); textSize = 9.5f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.10f
+            })
+        }
+        val spc = View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
+        val btnX = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(px(32), px(32))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1FFFFFFF")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(px(15), px(15), Gravity.CENTER)
+                setImageDrawable(PremiumGlyphDrawable("close", Color.parseColor("#CBD5E1"), 2.3f))
+            })
+            setOnClickListener { dlg.dismiss() }
+        }
+        topRow.addView(badgeChip); topRow.addView(spc); topRow.addView(btnX)
+        card.addView(topRow)
+
+        card.addView(TextView(activity).apply {
+            text = featureTitle
+            setTextColor(Color.WHITE); textSize = 19f; setTypeface(null, Typeface.BOLD)
+            setPadding(0, px(14), 0, px(6))
+        })
+
+        card.addView(TextView(activity).apply {
+            text = reason
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 12.2f
+            setLineSpacing(px(3).toFloat(), 1.12f)
+        })
+
+        val perkBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = px(18).toFloat()
+                setColor(Color.parseColor("#99050914"))
+                setStroke(px(1), Color.argb(72, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+            }
+            setPadding(px(13), px(11), px(13), px(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = px(14) }
+        }
+        val perks = if (isBasicRec) listOf(
+            "Unlock Full Widget Customization (BG Photo, GIF/Video, Text)",
+            "360° Color Wheel, Pro Palettes, Glass Darkness & Visual FX",
+            "Hide NOVAPULSE or engrave Custom Brand Watermark",
+            "Up to 5 Active Home Screen Widgets — Basic ₹49/mo"
+        ) else listOf(
+            "UNLIMITED Home Screen Widgets + Full Customization",
+            "Luxury Brushed-Gold Metal VIP ID Card Widget",
+            "Download Music (Save MP3 offline) directly to phone",
+            "Pro ₹99/mo  •  Yearly ₹499/yr  •  Lifetime ₹9,999"
+        )
+        for (pk in perks) {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, px(3), 0, px(3))
+            }
+            row.addView(makeGlyphView(activity, "check", 13, accentCol, 2.5f).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = px(8)
+            })
+            row.addView(TextView(activity).apply {
+                text = pk; setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.2f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            perkBox.addView(row)
+        }
+        card.addView(perkBox)
+
+        val btnPlans = TextView(activity).apply {
+            text = if (isBasicRec) "Unlock Customization  •  From ₹49/mo" else "Upgrade to Pro VIP  •  From ₹99/mo"
+            setTextColor(Color.parseColor("#040812")); textSize = 13.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                if (isBasicRec) intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#7DD3FC"))
+                else intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"))
+            ).apply { cornerRadius = px(16).toFloat() }
+            setPadding(px(14), px(13), px(14), px(13))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = px(16) }
+            setOnClickListener {
+                dlg.dismiss()
+                if (onOpenPlans != null) onOpenPlans() else openPremiumPlansDialog(activity)
+            }
+        }
+        card.addView(btnPlans)
+
+        val btnLater = TextView(activity).apply {
+            text = "Continue with Free (All 36 Widgets Free to Add)"
+            setTextColor(Color.parseColor("#94A3B8")); textSize = 11.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            setPadding(px(10), px(11), px(10), px(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = px(4) }
+            setOnClickListener { dlg.dismiss() }
+        }
+        card.addView(btnLater)
+
+        dlg = AlertDialog.Builder(activity).setView(card).create()
+        dlg.show()
+        styleFloatingGlassDialog(dlg, activity, 0.92f)
     }
 
     fun openPremiumPlansDialog(activity: Activity, onPlanRefreshed: (() -> Unit)? = null) {
         val d = activity.resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
 
-        val root = LinearLayout(activity).apply {
+        lateinit var dlg: AlertDialog
+
+        val outerShell = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#040915"))
-            setPadding(px(14), px(14), px(14), px(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FF0B1426"), Color.parseColor("#FF03060E"))
+            ).apply {
+                cornerRadius = px(28).toFloat()
+                setStroke(px(1), Color.parseColor("#AAFACC15"))
+            }
+            setPadding(px(15), px(16), px(15), px(14))
         }
 
-        // Current Plan Status Hero Banner
+        val topHeader = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = px(12) }
+        }
+        val crownCircle = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(px(38), px(38)).apply { marginEnd = px(10) }
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#CA8A04"))
+            ).apply { shape = GradientDrawable.OVAL }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(px(19), px(19), Gravity.CENTER)
+                setImageDrawable(PremiumGlyphDrawable("crown", Color.parseColor("#0B0802"), 2.1f))
+            })
+        }
+        val hCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hCol.addView(TextView(activity).apply {
+            text = "NOVAPULSE STUDIO PASS"
+            setTextColor(Color.parseColor("#FDE047")); textSize = 9.2f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.15f
+        })
+        hCol.addView(TextView(activity).apply {
+            text = "Premium & Customization"
+            setTextColor(Color.WHITE); textSize = 17.5f; setTypeface(null, Typeface.BOLD)
+        })
+
+        val btnSync = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = px(14).toFloat(); setColor(Color.parseColor("#2438BDF8"))
+                setStroke(px(1), Color.parseColor("#7738BDF8"))
+            }
+            setPadding(px(9), px(6), px(10), px(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = px(7) }
+            addView(makeGlyphView(activity, "sync", 13, Color.parseColor("#7DD3FC"), 2.2f).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = px(4)
+            })
+            addView(TextView(activity).apply {
+                text = "Sync"; setTextColor(Color.parseColor("#7DD3FC")); textSize = 10.5f; setTypeface(null, Typeface.BOLD)
+            })
+            setOnClickListener {
+                syncFromCloud(activity) {
+                    Toast.makeText(activity, "Synced! Active: ${getTierDisplayLabel(activity)}", Toast.LENGTH_SHORT).show()
+                    onPlanRefreshed?.invoke()
+                    dlg.dismiss()
+                    openPremiumPlansDialog(activity, onPlanRefreshed)
+                }
+            }
+        }
+        val btnClose = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(px(34), px(34))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#20FFFFFF"))
+                setStroke(px(1), Color.parseColor("#33FFFFFF"))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(px(16), px(16), Gravity.CENTER)
+                setImageDrawable(PremiumGlyphDrawable("close", Color.parseColor("#E2E8F0"), 2.3f))
+            })
+            setOnClickListener { dlg.dismiss() }
+        }
+        topHeader.addView(crownCircle); topHeader.addView(hCol); topHeader.addView(btnSync); topHeader.addView(btnClose)
+        outerShell.addView(topHeader)
+
+        val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+
         val ent = getLocalEntitlement(activity)
         val activeLabel = getTierDisplayLabel(activity)
         val activeWidgets = countActiveNovaWidgets(activity, force = true)
         val maxWidgets = getMaxHomeWidgets(activity)
-        val slotsStr = if (maxWidgets >= 999) "$activeWidgets / Unlimited Widgets" else "$activeWidgets / $maxWidgets Home Widgets"
+        val slotsVal = if (maxWidgets >= 999) "$activeWidgets / ∞" else "$activeWidgets / $maxWidgets"
+        val custUnlocked = canCustomizeWidgets(activity)
+        val wmNow = resolveWatermarkText(activity).ifBlank { "HIDDEN" }
+        val userEmail = currentUserEmail().ifBlank { "Sign in with Gmail" }
         val expStr = when {
-            isAdminUser() && getAdminPreviewOverride(activity) == "real" -> "Founder Admin — All Features Unlocked Forever"
-            ent.tier == TIER_PRO_LIFETIME -> "Lifetime VIP — Never Expires"
+            isAdminUser() && getAdminPreviewOverride(activity) == "real" -> "Founder Admin  •  All Access Forever"
+            ent.tier == TIER_PRO_LIFETIME -> "Lifetime VIP  •  Never Expires"
             ent.expiresAt > System.currentTimeMillis() -> {
                 val daysLeft = ((ent.expiresAt - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(1L)
-                "Active • $daysLeft days remaining (until ${SimpleDateFormat("d MMM yyyy", Locale.ENGLISH).format(Date(ent.expiresAt))})"
+                "Active  •  $daysLeft days left (${SimpleDateFormat("d MMM yyyy", Locale.ENGLISH).format(Date(ent.expiresAt))})"
             }
-            else -> "Free Tier • Max 3 widgets • NOVAPULSE watermark"
+            else -> "All 36 Widgets Free to Add  •  Customize Locked"
         }
 
-        val statusCard = LinearLayout(activity).apply {
+        val heroCard = MembershipHeroCardView(
+            ctx = activity,
+            tierTitle = activeLabel,
+            statusSubtitle = expStr,
+            emailLabel = userEmail,
+            slotsVal = slotsVal,
+            customizeVal = if (custUnlocked) "UNLOCKED" else "LOCKED",
+            brandVal = wmNow,
+            isVipTier = hasProAccess(activity),
+            isBasicTier = hasBasicAccess(activity) && !hasProAccess(activity)
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = px(12) }
+        }
+        root.addView(heroCard)
+
+        val matrixCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FF102446"), Color.parseColor("#FF060E1F"))
-            ).apply {
+            background = GradientDrawable().apply {
                 cornerRadius = px(18).toFloat()
-                setStroke(px(1), Color.parseColor("#AAFACC15"))
+                setColor(Color.parseColor("#B8050A15"))
+                setStroke(px(1), Color.parseColor("#2AFFFFFF"))
             }
-            setPadding(px(14), px(13), px(14), px(13))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = px(12)
-            }
+            setPadding(px(12), px(10), px(12), px(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = px(12) }
         }
-        statusCard.addView(TextView(activity).apply {
-            text = "ACTIVE PLAN: $activeLabel"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 14f; setTypeface(null, Typeface.BOLD)
-        })
-        statusCard.addView(TextView(activity).apply {
-            text = "$expStr\n$slotsStr"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 11.2f; setPadding(0, px(4), 0, px(8))
+        matrixCard.addView(TextView(activity).apply {
+            text = "WHY UPGRADE — QUICK COMPARE"
+            setTextColor(Color.parseColor("#64748B")); textSize = 8.8f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.14f
+            setPadding(0, 0, 0, px(8))
         })
 
-        val btnRefreshPlan = TextView(activity).apply {
-            text = "Refresh Cloud Plan Status"
-            setTextColor(Color.parseColor("#040915"))
-            textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#7DD3FC"))
-            ).apply { cornerRadius = px(12).toFloat() }
-            setPadding(px(12), px(8), px(12), px(8))
-            setOnClickListener {
-                syncFromCloud(activity) { updated ->
-                    Toast.makeText(activity, "Synced! Active plan: ${getTierDisplayLabel(activity)}", Toast.LENGTH_SHORT).show()
-                    onPlanRefreshed?.invoke()
-                }
+        fun addMatrixRow(feature: String, freeTxt: String, basicTxt: String, proTxt: String, isHeader: Boolean = false) {
+            val r = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, px(4), 0, px(4))
             }
+            r.addView(TextView(activity).apply {
+                text = feature
+                setTextColor(if (isHeader) Color.parseColor("#94A3B8") else Color.parseColor("#E2E8F0"))
+                textSize = if (isHeader) 9f else 10.5f
+                setTypeface(null, if (isHeader) Typeface.BOLD else Typeface.NORMAL)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.55f)
+            })
+            fun cell(t: String, hex: String) = TextView(activity).apply {
+                text = t; setTextColor(Color.parseColor(hex)); textSize = if (isHeader) 9f else 10f
+                setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
+            }
+            r.addView(cell(freeTxt, if (isHeader) "#94A3B8" else "#64748B"))
+            r.addView(cell(basicTxt, if (isHeader) "#38BDF8" else "#7DD3FC"))
+            r.addView(cell(proTxt, if (isHeader) "#FACC15" else "#FDE047"))
+            matrixCard.addView(r)
         }
-        statusCard.addView(btnRefreshPlan)
-        root.addView(statusCard)
+        addMatrixRow("Feature", "FREE", "BASIC", "PRO", isHeader = true)
+        addMatrixRow("All 36 Widgets", "YES", "YES", "YES")
+        addMatrixRow("Home Slots", "3 Max", "5 Max", "Unlimited")
+        addMatrixRow("Customization", "Locked", "Full", "Full")
+        addMatrixRow("Custom Watermark", "Locked", "Yes", "Yes")
+        addMatrixRow("VIP Gold ID & MP3", "—", "—", "Yes")
+        root.addView(matrixCard)
 
-        // All 4 Sleek Plan Cards (₹49 / ₹99 / ₹499 / ₹9999)
-        val userEmail = currentUserEmail().ifBlank { "Sign in with Gmail" }
         for (plan in ALL_PLANS) {
             val accCol = Color.parseColor(plan.accentHex)
             val isCurrent = getEffectiveTier(activity) == plan.tierId
+            val isPopular = plan.tierId == TIER_PRO_MONTHLY
+
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.parseColor("#FF0B1426"), Color.parseColor("#FF04070F"))
+                    intArrayOf(
+                        when {
+                            isCurrent -> Color.parseColor("#FF142542")
+                            isPopular -> Color.parseColor("#FF161A28")
+                            else -> Color.parseColor("#FF0B1324")
+                        },
+                        Color.parseColor("#FF04070F")
+                    )
                 ).apply {
-                    cornerRadius = px(18).toFloat()
-                    setStroke(px(if (isCurrent) 2 else 1), accCol)
+                    cornerRadius = px(20).toFloat()
+                    setStroke(
+                        px(if (isCurrent || isPopular) 2 else 1),
+                        if (isCurrent || isPopular) accCol
+                        else Color.argb(115, Color.red(accCol), Color.green(accCol), Color.blue(accCol))
+                    )
                 }
-                setPadding(px(14), px(13), px(14), px(13))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = px(10)
-                }
+                setPadding(px(15), px(14), px(15), px(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = px(11) }
             }
 
             val top = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -911,41 +1576,58 @@ object NovaPremiumSystem {
             }
             titleCol.addView(TextView(activity).apply {
                 text = plan.title
-                setTextColor(Color.WHITE); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE); textSize = 15.2f; setTypeface(null, Typeface.BOLD)
             })
             titleCol.addView(TextView(activity).apply {
                 text = plan.priceLabel
-                setTextColor(accCol); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+                setTextColor(accCol); textSize = 19f; setTypeface(null, Typeface.BOLD)
             })
 
             val badge = TextView(activity).apply {
                 text = if (isCurrent) "ACTIVE" else plan.badgeText
                 setTextColor(NovaWidgetEffectsEngine.contrastTextOn(accCol))
-                textSize = 9.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                textSize = 9.0f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
                 background = GradientDrawable().apply { cornerRadius = px(10).toFloat(); setColor(accCol) }
-                setPadding(px(9), px(4), px(9), px(4))
+                setPadding(px(10), px(4), px(10), px(4))
             }
             top.addView(titleCol); top.addView(badge)
             card.addView(top)
 
+            card.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(1)).apply {
+                    topMargin = px(10); bottomMargin = px(8)
+                }
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(accCol, Color.TRANSPARENT)
+                ).apply { alpha = 95 }
+            })
+
             for (hLine in plan.highlights) {
-                card.addView(TextView(activity).apply {
-                    text = "•  $hLine"
-                    setTextColor(Color.parseColor("#E2E8F0"))
-                    textSize = 11.2f; setPadding(0, px(4), 0, 0)
+                val hRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, px(3), 0, px(3))
+                }
+                hRow.addView(makeGlyphView(activity, "check", 13, accCol, 2.5f).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = px(8)
                 })
+                hRow.addView(TextView(activity).apply {
+                    text = hLine; setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.4f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                card.addView(hRow)
             }
 
             if (!isCurrent) {
                 val btnReq = TextView(activity).apply {
-                    text = "Activate ${plan.title} (${plan.priceLabel})"
+                    text = "Activate ${plan.title}  •  ${plan.priceLabel}"
                     setTextColor(NovaWidgetEffectsEngine.contrastTextOn(accCol))
-                    textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                    background = GradientDrawable().apply { cornerRadius = px(13).toFloat(); setColor(accCol) }
-                    setPadding(px(12), px(10), px(12), px(10))
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = px(10)
-                    }
+                    textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = px(14).toFloat(); setColor(accCol) }
+                    setPadding(px(12), px(12), px(12), px(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = px(12) }
                     setOnClickListener {
                         val reqText = "NovaPulse Premium Activation Request\nGmail: $userEmail\nPlan: ${plan.title} (${plan.priceLabel})"
                         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -958,7 +1640,7 @@ object NovaPremiumSystem {
                             activity.startActivity(mailIntent)
                         } catch (_: Throwable) {
                         }
-                        Toast.makeText(activity, "Request copied! Send to Admin (moharshad687@gmail.com) for instant activation.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "Request copied! Send to Admin for instant activation.", Toast.LENGTH_LONG).show()
                     }
                 }
                 card.addView(btnReq)
@@ -969,14 +1651,17 @@ object NovaPremiumSystem {
         val scroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (activity.resources.displayMetrics.heightPixels * 0.72f).toInt()
+            )
             addView(root)
         }
+        outerShell.addView(scroll)
 
-        AlertDialog.Builder(activity)
-            .setTitle("NovaPulse Premium Plans")
-            .setView(scroll)
-            .setNegativeButton("Close", null)
-            .show()
+        dlg = AlertDialog.Builder(activity).setView(outerShell).create()
+        dlg.show()
+        styleFloatingGlassDialog(dlg, activity, 0.95f)
     }
 
     // ================= FULL-SCREEN ADMIN PREMIUM ACCESS MANAGER OVERLAY =================

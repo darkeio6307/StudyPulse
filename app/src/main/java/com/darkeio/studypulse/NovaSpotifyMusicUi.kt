@@ -64,6 +64,7 @@ class NovaSpotifyMusicUi(
     private val statusBarTopPx: Int,
     private val onExitToAppHome: () -> Unit,
     private val onOpenLiveRooms: (Int) -> Unit,
+    private val onPreWarmRooms: () -> Unit = {},
     private val onDownloadTrack: (NovaTrack) -> Unit,
     private val onOpenApiDialog: () -> Unit,
     private val getLocalSongs: () -> List<NovaTrack>,
@@ -123,6 +124,7 @@ class NovaSpotifyMusicUi(
     private lateinit var searchBrowseGrid: LinearLayout
     private lateinit var searchResultsList: LinearLayout
     private lateinit var tvSearchHeading: TextView
+    private lateinit var tvSearchLoader: TextView
 
     // Library + Owner + Profile Views
     private lateinit var libListContainer: LinearLayout
@@ -197,6 +199,12 @@ class NovaSpotifyMusicUi(
     private var feedBatchIdx = 0
     private var isFetchingFeed = false
     private var activeSearchQuery = ""
+    private var searchTracks = mutableListOf<NovaTrack>()
+    private var searchPage = 1
+    private var isFetchingSearch = false
+    private var hasMoreSearch = true
+    private var lastSearchScrollCheckMs = 0L
+    private var lastHomeScrollCheckMs = 0L
     private var hasLoadedInitialFeed = false
 
     // Diff signatures for 0% lag (never rebuild unchanged sections!)
@@ -208,6 +216,20 @@ class NovaSpotifyMusicUi(
     private val glyphCache = HashMap<String, SpGlyph>()
     private fun glyph(kind: String, tint: Int): SpGlyph =
         glyphCache.getOrPut("$kind|$tint") { SpGlyph(kind, tint) }
+
+    /**
+     * First-open Pre-Warm Cache: warms vector glyphs, outlines & Rooms glass sheet once
+     * so every scroll, tab switch & Rooms open afterwards is 100% smooth with 0% lag!
+     */
+    private fun preWarmMusicCaches() {
+        for (k in listOf("home", "search", "library", "rooms", "plus", "more", "heart", "heart_outline", "queue", "back", "sliders")) {
+            glyph(k, Color.WHITE)
+            glyph(k, SP_SUB)
+            glyph(k, SP_GREEN)
+        }
+        sharedRoundedOutline(6); sharedRoundedOutline(8); sharedRoundedOutline(10); sharedRoundedOutline(14)
+        onPreWarmRooms()
+    }
 
     private val circleOutline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) { outline.setOval(0, 0, view.width, view.height) }
@@ -375,6 +397,7 @@ class NovaSpotifyMusicUi(
         updateMiniPlayer(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
         if (!hasLoadedInitialFeed) {
             hasLoadedInitialFeed = true
+            preWarmMusicCaches()
             loadFreshHomeFeed(reset = true)
         }
         // ONE-TIME language prompt ONLY — permanently marked seen immediately so it NEVER repeats!
@@ -795,6 +818,17 @@ class NovaSpotifyMusicUi(
         homeContent.addView(tvFeedLoader)
 
         sv.addView(homeContent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            sv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                if (subPage != 0 || isFetchingFeed) return@setOnScrollChangeListener
+                val now = System.currentTimeMillis()
+                if (now - lastHomeScrollCheckMs < 200L) return@setOnScrollChangeListener
+                lastHomeScrollCheckMs = now
+                if (homeContent.measuredHeight > 0 && (scrollY + sv.height) >= (homeContent.measuredHeight - dp(520))) {
+                    loadFreshHomeFeed(reset = false)
+                }
+            }
+        }
         return sv
     }
 
@@ -855,7 +889,7 @@ class NovaSpotifyMusicUi(
             QuickTile("Up Next Queue", if (queueCnt > 0) "$queueCnt queued" else "Edit queue", "queue", "#0369A1", "#1E3A8A") { showEditableQueueSheet() },
             QuickTile("Offline Ready", "Saved & local", "download", "#047857", "#115E59") { libChip = "OFFLINE"; switchSubPage(2) },
             QuickTile("Phone Music", if (localCnt > 0) "$localCnt MP3s" else "Scan device", "headphones", "#C2410C", "#7C2D12") { libChip = "LOCAL"; requestLoadLocalSongs(); switchSubPage(2) },
-            QuickTile("Rooms & Radio", "Live sync", "rooms", "#BE123C", "#881337") { onOpenLiveRooms(0) }
+            QuickTile("Live Rooms", "Listen together", "rooms", "#BE123C", "#881337") { onOpenLiveRooms(0) }
         )
         for (r in 0 until 3) {
             val row = LinearLayout(activity).apply {
@@ -945,7 +979,7 @@ class NovaSpotifyMusicUi(
                     scaleType = ImageView.ScaleType.CENTER_CROP
                 }
                 clipRounded(iv, 10)
-                loadThumb(iv, resolveArt(trk), 220)
+                loadTrackThumb(iv, trk, 220)
                 val miniPlay = FrameLayout(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END).apply {
                         marginEnd = dp(6); bottomMargin = dp(6)
@@ -1004,7 +1038,7 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             clipRounded(iv, 9)
-            loadThumb(iv, resolveArt(trk), 200)
+            loadTrackThumb(iv, trk, 200)
             card.addView(iv)
             card.addView(TextView(activity).apply {
                 text = trk.title
@@ -1203,8 +1237,12 @@ class NovaSpotifyMusicUi(
                     val empty = s.isNullOrBlank()
                     btnSearchClear.visibility = if (empty) View.GONE else View.VISIBLE
                     if (empty) {
+                        activeSearchQuery = ""
+                        hasMoreSearch = false
+                        isFetchingSearch = false
                         searchBrowseGrid.visibility = View.VISIBLE
                         searchResultsList.visibility = View.GONE
+                        tvSearchLoader.visibility = View.GONE
                         tvSearchHeading.text = "Browse All"
                         renderSearchHistory()
                     }
@@ -1280,7 +1318,7 @@ class NovaSpotifyMusicUi(
             Triple("Party Beats", "#8D67AB", "bollywood party dance hits"),
             Triple("Hip-Hop & Rap", "#BC5900", "seedhe maut raftaar divine rap"),
             Triple("English Pop", "#148A08", "the weeknd english pop hits"),
-            Triple("Live Radio", "#B02897", "__RADIO__")
+            Triple("Indie & Acoustic", "#B02897", "aditya rikhari prateek kuhad indie")
         )
         for (r in 0 until 4) {
             val row = LinearLayout(activity).apply {
@@ -1301,11 +1339,8 @@ class NovaSpotifyMusicUi(
                         if (cIdx == 0) marginEnd = dp(10)
                     }
                     setOnClickListener {
-                        if (query == "__RADIO__") onOpenLiveRooms(1)
-                        else {
-                            etSearch.setText(query)
-                            runSpotifySearch(query)
-                        }
+                        etSearch.setText(query)
+                        runSpotifySearch(query)
                     }
                 }
                 card.addView(TextView(activity).apply {
@@ -1330,7 +1365,38 @@ class NovaSpotifyMusicUi(
         }
         col.addView(searchResultsList)
 
+        tvSearchLoader = TextView(activity).apply {
+            text = "Scroll down for more songs..."
+            setTextColor(SP_GREEN)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(SP_CARD)
+                setStroke(dp(1), Color.parseColor("#331DB954"))
+            }
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10); bottomMargin = dp(8)
+            }
+            setOnClickListener { loadNextSearchPage() }
+        }
+        col.addView(tvSearchLoader)
+
         sv.addView(col)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            sv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                if (subPage != 1 || isFetchingSearch || !hasMoreSearch || activeSearchQuery.isBlank()) return@setOnScrollChangeListener
+                val now = System.currentTimeMillis()
+                if (now - lastSearchScrollCheckMs < 180L) return@setOnScrollChangeListener
+                lastSearchScrollCheckMs = now
+                if (searchContent.measuredHeight > 0 && (scrollY + sv.height) >= (searchContent.measuredHeight - dp(540))) {
+                    loadNextSearchPage()
+                }
+            }
+        }
         return sv
     }
 
@@ -1410,27 +1476,62 @@ class NovaSpotifyMusicUi(
         val q = raw.trim()
         if (q.isEmpty()) return
         activeSearchQuery = q
+        searchPage = 1
+        hasMoreSearch = true
+        isFetchingSearch = false
+        searchTracks.clear()
         searchHistorySection.visibility = View.GONE
         searchBrowseGrid.visibility = View.GONE
         searchResultsList.visibility = View.VISIBLE
         searchResultsList.removeAllViews()
         searchRowHolders.clear()
         tvSearchHeading.text = "Searching \"$q\"..."
+        tvSearchLoader.visibility = View.VISIBLE
+        tvSearchLoader.text = "Loading songs..."
+        pageSearch.scrollTo(0, 0)
+        loadNextSearchPage()
+    }
 
-        NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, 1) { res ->
+    private fun loadNextSearchPage() {
+        val q = activeSearchQuery
+        if (q.isBlank() || isFetchingSearch || !hasMoreSearch) return
+        isFetchingSearch = true
+        val pageNow = searchPage
+        tvSearchLoader.visibility = View.VISIBLE
+        tvSearchLoader.text = if (pageNow == 1) "Searching \"$q\"..." else "Loading more songs..."
+
+        NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, pageNow) { res ->
             if (activeSearchQuery != q) return@searchOnlineJioSaavnPaged
+            isFetchingSearch = false
+            val existingIds = searchTracks.map { it.id }.toHashSet()
             val clean = res.filterNot { NovaSpotifyTasteEngine.isJunkOrPoetryTrack(it) }
-            val shown = if (clean.isNotEmpty()) clean else res
-            tvSearchHeading.text = "Top Results (${shown.size})"
-            if (shown.isEmpty()) {
-                searchResultsList.addView(TextView(activity).apply {
-                    text = "No songs found. Try another keyword."
-                    setTextColor(SP_SUB)
-                    textSize = 13f
-                    setPadding(0, dp(14), 0, dp(14))
-                })
+            val candidates = if (clean.isNotEmpty()) clean else res
+            val fresh = candidates.filter { existingIds.add(it.id) }
+
+            if (fresh.isNotEmpty()) {
+                searchTracks.addAll(fresh)
+                searchPage = pageNow + 1
+                tvSearchHeading.text = "Top Results (${searchTracks.size})"
+                appendSpotifyRows(searchResultsList, fresh, searchRowHolders, searchTracks, fromSearch = true)
+                tvSearchLoader.text = "Scroll down for more songs..."
+                // Auto-prefetch page 2 if page 1 didn't fill the screen so infinite scroll feels seamless!
+                if (pageNow == 1 && searchTracks.size < 10) {
+                    loadNextSearchPage()
+                }
             } else {
-                appendSpotifyRows(searchResultsList, shown, searchRowHolders, shown, fromSearch = true)
+                hasMoreSearch = false
+                if (searchTracks.isEmpty()) {
+                    tvSearchHeading.text = "Top Results (0)"
+                    tvSearchLoader.visibility = View.GONE
+                    searchResultsList.addView(TextView(activity).apply {
+                        text = "No songs found. Try another keyword."
+                        setTextColor(SP_SUB)
+                        textSize = 13f
+                        setPadding(0, dp(14), 0, dp(14))
+                    })
+                } else {
+                    tvSearchLoader.text = "All ${searchTracks.size} results loaded"
+                }
             }
         }
     }
@@ -2073,7 +2174,7 @@ class NovaSpotifyMusicUi(
                 layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(11) }
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
-            loadThumb(iv, resolveArt(track), 96)
+            loadTrackThumb(iv, track, 96)
 
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -2428,7 +2529,7 @@ class NovaSpotifyMusicUi(
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
             }
             val iv = ImageView(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(10) }; scaleType = ImageView.ScaleType.CENTER_CROP }
-            clipRounded(iv, 6); loadThumb(iv, resolveArt(cur), 100)
+            clipRounded(iv, 6); loadTrackThumb(iv, cur, 100)
             val c = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
             c.addView(TextView(activity).apply { text = cur.title; setTextColor(SP_GREEN); textSize = 13.8f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             c.addView(TextView(activity).apply { text = cur.artist; setTextColor(Color.WHITE); textSize = 11.2f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
@@ -2473,7 +2574,7 @@ class NovaSpotifyMusicUi(
                     }
                 }
                 val iv = ImageView(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }; scaleType = ImageView.ScaleType.CENTER_CROP }
-                clipRounded(iv, 5); loadThumb(iv, resolveArt(t), 96)
+                clipRounded(iv, 5); loadTrackThumb(iv, t, 96)
 
                 val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) } }
                 col.addView(TextView(activity).apply { text = t.title; setTextColor(Color.WHITE); textSize = 13.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
@@ -2509,7 +2610,7 @@ class NovaSpotifyMusicUi(
                     setOnClickListener { NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, t) }
                 }
                 val iv = ImageView(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }; scaleType = ImageView.ScaleType.CENTER_CROP }
-                clipRounded(iv, 5); loadThumb(iv, resolveArt(t), 96)
+                clipRounded(iv, 5); loadTrackThumb(iv, t, 96)
 
                 val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) } }
                 col.addView(TextView(activity).apply { text = t.title; setTextColor(Color.WHITE); textSize = 13.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
@@ -2903,7 +3004,7 @@ class NovaSpotifyMusicUi(
         val liked = prefs.isTrackLiked(track.id)
         ivNpHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else Color.WHITE))
         tvNpSavePill.visibility = if (track.isLocal) View.GONE else View.VISIBLE
-        loadThumb(ivNpArt, resolveArt(track), 560)
+        loadTrackThumb(ivNpArt, track, 560)
 
         val pos = NovaMusicEngine.getCurrentPositionMs()
         val dur = NovaMusicEngine.getDurationMs().coerceAtLeast(1)
@@ -3022,7 +3123,7 @@ class NovaSpotifyMusicUi(
                     }
                 }
                 val iv = ImageView(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }; scaleType = ImageView.ScaleType.CENTER_CROP }
-                clipRounded(iv, 5); loadThumb(iv, resolveArt(t), 90)
+                clipRounded(iv, 5); loadTrackThumb(iv, t, 90)
                 val c = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
                 c.addView(TextView(activity).apply { text = t.title; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
                 c.addView(TextView(activity).apply { text = "${if (idx < manSize) "Queued • " else "Auto • "}${t.artist}"; setTextColor(if (idx < manSize) SP_GREEN else SP_SUB); textSize = 10.8f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
@@ -3127,7 +3228,7 @@ class NovaSpotifyMusicUi(
         val liked = prefs.isTrackLiked(track.id)
         btnMiniHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else SP_SUB))
         btnMiniPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
-        loadThumb(ivMiniCover, resolveArt(track), 100)
+        loadTrackThumb(ivMiniCover, track, 100)
         mainHandler.removeCallbacks(progressTicker)
         if (playing && (rootOverlay.visibility == View.VISIBLE || npVisible)) {
             mainHandler.post(progressTicker)
@@ -3229,9 +3330,28 @@ class NovaSpotifyMusicUi(
 
     private fun resolveArt(track: NovaTrack): Any? {
         val cached = NovaMusicEngine.getCachedArtPath(activity, track)
-        if (!cached.isNullOrBlank()) return File(cached)
+        if (!cached.isNullOrBlank() && File(cached).exists()) return File(cached)
+        NovaSpotifyTasteEngine.resolveSavedLocalArtFile(activity, track)?.let { return it }
         if (!track.artworkUrl.isNullOrBlank()) return track.artworkUrl
+        if (track.isLocal) return null // Signal loadTrackThumb to extract/fetch this downloaded song's own photo!
         return prefs.defaultMusicCoverUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+    }
+
+    private fun loadTrackThumb(iv: ImageView, track: NovaTrack, px: Int) {
+        val syncArt = resolveArt(track)
+        if (syncArt != null) {
+            loadThumb(iv, syncArt, px)
+            return
+        }
+        // Downloaded/local song without cached art yet -> show placeholder & extract/fetch its OWN cover immediately!
+        val fallbackUri = prefs.defaultMusicCoverUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+        loadThumb(iv, fallbackUri, px)
+        iv.setTag(R.id.ivAppCosmicBg, track.id)
+        NovaSpotifyTasteEngine.resolveLocalTrackArtAsync(activity, track) { artFile ->
+            if (!activity.isFinishing && !activity.isDestroyed && iv.getTag(R.id.ivAppCosmicBg) == track.id) {
+                loadThumb(iv, artFile, px)
+            }
+        }
     }
 
     private fun loadThumb(iv: ImageView, src: Any?, px: Int) {

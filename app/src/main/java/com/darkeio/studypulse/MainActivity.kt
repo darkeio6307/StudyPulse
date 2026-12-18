@@ -1014,10 +1014,16 @@ class MainActivity : AppCompatActivity() {
             NovaMusicEngine.addListener(novaMusicListener)
             NovaSpotifyTasteEngine.init(this)
             NovaSpotifyTasteEngine.addUiListener(ownerHomeSyncListener)
+            NovaFriendZone.init(this)
         }
 
         if (onlyMusicBoot) {
             safeRun("switchTabMusic") { switchTab(2) }
+            safeRun("onlyMusicRoomInvite") {
+                if (intent?.data?.scheme.equals("novapulse", true) && intent?.data?.host.equals("room", true)) {
+                    handleWidgetLaunchIntent(intent)
+                }
+            }
         } else {
             safeRun("switchTab") { switchTab(0) }
             safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
@@ -10085,7 +10091,13 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             },
             isOnlyMusicMode = { isOnlyMusicModeEnabled() },
-            onSetOnlyMusicMode = { enabled -> setOnlyMusicModeEnabled(enabled) }
+            onSetOnlyMusicMode = { enabled -> setOnlyMusicModeEnabled(enabled) },
+            onJoinRoomCode = { roomCode ->
+                openLiveRoomsAndRadio(0)
+                NovaLiveHub.joinRoomByInviteInput(this, roomCode) { _, msg ->
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
         )
         ui.build(rootFrame, fullPlayerOverlay)
         spotifyMusicUi = ui

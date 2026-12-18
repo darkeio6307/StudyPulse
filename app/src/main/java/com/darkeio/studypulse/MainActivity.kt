@@ -754,6 +754,8 @@ class MainActivity : AppCompatActivity() {
                 "dev_photo" -> {
                     prefs.devPhotoUri = uri.toString()
                     renderDeveloperProfile()
+                    spotifyMusicUi?.refreshProfileUi()
+                    NovaFriendZone.schedulePresencePush()
                     Toast.makeText(this, "Profile photo updated", Toast.LENGTH_SHORT).show()
                 }
                 "widget_photo" -> {
@@ -1019,8 +1021,9 @@ class MainActivity : AppCompatActivity() {
 
         if (onlyMusicBoot) {
             safeRun("switchTabMusic") { switchTab(2) }
-            safeRun("onlyMusicRoomInvite") {
-                if (intent?.data?.scheme.equals("novapulse", true) && intent?.data?.host.equals("room", true)) {
+            safeRun("onlyMusicDeepLinks") {
+                val u = intent?.data
+                if (u != null && (u.host.equals("room", true) || u.host.equals("playlist", true) || !u.getQueryParameter("room").isNullOrBlank() || !u.getQueryParameter("playlist").isNullOrBlank())) {
                     handleWidgetLaunchIntent(intent)
                 }
             }
@@ -10097,6 +10100,10 @@ class MainActivity : AppCompatActivity() {
                 NovaLiveHub.joinRoomByInviteInput(this, roomCode) { _, msg ->
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 }
+            },
+            onPickProfilePhoto = {
+                pickingMode = "dev_photo"
+                mediaPicker.launch(arrayOf("image/*"))
             }
         )
         ui.build(rootFrame, fullPlayerOverlay)
@@ -11786,6 +11793,16 @@ class MainActivity : AppCompatActivity() {
 
             // 1a. Direct Return-to-App Quiz Sync Deep-Link (novapulse://quiz?quiz_sync=1&score=... OR https://...?quiz_sync=1)
             // System quiz sync deep-links removed in OMEGA-22
+
+            // 1b. Shared Music Playlist Deep-Link (novapulse://playlist?id=... OR https://getnovapulse.vercel.app/?playlist=...)
+            val plCodeParam = incomingData.getQueryParameter("playlist")
+                ?: if (scheme == "novapulse" && host == "playlist") incomingData.getQueryParameter("id") else null
+            if (!plCodeParam.isNullOrBlank()) {
+                intent.data = null
+                switchTab(2)
+                ensureSpotifyMusicUi()?.importAndOpenSharedPlaylist(plCodeParam)
+                return
+            }
 
             // 2. Live Music Room Invite Link (strictly requires room scheme/path/query so PYQ links never collide!)
             val hasRoomQuery = !incomingData.getQueryParameter("room").isNullOrBlank()

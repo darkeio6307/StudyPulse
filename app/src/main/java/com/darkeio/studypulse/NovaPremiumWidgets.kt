@@ -1963,14 +1963,14 @@ object NovaPremiumWidgetsHub {
         return bmp
     }
 
-    // #10: EDITABLE CUSTOM ID CARD (2x2 — Standard + Luxury Gold/Holo VIP Edition for Pro / Lifetime / Admin!)
+    // #10: EDITABLE CUSTOM ID CARD (2x2 — Flagship Brushed-Gold Metal VIP Edition + Clean Standard Edition)
     fun renderProfileRankCard(ctx: Context, wDp: Int = 168, hDp: Int = 168): Bitmap {
         val (w, h) = computeCanvasSize(wDp, hDp, 600)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = resolveStyle(ctx)
         val m = minOf(w, h).toFloat()
-        val pad = m * 0.024f
+        val pad = m * 0.022f
         val rect = RectF(pad, pad, w - pad, h - pad)
         val bgPhotoUri = getWidgetPhotoUri(ctx, "wid_profile_rank")
         val hasBg = bgPhotoUri.isNotBlank()
@@ -1981,10 +1981,13 @@ object NovaPremiumWidgetsHub {
         val isBasic = NovaPremiumSystem.hasBasicAccess(ctx)
         val isFounder = NovaPremiumSystem.isAdminUser() && NovaPremiumSystem.getAdminPreviewOverride(ctx) == "real"
         val isLife = NovaPremiumSystem.isLifetimeVip(ctx)
+        val hasWm = NovaPremiumSystem.resolveWatermarkText(ctx).isNotBlank()
 
-        val goldLight = Color.parseColor("#FEF08A")
-        val goldMid = Color.parseColor("#F59E0B")
-        val goldDeep = Color.parseColor("#B45309")
+        val goldBright = Color.parseColor("#FEF9C3")
+        val goldLight = Color.parseColor("#FDE047")
+        val goldMid = Color.parseColor("#EAB308")
+        val goldWarm = Color.parseColor("#CA8A04")
+        val goldDeep = Color.parseColor("#854D0E")
         val accentMain = if (isVip) goldMid else st.c2
         val accentSec = if (isVip) goldLight else st.c1
 
@@ -1992,47 +1995,128 @@ object NovaPremiumWidgetsHub {
         val dpUri = PrefsManager(ctx).devPhotoUri
         val xpFrac = (cid.progressPct / 100f).coerceIn(0.05f, 1f)
 
-        drawPremiumCardShell(ctx, c, rect, m * 0.14f, st, photoUri = bgPhotoUri, scrimAlpha = 165, showWatermark = true) { canvas ->
-            // Prismatic Foil Ribbons (extra rich champagne-gold shimmer for VIP/Pro/Admin!)
-            val foil1 = Path().apply {
-                moveTo(w * 0.42f, pad); lineTo(w * 0.64f, pad)
-                lineTo(w * 0.20f, h - pad); lineTo(w * 0.02f, h - pad); close()
+        drawPremiumCardShell(
+            ctx = ctx,
+            c = c,
+            rect = rect,
+            radius = m * 0.135f,
+            sp = st,
+            photoUri = bgPhotoUri,
+            scrimAlpha = if (isVip) 184 else 165,
+            showWatermark = true
+        ) { canvas ->
+            if (isVip) {
+                canvas.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = LinearGradient(
+                        rect.left, rect.top, rect.right, rect.bottom,
+                        intArrayOf(
+                            Color.argb(66, 250, 204, 21),
+                            Color.argb(16, 12, 14, 22),
+                            Color.argb(42, 180, 83, 9)
+                        ),
+                        floatArrayOf(0f, 0.52f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
+                val traceP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = 1.6f
+                    this.color = Color.argb(40, 253, 224, 71)
+                }
+                val nodeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.FILL
+                    this.color = Color.argb(60, 253, 224, 71)
+                }
+                val t1 = Path().apply {
+                    moveTo(w * 0.56f, h * 0.76f)
+                    lineTo(w * 0.66f, h * 0.67f)
+                    lineTo(w * 0.66f, h * 0.54f)
+                    lineTo(w * 0.78f, h * 0.44f)
+                }
+                val t2 = Path().apply {
+                    moveTo(w * 0.68f, h * 0.76f)
+                    lineTo(w * 0.77f, h * 0.67f)
+                    lineTo(w * 0.87f, h * 0.67f)
+                }
+                val t3 = Path().apply {
+                    moveTo(w * 0.44f, h * 0.76f)
+                    lineTo(w * 0.52f, h * 0.68f)
+                    lineTo(w * 0.52f, h * 0.60f)
+                }
+                canvas.drawPath(t1, traceP)
+                canvas.drawPath(t2, traceP)
+                canvas.drawPath(t3, traceP)
+                canvas.drawCircle(w * 0.78f, h * 0.44f, 3.4f, nodeP)
+                canvas.drawCircle(w * 0.87f, h * 0.67f, 3.4f, nodeP)
+                canvas.drawCircle(w * 0.52f, h * 0.60f, 3.0f, nodeP)
+            } else {
+                val sheen = Path().apply {
+                    moveTo(w * 0.48f, pad); lineTo(w * 0.68f, pad)
+                    lineTo(w * 0.24f, h - pad); lineTo(w * 0.06f, h - pad); close()
+                }
+                canvas.drawPath(sheen, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.argb(20, 255, 255, 255)
+                })
             }
-            val foil2 = Path().apply {
-                moveTo(w * 0.72f, pad); lineTo(w * 0.82f, pad)
-                lineTo(w * 0.38f, h - pad); lineTo(w * 0.28f, h - pad); close()
-            }
-            canvas.drawPath(foil1, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.shader = LinearGradient(
-                    pad, pad, w - pad, h - pad,
-                    if (isVip) Color.argb(42, 254, 240, 138) else Color.argb(28, 56, 189, 248),
-                    if (isVip) Color.argb(34, 245, 158, 11) else Color.argb(26, 244, 114, 182),
-                    Shader.TileMode.CLAMP
-                )
-            })
-            canvas.drawPath(foil2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = if (isVip) Color.argb(28, 254, 240, 138) else Color.argb(18, 255, 255, 255)
-            })
+
+            // Inner metallic double-bevel frame lifted cleanly ABOVE bottom micro-watermark so ZERO overlap!
+            val innerSide = m * 0.038f
+            val innerTop = m * 0.038f
+            val innerBottom = if (hasWm) m * 0.062f else m * 0.038f
+            val innerR = RectF(
+                rect.left + innerSide,
+                rect.top + innerTop,
+                rect.right - innerSide,
+                rect.bottom - innerBottom
+            )
 
             if (isVip) {
-                // Luxury Inner Double-Bevel Champagne-Gold Frame for Premium VIP ID Card!
-                val innerInset = m * 0.042f
-                val innerR = RectF(rect.left + innerInset, rect.top + innerInset, rect.right - innerInset, rect.bottom - innerInset)
-                canvas.drawRoundRect(innerR, m * 0.11f, m * 0.11f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.style = Paint.Style.STROKE; this.strokeWidth = 2.0f
-                    this.shader = LinearGradient(innerR.left, innerR.top, innerR.right, innerR.bottom, intArrayOf(goldLight, Color.argb(70, 255, 255, 255), goldMid, goldDeep), floatArrayOf(0f, 0.35f, 0.72f, 1f), Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(
+                    RectF(rect.left + 2f, rect.top + 2f, rect.right - 2f, rect.bottom - 2f),
+                    m * 0.132f, m * 0.132f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        this.style = Paint.Style.STROKE
+                        this.strokeWidth = 3.2f
+                        this.shader = LinearGradient(
+                            rect.left, rect.top, rect.right, rect.bottom,
+                            intArrayOf(goldBright, goldMid, goldDeep, goldLight),
+                            floatArrayOf(0f, 0.36f, 0.70f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                )
+                canvas.drawRoundRect(innerR, m * 0.095f, m * 0.095f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = 1.9f
+                    this.shader = LinearGradient(
+                        innerR.left, innerR.top, innerR.right, innerR.bottom,
+                        intArrayOf(goldLight, Color.argb(85, 255, 255, 255), goldMid, goldDeep),
+                        floatArrayOf(0f, 0.34f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
                 })
-                // Soft warm gold corner radiance behind VIP avatar
-                canvas.drawCircle(w * 0.24f, h * 0.30f, m * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = RadialGradient(w * 0.24f, h * 0.30f, m * 0.34f, Color.argb(56, 250, 204, 21), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                val rvOff = m * 0.024f
+                val rvR = m * 0.006f
+                val rvPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(175, 254, 240, 138) }
+                canvas.drawCircle(innerR.left + rvOff, innerR.top + rvOff, rvR, rvPaint)
+                canvas.drawCircle(innerR.right - rvOff, innerR.top + rvOff, rvR, rvPaint)
+                canvas.drawCircle(innerR.left + rvOff, innerR.bottom - rvOff, rvR, rvPaint)
+                canvas.drawCircle(innerR.right - rvOff, innerR.bottom - rvOff, rvR, rvPaint)
+
+                canvas.drawCircle(w * 0.23f, h * 0.31f, m * 0.30f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = RadialGradient(
+                        w * 0.23f, h * 0.31f, m * 0.30f,
+                        Color.argb(58, 250, 204, 21),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP
+                    )
                 })
             }
 
-            val leftX = pad + m * 0.072f
-            val rightX = w - pad - m * 0.072f
-            val headY = pad + m * 0.100f
+            val leftX = innerR.left + m * 0.048f
+            val rightX = innerR.right - m * 0.048f
+            val headY = innerR.top + m * 0.068f
 
-            // Top-left Tier Identity Status Dot + Title
             val tierTag = when {
                 isFounder -> "FOUNDER ADMIN"
                 isLife -> "LIFETIME VIP"
@@ -2040,25 +2124,28 @@ object NovaPremiumWidgetsHub {
                 isBasic -> "BASIC PASS"
                 else -> "CUSTOM ID"
             }
-            canvas.drawCircle(leftX + m * 0.012f, headY - m * 0.010f, m * 0.013f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawCircle(leftX + m * 0.010f, headY - m * 0.010f, m * 0.011f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = if (isVip) goldLight else if (isBasic) Color.parseColor("#38BDF8") else Color.parseColor("#34D399")
             })
-            canvas.drawText(tierTag, leftX + m * 0.038f, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = if (isVip) goldLight else st.textSub
-                this.textSize = m * 0.032f; this.letterSpacing = 0.12f
+            canvas.drawText(tierTag, leftX + m * 0.032f, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = if (isVip) goldBright else st.textSub
+                this.textSize = m * 0.030f
+                this.letterSpacing = 0.11f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             })
-            canvas.drawText(cid.idCode.uppercase(Locale.ENGLISH), rightX, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = accentMain; this.textSize = m * 0.032f; this.letterSpacing = 0.10f
-                this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.RIGHT
+            canvas.drawText(cid.idCode.uppercase(Locale.ENGLISH).take(12), rightX, headY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = if (isVip) goldLight else accentMain
+                this.textSize = m * 0.029f
+                this.letterSpacing = 0.10f
+                this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                this.textAlign = Paint.Align.RIGHT
             })
 
-            // Avatar DP with Gold Halo Ring for VIP
-            val r = m * 0.145f
-            val dpCx = leftX + r + m * 0.006f
-            val dpCy = headY + m * 0.078f + r
+            val r = m * 0.136f
+            val dpCx = leftX + r + m * 0.008f
+            val dpCy = headY + m * 0.088f + r
 
-            val dpPath = Path().apply { addCircle(dpCx, dpCy, r - 3f, Path.Direction.CW) }
+            val dpPath = Path().apply { addCircle(dpCx, dpCy, r - 4f, Path.Direction.CW) }
             canvas.save(); canvas.clipPath(dpPath)
             val dpBmp = loadSampledPhoto(ctx, dpUri, (r * 2.4f).toInt(), (r * 2.4f).toInt())
             if (dpBmp != null) {
@@ -2066,11 +2153,16 @@ object NovaPremiumWidgetsHub {
                 dpBmp.recycle()
             } else {
                 canvas.drawRect(RectF(dpCx - r, dpCy - r, dpCx + r, dpCy + r), Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = LinearGradient(dpCx - r, dpCy - r, dpCx + r, dpCy + r, Color.parseColor("#182032"), Color.parseColor("#05060A"), Shader.TileMode.CLAMP)
+                    this.shader = LinearGradient(
+                        dpCx - r, dpCy - r, dpCx + r, dpCy + r,
+                        Color.parseColor("#182032"), Color.parseColor("#05060A"), Shader.TileMode.CLAMP
+                    )
                 })
                 val initP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.color = if (isVip) goldLight else Color.WHITE; this.textSize = r * 0.85f
-                    this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); this.textAlign = Paint.Align.CENTER
+                    this.color = if (isVip) goldLight else Color.WHITE
+                    this.textSize = r * 0.85f
+                    this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    this.textAlign = Paint.Align.CENTER
                 }
                 val fmI = initP.fontMetrics
                 canvas.drawText(cid.displayName.take(1).uppercase(Locale.ENGLISH), dpCx, dpCy - (fmI.ascent + fmI.descent) / 2f, initP)
@@ -2078,129 +2170,206 @@ object NovaPremiumWidgetsHub {
             canvas.restore()
 
             canvas.drawCircle(dpCx, dpCy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE; this.strokeWidth = m * (if (isVip) 0.014f else 0.011f)
+                this.style = Paint.Style.STROKE
+                this.strokeWidth = m * (if (isVip) 0.013f else 0.010f)
                 this.shader = LinearGradient(dpCx - r, dpCy - r, dpCx + r, dpCy + r, accentSec, accentMain, Shader.TileMode.CLAMP)
             })
+            if (isVip) {
+                canvas.drawCircle(dpCx, dpCy, r + m * 0.011f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = 1.6f
+                    this.color = Color.argb(115, 254, 240, 138)
+                })
+            }
 
             if (cid.showCrown || isVip) {
-                val crS = m * 0.038f; val crY = dpCy - r - crS * 0.52f
+                val crS = m * 0.034f
+                val crY = dpCy - r - crS * 0.62f
                 val cr = Path().apply {
-                    moveTo(dpCx - crS * 0.95f, crY + crS * 0.45f); lineTo(dpCx - crS * 1.1f, crY - crS * 0.45f)
-                    lineTo(dpCx - crS * 0.38f, crY + crS * 0.06f); lineTo(dpCx, crY - crS * 0.72f)
-                    lineTo(dpCx + crS * 0.38f, crY + crS * 0.06f); lineTo(dpCx + crS * 1.1f, crY - crS * 0.45f)
-                    lineTo(dpCx + crS * 0.95f, crY + crS * 0.45f); close()
+                    moveTo(dpCx - crS * 0.92f, crY + crS * 0.44f)
+                    lineTo(dpCx - crS * 1.05f, crY - crS * 0.40f)
+                    lineTo(dpCx - crS * 0.38f, crY + crS * 0.05f)
+                    lineTo(dpCx, crY - crS * 0.72f)
+                    lineTo(dpCx + crS * 0.38f, crY + crS * 0.05f)
+                    lineTo(dpCx + crS * 1.05f, crY - crS * 0.40f)
+                    lineTo(dpCx + crS * 0.92f, crY + crS * 0.44f)
+                    close()
                 }
                 canvas.drawPath(cr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = LinearGradient(dpCx - crS, crY - crS, dpCx + crS, crY + crS, goldLight, goldMid, Shader.TileMode.CLAMP)
+                    this.shader = LinearGradient(dpCx - crS, crY - crS, dpCx + crS, crY + crS, goldBright, goldWarm, Shader.TileMode.CLAMP)
                 })
             }
 
-            // Right Slashed Badge Plate + Metallic EMV Smart Chip (for VIP!)
-            val plateL = dpCx + r + m * 0.052f
+            // RIGHT PANEL: Luxury Rounded Brushed-Gold Capsule Plate + Symmetrical EMV Chip & Class Pill!
+            val plateL = dpCx + r + m * 0.056f
             val plateTop = dpCy - r + m * 0.008f
-            val plateH = m * 0.145f
-            val slash = m * 0.030f
-            val platePath = Path().apply {
-                moveTo(plateL + slash, plateTop); lineTo(rightX, plateTop)
-                lineTo(rightX - slash, plateTop + plateH); lineTo(plateL, plateTop + plateH); close()
-            }
-            canvas.drawPath(platePath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.shader = LinearGradient(plateL, plateTop, rightX, plateTop + plateH, accentMain, accentSec, Shader.TileMode.CLAMP)
+            val plateH = m * 0.132f
+            val plateRect = RectF(plateL, plateTop, rightX, plateTop + plateH)
+            val plateRad = plateH * 0.48f
+
+            canvas.drawRoundRect(plateRect, plateRad, plateRad, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.shader = LinearGradient(
+                    plateRect.left, plateRect.top, plateRect.right, plateRect.bottom,
+                    if (isVip) intArrayOf(goldBright, goldLight, goldMid, goldWarm)
+                    else intArrayOf(accentSec, accentMain),
+                    if (isVip) floatArrayOf(0f, 0.32f, 0.70f, 1f) else null,
+                    Shader.TileMode.CLAMP
+                )
             })
-            val plateInk = NovaWidgetEffectsEngine.contrastTextOn(accentMain)
+            canvas.drawRoundRect(
+                RectF(plateRect.left + 2.5f, plateRect.top + 2.5f, plateRect.right - 2.5f, plateRect.bottom - 2.5f),
+                plateRad - 2f, plateRad - 2f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = 1.6f
+                    this.color = Color.argb(120, 255, 255, 255)
+                }
+            )
+            val plateInk = if (isVip) Color.parseColor("#181003") else NovaWidgetEffectsEngine.contrastTextOn(accentMain)
             val rkTxt = cid.badgePlate.uppercase(Locale.ENGLISH).take(10)
             val rkP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = plateInk; this.textSize = if (rkTxt.length > 7) m * 0.050f else m * 0.062f
-                this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); this.textAlign = Paint.Align.CENTER
+                this.color = plateInk
+                this.textSize = if (rkTxt.length > 7) m * 0.048f else m * 0.060f
+                this.letterSpacing = 0.06f
+                this.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+                this.textAlign = Paint.Align.CENTER
             }
             val fmR = rkP.fontMetrics
-            canvas.drawText(rkTxt, (plateL + rightX) / 2f, (plateTop + plateH / 2f) - (fmR.ascent + fmR.descent) / 2f, rkP)
+            canvas.drawText(rkTxt, plateRect.centerX(), plateRect.centerY() - (fmR.ascent + fmR.descent) / 2f, rkP)
 
-            val coinTop = plateTop + plateH + m * 0.026f
-            val coinH = m * 0.072f
+            val subTop = plateRect.bottom + m * 0.036f
+            val subH = m * 0.076f
             if (isVip) {
-                // Draw Luxury Metallic Gold EMV Smart Chip next to Mini Pill!
-                val chipW = m * 0.095f
-                val chipR = RectF(plateL, coinTop, plateL + chipW, coinTop + coinH)
-                canvas.drawRoundRect(chipR, 9f, 9f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = LinearGradient(chipR.left, chipR.top, chipR.right, chipR.bottom, goldLight, goldMid, Shader.TileMode.CLAMP)
+                val chipW = m * 0.104f
+                val chipR = RectF(plateL, subTop, plateL + chipW, subTop + subH)
+                canvas.drawRoundRect(chipR, m * 0.016f, m * 0.016f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = LinearGradient(chipR.left, chipR.top, chipR.right, chipR.bottom, goldBright, goldWarm, Shader.TileMode.CLAMP)
                 })
-                val chLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(150, 120, 53, 15); this.strokeWidth = 1.6f }
+                canvas.drawRoundRect(chipR, m * 0.016f, m * 0.016f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE; this.strokeWidth = 1.5f; this.color = goldDeep
+                })
+                val chLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.argb(165, 92, 42, 8); this.strokeWidth = 1.6f; this.style = Paint.Style.STROKE
+                }
                 canvas.drawLine(chipR.left + chipW * 0.34f, chipR.top + 3f, chipR.left + chipW * 0.34f, chipR.bottom - 3f, chLine)
                 canvas.drawLine(chipR.left + chipW * 0.66f, chipR.top + 3f, chipR.left + chipW * 0.66f, chipR.bottom - 3f, chLine)
                 canvas.drawLine(chipR.left + 3f, chipR.centerY(), chipR.right - 3f, chipR.centerY(), chLine)
+                canvas.drawRoundRect(
+                    RectF(chipR.left + chipW * 0.34f, chipR.top + subH * 0.28f, chipR.left + chipW * 0.66f, chipR.bottom - subH * 0.28f),
+                    3f, 3f, chLine
+                )
 
-                val coinR = RectF(chipR.right + m * 0.022f, coinTop, rightX, coinTop + coinH)
-                drawGlassPill(canvas, coinR, cid.miniPill.uppercase(Locale.ENGLISH).take(9), m * 0.029f, goldLight, isLightCard = false, filledAccent = false)
+                val pillR = RectF(chipR.right + m * 0.024f, subTop, rightX, subTop + subH)
+                canvas.drawRoundRect(pillR, subH / 2f, subH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.argb(175, 9, 12, 20)
+                })
+                canvas.drawRoundRect(pillR, subH / 2f, subH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE; this.strokeWidth = 1.6f; this.color = Color.argb(190, 234, 179, 8)
+                })
+                val pillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = goldBright
+                    this.textSize = m * 0.028f
+                    this.letterSpacing = 0.08f
+                    this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    this.textAlign = Paint.Align.CENTER
+                }
+                val fmP = pillP.fontMetrics
+                canvas.drawText(
+                    cid.miniPill.uppercase(Locale.ENGLISH).take(10),
+                    pillR.centerX(),
+                    pillR.centerY() - (fmP.ascent + fmP.descent) / 2f,
+                    pillP
+                )
             } else {
-                val coinR = RectF(plateL, coinTop, rightX, coinTop + coinH)
-                drawGlassPill(canvas, coinR, cid.miniPill.uppercase(Locale.ENGLISH).take(12), m * 0.031f, Color.parseColor("#FACC15"), isLightCard = false, filledAccent = false)
+                val pillR = RectF(plateL, subTop, rightX, subTop + subH)
+                drawGlassPill(canvas, pillR, cid.miniPill.uppercase(Locale.ENGLISH).take(12), m * 0.030f, Color.parseColor("#38BDF8"), isLightCard = false, filledAccent = false)
             }
 
-            // Display Name + Gold Verified Checkmark Badge for VIP!
             val nameY = dpCy + r + m * 0.098f
             val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.textSize = m * 0.070f; this.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                this.textSize = m * 0.068f
+                this.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 if (isVip) {
-                    this.shader = LinearGradient(leftX, nameY - 30f, rightX, nameY, Color.WHITE, goldLight, Shader.TileMode.CLAMP)
+                    this.shader = LinearGradient(leftX, nameY - 28f, rightX, nameY, Color.WHITE, goldBright, Shader.TileMode.CLAMP)
                 } else {
                     this.color = fgMain
                 }
             }
-            val availNameW = (rightX - leftX) - (if (isVip) m * 0.075f else 0f)
+            val availNameW = (rightX - leftX) - (if (isVip) m * 0.078f else 0f)
             val drawnName = LiquidGlassWidgetPainter.ellipsizeText(cid.displayName, nameP, availNameW)
             canvas.drawText(drawnName, leftX, nameY, nameP)
 
             if (isVip) {
-                val vCx = (leftX + nameP.measureText(drawnName) + m * 0.042f).coerceAtMost(rightX - m * 0.024f)
-                val vCy = nameY - m * 0.024f
+                val vCx = (leftX + nameP.measureText(drawnName) + m * 0.044f).coerceAtMost(rightX - m * 0.024f)
+                val vCy = nameY - m * 0.023f
                 val vR = m * 0.024f
                 canvas.drawCircle(vCx, vCy, vR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.shader = LinearGradient(vCx - vR, vCy - vR, vCx + vR, vCy + vR, goldLight, goldMid, Shader.TileMode.CLAMP)
+                    this.shader = LinearGradient(vCx - vR, vCy - vR, vCx + vR, vCy + vR, goldBright, goldMid, Shader.TileMode.CLAMP)
                 })
                 val tick = Path().apply {
-                    moveTo(vCx - vR * 0.45f, vCy + vR * 0.02f)
-                    lineTo(vCx - vR * 0.08f, vCy + vR * 0.38f)
-                    lineTo(vCx + vR * 0.48f, vCy - vR * 0.36f)
+                    moveTo(vCx - vR * 0.44f, vCy + vR * 0.02f)
+                    lineTo(vCx - vR * 0.08f, vCy + vR * 0.36f)
+                    lineTo(vCx + vR * 0.46f, vCy - vR * 0.34f)
                 }
                 canvas.drawPath(tick, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.style = Paint.Style.STROKE; this.strokeWidth = 3.2f; this.strokeCap = Paint.Cap.ROUND; this.strokeJoin = Paint.Join.ROUND
-                    this.color = Color.parseColor("#040812")
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = 3.2f
+                    this.strokeCap = Paint.Cap.ROUND
+                    this.strokeJoin = Paint.Join.ROUND
+                    this.color = Color.parseColor("#140D02")
                 })
             }
 
             val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = accentMain; this.textSize = m * 0.033f; this.letterSpacing = 0.08f
+                this.color = if (isVip) Color.parseColor("#FDE68A") else accentMain
+                this.textSize = m * 0.031f
+                this.letterSpacing = 0.09f
                 this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             }
-            canvas.drawText(LiquidGlassWidgetPainter.ellipsizeText(cid.roleText.uppercase(Locale.ENGLISH), subP, rightX - leftX), leftX, nameY + m * 0.050f, subP)
+            canvas.drawText(
+                LiquidGlassWidgetPainter.ellipsizeText(cid.roleText.uppercase(Locale.ENGLISH), subP, rightX - leftX),
+                leftX,
+                nameY + m * 0.048f,
+                subP
+            )
 
-            // Segmented Progress Rail (Gold gradient for VIP!)
-            val barY = h - pad - m * 0.155f
-            val barH = m * 0.023f
-            val cells = 10; val cGap = m * 0.011f
+            val barY = innerR.bottom - m * 0.125f
+            val barH = m * 0.022f
+            val cells = 10
+            val cGap = m * 0.012f
             val cellW = ((rightX - leftX) - cGap * (cells - 1)) / cells
             val litCells = (xpFrac * cells).roundToInt().coerceIn(0, cells)
-            val xpP = Paint(Paint.ANTI_ALIAS_FLAG)
+            val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
+            val strokeCellP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                this.strokeWidth = 1.4f
+                this.color = if (isVip) Color.argb(95, 250, 204, 21) else Color.argb(65, 255, 255, 255)
+            }
             for (ci in 0 until cells) {
                 val sx = leftX + ci * (cellW + cGap)
+                val segR = RectF(sx, barY, sx + cellW, barY + barH)
                 if (ci < litCells) {
-                    xpP.shader = LinearGradient(leftX, 0f, rightX, 0f, accentMain, accentSec, Shader.TileMode.CLAMP)
+                    fillP.shader = LinearGradient(leftX, 0f, rightX, 0f, accentMain, accentSec, Shader.TileMode.CLAMP)
+                    canvas.drawRoundRect(segR, barH / 2f, barH / 2f, fillP)
                 } else {
-                    xpP.shader = null
-                    xpP.color = Color.argb(46, 255, 255, 255)
+                    fillP.shader = null
+                    fillP.color = Color.argb(42, 255, 255, 255)
+                    canvas.drawRoundRect(segR, barH / 2f, barH / 2f, fillP)
+                    canvas.drawRoundRect(segR, barH / 2f, barH / 2f, strokeCellP)
                 }
-                canvas.drawRoundRect(RectF(sx, barY, sx + cellW, barY + barH), barH / 2f, barH / 2f, xpP)
             }
 
-            val footY = h - pad - m * 0.082f
+            val footY = innerR.bottom - m * 0.046f
             val footP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = fgSub; this.textSize = m * 0.034f; this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                this.color = fgSub
+                this.textSize = m * 0.031f
+                this.letterSpacing = 0.06f
+                this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             }
             canvas.drawText(cid.leftStat.uppercase(Locale.ENGLISH).take(14), leftX, footY, footP)
             footP.textAlign = Paint.Align.RIGHT
-            footP.color = if (isVip) goldLight else Color.parseColor("#34D399")
-            canvas.drawText(cid.rightStat.uppercase(Locale.ENGLISH).take(14), rightX, footY, footP)
+            footP.color = if (isVip) goldBright else Color.parseColor("#34D399")
+            canvas.drawText(cid.rightStat.uppercase(Locale.ENGLISH).take(16), rightX, footY, footP)
         }
         return bmp
     }

@@ -2,7 +2,11 @@ package com.darkeio.studypulse
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Dialog
 import android.content.ClipData
+import android.graphics.drawable.ColorDrawable
+import android.view.Window
+import android.view.WindowManager
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
@@ -1875,12 +1879,12 @@ object NovaLiveHub {
         c.drawText(spacedCode, 148f, 1114f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 62f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
         c.drawText("getnovapulse.vercel.app/?room=${room.code}", 148f, 1158f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 214, 220, 236); textSize = 21f })
 
-        // Stylized Pass QR Box on right
-        val qrSize = 136f
-        val qrL = passRect.right - qrSize - 26f
+        // 100% REAL Scannable QR Pass Box on right (encodes full room invite URL!)
+        val qrSize = 152f
+        val qrL = passRect.right - qrSize - 20f
         val qrT = passRect.centerY() - qrSize / 2f
-        c.drawRoundRect(RectF(qrL, qrT, qrL + qrSize, qrT + qrSize), 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(245, 255, 255, 255) })
-        drawStylizedQrMatrix(c, qrL + 14f, qrT + 14f, 108f, room.code)
+        c.drawRoundRect(RectF(qrL, qrT, qrL + qrSize, qrT + qrSize), 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        drawRealQrCode(c, qrL + 11f, qrT + 11f, qrSize - 22f, roomInviteUrl(room.code))
 
         // Footer Note
         c.drawText(ellipsizeText(footerNote, 52), w / 2f, 1236f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1890,29 +1894,639 @@ object NovaLiveHub {
         return bmp
     }
 
-    private fun drawStylizedQrMatrix(c: Canvas, ox: Float, oy: Float, size: Float, seedText: String) {
-        val n = 12
-        val cell = size / n
-        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0D0F16") }
-        val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    // ================= 100% REAL ISO/IEC 18004 SCANNABLE QR CODE ENGINE (VERSIONS 1..5, EC LEVEL L) =================
 
-        fun finder(gx: Int, gy: Int) {
-            val fx = ox + gx * cell; val fy = oy + gy * cell
-            c.drawRoundRect(RectF(fx, fy, fx + 3 * cell, fy + 3 * cell), 4f, 4f, dark)
-            c.drawRect(fx + cell * 0.55f, fy + cell * 0.55f, fx + cell * 2.45f, fy + cell * 2.45f, white)
-            c.drawRect(fx + cell * 1.0f, fy + cell * 1.0f, fx + cell * 2.0f, fy + cell * 2.0f, dark)
+    private val qrGfExp = IntArray(512).also { exp ->
+        var x = 1
+        for (i in 0 until 255) {
+            exp[i] = x
+            x = x shl 1
+            if ((x and 0x100) != 0) x = x xor 0x11D
         }
-        finder(0, 0); finder(n - 3, 0); finder(0, n - 3)
-        val rnd = Random(seedText.hashCode().toLong())
-        for (gy in 0 until n) {
-            for (gx in 0 until n) {
-                if ((gx < 4 && gy < 4) || (gx >= n - 4 && gy < 4) || (gx < 4 && gy >= n - 4)) continue
-                if (rnd.nextFloat() > 0.44f) {
-                    val rx = ox + gx * cell + 1f; val ry = oy + gy * cell + 1f
-                    c.drawRoundRect(RectF(rx, ry, rx + cell - 2f, ry + cell - 2f), 2f, 2f, dark)
+        for (i in 255 until 512) exp[i] = exp[i - 255]
+    }
+
+    private val qrGfLog = IntArray(256).also { log ->
+        for (i in 0 until 255) log[qrGfExp[i]] = i
+    }
+
+    private fun qrGfMul(a: Int, b: Int): Int =
+        if (a == 0 || b == 0) 0 else qrGfExp[qrGfLog[a] + qrGfLog[b]]
+
+    private fun qrReedSolomonEncode(dataBytes: IntArray, ecLen: Int): IntArray {
+        var gen = intArrayOf(1)
+        for (i in 0 until ecLen) {
+            val nxt = IntArray(gen.size + 1)
+            val alpha = qrGfExp[i]
+            for (j in gen.indices) {
+                nxt[j] = nxt[j] xor gen[j]
+                nxt[j + 1] = nxt[j + 1] xor qrGfMul(gen[j], alpha)
+            }
+            gen = nxt
+        }
+        val rem = IntArray(dataBytes.size + ecLen)
+        System.arraycopy(dataBytes, 0, rem, 0, dataBytes.size)
+        for (i in dataBytes.indices) {
+            val coef = rem[i]
+            if (coef != 0) {
+                for (j in 1 until gen.size) {
+                    rem[i + j] = rem[i + j] xor qrGfMul(gen[j], coef)
                 }
             }
         }
+        return rem.copyOfRange(dataBytes.size, rem.size)
+    }
+
+    private fun encodeRealQrMatrix(content: String): Array<BooleanArray> {
+        val rawFull = content.toByteArray(Charsets.UTF_8)
+        // Versions 1..5 EC Level L (single block): (ver, size, dataCw, ecCw, alignPos)
+        val specs = arrayOf(
+            intArrayOf(1, 21, 19, 7, 0),
+            intArrayOf(2, 25, 34, 10, 18),
+            intArrayOf(3, 29, 55, 15, 22),
+            intArrayOf(4, 33, 80, 20, 26),
+            intArrayOf(5, 37, 108, 26, 30)
+        )
+        var chosen = specs.last()
+        for (sp in specs) {
+            if (rawFull.size <= sp[2] - 2) {
+                chosen = sp
+                break
+            }
+        }
+        val ver = chosen[0]
+        val size = chosen[1]
+        val dataCw = chosen[2]
+        val ecCw = chosen[3]
+        val alignEnd = chosen[4]
+        val raw = if (rawFull.size > dataCw - 2) rawFull.copyOf(dataCw - 2) else rawFull
+
+        val bits = ArrayList<Int>(dataCw * 8)
+        fun pushBits(value: Int, count: Int) {
+            for (k in count - 1 downTo 0) bits.add((value ushr k) and 1)
+        }
+        pushBits(0b0100, 4) // Byte mode
+        pushBits(raw.size, 8)
+        for (b in raw) pushBits(b.toInt() and 0xFF, 8)
+        val capBits = dataCw * 8
+        pushBits(0, minOf(4, capBits - bits.size))
+        while (bits.size % 8 != 0) bits.add(0)
+
+        val codewords = IntArray(dataCw)
+        var cwIdx = 0
+        var bi = 0
+        while (bi < bits.size && cwIdx < dataCw) {
+            var v = 0
+            for (j in 0 until 8) v = (v shl 1) or bits[bi + j]
+            codewords[cwIdx++] = v
+            bi += 8
+        }
+        var pi = 0
+        while (cwIdx < dataCw) {
+            codewords[cwIdx++] = if ((pi and 1) == 0) 0xEC else 0x11
+            pi++
+        }
+
+        val ec = qrReedSolomonEncode(codewords, ecCw)
+        val allCw = IntArray(dataCw + ecCw)
+        System.arraycopy(codewords, 0, allCw, 0, dataCw)
+        System.arraycopy(ec, 0, allCw, dataCw, ecCw)
+
+        val mat = Array(size) { BooleanArray(size) }
+        val isFunc = Array(size) { BooleanArray(size) }
+
+        fun setFunc(x: Int, y: Int, dark: Boolean) {
+            if (x in 0 until size && y in 0 until size) {
+                mat[y][x] = dark
+                isFunc[y][x] = true
+            }
+        }
+
+        fun drawFinder(cx: Int, cy: Int) {
+            for (dy in -4..4) {
+                for (dx in -4..4) {
+                    val xx = cx + dx; val yy = cy + dy
+                    if (xx in 0 until size && yy in 0 until size) {
+                        val dist = maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy))
+                        setFunc(xx, yy, dist != 2 && dist != 4)
+                    }
+                }
+            }
+        }
+        drawFinder(3, 3)
+        drawFinder(size - 4, 3)
+        drawFinder(3, size - 4)
+
+        if (alignEnd > 0) {
+            for (dy in -2..2) {
+                for (dx in -2..2) {
+                    val dist = maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy))
+                    setFunc(alignEnd + dx, alignEnd + dy, dist != 1)
+                }
+            }
+        }
+
+        for (i in 8 until size - 8) {
+            setFunc(i, 6, (i % 2) == 0)
+            setFunc(6, i, (i % 2) == 0)
+        }
+        setFunc(8, 4 * ver + 9, true)
+
+        for (i in 0 until 9) {
+            if (i != 6) {
+                setFunc(8, i, false)
+                setFunc(i, 8, false)
+            }
+        }
+        for (i in 0 until 8) setFunc(size - 1 - i, 8, false)
+        for (i in 0 until 7) setFunc(8, size - 1 - i, false)
+
+        val stream = IntArray(allCw.size * 8)
+        var sIdx = 0
+        for (cw in allCw) {
+            for (k in 7 downTo 0) stream[sIdx++] = (cw ushr k) and 1
+        }
+        var ptr = 0
+        var upward = true
+        var col = size - 1
+        while (col >= 1) {
+            if (col == 6) col--
+            for (step in 0 until size) {
+                val row = if (upward) (size - 1 - step) else step
+                for (dx in 0 downTo -1) {
+                    val xx = col + dx
+                    if (!isFunc[row][xx]) {
+                        mat[row][xx] = if (ptr < stream.size) (stream[ptr] == 1) else false
+                        ptr++
+                    }
+                }
+            }
+            upward = !upward
+            col -= 2
+        }
+
+        fun maskCond(m: Int, r: Int, c: Int): Boolean = when (m) {
+            0 -> ((r + c) % 2) == 0
+            1 -> (r % 2) == 0
+            2 -> (c % 3) == 0
+            3 -> ((r + c) % 3) == 0
+            4 -> (((r / 2) + (c / 3)) % 2) == 0
+            5 -> (((r * c) % 2) + ((r * c) % 3)) == 0
+            6 -> ((((r * c) % 2) + ((r * c) % 3)) % 2) == 0
+            else -> ((((r + c) % 2) + ((r * c) % 3)) % 2) == 0
+        }
+
+        fun formatBits(maskId: Int): Int {
+            val data5 = (0b01 shl 3) or maskId // EC Level L = 01
+            var rem = data5 shl 10
+            for (i in 14 downTo 10) {
+                if (((rem ushr i) and 1) != 0) rem = rem xor (0b10100110111 shl (i - 10))
+            }
+            return ((data5 shl 10) or rem) xor 0b101010000010010
+        }
+
+        val c1X = intArrayOf(0, 1, 2, 3, 4, 5, 7, 8, 8, 8, 8, 8, 8, 8, 8)
+        val c1Y = intArrayOf(8, 8, 8, 8, 8, 8, 8, 8, 7, 5, 4, 3, 2, 1, 0)
+        val c2X = intArrayOf(8, 8, 8, 8, 8, 8, 8, size - 8, size - 7, size - 6, size - 5, size - 4, size - 3, size - 2, size - 1)
+        val c2Y = intArrayOf(size - 1, size - 2, size - 3, size - 4, size - 5, size - 6, size - 7, 8, 8, 8, 8, 8, 8, 8, 8)
+
+        var bestGrid: Array<BooleanArray>? = null
+        var bestPen = Int.MAX_VALUE
+        for (m in 0 until 8) {
+            val g = Array(size) { r -> BooleanArray(size) { c -> mat[r][c] } }
+            for (r in 0 until size) {
+                for (c in 0 until size) {
+                    if (!isFunc[r][c] && maskCond(m, r, c)) g[r][c] = !g[r][c]
+                }
+            }
+            val fb = formatBits(m)
+            for (idx in 0 until 15) {
+                val bit = ((fb ushr (14 - idx)) and 1) == 1
+                g[c1Y[idx]][c1X[idx]] = bit
+                g[c2Y[idx]][c2X[idx]] = bit
+            }
+            var dark = 0
+            var pen = 0
+            for (r in 0 until size) {
+                var run = 1
+                if (g[r][0]) dark++
+                for (c in 1 until size) {
+                    if (g[r][c]) dark++
+                    if (g[r][c] == g[r][c - 1]) {
+                        run++
+                        if (run == 5) pen += 3 else if (run > 5) pen += 1
+                    } else run = 1
+                }
+            }
+            pen += kotlin.math.abs(dark * 20 - size * size * 10)
+            if (pen < bestPen) {
+                bestPen = pen
+                bestGrid = g
+            }
+        }
+        return bestGrid ?: mat
+    }
+
+    fun drawRealQrCode(c: Canvas, ox: Float, oy: Float, size: Float, content: String) {
+        val grid = encodeRealQrMatrix(content)
+        val n = grid.size
+        val cell = size / n.toFloat()
+        val dark = Paint().apply {
+            color = Color.parseColor("#0A0C12")
+            style = Paint.Style.FILL
+            isAntiAlias = false
+        }
+        for (gy in 0 until n) {
+            val top = oy + gy * cell
+            val bottom = oy + (gy + 1) * cell + 0.35f
+            for (gx in 0 until n) {
+                if (grid[gy][gx]) {
+                    val left = ox + gx * cell
+                    val right = ox + (gx + 1) * cell + 0.35f
+                    c.drawRect(left, top, right, bottom, dark)
+                }
+            }
+        }
+    }
+
+    // ================= VVIP PLAYLIST SHARE CARD POSTER STUDIO (MATCHES ROOM INVITE CARD + REAL QR!) =================
+
+    private fun renderPlaylistSharePosterBitmap(
+        playlistName: String,
+        creatorName: String,
+        songCount: Int,
+        topSongTitle: String,
+        topSongArtist: String,
+        shareCode: String,
+        shareUrl: String,
+        covers: List<Bitmap>,
+        themeIndex: Int
+    ): Bitmap {
+        val w = 1080
+        val h = 1350
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+
+        val (bgHex, orb1, orb2, orb3) = when (themeIndex) {
+            1 -> listOf(Color.parseColor("#09090B"), Color.argb(65, 220, 224, 235), Color.argb(48, 120, 128, 145), Color.argb(40, 180, 186, 198))
+            2 -> listOf(Color.parseColor("#060914"), Color.argb(120, 56, 130, 246), Color.argb(108, 124, 58, 237), Color.argb(80, 34, 211, 238))
+            3 -> listOf(Color.parseColor("#11070A"), Color.argb(135, 225, 29, 72), Color.argb(100, 190, 90, 40), Color.argb(85, 136, 19, 55))
+            else -> listOf(Color.parseColor("#070A0D"), Color.argb(110, 30, 215, 96), Color.argb(100, 56, 130, 246), Color.argb(80, 168, 85, 247))
+        }
+        c.drawColor(bgHex)
+
+        val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        orbPaint.shader = RadialGradient(240f, 240f, 620f, orb1, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(240f, 240f, 620f, orbPaint)
+        orbPaint.shader = RadialGradient(860f, 520f, 560f, orb2, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(860f, 520f, 560f, orbPaint)
+        orbPaint.shader = RadialGradient(520f, 1150f, 540f, orb3, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(520f, 1150f, 540f, orbPaint)
+
+        val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(16, 255, 255, 255) }
+        var yy = 44f
+        while (yy < h) {
+            var xx = 44f
+            while (xx < w) {
+                c.drawCircle(xx, yy, 1.5f, dotP)
+                xx += 42f
+            }
+            yy += 42f
+        }
+
+        fun drawGlassBox(rect: RectF, rad: Float, fillColor: Int, borderColor: Int) {
+            c.drawRoundRect(rect, rad, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor; style = Paint.Style.FILL })
+            val sheenP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(rect.left, rect.top, rect.left, rect.top + 130f, Color.argb(26, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            }
+            c.save()
+            c.clipPath(Path().apply { addRoundRect(rect, rad, rad, Path.Direction.CW) })
+            c.drawRect(rect.left, rect.top, rect.right, rect.top + 130f, sheenP)
+            c.restore()
+            c.drawRoundRect(rect, rad, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = borderColor; style = Paint.Style.STROKE; strokeWidth = 2.4f })
+        }
+
+        val cardRect = RectF(64f, 72f, w - 64f, h - 72f)
+        drawGlassBox(cardRect, 54f, Color.argb(182, 16, 18, 25), Color.argb(68, 255, 255, 255))
+
+        // Header
+        c.drawText("NOVAMUSIC", 118f, 154f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 34f; typeface = Typeface.create("sans-serif", Typeface.BOLD) })
+        c.drawText("CURATED PLAYLIST PASS", 118f, 186f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(195, 185, 193, 210); textSize = 21f; letterSpacing = 0.08f })
+
+        val pillRect = RectF(726f, 122f, 956f, 182f)
+        drawGlassBox(pillRect, 30f, Color.argb(30, 30, 215, 96), Color.argb(95, 30, 215, 96))
+        c.drawCircle(760f, 152f, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1ED760") })
+        c.drawText("$songCount TRACKS", 780f, 161f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 23f; typeface = Typeface.create("sans-serif", Typeface.BOLD) })
+
+        // Centerpiece Artwork (Single or 2x2 Album Collage!)
+        val artSide = 430f
+        val artL = (w - artSide) / 2f
+        val artT = 236f
+        val artRect = RectF(artL, artT, artL + artSide, artT + artSide)
+
+        c.save()
+        c.clipPath(Path().apply { addRoundRect(artRect, 38f, 38f, Path.Direction.CW) })
+        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        if (covers.size >= 4) {
+            val half = artSide / 2f
+            for (r in 0..1) {
+                for (col in 0..1) {
+                    val cv = covers[r * 2 + col]
+                    val s = minOf(cv.width, cv.height)
+                    val sx = (cv.width - s) / 2; val sy = (cv.height - s) / 2
+                    val dst = RectF(artL + col * half, artT + r * half, artL + (col + 1) * half, artT + (r + 1) * half)
+                    c.drawBitmap(cv, Rect(sx, sy, sx + s, sy + s), dst, bmpPaint)
+                }
+            }
+        } else if (covers.isNotEmpty()) {
+            val cv = covers.first()
+            val s = minOf(cv.width, cv.height)
+            val sx = (cv.width - s) / 2; val sy = (cv.height - s) / 2
+            c.drawBitmap(cv, Rect(sx, sy, sx + s, sy + s), artRect, bmpPaint)
+        } else {
+            val vGrad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(artL, artT, artL, artT + artSide, Color.parseColor("#1ED760"), Color.parseColor("#1E293B"), Shader.TileMode.CLAMP)
+            }
+            c.drawRect(artRect, vGrad)
+        }
+        c.drawRect(
+            artL, artT + artSide * 0.62f, artL + artSide, artT + artSide,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, artT + artSide * 0.62f, 0f, artT + artSide, Color.TRANSPARENT, Color.argb(205, 10, 11, 16), Shader.TileMode.CLAMP)
+            }
+        )
+        c.drawText("NOVAMUSIC PLAYLIST", artL + 26f, artT + artSide - 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 30, 215, 96); textSize = 18f; typeface = Typeface.create("sans-serif", Typeface.BOLD); letterSpacing = 0.08f })
+        c.drawText(ellipsizeText(playlistName, 20), artL + 26f, artT + artSide - 22f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 28f; typeface = Typeface.create("sans-serif", Typeface.BOLD) })
+        c.restore()
+        c.drawRoundRect(artRect, 38f, 38f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 2.6f })
+
+        // Playlist Name & Creator
+        c.drawText(ellipsizeText(playlistName, 22), w / 2f, 744f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 56f; typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.CENTER
+        })
+        c.drawText("Curated by ${ellipsizeText(creatorName, 22)}  •  $songCount Songs", w / 2f, 792f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 198, 205, 220); textSize = 25f; textAlign = Paint.Align.CENTER
+        })
+
+        // Featured Track Strip
+        val npRect = RectF(122f, 834f, w - 122f, 922f)
+        drawGlassBox(npRect, 26f, Color.argb(22, 255, 255, 255), Color.argb(52, 255, 255, 255))
+        c.drawCircle(168f, npRect.centerY(), 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1ED760") })
+        val tri = Path().apply {
+            moveTo(162f, npRect.centerY() - 10f); lineTo(162f, npRect.centerY() + 10f); lineTo(179f, npRect.centerY()); close()
+        }
+        c.drawPath(tri, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B0D12") })
+        c.drawText(ellipsizeText(topSongTitle.ifBlank { playlistName }, 34), 212f, 874f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 25f; typeface = Typeface.create("sans-serif", Typeface.BOLD) })
+        c.drawText(ellipsizeText("${topSongArtist.ifBlank { "NovaMusic" }}  •  +${(songCount - 1).coerceAtLeast(0)} more tracks", 44), 212f, 904f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 178, 186, 204); textSize = 19.5f })
+
+        // Ticket Perforation Line + Cutout Notches
+        val perfY = 964f
+        val dashP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(54, 255, 255, 255); strokeWidth = 2.4f }
+        var px = 112f
+        while (px < w - 118f) {
+            c.drawLine(px, perfY, px + 11f, perfY, dashP)
+            px += 24f
+        }
+        val notchP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgHex }
+        c.drawCircle(cardRect.left, perfY, 22f, notchP)
+        c.drawCircle(cardRect.right, perfY, 22f, notchP)
+
+        // Bottom Share Code + Link + 100% REAL Scannable QR Box!
+        val passRect = RectF(110f, 1002f, w - 110f, 1186f)
+        drawGlassBox(passRect, 32f, Color.argb(18, 255, 255, 255), Color.argb(56, 255, 255, 255))
+
+        c.drawText("PLAYLIST SHARE CODE", 148f, 1044f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 172, 182, 200); textSize = 20f; typeface = Typeface.create("sans-serif", Typeface.BOLD); letterSpacing = 0.08f })
+        val spacedCode = shareCode.toCharArray().joinToString(" ")
+        c.drawText(spacedCode, 148f, 1114f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 52f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
+        c.drawText("getnovapulse.vercel.app/?playlist=$shareCode", 148f, 1158f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 214, 220, 236); textSize = 19.5f })
+
+        val qrSize = 152f
+        val qrL = passRect.right - qrSize - 20f
+        val qrT = passRect.centerY() - qrSize / 2f
+        c.drawRoundRect(RectF(qrL, qrT, qrL + qrSize, qrT + qrSize), 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        drawRealQrCode(c, qrL + 11f, qrT + 11f, qrSize - 22f, shareUrl)
+
+        c.drawText("Scan QR or import code inside NovaMusic Library", w / 2f, 1236f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(195, 175, 184, 202); textSize = 22f; textAlign = Paint.Align.CENTER
+        })
+
+        return bmp
+    }
+
+    @SuppressLint("SetTextI18n")
+    fun openPlaylistShareCardDialog(
+        activity: Activity,
+        playlistName: String,
+        tracks: List<NovaTrack>,
+        shareCode: String,
+        shareUrl: String,
+        creatorName: String
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FA151822"), Color.parseColor("#FC0B0D13"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            }
+            setPadding(dp(16), dp(10), dp(16), dp(18))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        // Top Drag Pill
+        card.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+        })
+
+        // Header
+        val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val hCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        hCol.addView(TextView(activity).apply { text = "Share Playlist Card"; setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD) })
+        hCol.addView(TextView(activity).apply { text = "Scan real QR or share HD pass card"; setTextColor(Color.parseColor("#9DA3B4")); textSize = 11f })
+        val btnClose = TextView(activity).apply {
+            text = "✕"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22FFFFFF")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
+            setOnClickListener { dlg.dismiss() }
+        }
+        head.addView(hCol); head.addView(btnClose)
+        card.addView(head)
+
+        // Live Poster Preview
+        val previewBox = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(340)).apply { topMargin = dp(12); bottomMargin = dp(10) }
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(Color.parseColor("#0D0F16")) }
+        }
+        val ivPreview = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        val prog = ProgressBar(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER)
+        }
+        previewBox.addView(ivPreview); previewBox.addView(prog)
+        card.addView(previewBox)
+
+        // 4 Theme Switcher Pills
+        var themeIdx = 0
+        var latestPoster: Bitmap? = null
+        var loadedCovers: List<Bitmap>? = null
+        val themeNames = listOf("Aurora", "Obsidian", "Midnight", "Velvet")
+        val themeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        val themeBtns = mutableListOf<TextView>()
+
+        fun regenPoster() {
+            prog.visibility = View.VISIBLE
+            val pickTheme = themeIdx
+            ioExec.execute {
+                val covers = loadedCovers ?: run {
+                    val urls = tracks.mapNotNull { it.artworkUrl?.takeIf { u -> u.isNotBlank() } }.distinct().take(4)
+                    val bmps = mutableListOf<Bitmap>()
+                    for (u in urls) {
+                        loadCoverBitmapBlocking(activity, null, u)?.let { bmps.add(it) }
+                    }
+                    loadedCovers = bmps
+                    bmps
+                }
+                val topT = tracks.firstOrNull()
+                val bmp = renderPlaylistSharePosterBitmap(
+                    playlistName = playlistName,
+                    creatorName = creatorName,
+                    songCount = tracks.size,
+                    topSongTitle = topT?.title ?: playlistName,
+                    topSongArtist = topT?.artist ?: creatorName,
+                    shareCode = shareCode,
+                    shareUrl = shareUrl,
+                    covers = covers,
+                    themeIndex = pickTheme
+                )
+                latestPoster = bmp
+                mainHandler.post {
+                    prog.visibility = View.GONE
+                    ivPreview.setImageBitmap(bmp)
+                }
+            }
+        }
+
+        fun styleThemes() {
+            themeBtns.forEachIndexed { idx, tv ->
+                val sel = idx == themeIdx
+                tv.setTextColor(if (sel) Color.parseColor("#0B0C10") else Color.WHITE)
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(if (sel) Color.parseColor("#1ED760") else Color.parseColor("#1C1F2B"))
+                    if (!sel) setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+                }
+            }
+        }
+
+        themeNames.forEachIndexed { idx, nm ->
+            val tv = TextView(activity).apply {
+                text = nm; textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < themeNames.lastIndex) marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    themeIdx = idx
+                    styleThemes()
+                    regenPoster()
+                }
+            }
+            themeBtns.add(tv); themeRow.addView(tv)
+        }
+        styleThemes()
+        card.addView(themeRow)
+
+        // 4 Crisp Bottom Action Buttons (Share Card | Save | Copy Code | Copy Link)
+        val actRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        fun makeActBtn(label: String, primary: Boolean, onTap: () -> Unit): TextView {
+            return TextView(activity).apply {
+                text = label; textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setTextColor(if (primary) Color.parseColor("#0B0C10") else Color.WHITE)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (primary) Color.parseColor("#1ED760") else Color.parseColor("#1E222E"))
+                    if (!primary) setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                }
+                setPadding(dp(6), dp(11), dp(6), dp(11))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { onTap() }
+            }
+        }
+
+        val btnShare = makeActBtn("Share Card", true) {
+            val bmp = latestPoster ?: return@makeActBtn
+            val shareTxt = "Listen to my NovaMusic playlist \"$playlistName\" (${tracks.size} songs)!\nCode: $shareCode\nOpen: $shareUrl"
+            val uri = savePosterToGallery(activity, bmp, shareCode)
+            try {
+                if (uri != null) {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TEXT, shareTxt)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    activity.startActivity(Intent.createChooser(share, "Share Playlist Card"))
+                } else {
+                    val fb = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, shareTxt)
+                    }
+                    activity.startActivity(Intent.createChooser(fb, "Share Playlist"))
+                }
+            } catch (_: Throwable) {
+                Toast.makeText(activity, "Copied share link!", Toast.LENGTH_SHORT).show()
+            }
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
+
+        val btnSave = makeActBtn("Save", false) {
+            val bmp = latestPoster ?: return@makeActBtn
+            val u = savePosterToGallery(activity, bmp, shareCode)
+            Toast.makeText(activity, if (u != null) "Saved card to Pictures/NovaPulse!" else "Save failed", Toast.LENGTH_SHORT).show()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
+
+        val btnCopyCode = makeActBtn("Code", false) {
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Playlist Code", shareCode))
+            Toast.makeText(activity, "Copied code: $shareCode", Toast.LENGTH_SHORT).show()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
+
+        val btnCopyLink = makeActBtn("Link", false) {
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Playlist Link", shareUrl))
+            Toast.makeText(activity, "Playlist link copied!", Toast.LENGTH_SHORT).show()
+        }
+
+        actRow.addView(btnShare); actRow.addView(btnSave); actRow.addView(btnCopyCode); actRow.addView(btnCopyLink)
+        card.addView(actRow)
+
+        dlg.setContentView(card)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.72f)
+        }
+        dlg.show()
+
+        card.translationY = dp(240).toFloat()
+        card.alpha = 0f
+        card.animate().translationY(0f).alpha(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
+        regenPoster()
     }
 
     private fun ellipsizeText(s: String, maxChars: Int): String =

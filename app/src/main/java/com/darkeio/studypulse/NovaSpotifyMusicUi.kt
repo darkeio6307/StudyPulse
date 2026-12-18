@@ -253,7 +253,8 @@ class NovaSpotifyMusicUi(
     private data class SpRowHolder(
         val trackId: String,
         val titleTv: TextView,
-        val eqDot: View
+        val eqDot: View,
+        val rowBg: GradientDrawable
     )
 
     private val homeRowHolders = LinkedHashMap<String, SpRowHolder>()
@@ -1273,54 +1274,64 @@ class NovaSpotifyMusicUi(
         }
         trendingSection.visibility = View.VISIBLE
         for (trk in finalCards) {
-                val card = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(dp(136), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(12)
-                    }
-                    setOnClickListener {
-                        NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, trk, tracks)
-                    }
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(SP_CARD)
+                    setStroke(dp(1), Color.parseColor("#1AFFFFFF"))
                 }
-                val artFrame = FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(136), dp(136))
+                setPadding(dp(8), dp(8), dp(8), dp(10))
+                layoutParams = LinearLayout.LayoutParams(dp(146), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(11)
                 }
-                val iv = ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                    scaleType = ImageView.ScaleType.CENTER_CROP
+                setOnClickListener {
+                    NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, trk, tracks)
                 }
-                clipRounded(iv, 10)
-                loadTrackThumb(iv, trk, 220)
-                val miniPlay = FrameLayout(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END).apply {
-                        marginEnd = dp(6); bottomMargin = dp(6)
-                    }
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E61DB954")) }
-                    addView(ImageView(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
-                        setImageResource(R.drawable.ic_play)
-                        setColorFilter(Color.BLACK)
-                    })
+            }
+            applySmoothSpring(card, 0.95f)
+            val artFrame = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(130), dp(130))
+            }
+            val iv = ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            clipRounded(iv, 11)
+            loadTrackThumb(iv, trk, 220)
+            val miniPlay = FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END).apply {
+                    marginEnd = dp(6); bottomMargin = dp(6)
                 }
-                artFrame.addView(iv)
-                artFrame.addView(miniPlay)
-                card.addView(artFrame)
-                card.addView(TextView(activity).apply {
-                    text = trk.title
-                    setTextColor(Color.WHITE)
-                    textSize = 12.5f
-                    setTypeface(null, Typeface.BOLD)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, dp(6), 0, 0)
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#EB1ED760")) }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                    setImageResource(R.drawable.ic_play)
+                    setColorFilter(Color.BLACK)
                 })
-                card.addView(TextView(activity).apply {
-                    text = trk.artist
-                    setTextColor(SP_SUB)
-                    textSize = 10.5f
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                })
+            }
+            artFrame.addView(iv)
+            artFrame.addView(miniPlay)
+            card.addView(artFrame)
+            card.addView(TextView(activity).apply {
+                text = trk.title
+                setTextColor(Color.WHITE)
+                textSize = 12.6f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(8), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            card.addView(TextView(activity).apply {
+                text = trk.artist
+                setTextColor(SP_SUB)
+                textSize = 10.6f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(2), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
             trendingRow.addView(card)
         }
     }
@@ -1337,28 +1348,36 @@ class NovaSpotifyMusicUi(
         for (trk in cleanRecent.take(8)) {
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(dp(134), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(12)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(SP_CARD)
+                    setStroke(dp(1), Color.parseColor("#1AFFFFFF"))
+                }
+                setPadding(dp(8), dp(8), dp(8), dp(10))
+                layoutParams = LinearLayout.LayoutParams(dp(144), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(11)
                 }
                 setOnClickListener {
                     NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, trk, recent)
                 }
             }
+            applySmoothSpring(card, 0.95f)
             val iv = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(134), dp(134))
+                layoutParams = LinearLayout.LayoutParams(dp(128), dp(128))
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
-            clipRounded(iv, 9)
+            clipRounded(iv, 11)
             loadTrackThumb(iv, trk, 200)
             card.addView(iv)
             card.addView(TextView(activity).apply {
                 text = trk.title
                 setTextColor(Color.WHITE)
-                textSize = 12.2f
+                textSize = 12.5f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(6), 0, 0)
+                setPadding(dp(2), dp(8), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
             card.addView(TextView(activity).apply {
                 text = trk.artist
@@ -1366,6 +1385,8 @@ class NovaSpotifyMusicUi(
                 textSize = 10.5f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(2), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
             jumpBackRow.addView(card)
         }
@@ -1386,8 +1407,14 @@ class NovaSpotifyMusicUi(
         for (entry in ownerSongs.take(10)) {
             val item = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(dp(134), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(12)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(SP_CARD)
+                    setStroke(dp(1), Color.parseColor("#1E1ED760"))
+                }
+                setPadding(dp(8), dp(8), dp(8), dp(10))
+                layoutParams = LinearLayout.LayoutParams(dp(144), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(11)
                 }
                 setOnClickListener {
                     NovaSpotifyTasteEngine.playOwnerPlaylistEntry(activity, entry) { msg ->
@@ -1395,21 +1422,23 @@ class NovaSpotifyMusicUi(
                     }
                 }
             }
+            applySmoothSpring(item, 0.95f)
             val iv = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(134), dp(134))
+                layoutParams = LinearLayout.LayoutParams(dp(128), dp(128))
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
-            clipRounded(iv, 8)
+            clipRounded(iv, 11)
             loadThumb(iv, entry.artworkUrl.ifBlank { null }, 190)
             item.addView(iv)
             item.addView(TextView(activity).apply {
                 text = entry.title
                 setTextColor(Color.WHITE)
-                textSize = 12f
+                textSize = 12.5f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(6), 0, 0)
+                setPadding(dp(2), dp(8), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
             item.addView(TextView(activity).apply {
                 text = entry.artist
@@ -1417,6 +1446,8 @@ class NovaSpotifyMusicUi(
                 textSize = 10.5f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(2), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
             ownerHeroStrip.addView(item)
         }
@@ -1479,52 +1510,59 @@ class NovaSpotifyMusicUi(
         }
     }
 
-    private fun buildStackedAlbumCard(alb: NovaAlbum, cardWidthDp: Int = 144): LinearLayout {
+    private fun buildStackedAlbumCard(alb: NovaAlbum, cardWidthDp: Int = 148): LinearLayout {
+        val innerArtDp = cardWidthDp - 16
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(SP_CARD)
+                setStroke(dp(1), Color.parseColor("#1DFFFFFF"))
+            }
+            setPadding(dp(8), dp(8), dp(8), dp(10))
             layoutParams = LinearLayout.LayoutParams(dp(cardWidthDp), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(13)
+                marginEnd = dp(11)
             }
             setOnClickListener { openAlbumDetail(alb) }
         }
-        applySmoothSpring(card, 0.94f)
+        applySmoothSpring(card, 0.95f)
 
-        val stackH = dp(cardWidthDp + 10)
+        val stackH = dp(innerArtDp + 8)
         val stackWrap = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(cardWidthDp), stackH)
+            layoutParams = LinearLayout.LayoutParams(dp(innerArtDp), stackH)
         }
         stackWrap.addView(View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(cardWidthDp - 24), dp(14), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            layoutParams = FrameLayout.LayoutParams(dp(innerArtDp - 22), dp(12), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
             background = GradientDrawable().apply {
-                cornerRadius = dp(7).toFloat()
-                setColor(Color.parseColor("#2AFFFFFF"))
+                cornerRadius = dp(6).toFloat()
+                setColor(Color.parseColor("#24FFFFFF"))
             }
         })
         stackWrap.addView(View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(cardWidthDp - 12), dp(16), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(innerArtDp - 10), dp(14), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = dp(4)
             }
             background = GradientDrawable().apply {
-                cornerRadius = dp(9).toFloat()
-                setColor(Color.parseColor("#3D252A38"))
-                setStroke(dp(1), Color.parseColor("#28FFFFFF"))
+                cornerRadius = dp(8).toFloat()
+                setColor(Color.parseColor("#3B252A38"))
+                setStroke(dp(1), Color.parseColor("#24FFFFFF"))
             }
         })
         val artFrame = FrameLayout(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(cardWidthDp), dp(cardWidthDp), Gravity.BOTTOM)
+            layoutParams = FrameLayout.LayoutParams(dp(innerArtDp), dp(innerArtDp), Gravity.BOTTOM)
         }
         val iv = ImageView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
-        clipRounded(iv, 12)
+        clipRounded(iv, 11)
         loadThumb(iv, alb.artworkUrl, 240)
         artFrame.addView(iv)
 
         artFrame.addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-                topMargin = dp(7); marginStart = dp(7)
+                topMargin = dp(6); marginStart = dp(6)
             }
             background = GradientDrawable().apply {
                 cornerRadius = dp(8).toFloat()
@@ -1533,22 +1571,22 @@ class NovaSpotifyMusicUi(
             }
             setPadding(dp(6), dp(3), dp(7), dp(3))
             addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(11), dp(11)).apply { marginEnd = dp(4) }
+                layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(4) }
                 setImageDrawable(glyph("album", SP_GREEN))
             })
             addView(TextView(activity).apply {
                 text = if (alb.songCount > 1) "${alb.songCount} SONGS" else "ALBUM"
-                setTextColor(Color.WHITE); textSize = 8.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
+                setTextColor(Color.WHITE); textSize = 8.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.05f
             })
         })
 
         artFrame.addView(FrameLayout(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END).apply {
-                marginEnd = dp(7); bottomMargin = dp(7)
+            layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(6); bottomMargin = dp(6)
             }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E61ED760")) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#EB1ED760")) }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
                 setImageResource(R.drawable.ic_play); setColorFilter(Color.BLACK)
             })
         })
@@ -1558,14 +1596,18 @@ class NovaSpotifyMusicUi(
 
         card.addView(TextView(activity).apply {
             text = alb.title
-            setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(7), 0, 0)
+            setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(8), dp(2), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         })
         val sub = listOfNotNull(alb.artist.takeIf { it.isNotBlank() }, alb.year.takeIf { it.isNotBlank() }).joinToString(" • ")
         card.addView(TextView(activity).apply {
             text = sub
             setTextColor(SP_SUB); textSize = 10.5f
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(2), dp(2), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         })
         return card
     }
@@ -2249,21 +2291,17 @@ class NovaSpotifyMusicUi(
             Toast.makeText(activity, "Add online songs to share this playlist!", Toast.LENGTH_SHORT).show()
             return
         }
-        Toast.makeText(activity, "Creating share link...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "Generating Playlist Share Card...", Toast.LENGTH_SHORT).show()
+        val creator = try { WidgetRefreshHelper.resolveFullUserName(activity, prefs) } catch (_: Throwable) { "NovaMusic User" }
         NovaSpotifyTasteEngine.sharePlaylistToCloud(activity, title, online, existingCode) { code, shareUrl ->
-            val msg = "Listen to my NovaMusic playlist \"$title\" (${online.size} songs)!\nCode: $code\nOpen: $shareUrl"
-            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("NovaMusic Playlist", msg))
-            try {
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "NovaMusic Playlist: $title")
-                    putExtra(Intent.EXTRA_TEXT, msg)
-                }
-                activity.startActivity(Intent.createChooser(shareIntent, "Share Playlist"))
-            } catch (_: Throwable) {
-                Toast.makeText(activity, "Playlist link copied! Code: $code", Toast.LENGTH_LONG).show()
-            }
+            NovaLiveHub.openPlaylistShareCardDialog(
+                activity = activity,
+                playlistName = title,
+                tracks = online,
+                shareCode = code,
+                shareUrl = shareUrl,
+                creatorName = creator
+            )
         }
     }
 
@@ -3575,24 +3613,59 @@ class NovaSpotifyMusicUi(
         }
         pCol.addView(nameRow)
 
-        val idRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        val tvIdPill = TextView(activity).apply {
+            text = "User ID • $myCode"; setTextColor(Color.WHITE); textSize = 11.5f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        val ivIdCopy = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(7) }
+            setImageDrawable(glyph("copy", SP_GREEN))
+        }
+        val idFillSweep = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(SP_GREEN)
+            pivotX = 0f
+            scaleX = 0f
+            alpha = 0f
+        }
+        val idFgRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            setPadding(dp(11), dp(6), dp(10), dp(6))
+            addView(tvIdPill); addView(ivIdCopy)
+        }
+        var idResetTask: Runnable? = null
+        val idRow = FrameLayout(activity).apply {
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat(); setColor(SP_CARD_2); setStroke(dp(1), Color.parseColor("#321ED760"))
+                cornerRadius = dp(13).toFloat(); setColor(SP_CARD_2); setStroke(dp(1), Color.parseColor("#381ED760"))
             }
-            setPadding(dp(10), dp(5), dp(9), dp(5))
+            clipRounded(this, 13)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }
-            addView(TextView(activity).apply {
-                text = "User ID • $myCode"; setTextColor(Color.WHITE); textSize = 11.5f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-            })
-            addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(7) }
-                setImageDrawable(glyph("copy", SP_GREEN))
-            })
-            setOnClickListener {
+            addView(idFillSweep)
+            addView(idFgRow)
+            setOnClickListener { v ->
+                if (v.width > 0) v.minimumWidth = v.width
                 val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("NovaMusic User ID", myCode))
-                Toast.makeText(activity, "User ID copied: $myCode", Toast.LENGTH_SHORT).show()
+                idResetTask?.let { mainHandler.removeCallbacks(it) }
+                idFillSweep.animate().cancel()
+                idFillSweep.pivotX = 0f
+                idFillSweep.scaleX = 0f
+                idFillSweep.alpha = 1f
+                idFillSweep.animate().scaleX(1f).setDuration(230L).setInterpolator(DecelerateInterpolator()).start()
+                tvIdPill.text = "Copied!"
+                tvIdPill.setTextColor(Color.parseColor("#0B0C10"))
+                ivIdCopy.setImageDrawable(glyph("check", Color.parseColor("#0B0C10")))
+                ivIdCopy.scaleX = 0.65f; ivIdCopy.scaleY = 0.65f
+                ivIdCopy.animate().scaleX(1f).scaleY(1f).setDuration(200L).setInterpolator(OvershootInterpolator(2.0f)).start()
+                val reset = Runnable {
+                    idFillSweep.animate().alpha(0f).scaleX(0f).setDuration(190L).start()
+                    tvIdPill.text = "User ID • $myCode"
+                    tvIdPill.setTextColor(Color.WHITE)
+                    ivIdCopy.setImageDrawable(glyph("copy", SP_GREEN))
+                }
+                idResetTask = reset
+                mainHandler.postDelayed(reset, 1500L)
             }
         }
         applySmoothSpring(idRow, 0.93f)
@@ -4001,14 +4074,15 @@ class NovaSpotifyMusicUi(
         val activeId = NovaMusicEngine.currentTrack?.id
         for (track in tracks) {
             val isNow = track.id == activeId
+            val rowBg = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(if (isNow) Color.parseColor("#1D1ED760") else Color.parseColor("#12141B"))
+                setStroke(dp(1), Color.parseColor(if (isNow) "#441ED760" else "#12FFFFFF"))
+            }
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(if (isNow) Color.parseColor("#1D1ED760") else Color.parseColor("#12141B"))
-                    setStroke(dp(1), Color.parseColor(if (isNow) "#441ED760" else "#12FFFFFF"))
-                }
+                background = rowBg
                 setPadding(dp(8), dp(7), dp(6), dp(7))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(6)
@@ -4107,7 +4181,7 @@ class NovaSpotifyMusicUi(
             row.addView(btnMore)
             container.addView(row)
 
-            holderMap[track.id] = SpRowHolder(track.id, tvTitle, eqDot)
+            holderMap[track.id] = SpRowHolder(track.id, tvTitle, eqDot, rowBg)
         }
     }
 
@@ -4116,6 +4190,8 @@ class NovaSpotifyMusicUi(
             val active = id == activeId
             h.titleTv.setTextColor(if (active) SP_GREEN else Color.WHITE)
             h.eqDot.visibility = if (active) View.VISIBLE else View.GONE
+            h.rowBg.setColor(if (active) Color.parseColor("#1D1ED760") else Color.parseColor("#12141B"))
+            h.rowBg.setStroke(dp(1), Color.parseColor(if (active) "#441ED760" else "#12FFFFFF"))
         }
     }
 
@@ -4990,12 +5066,14 @@ class NovaSpotifyMusicUi(
         fun makeDockAction(iconKind: String, initialLabel: String, onTap: () -> Unit): Triple<LinearLayout, ImageView, TextView> {
             val wrap = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
+                gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener { onTap() }
             }
             val iv = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
                 setImageDrawable(glyph(iconKind, SP_SUB))
             }
             val tv = TextView(activity).apply {
@@ -5003,9 +5081,12 @@ class NovaSpotifyMusicUi(
                 setTextColor(SP_SUB)
                 textSize = 9.5f
                 setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(5), 0, 0)
+                setPadding(dp(2), dp(5), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             applySmoothSpring(wrap, 0.88f)
             wrap.addView(iv)

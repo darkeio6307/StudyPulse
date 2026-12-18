@@ -704,10 +704,13 @@ internal object LiquidGlassWidgetPainter {
 
         val cfgNow = activeColorConfig
         val proGoldCard = activeProGold && !useSnowWhite
-        val isNothing = !proGoldCard && cfgNow.paletteId == "nothing_os" && !cfgNow.useCustom && !useSnowWhite
+        val snowyFrostCard = !proGoldCard && !useSnowWhite && NovaWidgetEffectsEngine.isSnowyFrostConfig(cfgNow)
+        val isNothing = !proGoldCard && !snowyFrostCard && cfgNow.paletteId == "nothing_os" && !cfgNow.useCustom && !useSnowWhite
         val willDrawWm = activeWatermarkText.isNotBlank() && rect.width() >= 260f && rect.height() >= 210f
         if (proGoldCard) {
             NovaPremiumSystem.drawProGoldInnerFinish(c, rect, radius, null, hasWatermark = willDrawWm)
+        } else if (snowyFrostCard) {
+            NovaWidgetEffectsEngine.drawSnowyFrostFinish(c, rect, radius, null, hasWatermark = willDrawWm)
         }
         if (isNothing) {
             val step = (minOf(rect.width(), rect.height()) * 0.068f).coerceIn(20f, 34f)
@@ -791,6 +794,8 @@ internal object LiquidGlassWidgetPainter {
 
         if (proGoldCard) {
             NovaPremiumSystem.drawProGoldOuterRim(c, rect, radius, strokeW.coerceAtLeast(2.6f), null)
+        } else if (snowyFrostCard) {
+            NovaWidgetEffectsEngine.drawSnowyFrostOuterRim(c, rect, radius, strokeW.coerceAtLeast(2.4f), null)
         } else {
             val rimAlpha = ((cfgNow.borderOpacityPct * 220) / 100).coerceIn(0, 232)
             if (rimAlpha > 6) {
@@ -1536,6 +1541,22 @@ internal object LiquidGlassWidgetPainter {
                     cx - outerR, cy - outerR, cx + outerR, cy + outerR,
                     intArrayOf(NovaPremiumSystem.GOLD_BRIGHT, NovaPremiumSystem.GOLD_MID, NovaPremiumSystem.GOLD_DEEP, NovaPremiumSystem.GOLD_LIGHT),
                     floatArrayOf(0f, 0.36f, 0.70f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            })
+        } else if (NovaWidgetEffectsEngine.isSnowyFrostConfig(activeColorConfig)) {
+            c.drawCircle(cx, cy, outerR - 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f
+                color = Color.argb(125, 240, 249, 255)
+            })
+            c.drawCircle(cx, cy, outerR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 4.4f
+                shader = LinearGradient(
+                    cx - outerR, cy - outerR, cx + outerR, cy + outerR,
+                    intArrayOf(Color.WHITE, Color.parseColor("#BAE6FD"), Color.parseColor("#38BDF8"), Color.parseColor("#F0F9FF")),
+                    floatArrayOf(0f, 0.36f, 0.72f, 1f),
                     Shader.TileMode.CLAMP
                 )
             })

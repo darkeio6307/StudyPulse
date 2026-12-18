@@ -1095,7 +1095,7 @@ object NovaWidgetEffectsEngine {
         val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val hCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         hCol.addView(TextView(activity).apply {
-            text = "OMEGA-MAX Studio (30 Widgets)"
+            text = "OMEGA-MAX Studio (36 Widgets)"
             setTextColor(Color.WHITE); textSize = 15.6f; setTypeface(null, Typeface.BOLD)
         })
         hCol.addView(TextView(activity).apply {
@@ -1392,8 +1392,22 @@ object NovaWidgetEffectsEngine {
             livePreview.previewEffectId = selectedEffectId
         }
 
+        fun ensureStudioCustomization(featureName: String): Boolean {
+            if (NovaPremiumSystem.canCustomizeWidgets(activity)) return true
+            NovaPremiumSystem.showUpgradePromptDialog(
+                activity = activity,
+                featureTitle = featureName,
+                reason = "Color Studio palettes, 360° Color Wheel, Glass sliders & Visual FX are protected by Customization Lock. Upgrade to Basic (₹49/mo) or Pro (₹99/mo) to unlock full styling!",
+                recommendedTier = NovaPremiumSystem.TIER_BASIC
+            ) {
+                NovaPremiumSystem.openPremiumPlansDialog(activity) { onConfigApplied() }
+            }
+            return false
+        }
+
         for (pal in PALETTES) {
             palBtns[pal.id]?.setOnClickListener {
+                if (!ensureStudioCustomization("Pro Color Palettes (${pal.label})")) return@setOnClickListener
                 cfg = cfg.copy(
                     useCustom = false,
                     isGradient = true,
@@ -1410,6 +1424,7 @@ object NovaWidgetEffectsEngine {
 
         for ((mId, tv) in snowBtns) {
             tv.setOnClickListener {
+                if (mId != "none" && !ensureStudioCustomization("Widget Visual FX")) return@setOnClickListener
                 selectedEffectId = mId
                 setActiveEffectId(activity, mId)
                 refreshStudioUi()
@@ -1470,16 +1485,19 @@ object NovaWidgetEffectsEngine {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
         }
+        val canCust = NovaPremiumSystem.canCustomizeWidgets(activity)
         val btnApply = TextView(activity).apply {
-            text = "APPLY TO ALL 30 WIDGETS"
+            text = if (canCust) "APPLY TO ALL 36 WIDGETS" else "UNLOCK CUSTOMIZATION"
             setTextColor(Color.parseColor("#04060A")); textSize = 11.0f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"))
+                if (canCust) intArrayOf(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"))
+                else intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
             ).apply { cornerRadius = dp(16).toFloat() }
             setPadding(dp(10), dp(11), dp(10), dp(11))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
             setOnClickListener {
+                if (!ensureStudioCustomization("360° Color Studio & Custom Glass")) return@setOnClickListener
                 saveWidgetColorConfig(activity, cfg)
                 setActiveEffectId(activity, selectedEffectId)
                 onConfigApplied()
@@ -1487,8 +1505,8 @@ object NovaWidgetEffectsEngine {
             }
         }
         val btnEffects = TextView(activity).apply {
-            text = "ALL FX"
-            setTextColor(Color.parseColor("#FDE047")); textSize = 10.8f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            text = if (canCust) "ALL FX" else "FX LOCKED"
+            setTextColor(Color.parseColor("#FDE047")); textSize = 10.4f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(Color.parseColor("#2AF59E0B"))
@@ -1497,6 +1515,7 @@ object NovaWidgetEffectsEngine {
             setPadding(dp(8), dp(11), dp(8), dp(11))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f)
             setOnClickListener {
+                if (!ensureStudioCustomization("All Visual FX Library")) return@setOnClickListener
                 showEffectsPickerDialog(activity) {
                     selectedEffectId = getActiveEffectId(activity)
                     refreshStudioUi()

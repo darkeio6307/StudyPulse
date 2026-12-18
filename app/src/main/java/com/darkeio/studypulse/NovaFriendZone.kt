@@ -84,7 +84,9 @@ object NovaFriendZone {
         val isPlaying: Boolean,
         val roomCode: String,
         val roomName: String,
-        val lastSeenMs: Long
+        val lastSeenMs: Long,
+        val planTier: String = "free",
+        val specialTag: String = ""
     ) {
         fun isRecentlyOnline(): Boolean = lastSeenMs > 0L && (System.currentTimeMillis() - lastSeenMs) < 12L * 60_000L
         fun isActivelyListening(): Boolean = isPlaying && nowPlayingTitle.isNotBlank() && isRecentlyOnline()
@@ -151,6 +153,26 @@ object NovaFriendZone {
     fun removeBadgeListener(listener: () -> Unit) { badgeListeners.remove(listener) }
 
     fun getPendingBadgeCount(): Int = incomingRequests.size + roomInvites.size
+
+    fun getFriendsList(): List<FriendProfile> {
+        return friendUids.map { uid ->
+            friendProfiles[uid] ?: FriendProfile(uid, "", "Friend", "", "Hindi", "Romantic", "", "", "", "", "", false, "", "", 0L)
+        }.sortedWith(
+            compareByDescending<FriendProfile> { it.isActivelyListening() }
+                .thenByDescending { it.isRecentlyOnline() }
+                .thenBy { it.name.lowercase(Locale.ENGLISH) }
+        )
+    }
+
+    fun inviteFriendToSpecificRoom(
+        ctx: Context,
+        friend: FriendProfile,
+        roomCode: String,
+        roomName: String,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        pushRoomInvitePayload(ctx, friend, roomCode, roomName, onDone)
+    }
 
     fun init(ctx: Context) {
         val app = ctx.applicationContext
@@ -344,7 +366,10 @@ object NovaFriendZone {
             val playing = NovaMusicEngine.isPlaying && trk != null
             val room = NovaLiveHub.getActiveRoom()
 
-            val dedupKey = "$uid|$code|$name|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood"
+            val planTier = try { NovaPremiumSystem.getMusicPlan(app) } catch (_: Throwable) { "free" }
+            val specialTag = try { NovaPremiumSystem.getUserSpecialTag(app) } catch (_: Throwable) { "" }
+
+            val dedupKey = "$uid|$code|$name|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood|$planTier|$specialTag"
             if (dedupKey == lastPushedPresenceKey) return@execute
             lastPushedPresenceKey = dedupKey
 
@@ -363,6 +388,8 @@ object NovaFriendZone {
                 put("isPlaying", playing)
                 put("roomCode", room?.code ?: "")
                 put("roomName", room?.name ?: "")
+                put("planTier", planTier)
+                put("specialTag", specialTag)
                 put("lastSeenMs", System.currentTimeMillis())
             }
             setVal(child(child(child(root, "users"), uid), "profile"), payload)
@@ -386,7 +413,9 @@ object NovaFriendZone {
             isPlaying = map["isPlaying"] as? Boolean ?: false,
             roomCode = map["roomCode"]?.toString().orEmpty(),
             roomName = map["roomName"]?.toString().orEmpty(),
-            lastSeenMs = (map["lastSeenMs"] as? Number)?.toLong() ?: 0L
+            lastSeenMs = (map["lastSeenMs"] as? Number)?.toLong() ?: 0L,
+            planTier = NovaPremiumSystem.normalizeTier(map["planTier"]?.toString()),
+            specialTag = map["specialTag"]?.toString().orEmpty()
         )
     }
 
@@ -743,8 +772,8 @@ object NovaFriendZone {
         val GREEN = Color.parseColor("#1ED760")
         val SUB = Color.parseColor("#9DA3B4")
 
-        val glyphCache = HashMap<String, FzGlyph>()
-        fun glyph(kind: String, tint: Int) = glyphCache.getOrPut("$kind|$tint") { FzGlyph(kind, tint) }
+        // Fresh lightweight FzGlyph per ImageView -> ZERO bounds collision / ZERO icon clipping!
+        fun glyph(kind: String, tint: Int) = FzGlyph(kind, tint)
 
         val circleOut = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) { outline.setOval(0, 0, view.width, view.height) }
@@ -1226,6 +1255,38 @@ object NovaFriendZone {
             subChipsRow.addView(idChip); subChipsRow.addView(stPill)
             metaCol.addView(subChipsRow)
 
+            // Show User's Active Lifetime Plan Badge + Special Tag inside their ID Profile!
+            if (friend.planTier != NovaPremiumSystem.TIER_FREE || friend.specialTag.isNotBlank()) {
+                val badgeRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+                }
+                if (friend.planTier != NovaPremiumSystem.TIER_FREE) {
+                    val pCol = NovaPremiumSystem.getPlanAccentColor(friend.planTier)
+                    badgeRow.addView(TextView(activity).apply {
+                        text = NovaPremiumSystem.getPlanBadgeText(friend.planTier)
+                        setTextColor(Color.parseColor("#0B0C10")); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
+                        background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(pCol) }
+                        setPadding(dp(7), dp(3), dp(7), dp(3))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                    })
+                }
+                if (friend.specialTag.isNotBlank()) {
+                    val tCol = NovaPremiumSystem.getPlanAccentColor(friend.planTier)
+                    badgeRow.addView(TextView(activity).apply {
+                        text = friend.specialTag
+                        setTextColor(tCol); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(8).toFloat()
+                            setColor(Color.argb(30, Color.red(tCol), Color.green(tCol), Color.blue(tCol)))
+                            setStroke(dp(1), Color.argb(95, Color.red(tCol), Color.green(tCol), Color.blue(tCol)))
+                        }
+                        setPadding(dp(7), dp(3), dp(7), dp(3))
+                    })
+                }
+                metaCol.addView(badgeRow)
+            }
+
             val btnCloseP = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SOLID_CARD_2) }
@@ -1666,10 +1727,23 @@ object NovaFriendZone {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
                 }
-                infoCol.addView(TextView(activity).apply {
+                val fNameRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                fNameRow.addView(TextView(activity).apply {
                     text = f.name; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
+                if (f.planTier != NovaPremiumSystem.TIER_FREE) {
+                    val pCol = NovaPremiumSystem.getPlanAccentColor(f.planTier)
+                    fNameRow.addView(TextView(activity).apply {
+                        text = NovaPremiumSystem.getPlanBadgeText(f.planTier).removePrefix("NOVA ")
+                        setTextColor(Color.parseColor("#0B0C10")); textSize = 8.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
+                        background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(pCol) }
+                        setPadding(dp(5), dp(2), dp(5), dp(2))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) }
+                    })
+                }
+                infoCol.addView(fNameRow)
 
                 val stRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -1774,12 +1848,12 @@ object NovaFriendZone {
                     canvas.drawLine(15.4f, 15.4f, 20.2f, 20.2f, stroke)
                 }
                 "user_plus" -> {
-                    canvas.drawCircle(9.5f, 8.2f, 3.6f, stroke)
+                    canvas.drawCircle(9.2f, 8.0f, 3.3f, stroke)
                     canvas.drawPath(Path().apply {
-                        moveTo(3.4f, 19.2f); cubicTo(3.4f, 15.6f, 6.2f, 13.8f, 9.5f, 13.8f); cubicTo(12.8f, 13.8f, 15.6f, 15.6f, 15.6f, 19.2f)
+                        moveTo(3.5f, 18.8f); cubicTo(3.5f, 15.4f, 6.1f, 13.8f, 9.2f, 13.8f); cubicTo(12.3f, 13.8f, 14.9f, 15.4f, 14.9f, 18.8f)
                     }, stroke)
-                    canvas.drawLine(18.6f, 8.5f, 18.6f, 14.5f, stroke)
-                    canvas.drawLine(15.6f, 11.5f, 21.6f, 11.5f, stroke)
+                    canvas.drawLine(18.5f, 8.8f, 18.5f, 14.6f, stroke)
+                    canvas.drawLine(15.6f, 11.7f, 21.4f, 11.7f, stroke)
                 }
                 "user_avatar" -> {
                     canvas.drawCircle(12f, 8.5f, 3.8f, fill)

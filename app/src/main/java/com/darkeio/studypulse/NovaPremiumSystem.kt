@@ -2,7 +2,12 @@ package com.darkeio.studypulse
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Dialog
 import android.content.Context
+import android.graphics.drawable.ColorDrawable
+import android.view.Window
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -791,7 +796,7 @@ object NovaPremiumSystem {
             .show()
     }
 
-    // ================= PREMIUM PLANS OFFER CARDS WINDOW (CRISP ENGLISH, SMOKED GLASS!) =================
+    // ================= FLAGSHIP BOTTOM-SLIDING SMOKED-GLASS PREMIUM SHEET =================
 
     @SuppressLint("SetTextI18n")
     fun openPremiumPlansDialog(
@@ -806,193 +811,412 @@ object NovaPremiumSystem {
         val curAccent = getPlanAccentColor(curPlan)
         val myCode = NovaFriendZone.getMyFriendCode(activity)
 
-        val root = LinearLayout(activity).apply {
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val sheetHeight = (activity.resources.displayMetrics.heightPixels * 0.87f).toInt()
+        val sheet = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B0C10"))
-            setPadding(dp(16), dp(16), dp(16), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FA141822"), Color.parseColor("#FC0B0D13"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            }
+            setPadding(dp(16), dp(10), dp(16), dp(16))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sheetHeight)
         }
 
-        // 1. Active Plan Status Banner Card
+        // Top Drag Handle Pill
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(2).toFloat()
+                setColor(Color.parseColor("#55FFFFFF"))
+            }
+        })
+
+        // Clean Header Row (Title + Close Circle Button)
+        val topBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        val titleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(activity).apply {
+            text = "NovaMusic Plans"
+            setTextColor(Color.WHITE); textSize = 20.5f; setTypeface(null, Typeface.BOLD)
+        })
+        titleCol.addView(TextView(activity).apply {
+            text = "Lifetime Music & Social Tiers  •  All Widgets 100% Free"
+            setTextColor(Color.parseColor("#9DA3B4")); textSize = 11f
+        })
+        val btnClose = TextView(activity).apply {
+            text = "✕"
+            setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#22FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+            }
+            setOnClickListener { dlg.dismiss() }
+        }
+        topBar.addView(titleCol)
+        topBar.addView(btnClose)
+        sheet.addView(topBar)
+
+        val scroll = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val body = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+
+        // 1. Active Membership Glass Hero Card
         val hero = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#1B2230"), Color.parseColor("#11131B"))
+                intArrayOf(
+                    Color.argb(56, Color.red(curAccent), Color.green(curAccent), Color.blue(curAccent)),
+                    Color.parseColor("#161923")
+                )
             ).apply {
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.argb(120, Color.red(curAccent), Color.green(curAccent), Color.blue(curAccent)))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.argb(135, Color.red(curAccent), Color.green(curAccent), Color.blue(curAccent)))
             }
-            setPadding(dp(14), dp(13), dp(14), dp(13))
+            setPadding(dp(15), dp(14), dp(15), dp(14))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(14)
             }
         }
-        val hTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        hTop.addView(TextView(activity).apply {
-            text = "NOVAMUSIC PREMIUM"
-            setTextColor(Color.parseColor("#9DA3B4")); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
+        val hRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val hLeft = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hLeft.addView(TextView(activity).apply {
+            text = "YOUR ACTIVE MEMBERSHIP"
+            setTextColor(Color.parseColor("#9DA3B4")); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
         })
-        hTop.addView(TextView(activity).apply {
+        hLeft.addView(TextView(activity).apply {
+            text = getPlanDisplayName(curPlan) + if (curPlan != TIER_FREE) " • Lifetime" else ""
+            setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(3), 0, 0)
+        })
+        hRow.addView(hLeft)
+        hRow.addView(TextView(activity).apply {
             text = getPlanBadgeText(curPlan)
             setTextColor(Color.parseColor("#0B0C10")); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
-            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(curAccent) }
-            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(curAccent) }
+            setPadding(dp(9), dp(4), dp(9), dp(4))
         })
-        hero.addView(hTop)
+        hero.addView(hRow)
 
-        hero.addView(TextView(activity).apply {
-            text = "Active Plan: ${getPlanDisplayName(curPlan)}" + if (curPlan != TIER_FREE) " (Lifetime)" else ""
-            setTextColor(Color.WHITE); textSize = 17.5f; setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(5), 0, dp(2))
-        })
-        hero.addView(TextView(activity).apply {
-            text = "${getAudioQualityLabel(activity)}  •  ${getWeeklyDownloadStatusText(activity)}"
-            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.5f
-        })
-        hero.addView(TextView(activity).apply {
-            text = "Your User ID: $myCode  •  All Widgets & App Tools are 100% Free"
-            setTextColor(Color.parseColor("#9DA3B4")); textSize = 10.5f; setPadding(0, dp(4), 0, 0)
-        })
-
-        if (canUseSpecialTags(activity)) {
-            val tagNow = getUserSpecialTag(activity)
-            val tagRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+        // 2-Box Live Stats Row (Audio Quality + Weekly Quota)
+        val statRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(11)
             }
-            tagRow.addView(TextView(activity).apply {
-                text = "Special Tag: $tagNow"
-                setTextColor(curAccent); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+        }
+        fun makeHeroStat(lbl: String, valTxt: String, accent: Int): LinearLayout {
+            return LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(Color.parseColor("#880B0D13"))
+                    setStroke(dp(1), Color.parseColor("#1FFFFFFF"))
+                }
+                setPadding(dp(11), dp(8), dp(11), dp(8))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            val btnPickTag = TextView(activity).apply {
+                addView(TextView(activity).apply {
+                    text = lbl; setTextColor(Color.parseColor("#9DA3B4")); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+                })
+                addView(TextView(activity).apply {
+                    text = valTxt; setTextColor(accent); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(2), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+            }
+        }
+        val stAudio = makeHeroStat("AUDIO STREAM", getAudioQualityShortTag(activity), Color.WHITE).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+        }
+        val dlShort = getWeeklyDownloadStatusText(activity).removePrefix("Downloads: ")
+        val stDl = makeHeroStat("OFFLINE QUOTA", dlShort, curAccent)
+        statRow.addView(stAudio); statRow.addView(stDl)
+        hero.addView(statRow)
+
+        val metaFooter = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+        }
+        metaFooter.addView(TextView(activity).apply {
+            val tagTxt = if (canUseSpecialTags(activity)) "  •  Tag: ${getUserSpecialTag(activity)}" else ""
+            text = "UID: $myCode$tagTxt"
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        })
+        if (canUseSpecialTags(activity)) {
+            metaFooter.addView(TextView(activity).apply {
                 text = "Change Tag"
-                setTextColor(Color.WHITE); textSize = 11f; setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#26FFFFFF")) }
+                setTextColor(Color.WHITE); textSize = 10.5f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(Color.parseColor("#26FFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+                }
                 setPadding(dp(10), dp(5), dp(10), dp(5))
                 setOnClickListener {
                     openSpecialTagPickerDialog(activity) {
                         onUpdated()
+                        dlg.dismiss()
                     }
                 }
-            }
-            tagRow.addView(btnPickTag)
-            hero.addView(tagRow)
+            })
         }
-        root.addView(hero)
+        hero.addView(metaFooter)
+        body.addView(hero)
 
-        // 2. Four Clean English Lifetime Offer Cards (Nova Lite | Nova Plus | Nova Pro | Nova Ultra)
-        for (plan in ALL_MUSIC_PLANS) {
-            val isCurrent = curPlan == plan.id
+        // 2. Interactive Plan Switcher Tabs (Lite | Plus | Pro | Ultra)
+        body.addView(TextView(activity).apply {
+            text = "EXPLORE LIFETIME PLANS"
+            setTextColor(Color.parseColor("#9DA3B4")); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
+            setPadding(dp(2), 0, 0, dp(8))
+        })
+
+        var focusedPlanId = if (curPlan != TIER_FREE) curPlan else TIER_PRO
+        val tabsRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(15).toFloat()
+                setColor(Color.parseColor("#161923"))
+                setStroke(dp(1), Color.parseColor("#1FFFFFFF"))
+            }
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        val tabViews = LinkedHashMap<String, TextView>()
+        val showcaseHost = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14)
+            }
+        }
+
+        fun renderFocusedPlanCard() {
+            val plan = ALL_MUSIC_PLANS.firstOrNull { it.id == focusedPlanId } ?: ALL_MUSIC_PLANS.first()
             val accent = Color.parseColor(plan.accentHex)
+            val isCurrent = curPlan == plan.id
+
+            for ((pid, tv) in tabViews) {
+                val sel = pid == focusedPlanId
+                val pAcc = getPlanAccentColor(pid)
+                tv.setTextColor(if (sel) Color.parseColor("#0B0C10") else Color.parseColor("#CBD5E1"))
+                tv.background = if (sel) GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(pAcc)
+                } else null
+            }
+
+            showcaseHost.removeAllViews()
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     intArrayOf(Color.parseColor(plan.bgStartHex), Color.parseColor(plan.bgEndHex))
                 ).apply {
-                    cornerRadius = dp(18).toFloat()
-                    setStroke(dp(if (isCurrent) 2 else 1), if (isCurrent) accent else Color.argb(85, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(if (isCurrent) 2 else 1), if (isCurrent) accent else Color.argb(115, Color.red(accent), Color.green(accent), Color.blue(accent)))
                 }
-                setPadding(dp(14), dp(13), dp(14), dp(13))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(10)
-                }
+                setPadding(dp(16), dp(15), dp(16), dp(15))
             }
 
-            val topRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            topRow.addView(TextView(activity).apply {
+            val cTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            cTop.addView(TextView(activity).apply {
                 text = plan.name
-                setTextColor(Color.WHITE); textSize = 17f; setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE); textSize = 19.5f; setTypeface(null, Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            topRow.addView(TextView(activity).apply {
-                text = if (isCurrent) "ACTIVE" else "LIFETIME"
+            cTop.addView(TextView(activity).apply {
+                text = if (isCurrent) "ACTIVE PLAN" else "LIFETIME"
                 setTextColor(Color.parseColor("#0B0C10")); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(8).toFloat()
-                    setColor(if (isCurrent) accent else Color.argb(215, Color.red(accent), Color.green(accent), Color.blue(accent)))
-                }
-                setPadding(dp(8), dp(3), dp(8), dp(3))
+                background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(accent) }
+                setPadding(dp(9), dp(4), dp(9), dp(4))
             })
-            card.addView(topRow)
+            card.addView(cTop)
 
             card.addView(TextView(activity).apply {
                 text = plan.tagline
-                setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.5f
-                setPadding(0, dp(3), 0, dp(8))
+                setTextColor(Color.parseColor("#CBD5E1")); textSize = 12f
+                setPadding(0, dp(4), 0, dp(12))
             })
 
-            // Quick Spec Pills Row (Audio Quality + Weekly Downloads)
-            val specRow = LinearLayout(activity).apply {
+            // Dual Highlight Spec Tiles
+            val sGrid = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8)
+                    bottomMargin = dp(12)
                 }
             }
-            val dlLabel = if (plan.weeklyDownloads == Int.MAX_VALUE) "Unlimited Downloads" else "${plan.weeklyDownloads} Downloads / Week"
-            for (pillTxt in listOf(plan.audioLabel, dlLabel)) {
-                specRow.addView(TextView(activity).apply {
-                    text = pillTxt
-                    setTextColor(accent); textSize = 10f; setTypeface(null, Typeface.BOLD)
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(10).toFloat()
-                        setColor(Color.argb(28, Color.red(accent), Color.green(accent), Color.blue(accent)))
-                        setStroke(dp(1), Color.argb(65, Color.red(accent), Color.green(accent), Color.blue(accent)))
-                    }
-                    setPadding(dp(8), dp(4), dp(8), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(6)
-                    }
-                })
+            val dlLabel = if (plan.weeklyDownloads == Int.MAX_VALUE) "Unlimited" else "${plan.weeklyDownloads} / Week"
+            val t1 = makeHeroStat("AUDIO QUALITY", plan.audioLabel, accent).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
             }
-            card.addView(specRow)
+            val t2 = makeHeroStat("DEVICE DOWNLOADS", dlLabel, Color.WHITE)
+            sGrid.addView(t1); sGrid.addView(t2)
+            card.addView(sGrid)
 
-            // Crisp Feature Checklist
             for (feat in plan.features) {
                 val fRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP
-                    setPadding(0, dp(2), 0, dp(2))
+                    setPadding(0, dp(3), 0, dp(3))
                 }
                 fRow.addView(TextView(activity).apply {
                     text = "✓"
-                    setTextColor(accent); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
-                    setPadding(0, 0, dp(7), 0)
+                    setTextColor(accent); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                    setPadding(0, 0, dp(8), 0)
                 })
                 fRow.addView(TextView(activity).apply {
                     text = feat
-                    setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.8f
+                    setTextColor(Color.parseColor("#F1F5F9")); textSize = 12.2f
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 card.addView(fRow)
             }
-            root.addView(card)
+            showcaseHost.addView(card)
         }
 
-        // Info Footer Note
-        root.addView(TextView(activity).apply {
-            text = "Plans are granted Lifetime by Admin via your 5-digit User ID ($myCode). Download counts reset automatically every week."
-            setTextColor(Color.parseColor("#9DA3B4")); textSize = 10.8f; gravity = Gravity.CENTER
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+        for (plan in ALL_MUSIC_PLANS) {
+            val shortLbl = plan.name.removePrefix("Nova ")
+            val tab = TextView(activity).apply {
+                text = shortLbl; textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(6), dp(9), dp(6), dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    focusedPlanId = plan.id
+                    renderFocusedPlanCard()
+                }
+            }
+            tabViews[plan.id] = tab
+            tabsRow.addView(tab)
+        }
+        body.addView(tabsRow)
+        body.addView(showcaseHost)
+        renderFocusedPlanCard()
+
+        // 3. Compact 4-Plan Comparison Matrix (1-Glance Clarity!)
+        body.addView(TextView(activity).apply {
+            text = "QUICK COMPARISON"
+            setTextColor(Color.parseColor("#9DA3B4")); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
+            setPadding(dp(2), 0, 0, dp(8))
         })
 
-        val scroll = ScrollView(activity).apply {
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            addView(root)
+        val cmpCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#151822"))
+                setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-
-        val dlgBuilder = AlertDialog.Builder(activity)
-            .setView(scroll)
-            .setNegativeButton("Close", null)
-
-        if (isAdminUser() && onOpenAdminGrant != null) {
-            dlgBuilder.setPositiveButton("Give Premium (Admin)") { _, _ ->
-                onOpenAdminGrant()
+        fun addCmpRow(c1: String, c2: String, c3: String, c4: String, isHeader: Boolean = false, accentCol: Int = Color.WHITE) {
+            val r = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            fun cell(txt: String, w: Float, col: Int, bold: Boolean) = TextView(activity).apply {
+                text = txt; setTextColor(col); textSize = if (isHeader) 9.8f else 11f
+                setTypeface(null, if (bold) Typeface.BOLD else Typeface.NORMAL)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w)
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            }
+            r.addView(cell(c1, 1.0f, if (isHeader) Color.parseColor("#9DA3B4") else accentCol, true))
+            r.addView(cell(c2, 0.9f, if (isHeader) Color.parseColor("#9DA3B4") else Color.WHITE, isHeader))
+            r.addView(cell(c3, 0.95f, if (isHeader) Color.parseColor("#9DA3B4") else Color.parseColor("#E2E8F0"), isHeader))
+            r.addView(cell(c4, 1.35f, if (isHeader) Color.parseColor("#9DA3B4") else Color.parseColor("#CBD5E1"), isHeader))
+            cmpCard.addView(r)
+            if (!isHeader) {
+                cmpCard.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                    setBackgroundColor(Color.parseColor("#12FFFFFF"))
+                })
             }
         }
-        dlgBuilder.show()
+        addCmpRow("PLAN", "AUDIO", "DOWNLOAD", "UNLOCKS", isHeader = true)
+        addCmpRow("Lite", "160k High", "5 / week", "Badge + Offline", false, getPlanAccentColor(TIER_LITE))
+        addCmpRow("Plus", "320k HD", "15 / week", "+ Edit Profile", false, getPlanAccentColor(TIER_PLUS))
+        addCmpRow("Pro", "320k HD", "35 / week", "+ Friends, Rooms, Tags", false, getPlanAccentColor(TIER_PRO))
+        addCmpRow("Ultra", "Ultra HD", "Unlimited", "+ Host Rooms, Rare Tags", false, getPlanAccentColor(TIER_ULTRA))
+        body.addView(cmpCard)
+
+        body.addView(TextView(activity).apply {
+            text = "Lifetime plans are granted by Admin via your 5-digit UID ($myCode). Weekly download counts reset automatically every Monday."
+            setTextColor(Color.parseColor("#8A91A3")); textSize = 10.5f; gravity = Gravity.CENTER
+            setPadding(dp(4), dp(12), dp(4), dp(4))
+        })
+
+        scroll.addView(body)
+        sheet.addView(scroll)
+
+        // Bottom Dock inside Sheet (Admin Give Premium CTA — zero ugly AlertDialog gray strip!)
+        if (isAdminUser() && onOpenAdminGrant != null) {
+            val btnAdmin = TextView(activity).apply {
+                text = "Give Premium (Admin Panel)"
+                setTextColor(Color.parseColor("#0B0C10")); textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#1ED760"), Color.parseColor("#FACC15"))
+                ).apply { cornerRadius = dp(16).toFloat() }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(10)
+                }
+                setOnClickListener {
+                    dlg.dismiss()
+                    onOpenAdminGrant()
+                }
+            }
+            sheet.addView(btnAdmin)
+        }
+
+        dlg.setContentView(sheet)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, sheetHeight)
+            setDimAmount(0.68f)
+        }
+        dlg.show()
+
+        // Smooth bottom slide-up entrance animation
+        sheet.translationY = dp(260).toFloat()
+        sheet.alpha = 0f
+        sheet.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(230L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     fun openSpecialTagPickerDialog(activity: Activity, onDone: () -> Unit = {}) {

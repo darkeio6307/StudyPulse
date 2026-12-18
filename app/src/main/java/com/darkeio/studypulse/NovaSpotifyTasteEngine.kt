@@ -40,6 +40,7 @@ object NovaSpotifyTasteEngine {
     private const val OWNER_CACHE_PREFS = "novapulse_owner_playlist_v1"
     private const val SEARCH_HIST_PREFS = "novapulse_spotify_search_hist_v1"
     private const val ART_MAP_PREFS = "novapulse_downloaded_art_map_v1"
+    private const val USER_PLAYLISTS_PREFS = "novapulse_user_playlists_v1"
 
     val SUPPORTED_LANGUAGES = listOf(
         "Hindi", "Punjabi", "English", "Bhojpuri", "Haryanvi",
@@ -87,6 +88,15 @@ object NovaSpotifyTasteEngine {
     data class LyricsPayload(
         val synced: List<LrcLine>,
         val plain: String
+    )
+
+    data class UserPlaylist(
+        val id: String,
+        val name: String,
+        val shareCode: String,
+        val createdBy: String,
+        val tracks: List<NovaTrack>,
+        val updatedAt: Long
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -910,17 +920,27 @@ object NovaSpotifyTasteEngine {
         val query = pickVerifiedStudioQuery(ctx, targetLang, batchIndex)
         val page = ((batchIndex / 4) % 3) + 1
 
+        fun allowedForQuery(t: NovaTrack): Boolean {
+            if (isJunkOrPoetryTrack(t) || isTrackBlocked(t.id)) return false
+            val dl = detectLanguage(t.title, t.artist)
+            if (dl == "UNKNOWN") return true // Query itself was a verified studio query for targetLang!
+            if (dl.equals(targetLang, ignoreCase = true)) return true
+            if (dl.equals(lp.primaryLanguage, ignoreCase = true)) return true
+            if (lp.secondaryLanguage.isNotBlank() && dl.equals(lp.secondaryLanguage, ignoreCase = true)) return true
+            return false
+        }
+
         NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, query, page) { raw ->
             val sorted = raw
                 .filter { it.id !in excludeIds }
-                .filter { isTrackAllowedByLanguageAndQuality(ctx, it) }
+                .filter { allowedForQuery(it) }
                 .distinctBy { it.id }
                 .sortedByDescending { scoreTrackForUser(ctx, it) }
 
             fun diversifyAndDeliver(allRaw: List<NovaTrack>) {
                 val ranked = allRaw
                     .filter { it.id !in excludeIds }
-                    .filter { isTrackAllowedByLanguageAndQuality(ctx, it) }
+                    .filter { allowedForQuery(it) }
                     .distinctBy { it.id }
                     .sortedByDescending { scoreTrackForUser(ctx, it) }
                 val primary = ArrayList<NovaTrack>()
@@ -1960,6 +1980,258 @@ object NovaSpotifyTasteEngine {
             null
         } finally {
             try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    // ================= CUSTOM PLAYLISTS & CLOUD PLAYLIST SHARE SYSTEM =================
+
+    private fun userPlaylistsPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(USER_PLAYLISTS_PREFS, Context.MODE_PRIVATE)
+
+    fun getUserPlaylists(ctx: Context): List<UserPlaylist> {
+        val raw = userPlaylistsPrefs(ctx).getString("playlists_json", "[]") ?: "[]"
+        val out = mutableListOf<UserPlaylist>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                if (id.isBlank()) continue
+                val tArr = o.optJSONArray("tracks") ?: JSONArray()
+                val tracks = mutableListOf<NovaTrack>()
+                for (j in 0 until tArr.length()) {
+                    val to = tArr.optJSONObject(j) ?: continue
+                    val tid = to.optString("id").trim()
+                    if (tid.isBlank()) continue
+                    tracks.add(
+                        NovaTrack(
+                            id = tid,
+                            title = to.optString("title", "Untitled"),
+                            artist = to.optString("artist", "Unknown"),
+                            streamUrl = to.optString("streamUrl", ""),
+                            artworkUrl = to.optString("artworkUrl", "").takeIf { it.isNotBlank() },
+                            isLocal = to.optBoolean("isLocal", false),
+                            durationMs = to.optLong("durationMs", 0L)
+                        )
+                    )
+                }
+                out.add(
+                    UserPlaylist(
+                        id = id,
+                        name = o.optString("name", "My Playlist"),
+                        shareCode = o.optString("shareCode", ""),
+                        createdBy = o.optString("createdBy", "You"),
+                        tracks = tracks,
+                        updatedAt = o.optLong("updatedAt", 0L)
+                    )
+                )
+            }
+        } catch (_: Throwable) {}
+        return out.sortedByDescending { it.updatedAt }
+    }
+
+    private fun saveUserPlaylists(ctx: Context, list: List<UserPlaylist>) {
+        val arr = JSONArray()
+        for (pl in list.take(30)) {
+            val tArr = JSONArray()
+            for (t in pl.tracks.take(80)) {
+                tArr.put(JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("artist", t.artist)
+                    put("streamUrl", t.streamUrl)
+                    put("artworkUrl", t.artworkUrl ?: "")
+                    put("isLocal", t.isLocal)
+                    put("durationMs", t.durationMs)
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("id", pl.id)
+                put("name", pl.name)
+                put("shareCode", pl.shareCode)
+                put("createdBy", pl.createdBy)
+                put("tracks", tArr)
+                put("updatedAt", pl.updatedAt)
+            })
+        }
+        userPlaylistsPrefs(ctx).edit().putString("playlists_json", arr.toString()).apply()
+    }
+
+    private fun generatePlaylistShareCode(): String {
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rnd = java.util.Random()
+        return "PL" + (1..6).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
+    }
+
+    fun createUserPlaylist(ctx: Context, rawName: String, initialTracks: List<NovaTrack> = emptyList()): UserPlaylist {
+        val name = rawName.trim().take(42).ifBlank { "My Playlist" }
+        val creator = try { WidgetRefreshHelper.resolveFullUserName(ctx, PrefsManager(ctx)) } catch (_: Throwable) { "You" }
+        val pl = UserPlaylist(
+            id = "upl_${System.currentTimeMillis().toString(36)}",
+            name = name,
+            shareCode = generatePlaylistShareCode(),
+            createdBy = creator,
+            tracks = initialTracks.distinctBy { it.id },
+            updatedAt = System.currentTimeMillis()
+        )
+        val cur = getUserPlaylists(ctx).toMutableList()
+        cur.add(0, pl)
+        saveUserPlaylists(ctx, cur)
+        notifyUiChanged()
+        return pl
+    }
+
+    fun deleteUserPlaylist(ctx: Context, playlistId: String) {
+        val updated = getUserPlaylists(ctx).filterNot { it.id == playlistId }
+        saveUserPlaylists(ctx, updated)
+        notifyUiChanged()
+    }
+
+    fun addTrackToUserPlaylist(ctx: Context, playlistId: String, track: NovaTrack): Boolean {
+        val cur = getUserPlaylists(ctx).toMutableList()
+        val idx = cur.indexOfFirst { it.id == playlistId }
+        if (idx < 0) return false
+        val pl = cur[idx]
+        if (pl.tracks.any { it.id == track.id }) return false
+        cur[idx] = pl.copy(tracks = listOf(track) + pl.tracks, updatedAt = System.currentTimeMillis())
+        saveUserPlaylists(ctx, cur)
+        notifyUiChanged()
+        return true
+    }
+
+    fun removeTrackFromUserPlaylist(ctx: Context, playlistId: String, trackId: String) {
+        val cur = getUserPlaylists(ctx).toMutableList()
+        val idx = cur.indexOfFirst { it.id == playlistId }
+        if (idx < 0) return
+        val pl = cur[idx]
+        cur[idx] = pl.copy(tracks = pl.tracks.filterNot { it.id == trackId }, updatedAt = System.currentTimeMillis())
+        saveUserPlaylists(ctx, cur)
+        notifyUiChanged()
+    }
+
+    fun sharePlaylistToCloud(
+        ctx: Context,
+        title: String,
+        tracks: List<NovaTrack>,
+        existingCode: String = "",
+        onDone: (String, String) -> Unit
+    ) {
+        val onlineTracks = tracks.filterNot { it.isLocal }.take(60)
+        val code = existingCode.trim().uppercase(Locale.ENGLISH).takeIf { it.length >= 6 } ?: generatePlaylistShareCode()
+        val creator = try { WidgetRefreshHelper.resolveFullUserName(ctx, PrefsManager(ctx)) } catch (_: Throwable) { "NovaMusic User" }
+        val shareUrl = "https://getnovapulse.vercel.app/?playlist=$code"
+
+        ioExec.execute {
+            try {
+                val trackMaps = ArrayList<HashMap<String, Any>>()
+                for (t in onlineTracks) {
+                    trackMaps.add(HashMap<String, Any>().apply {
+                        put("id", t.id)
+                        put("title", t.title)
+                        put("artist", t.artist)
+                        put("streamUrl", t.streamUrl)
+                        put("artworkUrl", t.artworkUrl ?: "")
+                        put("durationMs", t.durationMs)
+                    })
+                }
+                val payload = HashMap<String, Any>().apply {
+                    put("code", code)
+                    put("name", title.trim().ifBlank { "Shared Playlist" })
+                    put("createdBy", creator)
+                    put("updatedAt", System.currentTimeMillis())
+                    put("tracks", trackMaps)
+                }
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_shared_playlists")
+                val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, safeKey(code))
+                child.javaClass.getMethod("setValue", Any::class.java).invoke(child, payload)
+            } catch (_: Throwable) {}
+            mainHandler.post { onDone(code, shareUrl) }
+        }
+    }
+
+    fun extractPlaylistCode(rawInput: String): String {
+        val trimmed = rawInput.trim()
+        try {
+            val u = Uri.parse(trimmed)
+            val qp = u.getQueryParameter("playlist") ?: u.getQueryParameter("id")
+            if (!qp.isNullOrBlank()) return qp.trim().uppercase(Locale.ENGLISH)
+        } catch (_: Throwable) {}
+        return trimmed.replace(Regex("[^A-Za-z0-9]"), "").uppercase(Locale.ENGLISH)
+    }
+
+    fun importSharedPlaylistByCode(
+        ctx: Context,
+        rawInput: String,
+        onDone: (UserPlaylist?, String) -> Unit
+    ) {
+        val code = extractPlaylistCode(rawInput)
+        if (code.length < 5) {
+            onDone(null, "Enter a valid Playlist Share Code or Link")
+            return
+        }
+        ioExec.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_shared_playlists")
+                val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, safeKey(code))
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, m, args ->
+                    if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val map = args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *>
+                            if (map == null) {
+                                mainHandler.post { onDone(null, "No playlist found for code $code") }
+                                return@InvocationHandler null
+                            }
+                            val name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Shared Playlist"
+                            val by = map["createdBy"]?.toString()?.takeIf { it.isNotBlank() } ?: "Friend"
+                            val rawTracks = map["tracks"] as? List<*>
+                            val parsed = mutableListOf<NovaTrack>()
+                            rawTracks?.forEach { el ->
+                                val tm = el as? Map<*, *> ?: return@forEach
+                                val tid = tm["id"]?.toString().orEmpty()
+                                if (tid.isNotBlank()) {
+                                    parsed.add(
+                                        NovaTrack(
+                                            id = tid,
+                                            title = tm["title"]?.toString() ?: "Untitled",
+                                            artist = tm["artist"]?.toString() ?: "Unknown",
+                                            streamUrl = tm["streamUrl"]?.toString() ?: "",
+                                            artworkUrl = tm["artworkUrl"]?.toString()?.takeIf { it.isNotBlank() },
+                                            isLocal = false,
+                                            durationMs = (tm["durationMs"] as? Number)?.toLong() ?: 0L
+                                        )
+                                    )
+                                }
+                            }
+                            if (parsed.isEmpty()) {
+                                mainHandler.post { onDone(null, "Playlist is empty") }
+                                return@InvocationHandler null
+                            }
+                            val imported = UserPlaylist(
+                                id = "imp_${safeKey(code)}",
+                                name = "$name ($by)",
+                                shareCode = code,
+                                createdBy = by,
+                                tracks = parsed,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                            val cur = getUserPlaylists(ctx).filterNot { it.id == imported.id }.toMutableList()
+                            cur.add(0, imported)
+                            saveUserPlaylists(ctx, cur)
+                            notifyUiChanged()
+                            mainHandler.post { onDone(imported, "Imported \"$name\" (${parsed.size} songs)!") }
+                        } catch (_: Throwable) {
+                            mainHandler.post { onDone(null, "Failed to parse shared playlist") }
+                        }
+                    }
+                    null
+                })
+                child.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(child, proxy)
+            } catch (_: Throwable) {
+                mainHandler.post { onDone(null, "Could not fetch playlist right now") }
+            }
         }
     }
 }

@@ -296,10 +296,12 @@ class MainActivity : AppCompatActivity() {
     private var tvSettingsAccountSummary: TextView? = null
     private var tvSettingsAccountRole: TextView? = null
 
-    // Pure Full-Screen Spotify Music UI & Taste Engine Sync
+    // Pure Full-Screen Spotify Music UI, Main-App Hibernation (0% Lag) & Spotify Rooms Sheet
     private var spotifyMusicUi: NovaSpotifyMusicUi? = null
+    private var mainAppSuspendedForMusic = false
+    private var liveRoomsSheetCard: LinearLayout? = null
     private val ownerHomeSyncListener: () -> Unit = {
-        if (uiInitialized && !isFinishing && !isDestroyed) {
+        if (uiInitialized && !isFinishing && !isDestroyed && !mainAppSuspendedForMusic) {
             refreshMusicStatsAndCarousels(force = true)
             tvFullTastePill?.text = NovaSpotifyTasteEngine.getTasteBadgeText(this)
             updateSleepTimerPill()
@@ -652,6 +654,7 @@ class MainActivity : AppCompatActivity() {
     private val novaMusicListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
         runOnUiThread {
             if (!uiInitialized || isFinishing || isDestroyed) return@runOnUiThread
+            if (mainAppSuspendedForMusic) return@runOnUiThread // 0% Lag: main app suspended while NovaMusic is open!
             safeRun("musicListener") {
                 updateAllPlayerViews(track, playing)
                 val rowKey = "${track?.id}_${playing}_${NovaMusicEngine.isLoading}"
@@ -1070,6 +1073,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshWidgetsAsync(force: Boolean = true) {
+        if (!force && mainAppSuspendedForMusic) return
         val now = System.currentTimeMillis()
         if (!force && (now - lastWidgetRefreshMs) < 35_000L) return
         lastWidgetRefreshMs = now
@@ -6048,10 +6052,143 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Play any online song — it syncs live to your room!", Toast.LENGTH_SHORT).show()
             }
         )
+        // Wrap Live Rooms & Radio inside a sleek Spotify-styled Slide-Up Mini-Window (Bottom Sheet)!
+        val detachedChildren = mutableListOf<View>()
+        for (i in 0 until ov.childCount) detachedChildren.add(ov.getChildAt(i))
+        ov.removeAllViews()
+        ov.setBackgroundColor(Color.parseColor("#99000000"))
+        ov.setOnClickListener { closeLiveRoomsAndRadio() }
+
+        val sheetH = (resources.displayMetrics.heightPixels * 0.82f).toInt()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FF18281F"), Color.parseColor("#FF121212"), Color.parseColor("#FF121212"))
+            ).apply {
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#301DB954"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                sheetH,
+                Gravity.BOTTOM
+            )
+            setPadding(0, dp(10), 0, 0)
+        }
+        // Top Drag Handle Pill
+        sheet.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(6)
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(2).toFloat()
+                setColor(Color.parseColor("#66FFFFFF"))
+            }
+        })
+        val host = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        for (ch in detachedChildren) {
+            host.addView(ch)
+        }
+        sheet.addView(host)
+        ov.addView(sheet)
+        liveRoomsSheetCard = sheet
+
+        val wrappedRefresh: () -> Unit = {
+            refreshFn.invoke()
+            sheet.post { applySpotifySkinToLiveHub(sheet) }
+        }
+        val wrappedSelect: (Int) -> Unit = { sec ->
+            selectFn.invoke(sec)
+            sheet.post { applySpotifySkinToLiveHub(sheet) }
+        }
+
+        // Ensure Radio/Rooms Mini-Window sits above Spotify Music UI
+        rootFrame.removeView(ov)
+        rootFrame.addView(ov)
+        applySpotifySkinToLiveHub(sheet)
+
         liveRoomsOverlay = ov
-        selectLiveHubSectionFn = selectFn
-        refreshLiveHubFn = refreshFn
+        selectLiveHubSectionFn = wrappedSelect
+        refreshLiveHubFn = wrappedRefresh
         return ov
+    }
+
+    /**
+     * Converts NovaLiveHub's legacy blue cosmic UI into Pure Spotify Dark (#121212) + Green (#1DB954) seamlessly!
+     */
+    private fun applySpotifySkinToLiveHub(root: View) {
+        val spGreen = Color.parseColor("#1DB954")
+        val spCard = Color.parseColor("#FF1B1B1F")
+        val spCard2 = Color.parseColor("#FF25252A")
+
+        fun isBluishColor(col: Int): Boolean {
+            if (Color.alpha(col) < 20) return false
+            val r = Color.red(col); val g = Color.green(col); val b = Color.blue(col)
+            return b > r + 14 && b >= g
+        }
+
+        fun isBrightCyanOrBlue(col: Int): Boolean {
+            if (Color.alpha(col) < 40) return false
+            val r = Color.red(col); val g = Color.green(col); val b = Color.blue(col)
+            return (b >= 175 && r <= 145) || (g >= 170 && b >= 200 && r <= 140)
+        }
+
+        fun walk(v: View, depth: Int) {
+            // Trim excess status-bar top padding inside the bottom-sheet mini window
+            if (depth <= 3 && v.paddingTop > dp(28)) {
+                v.setPadding(v.paddingLeft, dp(6), v.paddingRight, v.paddingBottom)
+            }
+            if (v is ScrollView) {
+                v.setBackgroundColor(Color.TRANSPARENT)
+            }
+            // Recolor blue/cosmic backgrounds to Spotify dark surface or Spotify green CTA
+            val bg = v.background
+            if (bg is GradientDrawable && depth > 0) {
+                val txtHint = (v as? TextView)?.text?.toString()?.trim().orEmpty()
+                val looksPrimaryCta = txtHint.contains("Create Room", true) ||
+                    txtHint.contains("Play", true) ||
+                    txtHint.contains("Join Room", true)
+                val colorsArr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) bg.colors else null
+                val fillCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) bg.color?.defaultColor else null
+
+                val hasBrightBlue = (colorsArr?.any { isBrightCyanOrBlue(it) } == true) ||
+                    (fillCol != null && isBrightCyanOrBlue(fillCol))
+                val hasDarkBlue = (colorsArr?.any { isBluishColor(it) } == true) ||
+                    (fillCol != null && isBluishColor(fillCol))
+
+                if (looksPrimaryCta || hasBrightBlue) {
+                    bg.colors = intArrayOf(spGreen, Color.parseColor("#FF169C46"))
+                    bg.setStroke(0, Color.TRANSPARENT)
+                    if (v is TextView) v.setTextColor(Color.BLACK)
+                } else if (hasDarkBlue) {
+                    bg.setColor(if (v is TextView) spCard2 else spCard)
+                    bg.setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+                }
+            }
+
+            if (v is TextView) {
+                val tc = v.currentTextColor
+                if (isBrightCyanOrBlue(tc)) {
+                    v.setTextColor(spGreen)
+                }
+            }
+            if (v is ImageView && v.drawable is VectorGlyphDrawable) {
+                // Keep clean crisp icon tint
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i), depth + 1)
+            }
+        }
+        try {
+            walk(root, 0)
+        } catch (_: Throwable) {}
     }
 
     private fun openNotificationInbox() {
@@ -6109,30 +6246,33 @@ class MainActivity : AppCompatActivity() {
     private fun openLiveRoomsAndRadio(sectionIndex: Int) {
         hideSoftKeyboard()
         val ov = ensureLiveRoomsOverlay() ?: return
+        ov.bringToFront()
         NovaLiveHub.attachDirectoryListeners()
         selectLiveHubSectionFn?.invoke(sectionIndex)
         refreshLiveHubFn?.invoke()
         ov.visibility = View.VISIBLE
         ov.alpha = 0f
-        ov.translationY = dp(24).toFloat()
-        ov.animate()
-            .alpha(1f)
-            .translationY(0f)
-            .setDuration(210L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
+        ov.animate().alpha(1f).setDuration(170L).start()
+        liveRoomsSheetCard?.let { sheet ->
+            sheet.translationY = dp(280).toFloat()
+            sheet.animate()
+                .translationY(0f)
+                .setDuration(235L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun closeLiveRoomsAndRadio() {
         val ov = liveRoomsOverlay ?: return
         if (ov.visibility != View.VISIBLE) return
+        liveRoomsSheetCard?.animate()?.translationY(dp(280).toFloat())?.setDuration(165L)?.start()
         ov.animate()
             .alpha(0f)
-            .translationY(dp(20).toFloat())
-            .setDuration(160L)
+            .setDuration(170L)
             .withEndAction {
                 ov.visibility = View.GONE
-                ov.translationY = 0f
+                liveRoomsSheetCard?.translationY = 0f
             }
             .start()
     }
@@ -9861,6 +10001,7 @@ class MainActivity : AppCompatActivity() {
                 if (localSongsCache.isEmpty() && hasAudioPermission()) {
                     loadLocalSongsIntoUnifiedList(forceShow = false)
                 }
+                setMainAppSuspendedForMusic(true)
                 ensureSpotifyMusicUi()?.show(initialSubPage = 0)
             }
             3 -> {
@@ -9878,8 +10019,38 @@ class MainActivity : AppCompatActivity() {
         }
         if (index != 2) {
             spotifyMusicUi?.hide()
+            if (mainAppSuspendedForMusic) {
+                setMainAppSuspendedForMusic(false)
+            }
         }
         updateMiniPlayerVisibility()
+    }
+
+    /**
+     * Hibernates the entire main NovaPulse UI tree (Cosmic BG, Tabs, Floating Dock, Vinyl Animator)
+     * whenever NovaMusic is open -> 100% GPU/CPU dedicated to Music = 0% Lag!
+     */
+    private fun setMainAppSuspendedForMusic(suspend: Boolean) {
+        if (mainAppSuspendedForMusic == suspend) return
+        mainAppSuspendedForMusic = suspend
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout
+        val mainShell = (topBarNormal.parent as? View)?.takeIf { it !== rootFrame }
+
+        if (suspend) {
+            mainHandler.removeCallbacks(musicSeekTicker)
+            updateCenterVinylAnimation(false)
+            ivAppCosmicBg.visibility = View.GONE
+            mainShell?.visibility = View.GONE
+            tabMusic.visibility = View.GONE
+            miniPlayerBar.visibility = View.GONE
+            prismTransitionView?.visibility = View.GONE
+        } else {
+            ivAppCosmicBg.visibility = View.VISIBLE
+            mainShell?.visibility = View.VISIBLE
+            prismTransitionView?.visibility = View.VISIBLE
+            updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
+            refreshMusicStatsAndCarousels(force = true)
+        }
     }
 
     private fun ensureSpotifyMusicUi(): NovaSpotifyMusicUi? {
@@ -9942,12 +10113,12 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    liveRoomsOverlay?.visibility == View.VISIBLE -> closeLiveRoomsAndRadio()
                     spotifyMusicUi?.handleBackPress() == true -> Unit
                     fullPlayerOverlay.visibility == View.VISIBLE -> closeFullPlayerOverlay()
                     adminPremiumOverlay?.visibility == View.VISIBLE -> closeAdminPremiumManager()
                     adminOverlay?.visibility == View.VISIBLE -> closeAdminPanel()
                     inboxOverlay?.visibility == View.VISIBLE -> closeNotificationInbox()
-                    liveRoomsOverlay?.visibility == View.VISIBLE -> closeLiveRoomsAndRadio()
                     pyqReaderOverlay?.visibility == View.VISIBLE -> {
                         val closer = pyqReaderOverlay?.tag as? (() -> Unit)
                         if (closer != null) {
@@ -10817,6 +10988,7 @@ class MainActivity : AppCompatActivity() {
                 borderEnd = Color.parseColor("#AA38BDF8")
             ) {
                 currentTab = 2
+                setMainAppSuspendedForMusic(true)
                 ensureSpotifyMusicUi()?.openOwnerPlaylist()
                 updateMiniPlayerVisibility()
             }

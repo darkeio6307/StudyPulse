@@ -7,28 +7,30 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /**
- * NovaSpotifyTasteEngine v1.0
- * - 40%+ Positive Taste Boost (Artist + Mood + Language)
- * - 2-3% Early-Skip Penalty + 14-Day Cooldown Block
- * - 80%+ Owner Auto-Add to Cloud-Synced "Owner Playlist" (Realtime DB / Firestore via safe reflection)
- * - Cold-Start Mirroring: New users (< 4 qualified listens) inherit Owner Playlist & Owner Taste
- * - Adaptive Multi-Language Engine: 1st Language (default Hindi) + Auto-Learned 2nd Language (95/5 -> 60/40 max cap)
- * - Zero Poetry / Podcast / Status / Ringtone Junk Filter
- * - Priority User Queue (Play Next / Add to Queue / Remove / Auto-Next Integration)
+ * NovaSpotifyTasteEngine v2.0 — 0% Lag In-Memory Taste Engine + Editable Profile + Search History + Live Lyrics
  */
 object NovaSpotifyTasteEngine {
 
     private const val PREFS_NAME = "novapulse_spotify_taste_v1"
     private const val OWNER_CACHE_PREFS = "novapulse_owner_playlist_v1"
+    private const val SEARCH_HIST_PREFS = "novapulse_spotify_search_hist_v1"
 
     val SUPPORTED_LANGUAGES = listOf(
         "Hindi", "Punjabi", "English", "Bhojpuri", "Haryanvi",
         "Urdu", "Tamil", "Telugu", "Marathi", "Bengali"
+    )
+
+    val ALL_MOOD_CODES = listOf(
+        "ROMANTIC", "SAD_MELODY", "CHILL_LOFI", "PARTY_PUMP", "HIPHOP_RAP", "ENERGY_POP", "INDIE_VIBE"
     )
 
     data class OwnerSongEntry(
@@ -50,13 +52,37 @@ object NovaSpotifyTasteEngine {
         val hasChosenLanguage: Boolean
     )
 
+    data class SearchHistoryEntry(
+        val query: String,
+        val subtitle: String,
+        val artworkUrl: String,
+        val isSong: Boolean,
+        val trackId: String,
+        val timestamp: Long
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExec = Executors.newSingleThreadExecutor()
+    private val lyricsExec = Executors.newSingleThreadExecutor()
 
     private var initialized = false
     private var appCtx: Context? = null
 
-    // Live Playback Session Tracker (0% CPU when paused)
+    private val artistScoresMem = ConcurrentHashMap<String, Double>()
+    private val moodScoresMem = ConcurrentHashMap<String, Double>()
+    private val trackScoresMem = ConcurrentHashMap<String, Double>()
+    private val blockedTracksMem = ConcurrentHashMap<String, Long>()
+    private val langCountsMem = ConcurrentHashMap<String, Int>()
+    private val sessionMoodsMem = ArrayList<String>()
+    private val lyricsCache = ConcurrentHashMap<String, String>()
+
+    @Volatile private var cachedPrimaryLang = "Hindi"
+    @Volatile private var cachedSecondaryLang = ""
+    @Volatile private var cachedSecondaryPct = 0
+    @Volatile private var cachedLangChosen = false
+    @Volatile private var cachedManualMood = ""
+    @Volatile private var cachedQualifiedListens = 0
+
     private var trackedTrack: NovaTrack? = null
     private var trackedMaxRatio: Float = 0f
     private var trackedMaxPosMs: Long = 0L
@@ -65,23 +91,17 @@ object NovaSpotifyTasteEngine {
     private var trackedOwnerDone = false
     private var autoAdvancingNow = false
 
-    // Priority User Manual Queue ("Play Next" / "Add to Queue") + Smart Tail Pool
     private val manualQueue = ArrayList<NovaTrack>()
     private val smartPool = ArrayList<NovaTrack>()
-    private val resolvedTrackCache = LinkedHashMap<String, NovaTrack>()
+    private val resolvedTrackCache = ConcurrentHashMap<String, NovaTrack>()
 
-    @Volatile
-    private var ownerPlaylistCache: List<OwnerSongEntry> = emptyList()
-    @Volatile
-    private var ownerTopMoods: List<String> = listOf("ROMANTIC", "CHILL_LOFI", "SAD_MELODY")
-    @Volatile
-    private var ownerTopArtists: List<String> = emptyList()
-    @Volatile
-    private var isRefillingSmartPool = false
+    @Volatile private var ownerPlaylistCache: List<OwnerSongEntry> = emptyList()
+    @Volatile private var ownerTopMoods: List<String> = listOf("ROMANTIC", "CHILL_LOFI", "SAD_MELODY")
+    @Volatile private var ownerTopArtists: List<String> = emptyList()
+    @Volatile private var isRefillingSmartPool = false
 
     private val uiListeners = LinkedHashSet<() -> Unit>()
 
-    // Hard-blocked Poetry / Podcast / Dialogue / Status / Ringtone junk keywords
     private val JUNK_KEYWORDS = listOf(
         "poetry", "poet", "shayari", "shayri", "kavita", "nazm", "ghazal recitation",
         "podcast", "episode", "ep.", "ep ", "speech", "motivational", "dialogue",
@@ -98,7 +118,8 @@ object NovaSpotifyTasteEngine {
         "tanishk", "b praak", "tulsi kumar", "neha kakkar", "asees kaur", "rochak kohli",
         "shilpa rao", "raghav chaitanya", "papon", "rahat fateh", "mustafa zahid",
         "alisha chinai", "udit narayan", "kumar sanu", "alka yagnik", "lata", "kishore",
-        "rafi", "seedhe maut", "raftaar", "kr\$na", "krsna", "divine", "emiway", "king"
+        "rafi", "seedhe maut", "raftaar", "kr\$na", "krsna", "divine", "emiway", "king",
+        "aparshakti", "savi kahlon", "jeet gannguli", "palak muchhal", "shaan"
     )
 
     private val PUNJABI_ARTISTS = listOf(
@@ -154,22 +175,18 @@ object NovaSpotifyTasteEngine {
                         if (ratio > trackedMaxRatio) trackedMaxRatio = ratio
                         if (pos > trackedMaxPosMs) trackedMaxPosMs = pos
 
-                        // 1) >= 40% Listen -> Positive Taste Signal + Adaptive 2nd Language Learning!
                         if (!trackedPositiveDone && trackedMaxRatio >= 0.40f && (trackedMaxPosMs >= 15_000L || dur <= 40_000L)) {
                             trackedPositiveDone = true
                             recordPositiveListen(ctx, cur, isDeep = false)
                         }
-                        // 2) >= 75% Listen -> Extra deep affinity boost
                         if (!trackedDeepDone && trackedMaxRatio >= 0.75f) {
                             trackedDeepDone = true
                             recordPositiveListen(ctx, cur, isDeep = true)
                         }
-                        // 3) >= 80% Listen by Owner/Admin -> Auto-add to Cloud "Owner Playlist"!
                         if (!trackedOwnerDone && trackedMaxRatio >= 0.80f && !cur.isLocal && NovaCloudHub.isCurrentUserAdmin()) {
                             trackedOwnerDone = true
                             addTrackToOwnerPlaylist(ctx, cur)
                         }
-                        // 4) Seamless Priority Queue / Language-Balanced Auto-Next Handoff
                         if (!autoAdvancingNow && !NovaMusicEngine.repeatOneEnabled && dur > 12_000L && pos >= dur - 950L) {
                             val prefs = PrefsManager(ctx)
                             if (manualQueue.isNotEmpty() || prefs.musicAutoNextSimilar) {
@@ -189,48 +206,131 @@ object NovaSpotifyTasteEngine {
     private val engineListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
         val ctx = appCtx
         if (ctx != null) {
-            if (track != null) {
-                resolvedTrackCache[track.id] = track
-            }
+            if (track != null) resolvedTrackCache[track.id] = track
             val prev = trackedTrack
             if (track?.id != prev?.id) {
-                if (prev != null) {
-                    finalizeCurrentTrackSession(ctx)
-                }
+                if (prev != null) finalizeCurrentTrackSession(ctx)
                 trackedTrack = track
                 trackedMaxRatio = 0f
                 trackedMaxPosMs = 0L
                 trackedPositiveDone = false
                 trackedDeepDone = false
                 trackedOwnerDone = false
-                if (track != null) {
-                    ensureSmartPoolWarm(ctx)
-                }
+                if (track != null) ensureSmartPoolWarm(ctx)
             }
             mainHandler.removeCallbacks(progressWatcher)
-            if (playing && track != null) {
-                mainHandler.postDelayed(progressWatcher, 1000L)
-            }
-            notifyUiChanged()
+            if (playing && track != null) mainHandler.postDelayed(progressWatcher, 1000L)
         }
     }
 
     fun init(ctx: Context) {
-        appCtx = ctx.applicationContext
+        val app = ctx.applicationContext
+        appCtx = app
         if (initialized) return
         initialized = true
-        ownerPlaylistCache = loadLocalOwnerPlaylist(ctx.applicationContext)
+        hydrateMemoryFromPrefs(app)
+        ownerPlaylistCache = loadLocalOwnerPlaylist(app)
         NovaMusicEngine.addListener(engineListener)
-        syncOwnerPlaylistFromCloud(ctx.applicationContext)
+        syncOwnerPlaylistFromCloud(app)
     }
 
-    fun addUiListener(listener: () -> Unit) {
-        uiListeners.add(listener)
+    private fun hydrateMemoryFromPrefs(ctx: Context) {
+        val p = prefs(ctx)
+        cachedLangChosen = p.getBoolean("lang_chosen", false)
+        cachedPrimaryLang = p.getString("lang_primary", "Hindi")?.takeIf { it.isNotBlank() } ?: "Hindi"
+        cachedSecondaryLang = p.getString("lang_secondary", "") ?: ""
+        cachedSecondaryPct = p.getInt("lang_secondary_pct", 0).coerceIn(0, 40)
+        cachedManualMood = p.getString("manual_mood_override", "") ?: ""
+        cachedQualifiedListens = p.getInt("qualified_listens", 0)
+
+        synchronized(sessionMoodsMem) {
+            sessionMoodsMem.clear()
+            (p.getString("session_moods", "") ?: "").split(",").filter { it.isNotBlank() }.forEach {
+                sessionMoodsMem.add(it)
+            }
+        }
+        loadDoubleMap(p.getString("artist_scores", "{}"), artistScoresMem)
+        loadDoubleMap(p.getString("mood_scores", "{}"), moodScoresMem)
+        loadDoubleMap(p.getString("track_scores", "{}"), trackScoresMem)
+        try {
+            val obj = JSONObject(p.getString("blocked_tracks", "{}") ?: "{}")
+            val ks = obj.keys()
+            val now = System.currentTimeMillis()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val exp = obj.optLong(k, 0L)
+                if (exp > now) blockedTracksMem[k] = exp
+            }
+        } catch (_: Throwable) {}
+        try {
+            val obj = JSONObject(p.getString("lang_listen_counts", "{}") ?: "{}")
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                langCountsMem[k] = obj.optInt(k, 0)
+            }
+        } catch (_: Throwable) {}
     }
 
-    fun removeUiListener(listener: () -> Unit) {
-        uiListeners.remove(listener)
+    private fun loadDoubleMap(raw: String?, dst: ConcurrentHashMap<String, Double>) {
+        dst.clear()
+        try {
+            val obj = JSONObject(raw ?: "{}")
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                dst[k] = obj.optDouble(k, 0.0)
+            }
+        } catch (_: Throwable) {}
     }
+
+    private fun persistTasteAsync(ctx: Context) {
+        val aSnap = HashMap(artistScoresMem)
+        val mSnap = HashMap(moodScoresMem)
+        val tSnap = HashMap(trackScoresMem)
+        val bSnap = HashMap(blockedTracksMem)
+        val lcSnap = HashMap(langCountsMem)
+        val smSnap = synchronized(sessionMoodsMem) { sessionMoodsMem.joinToString(",") }
+        val qSnap = cachedQualifiedListens
+        val plSnap = cachedPrimaryLang
+        val slSnap = cachedSecondaryLang
+        val spSnap = cachedSecondaryPct
+        val lcFlag = cachedLangChosen
+        val mmSnap = cachedManualMood
+
+        ioExec.execute {
+            try {
+                fun toJsonDouble(map: Map<String, Double>, limit: Int): String {
+                    val out = JSONObject()
+                    map.entries.sortedByDescending { abs(it.value) }.take(limit).forEach { (k, v) -> out.put(k, v) }
+                    return out.toString()
+                }
+                val bJson = JSONObject()
+                val now = System.currentTimeMillis()
+                bSnap.entries.filter { it.value > now }.take(100).forEach { (k, v) -> bJson.put(k, v) }
+                val lcJson = JSONObject()
+                lcSnap.forEach { (k, v) -> lcJson.put(k, v) }
+
+                prefs(ctx).edit()
+                    .putString("artist_scores", toJsonDouble(aSnap, 80))
+                    .putString("mood_scores", toJsonDouble(mSnap, 20))
+                    .putString("track_scores", toJsonDouble(tSnap, 120))
+                    .putString("blocked_tracks", bJson.toString())
+                    .putString("lang_listen_counts", lcJson.toString())
+                    .putString("session_moods", smSnap)
+                    .putInt("qualified_listens", qSnap)
+                    .putString("lang_primary", plSnap)
+                    .putString("lang_secondary", slSnap)
+                    .putInt("lang_secondary_pct", spSnap)
+                    .putBoolean("lang_chosen", lcFlag)
+                    .putString("manual_mood_override", mmSnap)
+                    .apply()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun addUiListener(listener: () -> Unit) { uiListeners.add(listener) }
+    fun removeUiListener(listener: () -> Unit) { uiListeners.remove(listener) }
 
     private fun notifyUiChanged() {
         mainHandler.post {
@@ -240,13 +340,9 @@ object NovaSpotifyTasteEngine {
         }
     }
 
-    private fun prefs(ctx: Context) =
-        ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    private fun ownerPrefs(ctx: Context) =
-        ctx.applicationContext.getSharedPreferences(OWNER_CACHE_PREFS, Context.MODE_PRIVATE)
-
-    // ================= JUNK, LANGUAGE & MOOD CLASSIFIER =================
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private fun ownerPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(OWNER_CACHE_PREFS, Context.MODE_PRIVATE)
+    private fun searchHistPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(SEARCH_HIST_PREFS, Context.MODE_PRIVATE)
 
     fun isJunkOrPoetryTrack(track: NovaTrack): Boolean {
         val text = "${track.title} ${track.artist}".lowercase(Locale.ENGLISH)
@@ -277,7 +373,7 @@ object NovaSpotifyTasteEngine {
                 "tu ", "tujhe", "hum", "khuda", "yaad", "zindagi", "raat", "sapna", "duniya",
                 "sajna", "maahi", "heeriye", "kesariya", "apna", "raanjhana", "khamosh", "dard",
                 "deewana", "aashiqui", "junoon", "barish", "baarish", "chaand", "humsafar",
-                "bollywood", "hindi"
+                "bollywood", "hindi", "zaroor", "dekha", "hazaro", "thodi der", "zara sa"
             ).any { low.contains(it) }
         ) return "Hindi"
         if (ENGLISH_ARTISTS.any { low.contains(it) } ||
@@ -297,7 +393,7 @@ object NovaSpotifyTasteEngine {
             listOf("seedhe maut", "raftaar", "krsna", "kr\$na", "divine", "emiway", "shubh", "sidhu", "rap", "drill", "hip hop", "hiphop", "gang", "mafia", "hustle").any { low.contains(it) } -> "HIPHOP_RAP"
             listOf("party", "club", "dj", "dance", "bass", "honey singh", "badshah", "diljit", "karan aujla", "ap dhillon", "bhangra", "patola", "brown munde").any { low.contains(it) } -> "PARTY_PUMP"
             listOf("anuv jain", "prateek kuhad", "aditya rikhari", "zaeden", "mitraz", "acoustic", "unplugged", "chill", "lofi", "lo-fi", "midnight", "rain", "baarish", "husn", "jo tum mere ho").any { low.contains(it) } -> "CHILL_LOFI"
-            listOf("ishq", "pyar", "pyaar", "love", "romantic", "mohabbat", "tere", "tum hi", "heeriye", "kesariya", "sajni", "arijit", "atif", "vishal mishra", "jubin").any { low.contains(it) } -> "ROMANTIC"
+            listOf("ishq", "pyar", "pyaar", "love", "romantic", "mohabbat", "tere", "tum hi", "heeriye", "kesariya", "sajni", "arijit", "atif", "vishal mishra", "jubin", "dekha", "zaroor").any { low.contains(it) } -> "ROMANTIC"
             listOf("weeknd", "dua lipa", "justin", "charlie puth", "alan walker", "taylor", "ed sheeran", "pop").any { low.contains(it) } -> "ENERGY_POP"
             else -> "INDIE_VIBE"
         }
@@ -313,37 +409,57 @@ object NovaSpotifyTasteEngine {
         else -> "Indie Vibe"
     }
 
-    // ================= LANGUAGE ENGINE (95/5 -> 60/40 MAX CAP) =================
-
     fun getLanguageProfile(ctx: Context): LanguageProfile {
-        val p = prefs(ctx)
-        val hasChosen = p.getBoolean("lang_chosen", false)
-        val primary = p.getString("lang_primary", "Hindi")?.takeIf { it.isNotBlank() } ?: "Hindi"
-        val secondary = p.getString("lang_secondary", "") ?: ""
-        val secPct = if (secondary.isBlank() || secondary.equals(primary, true)) {
-            0
-        } else {
-            p.getInt("lang_secondary_pct", 5).coerceIn(5, 40)
+        if (!initialized) init(ctx)
+        val sec = if (cachedSecondaryLang.isBlank() || cachedSecondaryLang.equals(cachedPrimaryLang, true)) "" else cachedSecondaryLang
+        val secPct = if (sec.isBlank()) 0 else cachedSecondaryPct.coerceIn(5, 40)
+        return LanguageProfile(cachedPrimaryLang, sec, 100 - secPct, secPct, cachedLangChosen)
+    }
+
+    fun markLanguagePromptSeen(ctx: Context) {
+        if (!cachedLangChosen) {
+            cachedLangChosen = true
+            prefs(ctx).edit().putBoolean("lang_chosen", true).apply()
         }
-        return LanguageProfile(
-            primaryLanguage = primary,
-            secondaryLanguage = if (secPct > 0) secondary else "",
-            primaryPct = 100 - secPct,
-            secondaryPct = secPct,
-            hasChosenLanguage = hasChosen
-        )
     }
 
     fun setPrimaryLanguage(ctx: Context, language: String) {
-        val p = prefs(ctx)
-        val oldSec = p.getString("lang_secondary", "") ?: ""
-        val editor = p.edit()
-            .putBoolean("lang_chosen", true)
-            .putString("lang_primary", language)
-        if (oldSec.equals(language, ignoreCase = true)) {
-            editor.putString("lang_secondary", "").putInt("lang_secondary_pct", 0)
+        cachedLangChosen = true
+        cachedPrimaryLang = language
+        if (cachedSecondaryLang.equals(language, ignoreCase = true)) {
+            cachedSecondaryLang = ""
+            cachedSecondaryPct = 0
         }
-        editor.apply()
+        persistTasteAsync(ctx)
+        smartPool.clear()
+        ensureSmartPoolWarm(ctx)
+        notifyUiChanged()
+    }
+
+    fun setSecondaryLanguageManual(ctx: Context, language: String, pct: Int = 5) {
+        if (language.isBlank() || language.equals(cachedPrimaryLang, ignoreCase = true)) {
+            clearSecondaryLanguage(ctx)
+            return
+        }
+        cachedSecondaryLang = language
+        cachedSecondaryPct = pct.coerceIn(5, 40)
+        persistTasteAsync(ctx)
+        smartPool.clear()
+        ensureSmartPoolWarm(ctx)
+        notifyUiChanged()
+    }
+
+    fun adjustSecondaryLanguagePct(ctx: Context, delta: Int) {
+        if (cachedSecondaryLang.isBlank()) return
+        cachedSecondaryPct = (cachedSecondaryPct + delta).coerceIn(5, 40)
+        persistTasteAsync(ctx)
+        notifyUiChanged()
+    }
+
+    fun clearSecondaryLanguage(ctx: Context) {
+        cachedSecondaryLang = ""
+        cachedSecondaryPct = 0
+        persistTasteAsync(ctx)
         smartPool.clear()
         ensureSmartPoolWarm(ctx)
         notifyUiChanged()
@@ -351,46 +467,35 @@ object NovaSpotifyTasteEngine {
 
     private fun updateAdaptiveLanguageOnPositiveListen(ctx: Context, detectedLang: String) {
         if (detectedLang == "UNKNOWN" || detectedLang.isBlank()) return
-        val p = prefs(ctx)
-        val primary = p.getString("lang_primary", "Hindi")?.takeIf { it.isNotBlank() } ?: "Hindi"
-        val curSec = p.getString("lang_secondary", "") ?: ""
-        val curSecPct = p.getInt("lang_secondary_pct", 0)
+        val newCount = (langCountsMem[detectedLang] ?: 0) + 1
+        langCountsMem[detectedLang] = newCount
 
-        val countsJson = JSONObject(p.getString("lang_listen_counts", "{}") ?: "{}")
-        val newCount = countsJson.optInt(detectedLang, 0) + 1
-        countsJson.put(detectedLang, newCount)
-
-        val ed = p.edit().putString("lang_listen_counts", countsJson.toString())
-
-        if (detectedLang.equals(primary, ignoreCase = true)) {
-            if (curSec.isNotBlank() && curSecPct > 10) {
-                ed.putInt("lang_secondary_pct", (curSecPct - 1).coerceIn(5, 40))
+        if (detectedLang.equals(cachedPrimaryLang, ignoreCase = true)) {
+            if (cachedSecondaryLang.isNotBlank() && cachedSecondaryPct > 10) {
+                cachedSecondaryPct = (cachedSecondaryPct - 1).coerceIn(5, 40)
             }
-        } else if (curSec.isBlank()) {
-            // Starts strictly at 95% Primary / 5% Secondary!
-            ed.putString("lang_secondary", detectedLang)
-                .putInt("lang_secondary_pct", 5)
-        } else if (detectedLang.equals(curSec, ignoreCase = true)) {
-            // Smooth curve: 5 -> 8 -> 12 -> 16 -> 21 -> 26 -> 31 -> 36 -> 40 (HARD CAP 40%!)
+        } else if (cachedSecondaryLang.isBlank()) {
+            cachedSecondaryLang = detectedLang
+            cachedSecondaryPct = 5
+        } else if (detectedLang.equals(cachedSecondaryLang, ignoreCase = true)) {
             val step = when {
-                curSecPct < 12 -> 3
-                curSecPct < 24 -> 4
+                cachedSecondaryPct < 12 -> 3
+                cachedSecondaryPct < 24 -> 4
                 else -> 5
             }
-            ed.putInt("lang_secondary_pct", (curSecPct + step).coerceIn(5, 40))
+            cachedSecondaryPct = (cachedSecondaryPct + step).coerceIn(5, 40)
         } else {
-            val curSecCount = countsJson.optInt(curSec, 1)
+            val curSecCount = langCountsMem[cachedSecondaryLang] ?: 1
             if (newCount >= 3 && newCount > curSecCount) {
-                ed.putString("lang_secondary", detectedLang)
-                    .putInt("lang_secondary_pct", 10)
+                cachedSecondaryLang = detectedLang
+                cachedSecondaryPct = 10
             }
         }
-        ed.apply()
     }
 
     fun isTrackAllowedByLanguageAndQuality(ctx: Context, track: NovaTrack): Boolean {
         if (isJunkOrPoetryTrack(track)) return false
-        if (isTrackBlocked(ctx, track.id)) return false
+        if (isTrackBlocked(track.id)) return false
         val lang = detectLanguage(track.title, track.artist)
         if (lang == "UNKNOWN") return true
         val lp = getLanguageProfile(ctx)
@@ -399,100 +504,57 @@ object NovaSpotifyTasteEngine {
         return false
     }
 
-    // ================= 40%+ BOOST & 2-3% SKIP PENALTY =================
-
     private fun finalizeCurrentTrackSession(ctx: Context) {
         val prev = trackedTrack ?: return
         val ratio = trackedMaxRatio
         if (!trackedPositiveDone && ratio > 0.004f && ratio < 0.16f) {
-            val isInstantSkip = ratio <= 0.055f // catches exact 2-3% skips!
-            recordSkipPenalty(ctx, prev, heavy = isInstantSkip)
+            recordSkipPenalty(ctx, prev, heavy = (ratio <= 0.055f))
         }
     }
 
     private fun recordPositiveListen(ctx: Context, track: NovaTrack, isDeep: Boolean) {
-        ioExec.execute {
-            try {
-                val p = prefs(ctx)
-                val artistKey = normalizeArtist(track.artist)
-                val mood = detectMood(track.title, track.artist)
-                val lang = detectLanguage(track.title, track.artist)
+        val artistKey = normalizeArtist(track.artist)
+        val mood = detectMood(track.title, track.artist)
+        val lang = detectLanguage(track.title, track.artist)
 
-                val aMap = JSONObject(p.getString("artist_scores", "{}") ?: "{}")
-                val mMap = JSONObject(p.getString("mood_scores", "{}") ?: "{}")
-                val tMap = JSONObject(p.getString("track_scores", "{}") ?: "{}")
+        val boostA = if (isDeep) 2.5 else 3.5
+        val boostM = if (isDeep) 1.5 else 2.5
+        val boostT = if (isDeep) 3.0 else 4.0
 
-                val boostA = if (isDeep) 2.5 else 3.5
-                val boostM = if (isDeep) 1.5 else 2.5
-                val boostT = if (isDeep) 3.0 else 4.0
+        if (artistKey.isNotBlank()) artistScoresMem[artistKey] = ((artistScoresMem[artistKey] ?: 0.0) + boostA).coerceIn(-30.0, 120.0)
+        moodScoresMem[mood] = ((moodScoresMem[mood] ?: 0.0) + boostM).coerceIn(-20.0, 120.0)
+        trackScoresMem[track.id] = ((trackScoresMem[track.id] ?: 0.0) + boostT).coerceIn(-30.0, 100.0)
 
-                if (artistKey.isNotBlank()) aMap.put(artistKey, (aMap.optDouble(artistKey, 0.0) + boostA).coerceIn(-30.0, 120.0))
-                mMap.put(mood, (mMap.optDouble(mood, 0.0) + boostM).coerceIn(-20.0, 120.0))
-                tMap.put(track.id, (tMap.optDouble(track.id, 0.0) + boostT).coerceIn(-30.0, 100.0))
-
-                val recentMoods = (p.getString("session_moods", "") ?: "")
-                    .split(",").filter { it.isNotBlank() }.toMutableList()
-                if (!isDeep) {
-                    recentMoods.add(0, mood)
-                    while (recentMoods.size > 3) recentMoods.removeAt(recentMoods.lastIndex)
-                }
-
-                val qCount = if (isDeep) p.getInt("qualified_listens", 0) else p.getInt("qualified_listens", 0) + 1
-                p.edit()
-                    .putString("artist_scores", trimJsonMap(aMap, 80))
-                    .putString("mood_scores", mMap.toString())
-                    .putString("track_scores", trimJsonMap(tMap, 120))
-                    .putString("session_moods", recentMoods.joinToString(","))
-                    .putInt("qualified_listens", qCount)
-                    .apply()
-
-                if (!isDeep) {
-                    updateAdaptiveLanguageOnPositiveListen(ctx, lang)
-                }
-
-                if (NovaCloudHub.isCurrentUserAdmin()) {
-                    pushOwnerTasteProfileToCloud(ctx)
-                }
-                notifyUiChanged()
-            } catch (_: Throwable) {
+        if (!isDeep) {
+            synchronized(sessionMoodsMem) {
+                sessionMoodsMem.add(0, mood)
+                while (sessionMoodsMem.size > 3) sessionMoodsMem.removeAt(sessionMoodsMem.lastIndex)
             }
+            cachedQualifiedListens += 1
+            updateAdaptiveLanguageOnPositiveListen(ctx, lang)
         }
+
+        persistTasteAsync(ctx)
+        if (NovaCloudHub.isCurrentUserAdmin()) pushOwnerTasteProfileToCloud(ctx)
+        notifyUiChanged()
     }
 
     fun recordSkipPenalty(ctx: Context, track: NovaTrack, heavy: Boolean) {
-        ioExec.execute {
-            try {
-                val p = prefs(ctx)
-                val artistKey = normalizeArtist(track.artist)
-                val mood = detectMood(track.title, track.artist)
+        val artistKey = normalizeArtist(track.artist)
+        val mood = detectMood(track.title, track.artist)
 
-                val aMap = JSONObject(p.getString("artist_scores", "{}") ?: "{}")
-                val mMap = JSONObject(p.getString("mood_scores", "{}") ?: "{}")
-                val tMap = JSONObject(p.getString("track_scores", "{}") ?: "{}")
-                val blockMap = JSONObject(p.getString("blocked_tracks", "{}") ?: "{}")
+        val penA = if (heavy) -3.5 else -1.5
+        val penM = if (heavy) -2.0 else -0.8
+        val penT = if (heavy) -8.0 else -4.0
 
-                val penA = if (heavy) -3.5 else -1.5
-                val penM = if (heavy) -2.0 else -0.8
-                val penT = if (heavy) -8.0 else -4.0
+        if (artistKey.isNotBlank()) artistScoresMem[artistKey] = ((artistScoresMem[artistKey] ?: 0.0) + penA).coerceIn(-30.0, 120.0)
+        moodScoresMem[mood] = ((moodScoresMem[mood] ?: 0.0) + penM).coerceIn(-20.0, 120.0)
+        trackScoresMem[track.id] = ((trackScoresMem[track.id] ?: 0.0) + penT).coerceIn(-30.0, 100.0)
+        if (heavy) blockedTracksMem[track.id] = System.currentTimeMillis() + 14L * 86_400_000L
 
-                if (artistKey.isNotBlank()) aMap.put(artistKey, (aMap.optDouble(artistKey, 0.0) + penA).coerceIn(-30.0, 120.0))
-                mMap.put(mood, (mMap.optDouble(mood, 0.0) + penM).coerceIn(-20.0, 120.0))
-                tMap.put(track.id, (tMap.optDouble(track.id, 0.0) + penT).coerceIn(-30.0, 100.0))
-                if (heavy) {
-                    blockMap.put(track.id, System.currentTimeMillis() + 14L * 86_400_000L)
-                }
-
-                p.edit()
-                    .putString("artist_scores", trimJsonMap(aMap, 80))
-                    .putString("mood_scores", mMap.toString())
-                    .putString("track_scores", trimJsonMap(tMap, 120))
-                    .putString("blocked_tracks", trimJsonMap(blockMap, 100))
-                    .apply()
-                smartPool.removeAll { it.id == track.id }
-                notifyUiChanged()
-            } catch (_: Throwable) {
-            }
-        }
+        smartPool.removeAll { it.id == track.id }
+        persistTasteAsync(ctx)
+        notifyUiChanged()
     }
 
     fun recordExplicitLike(ctx: Context, track: NovaTrack, liked: Boolean) {
@@ -505,64 +567,77 @@ object NovaSpotifyTasteEngine {
 
     fun recordLessLikeThis(ctx: Context, track: NovaTrack) {
         recordSkipPenalty(ctx, track, heavy = true)
-        if (NovaMusicEngine.currentTrack?.id == track.id) {
-            playNextSmartOrQueued(ctx)
-        }
+        if (NovaMusicEngine.currentTrack?.id == track.id) playNextSmartOrQueued(ctx)
     }
 
-    private fun isTrackBlocked(ctx: Context, trackId: String): Boolean {
-        val raw = prefs(ctx).getString("blocked_tracks", "{}") ?: "{}"
-        return try {
-            val exp = JSONObject(raw).optLong(trackId, 0L)
-            exp > System.currentTimeMillis()
-        } catch (_: Throwable) {
-            false
-        }
+    private fun isTrackBlocked(trackId: String): Boolean {
+        val exp = blockedTracksMem[trackId] ?: return false
+        return exp > System.currentTimeMillis()
     }
 
-    fun isColdStartUser(ctx: Context): Boolean {
-        return !NovaCloudHub.isCurrentUserAdmin() && prefs(ctx).getInt("qualified_listens", 0) < 4
+    fun getBlockedCount(): Int {
+        val now = System.currentTimeMillis()
+        return blockedTracksMem.values.count { it > now }
+    }
+
+    fun clearBlockedTracks(ctx: Context) {
+        blockedTracksMem.clear()
+        persistTasteAsync(ctx)
+        notifyUiChanged()
+    }
+
+    fun getQualifiedListenCount(): Int = cachedQualifiedListens
+
+    fun isColdStartUser(ctx: Context): Boolean = !NovaCloudHub.isCurrentUserAdmin() && cachedQualifiedListens < 4
+
+    fun getManualMoodOverride(): String = cachedManualMood
+
+    fun setManualMoodOverride(ctx: Context, moodCodeOrEmpty: String) {
+        cachedManualMood = moodCodeOrEmpty
+        persistTasteAsync(ctx)
+        smartPool.clear()
+        ensureSmartPoolWarm(ctx)
+        notifyUiChanged()
     }
 
     fun getActiveMoodCode(ctx: Context): String {
-        val p = prefs(ctx)
-        val session = (p.getString("session_moods", "") ?: "").split(",").filter { it.isNotBlank() }
-        if (session.isNotEmpty()) return session.first()
+        if (cachedManualMood.isNotBlank()) return cachedManualMood
+        synchronized(sessionMoodsMem) {
+            if (sessionMoodsMem.isNotEmpty()) return sessionMoodsMem.first()
+        }
         if (isColdStartUser(ctx) && ownerTopMoods.isNotEmpty()) return ownerTopMoods.first()
-        return getTopMoods(ctx).firstOrNull() ?: "ROMANTIC"
+        return getTopMoods(1).firstOrNull() ?: "ROMANTIC"
     }
 
     fun getTopArtists(ctx: Context, limit: Int = 5): List<String> {
         if (isColdStartUser(ctx) && ownerTopArtists.isNotEmpty()) return ownerTopArtists.take(limit)
-        return try {
-            val map = JSONObject(prefs(ctx).getString("artist_scores", "{}") ?: "{}")
-            val pairs = mutableListOf<Pair<String, Double>>()
-            val keys = map.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val v = map.optDouble(k, 0.0)
-                if (v > 0.5) pairs.add(k to v)
-            }
-            pairs.sortedByDescending { it.second }.take(limit).map { it.first }
-        } catch (_: Throwable) {
-            emptyList()
-        }
+        return artistScoresMem.entries.filter { it.value > 0.5 }.sortedByDescending { it.value }.take(limit).map { it.key }
     }
 
-    fun getTopMoods(ctx: Context, limit: Int = 3): List<String> {
-        return try {
-            val map = JSONObject(prefs(ctx).getString("mood_scores", "{}") ?: "{}")
-            val pairs = mutableListOf<Pair<String, Double>>()
-            val keys = map.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val v = map.optDouble(k, 0.0)
-                if (v > 0.0) pairs.add(k to v)
-            }
-            pairs.sortedByDescending { it.second }.take(limit).map { it.first }
-        } catch (_: Throwable) {
-            emptyList()
-        }
+    fun getTopArtistScores(limit: Int = 8): List<Pair<String, Double>> {
+        return artistScoresMem.entries.filter { it.value > 0.5 }.sortedByDescending { it.value }.take(limit).map { it.key to it.value }
+    }
+
+    fun removeArtistFromTaste(ctx: Context, artistKey: String) {
+        artistScoresMem.remove(artistKey)
+        persistTasteAsync(ctx)
+        smartPool.clear()
+        notifyUiChanged()
+    }
+
+    fun boostCustomArtist(ctx: Context, rawArtist: String) {
+        val key = normalizeArtist(rawArtist)
+        if (key.isBlank()) return
+        artistScoresMem[key] = ((artistScoresMem[key] ?: 0.0) + 12.0).coerceIn(10.0, 120.0)
+        cachedQualifiedListens = maxOf(cachedQualifiedListens, 4)
+        persistTasteAsync(ctx)
+        smartPool.clear()
+        ensureSmartPoolWarm(ctx)
+        notifyUiChanged()
+    }
+
+    fun getTopMoods(limit: Int = 3): List<String> {
+        return moodScoresMem.entries.filter { it.value > 0.0 }.sortedByDescending { it.value }.take(limit).map { it.key }
     }
 
     fun getTasteBadgeText(ctx: Context): String {
@@ -578,48 +653,179 @@ object NovaSpotifyTasteEngine {
 
     fun scoreTrackForUser(ctx: Context, track: NovaTrack): Double {
         if (!isTrackAllowedByLanguageAndQuality(ctx, track)) return -999.0
-        val p = prefs(ctx)
-        val aMap = try { JSONObject(p.getString("artist_scores", "{}") ?: "{}") } catch (_: Throwable) { JSONObject() }
-        val mMap = try { JSONObject(p.getString("mood_scores", "{}") ?: "{}") } catch (_: Throwable) { JSONObject() }
-        val tMap = try { JSONObject(p.getString("track_scores", "{}") ?: "{}") } catch (_: Throwable) { JSONObject() }
-
         val artistKey = normalizeArtist(track.artist)
         val mood = detectMood(track.title, track.artist)
         val lang = detectLanguage(track.title, track.artist)
         val lp = getLanguageProfile(ctx)
 
         var score = 10.0
-        score += aMap.optDouble(artistKey, 0.0) * 1.4
-        score += mMap.optDouble(mood, 0.0) * 0.9
-        score += tMap.optDouble(track.id, 0.0) * 1.1
+        score += (artistScoresMem[artistKey] ?: 0.0) * 1.4
+        score += (moodScoresMem[mood] ?: 0.0) * 0.9
+        score += (trackScoresMem[track.id] ?: 0.0) * 1.1
         if (mood == getActiveMoodCode(ctx)) score += 6.0
-        if (lang.equals(lp.primaryLanguage, ignoreCase = true)) {
-            score += (lp.primaryPct / 10.0)
-        } else if (lp.secondaryLanguage.isNotBlank() && lang.equals(lp.secondaryLanguage, ignoreCase = true)) {
-            score += (lp.secondaryPct / 12.0)
-        }
+        if (lang.equals(lp.primaryLanguage, ignoreCase = true)) score += (lp.primaryPct / 10.0)
+        else if (lp.secondaryLanguage.isNotBlank() && lang.equals(lp.secondaryLanguage, ignoreCase = true)) score += (lp.secondaryPct / 12.0)
         return score
     }
 
     fun resetTasteProfile(ctx: Context) {
-        val lp = getLanguageProfile(ctx)
-        prefs(ctx).edit()
-            .remove("artist_scores")
-            .remove("mood_scores")
-            .remove("track_scores")
-            .remove("blocked_tracks")
-            .remove("session_moods")
-            .putInt("qualified_listens", 0)
-            .putString("lang_secondary", "")
-            .putInt("lang_secondary_pct", 0)
-            .putString("lang_listen_counts", "{}")
-            .putString("lang_primary", lp.primaryLanguage)
-            .apply()
+        artistScoresMem.clear()
+        moodScoresMem.clear()
+        trackScoresMem.clear()
+        blockedTracksMem.clear()
+        langCountsMem.clear()
+        synchronized(sessionMoodsMem) { sessionMoodsMem.clear() }
+        cachedQualifiedListens = 0
+        cachedSecondaryLang = ""
+        cachedSecondaryPct = 0
+        cachedManualMood = ""
         smartPool.clear()
+        persistTasteAsync(ctx)
         notifyUiChanged()
     }
 
-    // ================= PRIORITY MANUAL QUEUE + SMART AUTO-NEXT ENGINE =================
+    // ================= SPOTIFY-STYLE SEARCH HISTORY =================
+
+    fun getSearchHistory(ctx: Context): List<SearchHistoryEntry> {
+        val raw = searchHistPrefs(ctx).getString("items_json", "[]") ?: "[]"
+        val out = mutableListOf<SearchHistoryEntry>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val q = o.optString("q").trim()
+                if (q.isBlank()) continue
+                out.add(
+                    SearchHistoryEntry(
+                        query = q,
+                        subtitle = o.optString("sub", "Recent search"),
+                        artworkUrl = o.optString("art", ""),
+                        isSong = o.optBoolean("isSong", false),
+                        trackId = o.optString("tid", ""),
+                        timestamp = o.optLong("ts", 0L)
+                    )
+                )
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun saveSearchHistory(ctx: Context, list: List<SearchHistoryEntry>) {
+        val arr = JSONArray()
+        for (e in list.take(15)) {
+            arr.put(JSONObject().apply {
+                put("q", e.query); put("sub", e.subtitle); put("art", e.artworkUrl)
+                put("isSong", e.isSong); put("tid", e.trackId); put("ts", e.timestamp)
+            })
+        }
+        searchHistPrefs(ctx).edit().putString("items_json", arr.toString()).apply()
+    }
+
+    fun addSearchQueryHistory(ctx: Context, query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val list = getSearchHistory(ctx).toMutableList()
+        list.removeAll { !it.isSong && it.query.equals(clean, ignoreCase = true) }
+        list.add(0, SearchHistoryEntry(clean, "Search", "", false, "", System.currentTimeMillis()))
+        saveSearchHistory(ctx, list)
+    }
+
+    fun addSearchSongHistory(ctx: Context, track: NovaTrack) {
+        resolvedTrackCache[track.id] = track
+        val list = getSearchHistory(ctx).toMutableList()
+        list.removeAll { it.isSong && (it.trackId == track.id || it.query.equals(track.title, ignoreCase = true)) }
+        list.add(0, SearchHistoryEntry(track.title, "Song • ${track.artist}", track.artworkUrl ?: "", true, track.id, System.currentTimeMillis()))
+        saveSearchHistory(ctx, list)
+    }
+
+    fun removeSearchHistoryAt(ctx: Context, index: Int) {
+        val list = getSearchHistory(ctx).toMutableList()
+        if (index in list.indices) {
+            list.removeAt(index)
+            saveSearchHistory(ctx, list)
+        }
+    }
+
+    fun clearSearchHistory(ctx: Context) {
+        searchHistPrefs(ctx).edit().putString("items_json", "[]").apply()
+    }
+
+    fun getCachedResolvedTrack(trackId: String): NovaTrack? = resolvedTrackCache[trackId]
+
+    // ================= REAL LIVE LYRICS FETCHER (LRCLIB.NET — ASYNC + CACHED) =================
+
+    fun fetchLyricsForTrack(title: String, artist: String, durationSec: Int, onResult: (String?) -> Unit) {
+        val cleanTitle = title
+            .replace(Regex("\\(From .*?\\)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\[.*?]"), "")
+            .replace(Regex("\\s*-\\s*(Lofi|Slowed|Reverb|Remix|Unplugged|Acoustic).*", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val mainArtist = artist.split(",", "&", "feat.", "ft.").firstOrNull()?.trim().orEmpty()
+        val cacheKey = "${cleanTitle.lowercase(Locale.ENGLISH)}|${mainArtist.lowercase(Locale.ENGLISH)}"
+
+        val hit = lyricsCache[cacheKey]
+        if (hit != null) {
+            mainHandler.post { onResult(if (hit == "__NONE__") null else hit) }
+            return
+        }
+
+        lyricsExec.execute {
+            var foundLyrics: String? = null
+            try {
+                val encT = URLEncoder.encode(cleanTitle, "UTF-8")
+                val encA = URLEncoder.encode(mainArtist, "UTF-8")
+                val durParam = if (durationSec > 15) "&duration=$durationSec" else ""
+                foundLyrics = requestLyricsText("https://lrclib.net/api/get?track_name=$encT&artist_name=$encA$durParam", isArray = false)
+                if (foundLyrics.isNullOrBlank()) {
+                    val searchQ = URLEncoder.encode("$cleanTitle $mainArtist".trim(), "UTF-8")
+                    foundLyrics = requestLyricsText("https://lrclib.net/api/search?q=$searchQ", isArray = true)
+                }
+            } catch (_: Throwable) {}
+
+            val cleaned = foundLyrics?.trim()?.takeIf { it.length >= 28 }
+            lyricsCache[cacheKey] = cleaned ?: "__NONE__"
+            mainHandler.post { onResult(cleaned) }
+        }
+    }
+
+    private fun requestLyricsText(urlStr: String, isArray: Boolean): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4500
+                readTimeout = 4500
+                setRequestProperty("User-Agent", "NovaPulseMusic/10.8")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            if (isArray) {
+                val arr = JSONArray(body)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val txt = extractLyricsField(o)
+                    if (!txt.isNullOrBlank()) return txt
+                }
+                null
+            } else {
+                extractLyricsField(JSONObject(body))
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun extractLyricsField(o: JSONObject): String? {
+        val plain = o.optString("plainLyrics", "").trim()
+        if (plain.length >= 28) return plain
+        val synced = o.optString("syncedLyrics", "").trim()
+        if (synced.length >= 28) return synced.replace(Regex("\\[\\d+:\\d+(?:\\.\\d+)?]\\s*"), "").trim()
+        return null
+    }
+
+    // ================= EDITABLE PRIORITY QUEUE =================
 
     fun playNextInQueue(track: NovaTrack) {
         resolvedTrackCache[track.id] = track
@@ -651,6 +857,19 @@ object NovaSpotifyTasteEngine {
         }
     }
 
+    fun moveDownInManualQueue(index: Int) {
+        if (index >= 0 && index < manualQueue.size - 1) {
+            val item = manualQueue.removeAt(index)
+            manualQueue.add(index + 1, item)
+            notifyUiChanged()
+        }
+    }
+
+    fun removeFromSmartPool(trackId: String) {
+        smartPool.removeAll { it.id == trackId }
+        notifyUiChanged()
+    }
+
     fun clearManualQueue() {
         manualQueue.clear()
         notifyUiChanged()
@@ -673,7 +892,6 @@ object NovaSpotifyTasteEngine {
         smartPool.filter { it.id != track.id && isTrackAllowedByLanguageAndQuality(ctx, it) }.take(10).forEach { combined[it.id] = it }
         NovaMusicEngine.playFromQueue(ctx, combined.values.toList(), 0)
         ensureSmartPoolWarm(ctx)
-        notifyUiChanged()
     }
 
     fun playNextSmartOrQueued(ctx: Context) {
@@ -706,28 +924,40 @@ object NovaSpotifyTasteEngine {
         NovaMusicEngine.playNext(ctx)
     }
 
-    fun fetchSmartTasteBatch(
-        ctx: Context,
-        excludeIds: Set<String>,
-        batchIndex: Int,
-        onResult: (List<NovaTrack>) -> Unit
-    ) {
+    fun fetchSmartTasteBatch(ctx: Context, excludeIds: Set<String>, batchIndex: Int, onResult: (List<NovaTrack>) -> Unit) {
         val lp = getLanguageProfile(ctx)
-        val pickSecondary = lp.secondaryLanguage.isNotBlank() &&
-            ((batchIndex * 37 + 13) % 100) < lp.secondaryPct
+        val pickSecondary = lp.secondaryLanguage.isNotBlank() && ((batchIndex * 37 + 13) % 100) < lp.secondaryPct
         val targetLang = if (pickSecondary) lp.secondaryLanguage else lp.primaryLanguage
 
-        val query = buildSmartQueryFor(ctx, targetLang, batchIndex)
-        val page = ((batchIndex / 3) % 4) + 1
+        val query1 = buildSmartQueryFor(ctx, targetLang, batchIndex)
+        val page1 = ((batchIndex / 3) % 4) + 1
 
-        NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, query, page) { raw ->
-            val filtered = raw
-                .filter { it.id !in excludeIds }
-                .filter { isTrackAllowedByLanguageAndQuality(ctx, it) }
-                .sortedByDescending { scoreTrackForUser(ctx, it) }
-            filtered.forEach { resolvedTrackCache[it.id] = it }
-            onResult(filtered)
+        NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, query1, page1) { raw1 ->
+            val firstBatch = raw1.filter { it.id !in excludeIds }.filter { isTrackAllowedByLanguageAndQuality(ctx, it) }.distinctBy { it.id }
+            if (firstBatch.size >= 7) {
+                val sorted = firstBatch.sortedByDescending { scoreTrackForUser(ctx, it) }
+                sorted.forEach { resolvedTrackCache[it.id] = it }
+                onResult(sorted)
+            } else {
+                val query2 = buildFallbackQueryForLang(lp.primaryLanguage, batchIndex + 1)
+                val seen = excludeIds + firstBatch.map { it.id }
+                NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, query2, 1) { raw2 ->
+                    val merged = LinkedHashMap<String, NovaTrack>()
+                    firstBatch.forEach { merged[it.id] = it }
+                    raw2.filter { it.id !in seen }.filter { isTrackAllowedByLanguageAndQuality(ctx, it) }.forEach { merged[it.id] = it }
+                    val sorted = merged.values.sortedByDescending { scoreTrackForUser(ctx, it) }
+                    sorted.forEach { resolvedTrackCache[it.id] = it }
+                    onResult(sorted)
+                }
+            }
         }
+    }
+
+    private fun buildFallbackQueryForLang(lang: String, idx: Int): String = when (lang) {
+        "Hindi" -> listOf("arijit singh top songs", "bollywood romantic hits", "pritam vishal mishra hindi", "latest hindi hits")[idx % 4]
+        "Punjabi" -> listOf("diljit dosanjh hits", "karan aujla punjabi", "ap dhillon shubh")[idx % 3]
+        "English" -> listOf("the weeknd hits", "ed sheeran pop", "billie eilish hits")[idx % 3]
+        else -> "top $lang hit songs"
     }
 
     private fun buildSmartQueryFor(ctx: Context, lang: String, batchIndex: Int): String {
@@ -737,25 +967,22 @@ object NovaSpotifyTasteEngine {
             val dl = detectLanguage("", art)
             dl == lang || dl == "UNKNOWN"
         }
-
-        if (matchingArtist != null && batchIndex % 2 == 0) {
-            return "$matchingArtist $lang songs"
-        }
+        if (matchingArtist != null && batchIndex % 2 == 0) return "$matchingArtist $lang songs"
 
         val moodWords = when (mood) {
-            "SAD_MELODY" -> listOf("sad heart touching", "emotional melody", "arijit sad")
-            "HIPHOP_RAP" -> listOf("hip hop rap", "desi hip hop", "rap hits")
-            "PARTY_PUMP" -> listOf("party dance hits", "latest club hits", "bass boost")
-            "CHILL_LOFI" -> listOf("chill acoustic", "late night vibes", "unplugged")
-            "ROMANTIC" -> listOf("romantic love hits", "best love songs", "melody hits")
-            "ENERGY_POP" -> listOf("trending pop hits", "top chart songs", "viral hits")
-            else -> listOf("indie chill hits", "trending songs", "top hits")
+            "SAD_MELODY" -> listOf("arijit singh sad", "hindi sad hits", "emotional bollywood")
+            "HIPHOP_RAP" -> listOf("seedhe maut raftaar", "desi hip hop", "divine krsna")
+            "PARTY_PUMP" -> listOf("bollywood party hits", "diljit honey singh", "dance hits")
+            "CHILL_LOFI" -> listOf("anuv jain aditya rikhari", "hindi chill acoustic", "prateek kuhad")
+            "ROMANTIC" -> listOf("arijit singh romantic", "bollywood love hits", "atif aslam vishal mishra")
+            "ENERGY_POP" -> listOf("the weeknd trending", "top pop hits", "viral hits")
+            else -> listOf("bollywood indie hits", "trending songs", "top melody hits")
         }
         val mWord = moodWords[batchIndex % moodWords.size]
         return when (lang) {
-            "Hindi" -> listOf("latest hindi $mWord", "bollywood $mWord", "top hindi songs 2026", "arijit singh vishal mishra hindi")[batchIndex % 4]
-            "Punjabi" -> listOf("latest punjabi $mWord", "karan aujla diljit punjabi hits", "ap dhillon shubh punjabi")[batchIndex % 3]
-            "English" -> listOf("top english $mWord", "the weeknd pop hits", "global viral english songs")[batchIndex % 3]
+            "Hindi" -> listOf(mWord, "bollywood romantic hits", "arijit singh pritam hindi", "vishal mishra jubin hindi")[batchIndex % 4]
+            "Punjabi" -> listOf("karan aujla diljit punjabi", "ap dhillon shubh punjabi", "latest punjabi hits")[batchIndex % 3]
+            "English" -> listOf("the weeknd pop hits", "billie eilish dua lipa", "top english hits")[batchIndex % 3]
             "Bhojpuri" -> "latest bhojpuri hit songs"
             "Haryanvi" -> "latest haryanvi hit songs"
             "Urdu" -> "urdu acoustic coke studio hits"
@@ -764,7 +991,7 @@ object NovaSpotifyTasteEngine {
     }
 
     private fun ensureSmartPoolWarm(ctx: Context) {
-        if (isRefillingSmartPool || smartPool.size >= 6) return
+        if (isRefillingSmartPool || smartPool.size >= 8) return
         isRefillingSmartPool = true
         val existing = (smartPool.map { it.id } + manualQueue.map { it.id } + listOfNotNull(NovaMusicEngine.currentTrack?.id)).toSet()
         val seedIdx = (System.currentTimeMillis() / 1000L).toInt() and 0xFF
@@ -772,16 +999,14 @@ object NovaSpotifyTasteEngine {
             isRefillingSmartPool = false
             if (batch.isNotEmpty()) {
                 val curIds = smartPool.map { it.id }.toHashSet()
-                for (t in batch) {
-                    if (curIds.add(t.id)) smartPool.add(t)
-                }
+                for (t in batch) if (curIds.add(t.id)) smartPool.add(t)
                 while (smartPool.size > 28) smartPool.removeAt(smartPool.lastIndex)
                 notifyUiChanged()
             }
         }
     }
 
-    // ================= CLOUD-SYNCED "OWNER PLAYLIST" (80%+ AUTO-ADD) =================
+    // ================= CLOUD-SYNCED OWNER PLAYLIST =================
 
     fun getOwnerPlaylist(): List<OwnerSongEntry> = ownerPlaylistCache
 
@@ -792,14 +1017,9 @@ object NovaSpotifyTasteEngine {
         val existing = list.firstOrNull { it.id == track.id }
         list.removeAll { it.id == track.id }
         val entry = OwnerSongEntry(
-            id = track.id,
-            title = track.title,
-            artist = track.artist,
-            artworkUrl = track.artworkUrl ?: "",
-            language = detectLanguage(track.title, track.artist),
-            mood = detectMood(track.title, track.artist),
-            addedAt = System.currentTimeMillis(),
-            playCount = (existing?.playCount ?: 0) + 1
+            id = track.id, title = track.title, artist = track.artist, artworkUrl = track.artworkUrl ?: "",
+            language = detectLanguage(track.title, track.artist), mood = detectMood(track.title, track.artist),
+            addedAt = System.currentTimeMillis(), playCount = (existing?.playCount ?: 0) + 1
         )
         list.add(0, entry)
         val trimmed = list.take(60)
@@ -819,20 +1039,14 @@ object NovaSpotifyTasteEngine {
         notifyUiChanged()
     }
 
-    fun playOwnerPlaylistEntry(
-        ctx: Context,
-        entry: OwnerSongEntry,
-        onStatus: ((String) -> Unit)? = null
-    ) {
+    fun playOwnerPlaylistEntry(ctx: Context, entry: OwnerSongEntry, onStatus: ((String) -> Unit)? = null) {
         val cached = resolvedTrackCache[entry.id]
             ?: PrefsManager(ctx).getRecentTracks().firstOrNull { it.id == entry.id }
             ?: PrefsManager(ctx).getLikedTracks().firstOrNull { it.id == entry.id }
-
         if (cached != null) {
             playTrackWithSmartQueue(ctx, cached)
             return
         }
-
         onStatus?.invoke("Loading ${entry.title}...")
         NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, "${entry.title} ${entry.artist}", 1) { res ->
             val match = res.firstOrNull { it.id == entry.id }
@@ -857,21 +1071,9 @@ object NovaSpotifyTasteEngine {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id")
                 if (id.isBlank()) continue
-                out.add(
-                    OwnerSongEntry(
-                        id = id,
-                        title = o.optString("title", "Untitled"),
-                        artist = o.optString("artist", "Unknown"),
-                        artworkUrl = o.optString("artworkUrl", ""),
-                        language = o.optString("language", "Hindi"),
-                        mood = o.optString("mood", "ROMANTIC"),
-                        addedAt = o.optLong("addedAt", 0L),
-                        playCount = o.optInt("playCount", 1)
-                    )
-                )
+                out.add(OwnerSongEntry(id, o.optString("title", "Untitled"), o.optString("artist", "Unknown"), o.optString("artworkUrl", ""), o.optString("language", "Hindi"), o.optString("mood", "ROMANTIC"), o.optLong("addedAt", 0L), o.optInt("playCount", 1)))
             }
-        } catch (_: Throwable) {
-        }
+        } catch (_: Throwable) {}
         return out.sortedByDescending { it.addedAt }
     }
 
@@ -879,53 +1081,35 @@ object NovaSpotifyTasteEngine {
         val arr = JSONArray()
         for (e in list.take(60)) {
             arr.put(JSONObject().apply {
-                put("id", e.id)
-                put("title", e.title)
-                put("artist", e.artist)
-                put("artworkUrl", e.artworkUrl)
-                put("language", e.language)
-                put("mood", e.mood)
-                put("addedAt", e.addedAt)
-                put("playCount", e.playCount)
+                put("id", e.id); put("title", e.title); put("artist", e.artist); put("artworkUrl", e.artworkUrl)
+                put("language", e.language); put("mood", e.mood); put("addedAt", e.addedAt); put("playCount", e.playCount)
             })
         }
         ownerPrefs(ctx).edit().putString("owner_songs_json", arr.toString()).apply()
     }
 
-    // ================= SAFE REFLECTION FIREBASE CLOUD SYNC =================
-
-    private fun safeKey(raw: String): String =
-        raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64).ifBlank { "track" }
+    private fun safeKey(raw: String): String = raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64).ifBlank { "track" }
 
     private fun pushOwnerSongToCloud(entry: OwnerSongEntry) {
         ioExec.execute {
             val payload = HashMap<String, Any>().apply {
-                put("id", entry.id)
-                put("title", entry.title)
-                put("artist", entry.artist)
-                put("artworkUrl", entry.artworkUrl)
-                put("language", entry.language)
-                put("mood", entry.mood)
-                put("addedAt", entry.addedAt)
-                put("playCount", entry.playCount)
+                put("id", entry.id); put("title", entry.title); put("artist", entry.artist)
+                put("artworkUrl", entry.artworkUrl); put("language", entry.language); put("mood", entry.mood)
+                put("addedAt", entry.addedAt); put("playCount", entry.playCount)
             }
             val key = safeKey(entry.id)
             try {
-                val dbCls = Class.forName("com.google.firebase.database.FirebaseDatabase")
-                val db = dbCls.getMethod("getInstance").invoke(null)
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
                 val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_playlist")
                 val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, key)
                 child.javaClass.getMethod("setValue", Any::class.java).invoke(child, payload)
-            } catch (_: Throwable) {
-            }
+            } catch (_: Throwable) {}
             try {
-                val fsCls = Class.forName("com.google.firebase.firestore.FirebaseFirestore")
-                val fs = fsCls.getMethod("getInstance").invoke(null)
+                val fs = Class.forName("com.google.firebase.firestore.FirebaseFirestore").getMethod("getInstance").invoke(null)
                 val col = fs.javaClass.getMethod("collection", String::class.java).invoke(fs, "novapulse_owner_playlist")
                 val doc = col.javaClass.getMethod("document", String::class.java).invoke(col, key)
                 doc.javaClass.getMethod("set", Any::class.java).invoke(doc, payload)
-            } catch (_: Throwable) {
-            }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -933,15 +1117,13 @@ object NovaSpotifyTasteEngine {
         ioExec.execute {
             val key = safeKey(trackId)
             try {
-                val dbCls = Class.forName("com.google.firebase.database.FirebaseDatabase")
-                val db = dbCls.getMethod("getInstance").invoke(null)
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
                 val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_playlist")
                 val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, key)
                 child.javaClass.getMethod("removeValue").invoke(child)
             } catch (_: Throwable) {}
             try {
-                val fsCls = Class.forName("com.google.firebase.firestore.FirebaseFirestore")
-                val fs = fsCls.getMethod("getInstance").invoke(null)
+                val fs = Class.forName("com.google.firebase.firestore.FirebaseFirestore").getMethod("getInstance").invoke(null)
                 val col = fs.javaClass.getMethod("collection", String::class.java).invoke(fs, "novapulse_owner_playlist")
                 val doc = col.javaClass.getMethod("document", String::class.java).invoke(col, key)
                 doc.javaClass.getMethod("delete").invoke(doc)
@@ -953,13 +1135,12 @@ object NovaSpotifyTasteEngine {
         ioExec.execute {
             val payload = HashMap<String, Any>().apply {
                 put("artists", getTopArtists(ctx, 6).joinToString("|"))
-                put("moods", getTopMoods(ctx, 3).joinToString("|"))
+                put("moods", getTopMoods(3).joinToString("|"))
                 put("primaryLang", getLanguageProfile(ctx).primaryLanguage)
                 put("updatedAt", System.currentTimeMillis())
             }
             try {
-                val dbCls = Class.forName("com.google.firebase.database.FirebaseDatabase")
-                val db = dbCls.getMethod("getInstance").invoke(null)
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
                 val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_taste")
                 ref.javaClass.getMethod("setValue", Any::class.java).invoke(ref, payload)
             } catch (_: Throwable) {}
@@ -969,95 +1150,56 @@ object NovaSpotifyTasteEngine {
     fun syncOwnerPlaylistFromCloud(ctx: Context) {
         ioExec.execute {
             try {
-                val dbCls = Class.forName("com.google.firebase.database.FirebaseDatabase")
-                val db = dbCls.getMethod("getInstance").invoke(null)
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
                 val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_playlist")
                 val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                val proxy = Proxy.newProxyInstance(
-                    listenerCls.classLoader,
-                    arrayOf(listenerCls),
-                    InvocationHandler { _, method, args ->
-                        if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                            try {
-                                val snap = args[0]
-                                val children = snap.javaClass.getMethod("getChildren").invoke(snap) as? Iterable<*>
-                                val parsed = mutableListOf<OwnerSongEntry>()
-                                children?.forEach { ch ->
-                                    if (ch != null) {
-                                        val map = ch.javaClass.getMethod("getValue").invoke(ch) as? Map<*, *>
-                                        if (map != null) {
-                                            val id = map["id"]?.toString().orEmpty()
-                                            if (id.isNotBlank()) {
-                                                parsed.add(
-                                                    OwnerSongEntry(
-                                                        id = id,
-                                                        title = map["title"]?.toString() ?: "Untitled",
-                                                        artist = map["artist"]?.toString() ?: "Unknown",
-                                                        artworkUrl = map["artworkUrl"]?.toString() ?: "",
-                                                        language = map["language"]?.toString() ?: "Hindi",
-                                                        mood = map["mood"]?.toString() ?: "ROMANTIC",
-                                                        addedAt = (map["addedAt"] as? Number)?.toLong() ?: 0L,
-                                                        playCount = (map["playCount"] as? Number)?.toInt() ?: 1
-                                                    )
-                                                )
-                                            }
-                                        }
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val children = args[0].javaClass.getMethod("getChildren").invoke(args[0]) as? Iterable<*>
+                            val parsed = mutableListOf<OwnerSongEntry>()
+                            children?.forEach { ch ->
+                                if (ch != null) {
+                                    val map = ch.javaClass.getMethod("getValue").invoke(ch) as? Map<*, *>
+                                    val id = map?.get("id")?.toString().orEmpty()
+                                    if (id.isNotBlank() && map != null) {
+                                        parsed.add(OwnerSongEntry(id, map["title"]?.toString() ?: "Untitled", map["artist"]?.toString() ?: "Unknown", map["artworkUrl"]?.toString() ?: "", map["language"]?.toString() ?: "Hindi", map["mood"]?.toString() ?: "ROMANTIC", (map["addedAt"] as? Number)?.toLong() ?: 0L, (map["playCount"] as? Number)?.toInt() ?: 1))
                                     }
                                 }
-                                if (parsed.isNotEmpty()) {
-                                    val sorted = parsed.sortedByDescending { it.addedAt }.take(60)
-                                    ownerPlaylistCache = sorted
-                                    saveLocalOwnerPlaylist(ctx, sorted)
-                                    notifyUiChanged()
-                                }
-                            } catch (_: Throwable) {}
-                        }
-                        null
+                            }
+                            if (parsed.isNotEmpty()) {
+                                val sorted = parsed.sortedByDescending { it.addedAt }.take(60)
+                                ownerPlaylistCache = sorted
+                                saveLocalOwnerPlaylist(ctx, sorted)
+                                notifyUiChanged()
+                            }
+                        } catch (_: Throwable) {}
                     }
-                )
+                    null
+                })
                 ref.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(ref, proxy)
 
                 val tRef = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_taste")
-                val tProxy = Proxy.newProxyInstance(
-                    listenerCls.classLoader,
-                    arrayOf(listenerCls),
-                    InvocationHandler { _, method, args ->
-                        if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                            try {
-                                val map = args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *>
-                                if (map != null) {
-                                    val arts = map["artists"]?.toString()?.split("|")?.filter { it.isNotBlank() }.orEmpty()
-                                    val mds = map["moods"]?.toString()?.split("|")?.filter { it.isNotBlank() }.orEmpty()
-                                    if (arts.isNotEmpty()) ownerTopArtists = arts
-                                    if (mds.isNotEmpty()) ownerTopMoods = mds
-                                }
-                            } catch (_: Throwable) {}
-                        }
-                        null
+                val tProxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val map = args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *>
+                            if (map != null) {
+                                val arts = map["artists"]?.toString()?.split("|")?.filter { it.isNotBlank() }.orEmpty()
+                                val mds = map["moods"]?.toString()?.split("|")?.filter { it.isNotBlank() }.orEmpty()
+                                if (arts.isNotEmpty()) ownerTopArtists = arts
+                                if (mds.isNotEmpty()) ownerTopMoods = mds
+                            }
+                        } catch (_: Throwable) {}
                     }
-                )
+                    null
+                })
                 tRef.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(tRef, tProxy)
-            } catch (_: Throwable) {
-            }
+            } catch (_: Throwable) {}
         }
     }
 
     private fun normalizeArtist(raw: String): String {
-        return raw.split(",", "&", "feat.", "ft.", "x ").firstOrNull()
-            ?.trim()?.lowercase(Locale.ENGLISH)?.take(32).orEmpty()
-    }
-
-    private fun trimJsonMap(obj: JSONObject, maxEntries: Int): String {
-        if (obj.length() <= maxEntries) return obj.toString()
-        val list = mutableListOf<Pair<String, Double>>()
-        val ks = obj.keys()
-        while (ks.hasNext()) {
-            val k = ks.next()
-            list.add(k to obj.optDouble(k, 0.0))
-        }
-        val kept = list.sortedByDescending { abs(it.second) }.take(maxEntries)
-        val out = JSONObject()
-        for ((k, v) in kept) out.put(k, v)
-        return out.toString()
+        return raw.split(",", "&", "feat.", "ft.", "x ").firstOrNull()?.trim()?.lowercase(Locale.ENGLISH)?.take(32).orEmpty()
     }
 }

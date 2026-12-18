@@ -110,6 +110,10 @@ object NovaMusicEngine {
     // Fast-Sticky API Mirror + 5-min In-Memory Search Cache (instant search & zero dead-mirror delay)
     @Volatile
     private var fastestWorkingMirror: String? = null
+    @Volatile
+    private var globalCloudApiUrl: String = ""
+    @Volatile
+    private var globalApiListenerAttached: Boolean = false
     private data class CachedSearchEntry(val tsMs: Long, val tracks: List<NovaTrack>)
     private val searchCache = LinkedHashMap<String, CachedSearchEntry>(24, 0.75f, true)
     private val searchCacheLock = Any()
@@ -1351,15 +1355,102 @@ object NovaMusicEngine {
         }
     }
 
+    fun getActiveGlobalApiUrl(context: Context): String {
+        val g = globalCloudApiUrl.trim()
+        if (g.startsWith("http")) return g
+        return PrefsManager(context).customMusicApiUrl.trim()
+    }
+
+    /**
+     * Real-time Firebase sync: whenever Admin sets/updates the Music API URL,
+     * EVERY user's app receives it live and routes searches/streams through it automatically!
+     */
+    fun syncGlobalApiMirrorFromCloud(context: Context) {
+        val app = context.applicationContext
+        val cachedGlobal = app.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE)
+            .getString("music_api_url", "")?.trim().orEmpty()
+        if (cachedGlobal.startsWith("http") && globalCloudApiUrl.isBlank()) {
+            globalCloudApiUrl = cachedGlobal.trimEnd('/')
+        }
+        if (globalApiListenerAttached) return
+        globalApiListenerAttached = true
+        executor.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase")
+                    .getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java)
+                    .invoke(db, "novapulse_global_config")
+                val childRef = ref.javaClass.getMethod("child", String::class.java)
+                    .invoke(ref, "music_api_url")
+                val cls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    cls.classLoader,
+                    arrayOf(cls)
+                ) { _, m, args ->
+                    if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val raw = args[0]?.javaClass?.getMethod("getValue")?.invoke(args[0])?.toString()?.trim().orEmpty()
+                            val clean = if (raw.startsWith("http")) raw.trimEnd('/') else ""
+                            if (clean != globalCloudApiUrl) {
+                                globalCloudApiUrl = clean
+                                fastestWorkingMirror = clean.takeIf { it.isNotBlank() }
+                                clearSearchCacheForQualityChange()
+                                app.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE)
+                                    .edit().putString("music_api_url", clean).apply()
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    null
+                }
+                childRef.javaClass.getMethod("addValueEventListener", cls).invoke(childRef, proxy)
+            } catch (_: Throwable) {
+                globalApiListenerAttached = false
+            }
+        }
+    }
+
+    fun publishGlobalApiMirror(context: Context, rawUrl: String, onDone: (Boolean, String) -> Unit) {
+        val app = context.applicationContext
+        val clean = rawUrl.trim().trimEnd('/')
+        if (clean.isNotEmpty() && !clean.startsWith("http")) {
+            onDone(false, "URL must start with https://")
+            return
+        }
+        executor.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase")
+                    .getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java)
+                    .invoke(db, "novapulse_global_config")
+                val childRef = ref.javaClass.getMethod("child", String::class.java)
+                    .invoke(ref, "music_api_url")
+                childRef.javaClass.getMethod("setValue", Any::class.java).invoke(childRef, clean)
+                globalCloudApiUrl = clean
+                fastestWorkingMirror = clean.takeIf { it.isNotBlank() }
+                clearSearchCacheForQualityChange()
+                app.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE)
+                    .edit().putString("music_api_url", clean).apply()
+                PrefsManager(app).customMusicApiUrl = clean
+                val msg = if (clean.isBlank()) "Default mirrors restored globally for all users!"
+                else "Global API live for ALL users: $clean"
+                mainHandler.post { onDone(true, msg) }
+            } catch (t: Throwable) {
+                mainHandler.post { onDone(false, "Cloud sync failed: ${t.message}") }
+            }
+        }
+    }
+
     private fun getBaseApiMirrors(context: Context): List<String> {
-        val custom = PrefsManager(context).customMusicApiUrl
+        val globalUrl = globalCloudApiUrl.trim()
+        val custom = PrefsManager(context).customMusicApiUrl.trim()
         val defaults = listOf(
             "https://saavn.dev",
             "https://jiosaavn-api-privatecvc2.vercel.app"
         )
         val ordered = LinkedHashSet<String>()
-        if (custom.isNotBlank()) ordered.add(custom.trimEnd('/'))
-        fastestWorkingMirror?.let { ordered.add(it) }
+        if (globalUrl.startsWith("http")) ordered.add(globalUrl.trimEnd('/'))
+        if (custom.startsWith("http")) ordered.add(custom.trimEnd('/'))
+        fastestWorkingMirror?.let { if (it.startsWith("http")) ordered.add(it) }
         ordered.addAll(defaults)
         return ordered.toList()
     }

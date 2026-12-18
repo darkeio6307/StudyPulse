@@ -1241,8 +1241,7 @@ object NovaSpotifyTasteEngine {
         val cleanPlain = if (plainRaw.length >= 24) {
             plainRaw
         } else if (parsedLines.isNotEmpty()) {
-            parsedLines.joinToString("
-") { it.text }
+            parsedLines.joinToString("\n") { it.text }
         } else ""
         if (parsedLines.isEmpty() && cleanPlain.isEmpty()) return null
         return LyricsPayload(synced = parsedLines, plain = cleanPlain)

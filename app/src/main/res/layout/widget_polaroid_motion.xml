@@ -62,7 +62,7 @@
                 android:maxLines="1" />
         </LinearLayout>
 
-        <!-- Center Rounded Viewfinder: Static Rounded Frame OR 6-Frame Rounded Video/GIF ViewFlipper -->
+        <!-- Center Rounded Viewfinder: Static Rounded Frame OR 16-Frame Smooth Video/GIF ViewFlipper -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -80,7 +80,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:autoStart="true"
-                android:flipInterval="180"
+                android:flipInterval="85"
                 android:visibility="gone">
 
                 <ImageView
@@ -89,41 +89,96 @@
                     android:layout_height="match_parent"
                     android:scaleType="fitXY"
                     android:contentDescription="Frame 0" />
-
                 <ImageView
                     android:id="@+id/ivPolaroidF1"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:scaleType="fitXY"
                     android:contentDescription="Frame 1" />
-
                 <ImageView
                     android:id="@+id/ivPolaroidF2"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:scaleType="fitXY"
                     android:contentDescription="Frame 2" />
-
                 <ImageView
                     android:id="@+id/ivPolaroidF3"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:scaleType="fitXY"
                     android:contentDescription="Frame 3" />
-
                 <ImageView
                     android:id="@+id/ivPolaroidF4"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:scaleType="fitXY"
                     android:contentDescription="Frame 4" />
-
                 <ImageView
                     android:id="@+id/ivPolaroidF5"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:scaleType="fitXY"
                     android:contentDescription="Frame 5" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF6"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 6" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF7"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 7" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF8"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 8" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF9"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 9" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF10"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 10" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF11"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 11" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF12"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 12" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF13"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 13" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF14"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 14" />
+                <ImageView
+                    android:id="@+id/ivPolaroidF15"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:contentDescription="Frame 15" />
             </ViewFlipper>
 
             <ImageView

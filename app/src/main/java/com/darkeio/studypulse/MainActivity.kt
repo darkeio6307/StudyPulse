@@ -4188,8 +4188,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showUpNextQueueDialog() {
-        spotifyMusicUi?.let {
-            it.showQueueBottomDialog()
+        ensureSpotifyMusicUi()?.let {
+            it.showEditableQueueSheet()
             return
         }
         val manual = NovaSpotifyTasteEngine.getManualQueue()
@@ -9890,7 +9890,6 @@ class MainActivity : AppCompatActivity() {
             prefs = prefs,
             statusBarTopPx = cachedStatusBarTop,
             onExitToAppHome = { switchTab(0) },
-            onOpenFullPlayer = { openFullPlayerOverlay() },
             onOpenLiveRooms = { sec -> openLiveRoomsAndRadio(sec) },
             onDownloadTrack = { trk -> triggerDownloadToDevice(trk) },
             onOpenApiDialog = { showCustomMusicApiDialog() },
@@ -9898,6 +9897,13 @@ class MainActivity : AppCompatActivity() {
             requestLoadLocalSongs = {
                 if (hasAudioPermission()) loadLocalSongsIntoUnifiedList(forceShow = false)
                 else requestAudioPermission()
+            },
+            onToggleAutoNext = { toggleAutoNextSimilar() },
+            onCycleSleepTimer = { cycleSleepTimer() },
+            onCycleSoundFx = {
+                val msg = NovaMusicEngine.cycleSoundPreset(this)
+                updateSleepTimerPill()
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         )
         ui.build(rootFrame, fullPlayerOverlay)
@@ -9936,6 +9942,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    spotifyMusicUi?.handleBackPress() == true -> Unit
                     fullPlayerOverlay.visibility == View.VISIBLE -> closeFullPlayerOverlay()
                     adminPremiumOverlay?.visibility == View.VISIBLE -> closeAdminPremiumManager()
                     adminOverlay?.visibility == View.VISIBLE -> closeAdminPanel()
@@ -9957,7 +9964,6 @@ class MainActivity : AppCompatActivity() {
                     scratchpadOverlay?.visibility == View.VISIBLE -> closeScratchpadOverlay()
                     helpOverlay?.visibility == View.VISIBLE -> closeHelpSection()
                     collectionOverlay?.visibility == View.VISIBLE -> closeCollectionPage()
-                    spotifyMusicUi?.handleBackPress() == true -> Unit
                     sidebarBackdrop.visibility == View.VISIBLE -> closeSidebar()
                     currentTab == 1 && (tabPyq?.tag as? (() -> Boolean))?.invoke() == true -> Unit
                     currentTab != 0 -> switchTab(0)
@@ -11210,6 +11216,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFullPlayerOverlay() {
+        ensureSpotifyMusicUi()?.let { sp ->
+            sp.openNowPlaying()
+            return
+        }
         if (fullPlayerOverlay.visibility == View.VISIBLE) return
         updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
         fullPlayerOverlay.visibility = View.VISIBLE

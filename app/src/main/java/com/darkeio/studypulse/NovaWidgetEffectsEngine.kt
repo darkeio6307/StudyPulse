@@ -80,6 +80,7 @@ object NovaWidgetEffectsEngine {
 
     val PALETTES = listOf(
         PalettePreset("nothing_os", "Nothing OS", "#F8FAFC", "#EF4444", "#0C0C0F", "#050507", "#09090C"),
+        PalettePreset("snowy_frost", "Snowy Frost", "#F0F9FF", "#7DD3FC", "#2B5178", "#1E3B5C", "#162E4A"),
         PalettePreset("obsidian_cyan", "Obsidian Cyan", "#00E5FF", "#6366F1", "#081020", "#030712", "#060D1C"),
         PalettePreset("monarch_gold", "Monarch Gold", "#FACC15", "#F97316", "#140F06", "#080603", "#100B04"),
         PalettePreset("red_gate", "Red Gate", "#F43F5E", "#FB923C", "#18060B", "#0A0205", "#120409"),
@@ -360,6 +361,140 @@ object NovaWidgetEffectsEngine {
             applyGlassAlpha(parseColorSafe(pal.bgMidHex, Color.parseColor("#050507")), cfg.glassOpacityPct),
             applyGlassAlpha(parseColorSafe(pal.bgBotHex, Color.parseColor("#09090C")), cfg.glassOpacityPct)
         )
+    }
+
+    fun isSnowyFrostConfig(cfg: WidgetColorConfig): Boolean =
+        cfg.paletteId == "snowy_frost" && !cfg.useCustom
+
+    /**
+     * Draws a pure crystalline Frosted-Snow Glass aesthetic inside ANY widget card:
+     * ZERO snowflakes, ZERO snowdrifts, ZERO icicles — only misty frosted winter glass,
+     * crystalline specular refraction sheen, soft snow-white edge frost & inner ice hairline!
+     */
+    fun drawSnowyFrostFinish(
+        canvas: Canvas,
+        rect: RectF,
+        radius: Float,
+        customClipPath: Path? = null,
+        hasWatermark: Boolean = false
+    ) {
+        val w = rect.width()
+        val h = rect.height()
+        if (w < 60f || h < 60f) return
+        val m = minOf(w, h)
+        val isCircle = customClipPath != null && radius >= m * 0.45f
+
+        // 1. Translucent snowy-white frosted top mist veil (like cold frosted window glass)
+        canvas.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = LinearGradient(
+                rect.left, rect.top, rect.left, rect.bottom,
+                intArrayOf(
+                    Color.argb(96, 240, 249, 255),
+                    Color.argb(26, 186, 230, 253),
+                    Color.argb(14, 14, 42, 71),
+                    Color.argb(58, 224, 242, 254)
+                ),
+                floatArrayOf(0f, 0.28f, 0.68f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // 2. Crisp diagonal frosted-crystal glass sheen beam
+        if (!isCircle) {
+            val sheen = Path().apply {
+                moveTo(rect.left + w * 0.14f, rect.top)
+                lineTo(rect.left + w * 0.42f, rect.top)
+                lineTo(rect.left + w * 0.18f, rect.bottom)
+                lineTo(rect.left - w * 0.04f, rect.bottom)
+                close()
+            }
+            canvas.drawPath(sheen, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.shader = LinearGradient(
+                    rect.left, rect.top, rect.left + w * 0.45f, rect.bottom,
+                    Color.argb(36, 255, 255, 255),
+                    Color.argb(8, 186, 230, 253),
+                    Shader.TileMode.CLAMP
+                )
+            })
+        }
+
+        // 3. Soft frosty white-ice corner mist blooms
+        val bloomR = maxOf(w, h) * 0.42f
+        canvas.drawCircle(rect.left + w * 0.12f, rect.top + h * 0.14f, bloomR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = RadialGradient(
+                rect.left + w * 0.12f, rect.top + h * 0.14f, bloomR,
+                Color.argb(68, 240, 249, 255),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+        canvas.drawCircle(rect.right - w * 0.10f, rect.bottom - h * 0.12f, bloomR * 0.85f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = RadialGradient(
+                rect.right - w * 0.10f, rect.bottom - h * 0.12f, bloomR * 0.85f,
+                Color.argb(54, 125, 211, 252),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // 4. Delicate frosted-ice inner hairline bevel (cleanly above watermark)
+        val strokeW = (m * 0.0032f).coerceIn(1.2f, 2.0f)
+        if (isCircle) {
+            val inR = (m / 2f) - (m * 0.032f).coerceIn(6f, 15f)
+            if (inR > 20f) {
+                canvas.drawCircle(rect.centerX(), rect.centerY(), inR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = strokeW
+                    this.color = Color.argb(125, 240, 249, 255)
+                })
+            }
+        } else if (customClipPath == null && w >= 120f && h >= 100f) {
+            val ins = (m * 0.034f).coerceIn(6f, 18f)
+            val botIns = if (hasWatermark) (m * 0.060f).coerceIn(14f, 32f) else ins
+            val innerR = RectF(rect.left + ins, rect.top + ins, rect.right - ins, rect.bottom - botIns)
+            if (innerR.width() > 40f && innerR.height() > 40f) {
+                val rIn = (radius - ins * 0.6f).coerceAtLeast(8f)
+                canvas.drawRoundRect(innerR, rIn, rIn, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = strokeW
+                    this.shader = LinearGradient(
+                        innerR.left, innerR.top, innerR.right, innerR.bottom,
+                        intArrayOf(Color.argb(165, 255, 255, 255), Color.argb(75, 186, 230, 253), Color.argb(135, 240, 249, 255)),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
+            }
+        }
+    }
+
+    fun drawSnowyFrostOuterRim(
+        canvas: Canvas,
+        rect: RectF,
+        radius: Float,
+        strokeW: Float,
+        customClipPath: Path? = null
+    ) {
+        val rimP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            this.strokeWidth = strokeW.coerceIn(2.0f, 3.8f)
+            this.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(
+                    Color.parseColor("#FFFFFF"),
+                    Color.parseColor("#BAE6FD"),
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#F0F9FF")
+                ),
+                floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        if (customClipPath != null) {
+            canvas.drawPath(customClipPath, rimP)
+        } else {
+            canvas.drawRoundRect(rect, radius, radius, rimP)
+        }
     }
 
     fun applyGlassAlpha(color: Int, opacityPct: Int): Int {
@@ -969,6 +1104,7 @@ object NovaWidgetEffectsEngine {
 
             val isWhite = previewEffectId == "snow_white_frost"
             val proGoldPrev = NovaPremiumSystem.isProGoldActive(context) && !isWhite
+            val snowyFrostPrev = !proGoldPrev && !isWhite && isSnowyFrostConfig(previewColorConfig)
             val pal = getPaletteById(previewColorConfig.paletteId)
             val c1 = if (proGoldPrev) NovaPremiumSystem.GOLD_ACCENT_SOFT
             else if (previewColorConfig.useCustom) parseColorSafe(previewColorConfig.primaryHex, parseColorSafe(pal.c1Hex, Color.WHITE))
@@ -1001,6 +1137,8 @@ object NovaWidgetEffectsEngine {
             canvas.save(); canvas.clipPath(clipPath)
             if (proGoldPrev) {
                 NovaPremiumSystem.drawProGoldInnerFinish(canvas, rect, corner, null, hasWatermark = false)
+            } else if (snowyFrostPrev) {
+                drawSnowyFrostFinish(canvas, rect, corner, null, hasWatermark = false)
             }
 
             val glowAlpha = ((previewColorConfig.glowPct * 72) / 100).coerceIn(0, 82)
@@ -1053,6 +1191,8 @@ object NovaWidgetEffectsEngine {
 
             if (proGoldPrev) {
                 NovaPremiumSystem.drawProGoldOuterRim(canvas, rect, corner, 2.2f * d, null)
+            } else if (snowyFrostPrev) {
+                drawSnowyFrostOuterRim(canvas, rect, corner, 2.1f * d, null)
             } else {
                 val rimAlpha = ((previewColorConfig.borderOpacityPct * 225) / 100).coerceIn(0, 235)
                 if (rimAlpha > 6) {
@@ -1420,6 +1560,9 @@ object NovaWidgetEffectsEngine {
         for (pal in PALETTES) {
             palBtns[pal.id]?.setOnClickListener {
                 if (!ensureStudioCustomization("Pro Color Palettes (${pal.label})")) return@setOnClickListener
+                if (NovaPremiumSystem.isProGoldEditionEnabled(activity)) {
+                    NovaPremiumSystem.setProGoldEditionEnabled(activity, false)
+                }
                 cfg = cfg.copy(
                     useCustom = false,
                     isGradient = true,
@@ -1447,6 +1590,9 @@ object NovaWidgetEffectsEngine {
         btnNormal.setOnClickListener { cfg = cfg.copy(useCustom = true, isGradient = false); refreshStudioUi() }
         btnGradient.setOnClickListener { cfg = cfg.copy(useCustom = true, isGradient = true); refreshStudioUi() }
         btnResetDef.setOnClickListener {
+            if (NovaPremiumSystem.isProGoldEditionEnabled(activity)) {
+                NovaPremiumSystem.setProGoldEditionEnabled(activity, false)
+            }
             cfg = WidgetColorConfig(false, true, "#F8FAFC", "#EF4444", 99, 70, 82, 90, "frosted", "nothing_os")
             selectedEffectId = "none"
             seekOpacity.progress = 54; seekGlow.progress = 70; seekRim.progress = 82; seekSnowInt.progress = 65
@@ -1510,6 +1656,9 @@ object NovaWidgetEffectsEngine {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
             setOnClickListener {
                 if (!ensureStudioCustomization("360° Color Studio & Custom Glass")) return@setOnClickListener
+                if (NovaPremiumSystem.isProGoldEditionEnabled(activity)) {
+                    NovaPremiumSystem.setProGoldEditionEnabled(activity, false)
+                }
                 saveWidgetColorConfig(activity, cfg)
                 setActiveEffectId(activity, selectedEffectId)
                 onConfigApplied()

@@ -510,8 +510,15 @@ object NovaOmegaMaxHub {
     }
 
     // #1: HYPER-REACTOR 45W CHARGING COCKPIT (4x2)
-    fun renderHyperReactorCharging(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
-        val (w, h) = computeSize(wDp, hDp, 820)
+    // #1: HYPER-REACTOR 45W LIVE CHARGING WIDGET (4x2 — LIVE 8-Frame Rotating Turbine & Surge Energy Bar!)
+    fun renderHyperReactorCharging(
+        ctx: Context,
+        wDp: Int = 320,
+        hDp: Int = 160,
+        animPhase: Float = 0f,
+        maxDimPx: Int = 820
+    ): Bitmap {
+        val (w, h) = computeSize(wDp, hDp, maxDimPx)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
@@ -519,6 +526,8 @@ object NovaOmegaMaxHub {
         val pad = minOf(w, h) * 0.022f
         val rect = RectF(pad, pad, w - pad, h - pad)
         val sc = h / 460f
+        val ph = ((animPhase % 1f) + 1f) % 1f
+        val pulse01 = 0.5f + 0.5f * sin(ph * 2.0 * PI).toFloat()
 
         NovaPremiumWidgetsHub.drawPremiumCardShell(ctx, c, rect, 54f * sc, st) { canvas ->
             val modeCol = if (pwr.isCharging) pwr.modeAccent else st.c2
@@ -526,15 +535,29 @@ object NovaOmegaMaxHub {
             val rx = w - pad - 34f * sc
             val topY = pad + 34f * sc
 
-            // Top Header: Status Dot + Mode Pill + Wattage Readout
-            canvas.drawCircle(lx + 8f * sc, topY + 14f * sc, 7f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            // Top Header: Pulsing Status Dot + Animated Energy Chevrons + Mode Pill
+            val dotR = if (pwr.isCharging) (6.5f + 2.8f * pulse01) * sc else 7f * sc
+            if (pwr.isCharging) {
+                canvas.drawCircle(lx + 8f * sc, topY + 14f * sc, dotR * 2.1f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.shader = RadialGradient(lx + 8f * sc, topY + 14f * sc, dotR * 2.1f, Color.argb(165, Color.red(modeCol), Color.green(modeCol), Color.blue(modeCol)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                })
+            }
+            canvas.drawCircle(lx + 8f * sc, topY + 14f * sc, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 this.color = if (pwr.isCharging) modeCol else Color.parseColor("#64748B")
             })
+            val chevIdx = (ph * 4f).toInt() % 4
+            val chevStr = when (chevIdx) {
+                0 -> ">  "
+                1 -> ">> "
+                2 -> ">>>"
+                else -> " >>"
+            }
             canvas.drawText(
-                if (pwr.isCharging) "REACTOR ACTIVE  |  ${pwr.plugLabel}" else "POWER TELEMETRY  |  TAP TO CYCLE MODE",
+                if (pwr.isCharging) "LIVE $chevStr ${pwr.plugLabel}" else "POWER TELEMETRY  |  TAP TO CYCLE MODE",
                 lx + 26f * sc, topY + 21f * sc,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.color = Color.parseColor("#CBD5E1"); this.textSize = 17.5f * sc; this.letterSpacing = 0.10f
+                    this.color = if (pwr.isCharging) Color.WHITE else Color.parseColor("#CBD5E1")
+                    this.textSize = 17.5f * sc; this.letterSpacing = 0.10f
                     this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 }
             )
@@ -558,12 +581,13 @@ object NovaOmegaMaxHub {
             val fmM = mp.fontMetrics
             canvas.drawText(pwr.modeCode, modeR.centerX(), modeR.centerY() - (fmM.ascent + fmM.descent) / 2f, mp)
 
-            // LEFT ZONE: Glowing Reactor Ring with Battery %
+            // LEFT ZONE: Glowing Live-Spinning Reactor Turbine Ring + Battery %
             val ringR = 118f * sc
             val rCx = lx + ringR + 12f * sc
             val rCy = h * 0.56f
-            canvas.drawCircle(rCx, rCy, ringR * 1.24f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.shader = RadialGradient(rCx, rCy, ringR * 1.24f, Color.argb(if (pwr.isCharging) 105 else 48, Color.red(modeCol), Color.green(modeCol), Color.blue(modeCol)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            val auraScale = if (pwr.isCharging) (1.20f + 0.16f * pulse01) else 1.22f
+            canvas.drawCircle(rCx, rCy, ringR * auraScale, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.shader = RadialGradient(rCx, rCy, ringR * auraScale, Color.argb(if (pwr.isCharging) (95 + (55 * pulse01).toInt()) else 48, Color.red(modeCol), Color.green(modeCol), Color.blue(modeCol)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
             })
             canvas.drawCircle(rCx, rCy, ringR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.parseColor("#F004060C") })
             val arcR = RectF(rCx - ringR + 12f * sc, rCy - ringR + 12f * sc, rCx + ringR - 12f * sc, rCy + ringR - 12f * sc)
@@ -575,8 +599,27 @@ object NovaOmegaMaxHub {
                 this.shader = LinearGradient(arcR.left, arcR.top, arcR.right, arcR.bottom, st.c1, modeCol, Shader.TileMode.CLAMP)
             })
 
-            // Vector Power Bolt above %
-            val bSc = 15f * sc; val bCy = rCy - 52f * sc
+            // LIVE Rotating Dual Reactor Turbine Arcs while Charging!
+            if (pwr.isCharging) {
+                val spinDeg = ph * 360f
+                val outerTurbR = RectF(rCx - ringR - 2f * sc, rCy - ringR - 2f * sc, rCx + ringR + 2f * sc, rCy + ringR + 2f * sc)
+                val turbP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE; this.strokeWidth = 5.5f * sc; this.strokeCap = Paint.Cap.ROUND
+                    this.color = Color.argb(235, 255, 255, 255)
+                }
+                canvas.drawArc(outerTurbR, spinDeg, 58f, false, turbP)
+                turbP.color = modeCol
+                canvas.drawArc(outerTurbR, spinDeg + 180f, 58f, false, turbP)
+
+                val orbRad = Math.toRadians((spinDeg + 58f).toDouble())
+                val orbX = rCx + ((ringR + 2f * sc) * cos(orbRad)).toFloat()
+                val orbY = rCy + ((ringR + 2f * sc) * sin(orbRad)).toFloat()
+                canvas.drawCircle(orbX, orbY, 7f * sc, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.WHITE })
+            }
+
+            // Pulsing Vector Power Bolt above %
+            val bSc = (if (pwr.isCharging) (14.5f + 2.5f * pulse01) else 15f) * sc
+            val bCy = rCy - 52f * sc
             val bolt = Path().apply {
                 moveTo(rCx + bSc * 0.25f, bCy - bSc * 1.15f); lineTo(rCx - bSc * 0.70f, bCy + bSc * 0.05f)
                 lineTo(rCx - bSc * 0.05f, bCy + bSc * 0.05f); lineTo(rCx - bSc * 0.30f, bCy + bSc * 1.15f)
@@ -591,7 +634,7 @@ object NovaOmegaMaxHub {
             val fmP = pctP.fontMetrics
             canvas.drawText("${pwr.pct}%", rCx, (rCy + 20f * sc) - (fmP.ascent + fmP.descent) / 2f, pctP)
 
-            // RIGHT ZONE: Giant Real-Time Wattage + 3 Hardware Telemetry Pods (V / A / °C) + 3-Mode Selector Bar
+            // RIGHT ZONE: Giant Real-Time Wattage + Live Traveling Surge Energy Bar + 3 Telemetry Capsules
             val colL = rCx + ringR + 42f * sc
             val wattStr = if (pwr.isCharging) String.format(Locale.ENGLISH, "%.1fW", pwr.watts) else "0.0W"
             canvas.drawText(wattStr, colL, h * 0.45f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -607,15 +650,20 @@ object NovaOmegaMaxHub {
                 this.textSize = 20f * sc; this.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             })
 
-            // Segmented Reactor Energy Bar (16 cells)
+            // Segmented Reactor Energy Bar (16 cells + LIVE traveling surge head!)
             val barTop = h * 0.53f; val barH = 22f * sc
             val segs = 16; val sGap = 6f * sc
             val segW = ((rx - colL) - sGap * (segs - 1)) / segs
-            val lit = if (pwr.isCharging) ((pwr.watts / 45f) * segs).roundToInt().coerceIn(2, segs) else ((pwr.pct * segs) / 100f).roundToInt().coerceIn(1, segs)
+            val lit = if (pwr.isCharging) ((pwr.watts / 45f) * segs).roundToInt().coerceIn(3, segs) else ((pwr.pct * segs) / 100f).roundToInt().coerceIn(1, segs)
+            val surgeHead = (ph * segs).toInt() % segs
             val sp = Paint(Paint.ANTI_ALIAS_FLAG)
             for (i in 0 until segs) {
                 val sx = colL + i * (segW + sGap)
-                if (i < lit) {
+                val isSurge = pwr.isCharging && (i == surgeHead || i == (surgeHead - 1 + segs) % segs)
+                if (isSurge) {
+                    sp.shader = null
+                    sp.color = Color.WHITE
+                } else if (i < lit) {
                     sp.shader = LinearGradient(colL, 0f, rx, 0f, Color.parseColor("#38BDF8"), modeCol, Shader.TileMode.CLAMP)
                 } else {
                     sp.shader = null
@@ -1348,12 +1396,32 @@ class HyperReactorChargingWidgetProvider : AppWidgetProvider() {
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
             val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
+            val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(ctx)
+            val views = RemoteViews(ctx.packageName, R.layout.widget_live_charging)
             val pi = PendingIntent.getBroadcast(
                 ctx, 13001 + id,
                 Intent(ctx, HyperReactorChargingWidgetProvider::class.java).apply { action = NovaOmegaMaxHub.ACTION_CYCLE_CHARGE_MODE },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderHyperReactorCharging(ctx, wDp, hDp), pi)
+            views.setOnClickPendingIntent(R.id.chargeAnimRoot, pi)
+            if (pwr.isCharging) {
+                views.setViewVisibility(R.id.ivChargeStatic, View.GONE)
+                views.setViewVisibility(R.id.vfChargeLive, View.VISIBLE)
+                views.setInt(R.id.vfChargeLive, "setFlipInterval", 110)
+                val fIds = intArrayOf(
+                    R.id.ivChargeF0, R.id.ivChargeF1, R.id.ivChargeF2, R.id.ivChargeF3,
+                    R.id.ivChargeF4, R.id.ivChargeF5, R.id.ivChargeF6, R.id.ivChargeF7
+                )
+                for (i in 0 until 8) {
+                    val bmp = NovaOmegaMaxHub.renderHyperReactorCharging(ctx, wDp, hDp, animPhase = i / 8f, maxDimPx = 380)
+                    views.setImageViewBitmap(fIds[i], bmp)
+                }
+            } else {
+                views.setViewVisibility(R.id.vfChargeLive, View.GONE)
+                views.setViewVisibility(R.id.ivChargeStatic, View.VISIBLE)
+                views.setImageViewBitmap(R.id.ivChargeStatic, NovaOmegaMaxHub.renderHyperReactorCharging(ctx, wDp, hDp, animPhase = 0f, maxDimPx = 820))
+            }
+            WidgetRefreshHelper.safeUpdate(mgr, id, views)
         }
     }
 }

@@ -96,7 +96,8 @@ object NovaSpotifyTasteEngine {
         val shareCode: String,
         val createdBy: String,
         val tracks: List<NovaTrack>,
-        val updatedAt: Long
+        val updatedAt: Long,
+        val createdAt: Long = updatedAt
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -2015,6 +2016,8 @@ object NovaSpotifyTasteEngine {
                         )
                     )
                 }
+                val upd = o.optLong("updatedAt", 0L)
+                val crt = o.optLong("createdAt", upd).let { if (it > 0L) it else upd }
                 out.add(
                     UserPlaylist(
                         id = id,
@@ -2022,7 +2025,8 @@ object NovaSpotifyTasteEngine {
                         shareCode = o.optString("shareCode", ""),
                         createdBy = o.optString("createdBy", "You"),
                         tracks = tracks,
-                        updatedAt = o.optLong("updatedAt", 0L)
+                        updatedAt = upd,
+                        createdAt = crt
                     )
                 )
             }
@@ -2052,6 +2056,7 @@ object NovaSpotifyTasteEngine {
                 put("createdBy", pl.createdBy)
                 put("tracks", tArr)
                 put("updatedAt", pl.updatedAt)
+                put("createdAt", if (pl.createdAt > 0L) pl.createdAt else pl.updatedAt)
             })
         }
         userPlaylistsPrefs(ctx).edit().putString("playlists_json", arr.toString()).apply()
@@ -2079,6 +2084,17 @@ object NovaSpotifyTasteEngine {
         saveUserPlaylists(ctx, cur)
         notifyUiChanged()
         return pl
+    }
+
+    fun renameUserPlaylist(ctx: Context, playlistId: String, rawName: String) {
+        val clean = rawName.trim().take(42)
+        if (clean.isBlank()) return
+        val cur = getUserPlaylists(ctx).toMutableList()
+        val idx = cur.indexOfFirst { it.id == playlistId }
+        if (idx < 0) return
+        cur[idx] = cur[idx].copy(name = clean, updatedAt = System.currentTimeMillis())
+        saveUserPlaylists(ctx, cur)
+        notifyUiChanged()
     }
 
     fun deleteUserPlaylist(ctx: Context, playlistId: String) {

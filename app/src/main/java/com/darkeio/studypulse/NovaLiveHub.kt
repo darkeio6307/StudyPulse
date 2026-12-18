@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -15,17 +17,19 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -35,7 +39,6 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
-import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -44,2671 +47,2042 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.ValueEventListener
+import java.io.File
+import java.io.FileOutputStream
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Proxy
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.random.Random
+import java.util.Random
+import java.util.concurrent.Executors
 
 /**
- * NovaLiveHub v5.5 — Flagship Glassmorphism Music Rooms & Live Radio Studio:
- * - Zero Clipboard Spam: reads clipboard ONLY when user taps the 1-tap Paste button!
- * - True Timestamp Position Sync (drift-compensated live playback sync like Spotify Jam)
- * - Crisp custom vector icons (zero raw emojis), album-art room cards, spring touch animations
- * - Signature-diffed UI rendering for locked 0% lag on every device
+ * NovaLiveHub v3.0 — Smoked Liquid-Glass Music Rooms + Live In-App Custom Invite Poster Studio
+ * - Pure Smoked Obsidian & Frosted Crystal Glass UI (ZERO ugly green paint, ZERO Live Radio clutter!)
+ * - 1-Tap Instant Create Room with cool random names + Pencil icon to rename anytime
+ * - Sleek Vector Glass Icon Buttons with tactile spring animations (Leave, Lock, Close, Pick Song, Copy, Share)
+ * - Real HD Song Album Artwork in Active Room, Public Rooms & Generated Poster Card
+ * - Live In-App Custom Room Invite Poster Studio (1080x1350 HD, 4 Live Themes, Custom Note, Share Card + Code, Save to Gallery)
+ * - Real-time Firebase RTDB Room Sync (reflection-safe, 0% lag signature-diffed rendering)
  */
 object NovaLiveHub {
 
-    data class MusicRoom(
-        val id: String,
-        val roomCode: String,
+    data class LiveRoom(
+        val code: String,
         val name: String,
         val hostUid: String,
         val hostName: String,
         val locked: Boolean,
+        val memberCount: Int,
+        val members: List<String>,
         val trackId: String,
         val trackTitle: String,
         val trackArtist: String,
-        val streamUrl: String,
-        val artworkUrl: String,
+        val trackArtworkUrl: String,
         val isPlaying: Boolean,
         val positionMs: Long,
-        val updatedAtMs: Long,
-        val updatedBy: String,
-        val memberCount: Int,
-        val memberNames: List<String>
+        val updatedAt: Long,
+        val byName: String
     )
 
-    data class RadioStation(
-        val id: String,
-        val name: String,
-        val genre: String,
-        val streamUrl: String,
-        val fromCloud: Boolean = false
+    private val RANDOM_ROOM_NAMES = listOf(
+        "Midnight Vibes", "Velvet Lounge", "Starlight Drift", "After Hours",
+        "Neon Mirage", "Cloud Nine", "Moonlit Club", "Lo-Fi Haven",
+        "Electric Dusk", "Cosmic Vinyl", "Aura Session", "Silent Pulse",
+        "Echo Chamber", "Night Owl FM", "Dreamscape", "Glass Studio"
     )
 
-    private val defaultStations = listOf(
-        RadioStation(
-            id = "def_lofi_study",
-            name = "Lo-Fi Study Beats",
-            genre = "Focus • Chill Instrumental",
-            streamUrl = "https://streams.ilovemusic.de/iloveradio17.mp3",
-            fromCloud = false
-        ),
-        RadioStation(
-            id = "def_chill_lounge",
-            name = "Midnight Chill Lounge",
-            genre = "Ambient • Late Night Study",
-            streamUrl = "https://streams.ilovemusic.de/iloveradio7.mp3",
-            fromCloud = false
-        ),
-        RadioStation(
-            id = "def_soma_groove",
-            name = "Groove Salad Focus",
-            genre = "Downtempo • Deep Work",
-            streamUrl = "https://ice1.somafm.com/groovesalad-128-mp3",
-            fromCloud = false
-        ),
-        RadioStation(
-            id = "def_soma_drone",
-            name = "Space Station Study",
-            genre = "Ambient • Zero Distraction",
-            streamUrl = "https://ice1.somafm.com/spacestation-128-mp3",
-            fromCloud = false
-        ),
-        RadioStation(
-            id = "def_hindi_hits",
-            name = "Radio Mirchi & Bollywood Mix",
-            genre = "Hindi • Desi Vibes",
-            streamUrl = "https://stream.zeno.fm/0r0xa792kwzuv",
-            fromCloud = false
-        )
-    )
-
-    private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    private const val WEB_BRIDGE_BASE = "https://getnovapulse.vercel.app/"
+    private val CARD_THEMES = listOf("Aurora", "Obsidian", "Midnight", "Velvet")
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val radioLock = Any()
-    private val radioToken = AtomicLong(0L)
-    private var radioPlayer: MediaPlayer? = null
-    private var radioTimeoutRunnable: Runnable? = null
+    private val ioExec = Executors.newSingleThreadExecutor()
+    private val posterExec = Executors.newSingleThreadExecutor()
 
-    @Volatile
-    var activeRadioStation: RadioStation? = null
-        private set
+    private var appCtx: Context? = null
+    @Volatile private var activeRoom: LiveRoom? = null
+    @Volatile private var publicRooms: List<LiveRoom> = emptyList()
+    @Volatile private var currentRoomCode: String? = null
+    @Volatile private var applyingRemoteSync = false
+    @Volatile private var lastSyncedTrackKey = ""
+    @Volatile private var directoryAttached = false
 
-    @Volatile
-    var isRadioPlaying: Boolean = false
-        private set
-
-    @Volatile
-    var isRadioBuffering: Boolean = false
-        private set
-
-    @Volatile
-    private var radioStatusText: String = "Tap any station below to tune in live"
-
-    @Volatile
-    private var roomsList: List<MusicRoom> = emptyList()
-
-    @Volatile
-    private var cloudStationsList: List<RadioStation> = emptyList()
-
-    @Volatile
-    private var activeRoomId: String? = null
-
-    @Volatile
-    private var activeRoomData: MusicRoom? = null
-
-    @Volatile
-    private var lastSyncedRoomTrackKey: String = ""
-
-    @Volatile
-    private var suppressOutboundSyncUntilMs: Long = 0L
-
-    @Volatile
-    private var lastBroadcastSignature: String = ""
-
-    private var roomsListListener: ValueEventListener? = null
-    private var stationsListListener: ValueEventListener? = null
-    private var activeRoomListener: ValueEventListener? = null
+    private var roomStatusListener: (() -> Unit)? = null
     private var uiRefreshCallback: (() -> Unit)? = null
-    private var roomStatusChangedCallback: (() -> Unit)? = null
-    private var musicEngineHooked = false
+    private var musicListenerAttached = false
 
-    private val novaMusicSyncListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
-        if (playing && (isRadioPlaying || isRadioBuffering)) {
-            stopRadioInternal("Paused for NovaMusic")
-        }
+    // Active RTDB reflection listener handles for clean detach
+    private var directoryRefObj: Any? = null
+    private var directoryListenerObj: Any? = null
+    private var activeRoomRefObj: Any? = null
+    private var activeRoomListenerObj: Any? = null
 
-        val room = activeRoomData
-        val now = System.currentTimeMillis()
-        if (room != null && canCurrentUserControlRoom(room) && now >= suppressOutboundSyncUntilMs) {
-            if (track != null && !track.isLocal && track.streamUrl.startsWith("http")) {
-                val cleanArtist = track.artist.substringBefore(" • Room:").trim()
-                val alreadySame = (room.trackId == track.id && room.streamUrl == track.streamUrl && room.isPlaying == playing)
-                val sig = "${room.id}|${track.id}|${track.streamUrl}|$playing"
-                if (!alreadySame && sig != lastBroadcastSignature) {
-                    lastBroadcastSignature = sig
-                    pushTrackStateQuietly(room, track.copy(artist = cleanArtist), playing)
+    private val musicSyncListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
+        val ctx = appCtx
+        val room = activeRoom
+        if (ctx != null && room != null && !applyingRemoteSync) {
+            val myUid = resolveUserUid(ctx)
+            val canControl = !room.locked || room.hostUid == myUid
+            if (canControl && track != null && !track.isLocal) {
+                val posMs = NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
+                val key = "${track.id}|$playing|${posMs / 4000L}"
+                if (key != lastSyncedTrackKey) {
+                    lastSyncedTrackKey = key
+                    pushRoomPlaybackState(ctx, room.code, track, playing, posMs)
                 }
             }
         }
+        mainHandler.post { uiRefreshCallback?.invoke() }
     }
 
-    private fun ensureMusicEngineHooked() {
-        if (!musicEngineHooked) {
-            musicEngineHooked = true
-            NovaMusicEngine.addListener(novaMusicSyncListener)
-        }
+    fun getActiveRoom(): LiveRoom? = activeRoom
+
+    fun setRoomStatusListener(listener: () -> Unit) {
+        roomStatusListener = listener
     }
 
-    fun setRoomStatusListener(cb: (() -> Unit)?) {
-        roomStatusChangedCallback = cb
-    }
-
-    fun getAllRadioStations(): List<RadioStation> {
-        return if (cloudStationsList.isNotEmpty()) cloudStationsList else defaultStations
-    }
-
-    fun getActiveRoom(): MusicRoom? = activeRoomData
-
-    private fun notifyUi() {
+    private fun notifyStatusAndUi() {
         mainHandler.post {
-            try {
-                uiRefreshCallback?.invoke()
-            } catch (_: Throwable) {
-            }
-            try {
-                roomStatusChangedCallback?.invoke()
-            } catch (_: Throwable) {
-            }
+            try { roomStatusListener?.invoke() } catch (_: Throwable) {}
+            try { uiRefreshCallback?.invoke() } catch (_: Throwable) {}
         }
     }
 
-    // ================= INVITE LINK & ROOM CODE HELPERS =================
+    private fun ensureMusicSyncAttached(ctx: Context) {
+        appCtx = ctx.applicationContext
+        if (!musicListenerAttached) {
+            musicListenerAttached = true
+            NovaMusicEngine.addListener(musicSyncListener)
+        }
+    }
+
+    private fun resolveUserUid(ctx: Context): String {
+        val u = try { NovaCloudHub.getCurrentUser() } catch (_: Throwable) { null }
+        val email = u?.email?.trim()?.lowercase(Locale.ENGLISH)
+        if (!email.isNullOrBlank()) return safeKey(email)
+        val sp = ctx.applicationContext.getSharedPreferences("novapulse_room_id_v1", Context.MODE_PRIVATE)
+        val cached = sp.getString("anon_uid", null)
+        if (!cached.isNullOrBlank()) return cached
+        val gen = "u_${System.currentTimeMillis().toString(36)}"
+        sp.edit().putString("anon_uid", gen).apply()
+        return gen
+    }
+
+    private fun resolveUserName(ctx: Context): String {
+        val prefs = PrefsManager(ctx)
+        val fromHelper = try { WidgetRefreshHelper.resolveFullUserName(ctx, prefs) } catch (_: Throwable) { "" }
+        if (fromHelper.isNotBlank() && !fromHelper.equals("Student", true)) return fromHelper
+        val u = try { NovaCloudHub.getCurrentUser() } catch (_: Throwable) { null }
+        return u?.displayName?.takeIf { it.isNotBlank() }
+            ?: u?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: "Listener"
+    }
+
+    private fun safeKey(raw: String): String =
+        raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(48).ifBlank { "user" }
 
     private fun generateRoomCode(): String {
-        val sb = StringBuilder(6)
-        repeat(6) {
-            sb.append(CODE_ALPHABET[Random.nextInt(CODE_ALPHABET.length)])
-        }
-        return sb.toString()
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rnd = Random()
+        return (1..6).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
     }
 
-    fun buildInviteLink(room: MusicRoom): String {
-        val code = room.roomCode.ifBlank { room.id }
-        val activeBase = NovaPyqHub.getActiveShareBaseUrl()
-            .trim()
-            .ifBlank { WEB_BRIDGE_BASE }
-            .let { if (it.endsWith("/")) it else "$it/" }
-        return "${activeBase}?room=${Uri.encode(code)}"
-    }
+    private fun pickRandomRoomName(): String =
+        RANDOM_ROOM_NAMES[Random().nextInt(RANDOM_ROOM_NAMES.size)]
 
-    fun extractInviteToken(raw: String?): String {
-        if (raw.isNullOrBlank()) return ""
-        val trimmed = raw.trim()
-        val queryRegex = Regex("""[?&](?:room|code)=([A-Za-z0-9_-]{4,24})""", RegexOption.IGNORE_CASE)
-        queryRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it.trim() }
+    private fun roomInviteUrl(code: String): String =
+        "https://getnovapulse.vercel.app/?room=${code.uppercase(Locale.ENGLISH)}"
 
-        val urlRegex = Regex("""(?:novapulse://room/|https?://novapulse\.app/room/)([A-Za-z0-9_-]{4,24})""", RegexOption.IGNORE_CASE)
-        urlRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it.trim() }
+    // ================= FIREBASE RTDB REFLECTION ENGINE =================
 
-        val codeRegex = Regex("""(?:code\s*[:#-]\s*)([A-Za-z0-9_-]{4,24})""", RegexOption.IGNORE_CASE)
-        codeRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { return it.trim() }
-
-        val bare = trimmed.substringAfterLast('/').substringBefore('?').trim()
-        if (bare.matches(Regex("""[A-Za-z0-9_-]{5,24}"""))) return bare
-        return ""
-    }
-
-    fun readClipboardTokenExplicit(context: Context): String? {
+    private fun getRoomsRootRef(): Any? {
         return try {
-            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
-            val clip = cm.primaryClip ?: return null
-            if (clip.itemCount <= 0) return null
-            val txt = clip.getItemAt(0).coerceToText(context)?.toString() ?: return null
-            val token = extractInviteToken(txt).uppercase(Locale.ENGLISH)
-            if (token.length in 5..24) token else txt.trim().take(24).ifBlank { null }
+            val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+            db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_live_rooms")
         } catch (_: Throwable) {
             null
         }
     }
 
-    fun shareRoomInvite(activity: Activity, room: MusicRoom) {
-        val bridgeLink = buildInviteLink(room)
-        val code = room.roomCode.ifBlank { room.id }
-        val lockText = if (room.locked) "Host Only" else "Open (Anyone can play songs)"
-        val text = buildString {
-            append("🎵 Join my NovaPulse Music Room: ").append(room.name).append("\n")
-            append("Mode: ").append(lockText).append(" • Code: ").append(code).append("\n\n")
-            append("Tap to Join (or download NovaPulse App):\n")
-            append(bridgeLink)
-        }
-        try {
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "Join NovaPulse Music Room")
-                putExtra(Intent.EXTRA_TEXT, text)
-            }
-            activity.startActivity(Intent.createChooser(intent, "Share Room Invite Link"))
+    private fun childRef(parent: Any?, child: String): Any? {
+        return try {
+            parent?.javaClass?.getMethod("child", String::class.java)?.invoke(parent, child)
         } catch (_: Throwable) {
-            copyRoomInvite(activity, room)
+            null
         }
     }
 
-    fun copyRoomInvite(activity: Activity, room: MusicRoom) {
-        val link = buildInviteLink(room)
-        val code = room.roomCode.ifBlank { room.id }
-        val clipText = "$link (Code: $code)"
-        try {
-            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("NovaPulse Room Invite", clipText))
-            Toast.makeText(activity, "Invite Link & Code ($code) copied!", Toast.LENGTH_SHORT).show()
-        } catch (_: Throwable) {
-        }
-    }
+    private fun parseRoomSnapshot(snap: Any?): LiveRoom? {
+        if (snap == null) return null
+        return try {
+            val map = snap.javaClass.getMethod("getValue").invoke(snap) as? Map<*, *> ?: return null
+            val code = map["code"]?.toString()?.trim()?.uppercase(Locale.ENGLISH).orEmpty()
+            if (code.length < 4) return null
+            val activeFlag = map["active"] as? Boolean ?: true
+            if (!activeFlag) return null
 
-    fun joinRoomByInviteInput(context: Context, rawInput: String, onDone: (Boolean, String) -> Unit) {
-        val token = extractInviteToken(rawInput)
-        if (token.isEmpty()) {
-            onDone(false, "Paste a valid Invite Link or Room Code")
-            return
-        }
-        val tokenUpper = token.uppercase(Locale.ENGLISH)
+            val updatedAt = (map["updatedAt"] as? Number)?.toLong() ?: 0L
+            // Ignore stale ghost rooms older than 6 hours
+            if (updatedAt > 0L && (System.currentTimeMillis() - updatedAt) > 6L * 3_600_000L) return null
 
-        val cachedMatch = roomsList.firstOrNull {
-            it.id == token || it.roomCode.equals(tokenUpper, ignoreCase = true)
-        }
-        if (cachedMatch != null) {
-            joinMusicRoom(context, cachedMatch.id)
-            onDone(true, "Joined room: ${cachedMatch.name}")
-            return
-        }
+            val membersMap = map["members"] as? Map<*, *>
+            val memberNames = membersMap?.values?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }?.distinct().orEmpty()
+            val memberCount = maxOf(memberNames.size, (map["memberCount"] as? Number)?.toInt() ?: 1)
 
-        try {
-            FirebaseDatabase.getInstance().getReference("music_rooms").get()
-                .addOnSuccessListener { snap ->
-                    var found: MusicRoom? = null
-                    for (child in snap.children) {
-                        val parsed = parseRoomSnapshot(child) ?: continue
-                        if (parsed.id == token || parsed.roomCode.equals(tokenUpper, ignoreCase = true)) {
-                            found = parsed
-                            break
-                        }
-                    }
-                    if (found != null) {
-                        joinMusicRoom(context, found.id)
-                        onDone(true, "Joined room: ${found.name}")
-                    } else {
-                        onDone(false, "Room '$tokenUpper' not found or already closed")
-                    }
-                }
-                .addOnFailureListener { e ->
-                    onDone(false, "Could not join room: ${e.message}")
-                }
-        } catch (t: Throwable) {
-            onDone(false, "Error: ${t.message}")
-        }
-    }
-
-    // ================= BULLETPROOF LIVE RADIO ENGINE =================
-
-    fun playRadioStation(context: Context, station: RadioStation) {
-        val appCtx = context.applicationContext
-        ensureMusicEngineHooked()
-
-        if (activeRadioStation?.id == station.id && (isRadioPlaying || isRadioBuffering)) {
-            stopRadioInternal("Radio stopped")
-            return
-        }
-
-        try {
-            if (NovaMusicEngine.isPlaying) {
-                NovaMusicEngine.togglePlayPause(appCtx)
-            }
-        } catch (_: Throwable) {
-        }
-
-        val token = radioToken.incrementAndGet()
-        releaseRadioPlayerLocked()
-
-        activeRadioStation = station
-        isRadioPlaying = false
-        isRadioBuffering = true
-        radioStatusText = "Tuning into ${station.name}..."
-        notifyUi()
-
-        cancelRadioTimeout()
-        val watchdog = Runnable {
-            if (token == radioToken.get() && isRadioBuffering) {
-                releaseRadioPlayerLocked()
-                isRadioBuffering = false
-                isRadioPlaying = false
-                radioStatusText = "${station.name} timed out. Try another station."
-                notifyUi()
-            }
-        }
-        radioTimeoutRunnable = watchdog
-        mainHandler.postDelayed(watchdog, 12_000L)
-
-        try {
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build()
+            LiveRoom(
+                code = code,
+                name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Music Room",
+                hostUid = map["hostUid"]?.toString().orEmpty(),
+                hostName = map["hostName"]?.toString()?.takeIf { it.isNotBlank() } ?: "Host",
+                locked = map["locked"] as? Boolean ?: false,
+                memberCount = memberCount,
+                members = memberNames,
+                trackId = map["trackId"]?.toString().orEmpty(),
+                trackTitle = map["trackTitle"]?.toString().orEmpty(),
+                trackArtist = map["trackArtist"]?.toString().orEmpty(),
+                trackArtworkUrl = map["trackArtworkUrl"]?.toString().orEmpty(),
+                isPlaying = map["isPlaying"] as? Boolean ?: false,
+                positionMs = (map["positionMs"] as? Number)?.toLong() ?: 0L,
+                updatedAt = updatedAt,
+                byName = map["byName"]?.toString().orEmpty()
             )
-            mp.setDataSource(station.streamUrl)
-            mp.setOnPreparedListener { ready ->
-                if (token != radioToken.get()) {
-                    try { ready.release() } catch (_: Throwable) {}
-                    return@setOnPreparedListener
-                }
-                cancelRadioTimeout()
-                try {
-                    ready.start()
-                    isRadioBuffering = false
-                    isRadioPlaying = true
-                    radioStatusText = "ON AIR • ${station.name}"
-                    notifyUi()
-                } catch (_: Throwable) {
-                    releaseRadioPlayerLocked()
-                    isRadioBuffering = false
-                    isRadioPlaying = false
-                    radioStatusText = "Playback interrupted. Tap to retry."
-                    notifyUi()
-                }
-            }
-            mp.setOnErrorListener { _, _, _ ->
-                if (token != radioToken.get()) return@setOnErrorListener true
-                cancelRadioTimeout()
-                releaseRadioPlayerLocked()
-                isRadioBuffering = false
-                isRadioPlaying = false
-                radioStatusText = "Station offline or network weak. Try another."
-                notifyUi()
-                true
-            }
-            mp.setOnCompletionListener {
-                if (token != radioToken.get()) return@setOnCompletionListener
-                cancelRadioTimeout()
-                releaseRadioPlayerLocked()
-                isRadioBuffering = false
-                isRadioPlaying = false
-                radioStatusText = "Stream ended. Tap station to reconnect."
-                notifyUi()
-            }
-            synchronized(radioLock) {
-                radioPlayer = mp
-            }
-            mp.prepareAsync()
         } catch (_: Throwable) {
-            cancelRadioTimeout()
-            releaseRadioPlayerLocked()
-            isRadioBuffering = false
-            isRadioPlaying = false
-            radioStatusText = "Could not open stream. Check internet."
-            notifyUi()
+            null
         }
-    }
-
-    fun stopRadio() {
-        stopRadioInternal("Radio stopped")
-    }
-
-    private fun stopRadioInternal(statusMsg: String) {
-        radioToken.incrementAndGet()
-        cancelRadioTimeout()
-        releaseRadioPlayerLocked()
-        isRadioBuffering = false
-        isRadioPlaying = false
-        radioStatusText = statusMsg
-        notifyUi()
-    }
-
-    private fun cancelRadioTimeout() {
-        radioTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-        radioTimeoutRunnable = null
-    }
-
-    private fun releaseRadioPlayerLocked() {
-        synchronized(radioLock) {
-            try { radioPlayer?.stop() } catch (_: Throwable) {}
-            try { radioPlayer?.reset() } catch (_: Throwable) {}
-            try { radioPlayer?.release() } catch (_: Throwable) {}
-            radioPlayer = null
-        }
-    }
-
-    fun addCloudRadioStation(name: String, genre: String, streamUrl: String, onDone: (Boolean, String) -> Unit) {
-        if (!NovaCloudHub.isCurrentUserAdmin()) {
-            onDone(false, "Only Admin can add global radio stations")
-            return
-        }
-        val cleanName = name.trim()
-        val cleanUrl = streamUrl.trim()
-        if (cleanName.isEmpty() || !cleanUrl.startsWith("http")) {
-            onDone(false, "Enter valid station name and https:// stream URL")
-            return
-        }
-        try {
-            val ref = FirebaseDatabase.getInstance().getReference("radio_stations").push()
-            val map = hashMapOf<String, Any>(
-                "name" to cleanName,
-                "genre" to genre.trim().ifEmpty { "Live Radio" },
-                "streamUrl" to cleanUrl
-            )
-            ref.setValue(map)
-                .addOnSuccessListener { onDone(true, "Radio station added for all users!") }
-                .addOnFailureListener { e -> onDone(false, "Error: ${e.message}") }
-        } catch (t: Throwable) {
-            onDone(false, "Error: ${t.message}")
-        }
-    }
-
-    fun deleteCloudRadioStation(stationId: String, onDone: (Boolean, String) -> Unit) {
-        if (!NovaCloudHub.isCurrentUserAdmin()) {
-            onDone(false, "Admin access required")
-            return
-        }
-        try {
-            FirebaseDatabase.getInstance().getReference("radio_stations").child(stationId).removeValue()
-                .addOnSuccessListener { onDone(true, "Station removed") }
-                .addOnFailureListener { e -> onDone(false, "Failed: ${e.message}") }
-        } catch (t: Throwable) {
-            onDone(false, "Error: ${t.message}")
-        }
-    }
-
-    // ================= PUBLIC MUSIC ROOMS (EXACT-SECOND SYNC) =================
-
-    fun canCurrentUserControlRoom(room: MusicRoom): Boolean {
-        val user = NovaCloudHub.getCurrentUser() ?: return false
-        if (!room.locked) return true
-        if (NovaCloudHub.isCurrentUserAdmin()) return true
-        return room.hostUid == user.uid
-    }
-
-    fun isCurrentUserRoomHost(room: MusicRoom): Boolean {
-        val user = NovaCloudHub.getCurrentUser() ?: return false
-        return room.hostUid == user.uid || NovaCloudHub.isCurrentUserAdmin()
-    }
-
-    fun createMusicRoom(roomName: String, locked: Boolean, onDone: (Boolean, String, String?) -> Unit) {
-        val user = NovaCloudHub.getCurrentUser()
-        if (user == null) {
-            onDone(false, "Please sign in with Google first", null)
-            return
-        }
-        val cleanName = roomName.trim()
-        if (cleanName.isEmpty()) {
-            onDone(false, "Enter a room name", null)
-            return
-        }
-        ensureMusicEngineHooked()
-        val displayName = user.displayName ?: user.email?.substringBefore("@") ?: "Student"
-        val code = generateRoomCode()
-
-        val cur = NovaMusicEngine.currentTrack
-        val seedOnline = cur != null && !cur.isLocal && cur.streamUrl.startsWith("http")
-        val curPos = if (seedOnline) NovaMusicEngine.getCurrentPositionMs().toLong() else 0L
-
-        try {
-            val db = FirebaseDatabase.getInstance()
-            val ref = db.getReference("music_rooms").push()
-            val roomId = ref.key ?: return
-            val payload = hashMapOf<String, Any>(
-                "roomCode" to code,
-                "name" to cleanName,
-                "hostUid" to user.uid,
-                "hostName" to displayName,
-                "locked" to locked,
-                "trackId" to (if (seedOnline) cur!!.id else ""),
-                "trackTitle" to (if (seedOnline) cur!!.title else "Waiting for first song"),
-                "trackArtist" to (if (seedOnline) cur!!.artist.substringBefore(" • Room:").trim() else "Play any online song in NovaMusic"),
-                "streamUrl" to (if (seedOnline) cur!!.streamUrl else ""),
-                "artworkUrl" to (if (seedOnline) (cur!!.artworkUrl ?: "") else ""),
-                "isPlaying" to (seedOnline && NovaMusicEngine.isPlaying),
-                "positionMs" to curPos,
-                "updatedAtMs" to System.currentTimeMillis(),
-                "updatedBy" to displayName
-            )
-            ref.setValue(payload)
-                .addOnSuccessListener {
-                    ref.child("members").child(user.uid).setValue(displayName)
-                    onDone(true, "Room '$cleanName' live! Code: $code", roomId)
-                }
-                .addOnFailureListener { e ->
-                    onDone(false, "Failed: ${e.message}", null)
-                }
-        } catch (t: Throwable) {
-            onDone(false, "Error: ${t.message}", null)
-        }
-    }
-
-    fun joinMusicRoom(context: Context, roomId: String) {
-        val appCtx = context.applicationContext
-        ensureMusicEngineHooked()
-        leaveCurrentRoom(silent = true)
-
-        activeRoomId = roomId
-        lastSyncedRoomTrackKey = ""
-        lastBroadcastSignature = ""
-        val user = NovaCloudHub.getCurrentUser()
-        val displayName = user?.displayName ?: user?.email?.substringBefore("@") ?: "Guest"
-
-        try {
-            val roomRef = FirebaseDatabase.getInstance().getReference("music_rooms").child(roomId)
-            if (user != null) {
-                roomRef.child("members").child(user.uid).setValue(displayName)
-                roomRef.child("members").child(user.uid).onDisconnect().removeValue()
-            }
-
-            val listener = object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    if (!snapshot.exists()) {
-                        activeRoomId = null
-                        activeRoomData = null
-                        notifyUi()
-                        return
-                    }
-                    val room = parseRoomSnapshot(snapshot) ?: return
-                    activeRoomData = room
-                    syncPlaybackFromRoom(appCtx, room)
-                    notifyUi()
-                }
-
-                override fun onCancelled(error: DatabaseError) {}
-            }
-            activeRoomListener = listener
-            roomRef.addValueEventListener(listener)
-        } catch (_: Throwable) {
-        }
-    }
-
-    fun leaveCurrentRoom(silent: Boolean = false) {
-        val roomId = activeRoomId
-        val user = NovaCloudHub.getCurrentUser()
-        if (roomId != null) {
-            try {
-                val roomRef = FirebaseDatabase.getInstance().getReference("music_rooms").child(roomId)
-                activeRoomListener?.let { roomRef.removeEventListener(it) }
-                if (user != null) {
-                    roomRef.child("members").child(user.uid).removeValue()
-                }
-            } catch (_: Throwable) {
-            }
-        }
-        activeRoomListener = null
-        activeRoomId = null
-        activeRoomData = null
-        lastSyncedRoomTrackKey = ""
-        lastBroadcastSignature = ""
-        if (!silent) notifyUi()
-    }
-
-    fun toggleRoomLockMode(room: MusicRoom, onDone: (Boolean, String) -> Unit) {
-        if (!isCurrentUserRoomHost(room)) {
-            onDone(false, "Only room host can switch Lock / Unlock mode")
-            return
-        }
-        val nextLocked = !room.locked
-        try {
-            FirebaseDatabase.getInstance().getReference("music_rooms")
-                .child(room.id)
-                .child("locked")
-                .setValue(nextLocked)
-                .addOnSuccessListener {
-                    onDone(true, if (nextLocked) "Room Locked (Host Only)" else "Room Unlocked (Open to All)")
-                }
-                .addOnFailureListener { e -> onDone(false, "Failed: ${e.message}") }
-        } catch (t: Throwable) {
-            onDone(false, "Error: ${t.message}")
-        }
-    }
-
-    fun deleteMusicRoom(room: MusicRoom, onDone: (Boolean, String) -> Unit) {
-        if (!isCurrentUserRoomHost(room)) {
-            onDone(false, "Only room host can close this room")
-            return
-        }
-        leaveCurrentRoom(silent = true)
-        try {
-            FirebaseDatabase.getInstance().getReference("music_rooms").child(room.id).removeValue()
-                .addOnSuccessListener {
-                    notifyUi()
-                    onDone(true, "Room closed")
-                }
-                .addOnFailureListener { e -> onDone(false, "Failed: ${e.message}") }
-        } catch (t: Throwable) {
-            onDone(false, "Error: ${t.message}")
-        }
-    }
-
-    private fun pushTrackStateQuietly(room: MusicRoom, track: NovaTrack, playing: Boolean) {
-        val user = NovaCloudHub.getCurrentUser()
-        val who = user?.displayName ?: user?.email?.substringBefore("@") ?: "Member"
-        val curPos = NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
-        try {
-            val updates = hashMapOf<String, Any>(
-                "trackId" to track.id,
-                "trackTitle" to track.title,
-                "trackArtist" to track.artist,
-                "streamUrl" to track.streamUrl,
-                "artworkUrl" to (track.artworkUrl ?: ""),
-                "isPlaying" to playing,
-                "positionMs" to curPos,
-                "updatedAtMs" to System.currentTimeMillis(),
-                "updatedBy" to who
-            )
-            FirebaseDatabase.getInstance().getReference("music_rooms")
-                .child(room.id)
-                .updateChildren(updates)
-        } catch (_: Throwable) {
-        }
-    }
-
-    fun toggleRoomPlayPause(room: MusicRoom, onDone: (Boolean, String) -> Unit) {
-        if (!canCurrentUserControlRoom(room)) {
-            onDone(false, "Room is locked — only host (${room.hostName}) can control playback")
-            return
-        }
-        if (room.streamUrl.isBlank()) {
-            onDone(false, "Play any online song in NovaMusic first")
-            return
-        }
-        try {
-            val nextPlay = !room.isPlaying
-            val curPos = NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
-            FirebaseDatabase.getInstance().getReference("music_rooms")
-                .child(room.id)
-                .updateChildren(
-                    hashMapOf<String, Any>(
-                        "isPlaying" to nextPlay,
-                        "positionMs" to curPos,
-                        "updatedAtMs" to System.currentTimeMillis()
-                    )
-                )
-                .addOnSuccessListener { onDone(true, if (nextPlay) "Resumed for everyone" else "Paused for everyone") }
-                .addOnFailureListener { e -> onDone(false, "Failed: ${e.message}") }
-        } catch (t: Throwable) {
-            onDone(false, "Error: ${t.message}")
-        }
-    }
-
-    private fun syncPlaybackFromRoom(appCtx: Context, room: MusicRoom) {
-        if (room.streamUrl.isBlank()) return
-        val key = "${room.trackId}|${room.streamUrl}|${room.isPlaying}|${room.updatedAtMs}"
-        if (key == lastSyncedRoomTrackKey) return
-        val prevTrackId = lastSyncedRoomTrackKey.substringBefore("|")
-        lastSyncedRoomTrackKey = key
-
-        if (isRadioPlaying || isRadioBuffering) {
-            stopRadioInternal("Switched to Music Room")
-        }
-
-        val currentId = NovaMusicEngine.currentTrack?.id
-        val currentUrl = NovaMusicEngine.currentTrack?.streamUrl
-        suppressOutboundSyncUntilMs = System.currentTimeMillis() + 2200L
-
-        val driftMs = if (room.isPlaying && room.updatedAtMs > 0L) {
-            (System.currentTimeMillis() - room.updatedAtMs).coerceIn(0L, 480_000L)
-        } else 0L
-        val targetPosMs = (room.positionMs + driftMs).toInt().coerceAtLeast(0)
-
-        if (room.trackId != prevTrackId || currentId != room.trackId || currentUrl != room.streamUrl) {
-            if (room.isPlaying) {
-                val track = NovaTrack(
-                    id = room.trackId.ifBlank { "room_${room.updatedAtMs}" },
-                    title = room.trackTitle,
-                    artist = "${room.trackArtist} • Room: ${room.name}",
-                    streamUrl = room.streamUrl,
-                    artworkUrl = room.artworkUrl.ifBlank { null },
-                    isLocal = false
-                )
-                NovaMusicEngine.playTrackAtPosition(appCtx, track, targetPosMs)
-            }
-        } else {
-            val localPos = NovaMusicEngine.getCurrentPositionMs()
-            if (room.isPlaying && kotlin.math.abs(localPos - targetPosMs) > 4500) {
-                NovaMusicEngine.seekTo(targetPosMs)
-            }
-            if (room.isPlaying && !NovaMusicEngine.isPlaying && !NovaMusicEngine.isLoading) {
-                NovaMusicEngine.togglePlayPause(appCtx)
-            } else if (!room.isPlaying && NovaMusicEngine.isPlaying) {
-                NovaMusicEngine.togglePlayPause(appCtx)
-            }
-        }
-    }
-
-    private fun parseRoomSnapshot(child: DataSnapshot): MusicRoom? {
-        val id = child.key ?: return null
-        val name = child.child("name").getValue(String::class.java) ?: return null
-        val code = child.child("roomCode").getValue(String::class.java)?.takeIf { it.isNotBlank() }
-            ?: id.takeLast(6).uppercase(Locale.ENGLISH)
-        val hostUid = child.child("hostUid").getValue(String::class.java) ?: ""
-        val hostName = child.child("hostName").getValue(String::class.java) ?: "Host"
-        val locked = child.child("locked").getValue(Boolean::class.java) ?: true
-        val trackId = child.child("trackId").getValue(String::class.java) ?: ""
-        val trackTitle = child.child("trackTitle").getValue(String::class.java) ?: "Waiting for song"
-        val trackArtist = child.child("trackArtist").getValue(String::class.java) ?: ""
-        val streamUrl = child.child("streamUrl").getValue(String::class.java) ?: ""
-        val artworkUrl = child.child("artworkUrl").getValue(String::class.java) ?: ""
-        val isPlaying = child.child("isPlaying").getValue(Boolean::class.java) ?: false
-        val posMs = child.child("positionMs").getValue(Long::class.java) ?: 0L
-        val updatedAt = child.child("updatedAtMs").getValue(Long::class.java) ?: 0L
-        val updatedBy = child.child("updatedBy").getValue(String::class.java) ?: hostName
-
-        val membersSnap = child.child("members")
-        val names = mutableListOf<String>()
-        for (m in membersSnap.children) {
-            val nm = m.getValue(String::class.java)?.trim()
-            if (!nm.isNullOrBlank()) names.add(nm)
-        }
-        val memberCount = membersSnap.childrenCount.toInt().coerceAtLeast(1)
-
-        return MusicRoom(
-            id = id,
-            roomCode = code,
-            name = name,
-            hostUid = hostUid,
-            hostName = hostName,
-            locked = locked,
-            trackId = trackId,
-            trackTitle = trackTitle,
-            trackArtist = trackArtist,
-            streamUrl = streamUrl,
-            artworkUrl = artworkUrl,
-            isPlaying = isPlaying,
-            positionMs = posMs,
-            updatedAtMs = updatedAt,
-            updatedBy = updatedBy,
-            memberCount = memberCount,
-            memberNames = names
-        )
     }
 
     fun attachDirectoryListeners() {
-        ensureMusicEngineHooked()
-        try {
-            val db = FirebaseDatabase.getInstance()
-            if (roomsListListener == null) {
-                val rl = object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val list = mutableListOf<MusicRoom>()
-                        for (child in snapshot.children) {
-                            parseRoomSnapshot(child)?.let { list.add(it) }
-                        }
-                        roomsList = list.sortedByDescending { it.updatedAtMs }
-                        notifyUi()
+        if (directoryAttached) return
+        directoryAttached = true
+        ioExec.execute {
+            try {
+                val root = getRoomsRootRef() ?: run { directoryAttached = false; return@execute }
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val children = args[0].javaClass.getMethod("getChildren").invoke(args[0]) as? Iterable<*>
+                            val list = mutableListOf<LiveRoom>()
+                            children?.forEach { ch -> parseRoomSnapshot(ch)?.let { list.add(it) } }
+                            publicRooms = list.sortedByDescending { it.updatedAt }
+                            notifyStatusAndUi()
+                        } catch (_: Throwable) {}
                     }
-
-                    override fun onCancelled(error: DatabaseError) {}
-                }
-                roomsListListener = rl
-                db.getReference("music_rooms").limitToLast(40).addValueEventListener(rl)
+                    null
+                })
+                root.javaClass.getMethod("addValueEventListener", listenerCls).invoke(root, proxy)
+                directoryRefObj = root
+                directoryListenerObj = proxy
+            } catch (_: Throwable) {
+                directoryAttached = false
             }
+        }
+    }
 
-            if (stationsListListener == null) {
-                val sl = object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val list = mutableListOf<RadioStation>()
-                        for (child in snapshot.children) {
-                            val id = child.key ?: continue
-                            val name = child.child("name").getValue(String::class.java) ?: continue
-                            val genre = child.child("genre").getValue(String::class.java) ?: "Live Radio"
-                            val url = child.child("streamUrl").getValue(String::class.java) ?: continue
-                            if (url.startsWith("http")) {
-                                list.add(RadioStation(id, name, genre, url, fromCloud = true))
+    private fun detachActiveRoomListener() {
+        val ref = activeRoomRefObj
+        val lst = activeRoomListenerObj
+        activeRoomRefObj = null
+        activeRoomListenerObj = null
+        if (ref != null && lst != null) {
+            ioExec.execute {
+                try {
+                    val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                    ref.javaClass.getMethod("removeEventListener", listenerCls).invoke(ref, lst)
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun attachActiveRoomListener(ctx: Context, code: String) {
+        detachActiveRoomListener()
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                val ref = childRef(getRoomsRootRef(), code) ?: return@execute
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        val parsed = parseRoomSnapshot(args[0])
+                        if (parsed == null) {
+                            if (currentRoomCode == code) {
+                                activeRoom = null
+                                currentRoomCode = null
+                                detachActiveRoomListener()
+                                notifyStatusAndUi()
                             }
+                        } else {
+                            val prev = activeRoom
+                            activeRoom = parsed
+                            maybeApplyRemoteTrackSync(app, prev, parsed)
+                            notifyStatusAndUi()
                         }
-                        cloudStationsList = list
-                        notifyUi()
                     }
+                    null
+                })
+                ref.javaClass.getMethod("addValueEventListener", listenerCls).invoke(ref, proxy)
+                activeRoomRefObj = ref
+                activeRoomListenerObj = proxy
+            } catch (_: Throwable) {}
+        }
+    }
 
-                    override fun onCancelled(error: DatabaseError) {}
+    private fun maybeApplyRemoteTrackSync(ctx: Context, prev: LiveRoom?, next: LiveRoom) {
+        if (next.trackTitle.isBlank()) return
+        val myName = resolveUserName(ctx)
+        if (next.byName.equals(myName, ignoreCase = true)) return
+
+        val curTrack = NovaMusicEngine.currentTrack
+        val trackChanged = next.trackId.isNotBlank() && curTrack?.id != next.trackId && prev?.trackId != next.trackId
+        val playStateChanged = prev != null && prev.isPlaying != next.isPlaying
+
+        if (trackChanged) {
+            applyingRemoteSync = true
+            NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, "${next.trackTitle} ${next.trackArtist}".trim(), 1) { res ->
+                val match = res.firstOrNull { it.id == next.trackId }
+                    ?: res.firstOrNull { it.title.equals(next.trackTitle, true) }
+                    ?: res.firstOrNull()
+                if (match != null) {
+                    NovaMusicEngine.playFromQueue(ctx, listOf(match), 0)
+                    val elapsed = (System.currentTimeMillis() - next.updatedAt).coerceIn(0L, 12_000L)
+                    val targetPos = (next.positionMs + if (next.isPlaying) elapsed else 0L).toInt()
+                    if (targetPos > 2500) {
+                        mainHandler.postDelayed({ NovaMusicEngine.seekTo(targetPos) }, 900L)
+                    }
+                    if (!next.isPlaying) {
+                        mainHandler.postDelayed({ if (NovaMusicEngine.isPlaying) NovaMusicEngine.togglePlayPause(ctx) }, 950L)
+                    }
                 }
-                stationsListListener = sl
-                db.getReference("radio_stations").limitToLast(40).addValueEventListener(sl)
+                mainHandler.postDelayed({ applyingRemoteSync = false }, 1600L)
             }
-        } catch (_: Throwable) {
+        } else if (playStateChanged && curTrack?.id == next.trackId) {
+            applyingRemoteSync = true
+            mainHandler.post {
+                if (NovaMusicEngine.isPlaying != next.isPlaying) {
+                    NovaMusicEngine.togglePlayPause(ctx)
+                }
+                mainHandler.postDelayed({ applyingRemoteSync = false }, 900L)
+            }
+        }
+    }
+
+    // ================= ROOM LIFECYCLE (1-TAP INSTANT CREATE, RENAME, LOCK, LEAVE, CLOSE, JOIN) =================
+
+    fun createInstantRoom(ctx: Context, customName: String? = null, onDone: ((LiveRoom) -> Unit)? = null) {
+        ensureMusicSyncAttached(ctx)
+        val code = generateRoomCode()
+        val roomName = customName?.trim()?.takeIf { it.isNotBlank() } ?: pickRandomRoomName()
+        val uid = resolveUserUid(ctx)
+        val userName = resolveUserName(ctx)
+        val cur = NovaMusicEngine.currentTrack
+        val now = System.currentTimeMillis()
+        val playing = NovaMusicEngine.isPlaying && cur != null && !cur.isLocal
+        val posMs = if (cur != null && !cur.isLocal) NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L) else 0L
+
+        val room = LiveRoom(
+            code = code,
+            name = roomName,
+            hostUid = uid,
+            hostName = userName,
+            locked = false,
+            memberCount = 1,
+            members = listOf(userName),
+            trackId = if (cur != null && !cur.isLocal) cur.id else "",
+            trackTitle = if (cur != null && !cur.isLocal) cur.title else "",
+            trackArtist = if (cur != null && !cur.isLocal) cur.artist else "",
+            trackArtworkUrl = if (cur != null && !cur.isLocal) (cur.artworkUrl ?: "") else "",
+            isPlaying = playing,
+            positionMs = posMs,
+            updatedAt = now,
+            byName = userName
+        )
+
+        activeRoom = room
+        currentRoomCode = code
+        notifyStatusAndUi()
+        onDone?.invoke(room)
+
+        val payload = HashMap<String, Any>().apply {
+            put("code", code)
+            put("name", roomName)
+            put("hostUid", uid)
+            put("hostName", userName)
+            put("locked", false)
+            put("active", true)
+            put("memberCount", 1)
+            put("members", hashMapOf(uid to userName))
+            put("trackId", room.trackId)
+            put("trackTitle", room.trackTitle)
+            put("trackArtist", room.trackArtist)
+            put("trackArtworkUrl", room.trackArtworkUrl)
+            put("isPlaying", room.isPlaying)
+            put("positionMs", room.positionMs)
+            put("updatedAt", now)
+            put("byName", userName)
+        }
+
+        ioExec.execute {
+            try {
+                val ref = childRef(getRoomsRootRef(), code)
+                ref?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(ref, payload)
+            } catch (_: Throwable) {}
+            attachActiveRoomListener(ctx, code)
+            attachDirectoryListeners()
+        }
+    }
+
+    fun renameActiveRoom(ctx: Context, newName: String) {
+        val clean = newName.trim().take(28)
+        val room = activeRoom ?: return
+        if (clean.isBlank()) return
+        val updated = room.copy(name = clean, updatedAt = System.currentTimeMillis())
+        activeRoom = updated
+        notifyStatusAndUi()
+        ioExec.execute {
+            try {
+                val ref = childRef(getRoomsRootRef(), room.code)
+                val patch = hashMapOf<String, Any>("name" to clean, "updatedAt" to updated.updatedAt)
+                ref?.javaClass?.getMethod("updateChildren", Map::class.java)?.invoke(ref, patch)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun toggleLockActiveRoom(ctx: Context) {
+        val room = activeRoom ?: return
+        val nextLocked = !room.locked
+        val updated = room.copy(locked = nextLocked, updatedAt = System.currentTimeMillis())
+        activeRoom = updated
+        notifyStatusAndUi()
+        ioExec.execute {
+            try {
+                val ref = childRef(getRoomsRootRef(), room.code)
+                val patch = hashMapOf<String, Any>("locked" to nextLocked, "updatedAt" to updated.updatedAt)
+                ref?.javaClass?.getMethod("updateChildren", Map::class.java)?.invoke(ref, patch)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun leaveActiveRoom(ctx: Context) {
+        val room = activeRoom ?: return
+        val uid = resolveUserUid(ctx)
+        val code = room.code
+        activeRoom = null
+        currentRoomCode = null
+        detachActiveRoomListener()
+        notifyStatusAndUi()
+
+        ioExec.execute {
+            try {
+                val ref = childRef(getRoomsRootRef(), code)
+                if (room.hostUid == uid && room.memberCount <= 1) {
+                    ref?.javaClass?.getMethod("removeValue")?.invoke(ref)
+                } else {
+                    val mRef = childRef(childRef(ref, "members"), uid)
+                    mRef?.javaClass?.getMethod("removeValue")?.invoke(mRef)
+                    val patch = hashMapOf<String, Any>(
+                        "memberCount" to (room.memberCount - 1).coerceAtLeast(1),
+                        "updatedAt" to System.currentTimeMillis()
+                    )
+                    ref?.javaClass?.getMethod("updateChildren", Map::class.java)?.invoke(ref, patch)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun closeActiveRoom(ctx: Context) {
+        val room = activeRoom ?: return
+        val code = room.code
+        activeRoom = null
+        currentRoomCode = null
+        detachActiveRoomListener()
+        notifyStatusAndUi()
+        ioExec.execute {
+            try {
+                val ref = childRef(getRoomsRootRef(), code)
+                ref?.javaClass?.getMethod("removeValue")?.invoke(ref)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun pushRoomPlaybackState(ctx: Context, code: String, track: NovaTrack, playing: Boolean, posMs: Long) {
+        val byName = resolveUserName(ctx)
+        val now = System.currentTimeMillis()
+        activeRoom = activeRoom?.copy(
+            trackId = track.id,
+            trackTitle = track.title,
+            trackArtist = track.artist,
+            trackArtworkUrl = track.artworkUrl ?: "",
+            isPlaying = playing,
+            positionMs = posMs,
+            updatedAt = now,
+            byName = byName
+        )
+        notifyStatusAndUi()
+        ioExec.execute {
+            try {
+                val ref = childRef(getRoomsRootRef(), code)
+                val patch = hashMapOf<String, Any>(
+                    "trackId" to track.id,
+                    "trackTitle" to track.title,
+                    "trackArtist" to track.artist,
+                    "trackArtworkUrl" to (track.artworkUrl ?: ""),
+                    "isPlaying" to playing,
+                    "positionMs" to posMs,
+                    "updatedAt" to now,
+                    "byName" to byName
+                )
+                ref?.javaClass?.getMethod("updateChildren", Map::class.java)?.invoke(ref, patch)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun extractCodeFromInput(raw: String): String {
+        val trimmed = raw.trim()
+        try {
+            val u = Uri.parse(trimmed)
+            val q = u.getQueryParameter("room") ?: u.getQueryParameter("code")
+            if (!q.isNullOrBlank()) return q.trim().uppercase(Locale.ENGLISH)
+            val seg = u.lastPathSegment
+            if (!seg.isNullOrBlank() && seg.length in 4..8 && seg.all { it.isLetterOrDigit() }) {
+                return seg.uppercase(Locale.ENGLISH)
+            }
+        } catch (_: Throwable) {}
+        return trimmed.replace(Regex("[^A-Za-z0-9]"), "").uppercase(Locale.ENGLISH).take(8)
+    }
+
+    fun joinRoomByInviteInput(ctx: Context, rawInput: String, onDone: (Boolean, String) -> Unit) {
+        ensureMusicSyncAttached(ctx)
+        val code = extractCodeFromInput(rawInput)
+        if (code.length < 4) {
+            mainHandler.post { onDone(false, "Invalid room code") }
+            return
+        }
+        val uid = resolveUserUid(ctx)
+        val userName = resolveUserName(ctx)
+
+        ioExec.execute {
+            try {
+                val ref = childRef(getRoomsRootRef(), code)
+                if (ref == null) {
+                    mainHandler.post { onDone(false, "Cloud sync unavailable") }
+                    return@execute
+                }
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        val parsed = parseRoomSnapshot(args[0])
+                        if (parsed == null) {
+                            mainHandler.post { onDone(false, "Room \"$code\" not found or closed") }
+                        } else {
+                            val mRef = childRef(childRef(ref, "members"), uid)
+                            try { mRef?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(mRef, userName) } catch (_: Throwable) {}
+                            val updatedMembers = (parsed.members + userName).distinct()
+                            val joined = parsed.copy(members = updatedMembers, memberCount = updatedMembers.size)
+                            activeRoom = joined
+                            currentRoomCode = code
+                            try {
+                                val patch = hashMapOf<String, Any>("memberCount" to updatedMembers.size, "updatedAt" to System.currentTimeMillis())
+                                ref.javaClass.getMethod("updateChildren", Map::class.java).invoke(ref, patch)
+                            } catch (_: Throwable) {}
+                            attachActiveRoomListener(ctx, code)
+                            maybeApplyRemoteTrackSync(ctx, null, joined)
+                            notifyStatusAndUi()
+                            mainHandler.post { onDone(true, "Joined \"${joined.name}\"!") }
+                        }
+                    }
+                    null
+                })
+                ref.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(ref, proxy)
+            } catch (_: Throwable) {
+                mainHandler.post { onDone(false, "Could not connect to room") }
+            }
         }
     }
 
     fun shutdown() {
-        leaveCurrentRoom(silent = true)
-        stopRadioInternal("Stopped")
-        if (musicEngineHooked) {
-            NovaMusicEngine.removeListener(novaMusicSyncListener)
-            musicEngineHooked = false
-        }
-        try {
-            val db = FirebaseDatabase.getInstance()
-            roomsListListener?.let { db.getReference("music_rooms").removeEventListener(it) }
-            stationsListListener?.let { db.getReference("radio_stations").removeEventListener(it) }
-        } catch (_: Throwable) {
-        }
-        roomsListListener = null
-        stationsListListener = null
-        uiRefreshCallback = null
-        roomStatusChangedCallback = null
-    }
-
-    // ================= CRISP VECTOR GLYPHS (ZERO EMOJIS!) =================
-
-    private class LiveVectorDrawable(
-        private val kind: String,
-        private val tintColor: Int,
-        private val stroke24: Float = 2.1f
-    ) : Drawable() {
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = tintColor
-            this.style = Paint.Style.STROKE
-            this.strokeCap = Paint.Cap.ROUND
-            this.strokeJoin = Paint.Join.ROUND
-            this.strokeWidth = stroke24
-        }
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = tintColor
-            this.style = Paint.Style.FILL
-        }
-
-        override fun draw(canvas: Canvas) {
-            val b = bounds
-            if (b.width() <= 0 || b.height() <= 0) return
-            val side = minOf(b.width(), b.height()).toFloat()
-            val scale = side / 24f
-            val dx = b.left + (b.width() - side) / 2f
-            val dy = b.top + (b.height() - side) / 2f
-
-            canvas.save()
-            canvas.translate(dx, dy)
-            canvas.scale(scale, scale)
-
-            when (kind) {
-                "lock" -> {
-                    canvas.drawRoundRect(RectF(5f, 11f, 19f, 21f), 2.5f, 2.5f, strokePaint)
-                    val shackle = Path().apply {
-                        moveTo(8f, 11f)
-                        lineTo(8f, 7.5f)
-                        cubicTo(8f, 4.5f, 16f, 4.5f, 16f, 7.5f)
-                        lineTo(16f, 11f)
-                    }
-                    canvas.drawPath(shackle, strokePaint)
-                    canvas.drawCircle(12f, 16f, 1.3f, fillPaint)
-                }
-                "unlock" -> {
-                    canvas.drawRoundRect(RectF(5f, 11f, 19f, 21f), 2.5f, 2.5f, strokePaint)
-                    val shackle = Path().apply {
-                        moveTo(8f, 11f)
-                        lineTo(8f, 7.5f)
-                        cubicTo(8f, 4.5f, 15.5f, 4.2f, 16.5f, 6.8f)
-                    }
-                    canvas.drawPath(shackle, strokePaint)
-                    canvas.drawCircle(12f, 16f, 1.3f, fillPaint)
-                }
-                "plus" -> {
-                    canvas.drawLine(12f, 5f, 12f, 19f, strokePaint)
-                    canvas.drawLine(5f, 12f, 19f, 12f, strokePaint)
-                }
-                "link" -> {
-                    canvas.drawRoundRect(RectF(3f, 8.5f, 12.5f, 15.5f), 3.5f, 3.5f, strokePaint)
-                    canvas.drawRoundRect(RectF(11.5f, 8.5f, 21f, 15.5f), 3.5f, 3.5f, strokePaint)
-                }
-                "paste" -> {
-                    canvas.drawRoundRect(RectF(6f, 5f, 18f, 20.5f), 2.2f, 2.2f, strokePaint)
-                    canvas.drawRoundRect(RectF(9f, 3f, 15f, 6.5f), 1.2f, 1.2f, strokePaint)
-                    canvas.drawLine(9.5f, 11.5f, 14.5f, 11.5f, strokePaint)
-                    canvas.drawLine(9.5f, 15.5f, 13.5f, 15.5f, strokePaint)
-                }
-                "copy" -> {
-                    canvas.drawRoundRect(RectF(8.5f, 8.5f, 19.5f, 19.5f), 2f, 2f, strokePaint)
-                    val back = Path().apply {
-                        moveTo(15.5f, 8.5f)
-                        lineTo(15.5f, 5.5f)
-                        lineTo(5.5f, 5.5f)
-                        lineTo(5.5f, 15.5f)
-                        lineTo(8.5f, 15.5f)
-                    }
-                    canvas.drawPath(back, strokePaint)
-                }
-                "share" -> {
-                    canvas.drawCircle(17.5f, 6f, 2.3f, fillPaint)
-                    canvas.drawCircle(6.5f, 12f, 2.3f, fillPaint)
-                    canvas.drawCircle(17.5f, 18f, 2.3f, fillPaint)
-                    canvas.drawLine(8.5f, 11f, 15.5f, 7f, strokePaint)
-                    canvas.drawLine(8.5f, 13f, 15.5f, 17f, strokePaint)
-                }
-                "radio" -> {
-                    canvas.drawCircle(12f, 13f, 2.4f, fillPaint)
-                    canvas.drawArc(RectF(7f, 8f, 17f, 18f), 140f, 80f, false, strokePaint)
-                    canvas.drawArc(RectF(7f, 8f, 17f, 18f), -40f, 80f, false, strokePaint)
-                    canvas.drawArc(RectF(3.5f, 4.5f, 20.5f, 21.5f), 140f, 80f, false, strokePaint)
-                    canvas.drawArc(RectF(3.5f, 4.5f, 20.5f, 21.5f), -40f, 80f, false, strokePaint)
-                }
-                "headphones" -> {
-                    canvas.drawArc(RectF(4f, 4f, 20f, 20f), 180f, 180f, false, strokePaint)
-                    canvas.drawRoundRect(RectF(3.5f, 12f, 7.5f, 19.5f), 2f, 2f, strokePaint)
-                    canvas.drawRoundRect(RectF(16.5f, 12f, 20.5f, 19.5f), 2f, 2f, strokePaint)
-                }
-                "music" -> {
-                    val stem = Path().apply {
-                        moveTo(9f, 17.5f)
-                        lineTo(9f, 6.2f)
-                        lineTo(19f, 4.2f)
-                        lineTo(19f, 15.5f)
-                    }
-                    canvas.drawPath(stem, strokePaint)
-                    canvas.drawCircle(6.8f, 17.5f, 2.4f, fillPaint)
-                    canvas.drawCircle(16.8f, 15.5f, 2.4f, fillPaint)
-                }
-                "wave" -> {
-                    canvas.drawLine(4f, 10f, 4f, 14f, strokePaint)
-                    canvas.drawLine(8f, 7f, 8f, 17f, strokePaint)
-                    canvas.drawLine(12f, 4f, 12f, 20f, strokePaint)
-                    canvas.drawLine(16f, 8f, 16f, 16f, strokePaint)
-                    canvas.drawLine(20f, 10.5f, 20f, 13.5f, strokePaint)
-                }
-                "play" -> {
-                    val p = Path().apply {
-                        moveTo(7.5f, 5.5f)
-                        lineTo(18.5f, 12f)
-                        lineTo(7.5f, 18.5f)
-                        close()
-                    }
-                    canvas.drawPath(p, fillPaint)
-                }
-                "pause" -> {
-                    canvas.drawRoundRect(RectF(6.5f, 5.5f, 10.2f, 18.5f), 1.2f, 1.2f, fillPaint)
-                    canvas.drawRoundRect(RectF(13.8f, 5.5f, 17.5f, 18.5f), 1.2f, 1.2f, fillPaint)
-                }
-                "close" -> {
-                    canvas.drawLine(6.5f, 6.5f, 17.5f, 17.5f, strokePaint)
-                    canvas.drawLine(17.5f, 6.5f, 6.5f, 17.5f, strokePaint)
-                }
-                "users" -> {
-                    canvas.drawCircle(9.5f, 8.5f, 3f, strokePaint)
-                    canvas.drawArc(RectF(4f, 13.5f, 15f, 21f), 180f, 180f, false, strokePaint)
-                    canvas.drawCircle(16.5f, 9.5f, 2.2f, strokePaint)
-                    canvas.drawArc(RectF(13.5f, 14.5f, 20.5f, 20.5f), 200f, 140f, false, strokePaint)
-                }
+        detachActiveRoomListener()
+        val dRef = directoryRefObj
+        val dLst = directoryListenerObj
+        directoryRefObj = null
+        directoryListenerObj = null
+        directoryAttached = false
+        if (dRef != null && dLst != null) {
+            ioExec.execute {
+                try {
+                    val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                    dRef.javaClass.getMethod("removeEventListener", listenerCls).invoke(dRef, dLst)
+                } catch (_: Throwable) {}
             }
-            canvas.restore()
         }
-
-        override fun setAlpha(alpha: Int) {
-            strokePaint.alpha = alpha
-            fillPaint.alpha = alpha
+        if (musicListenerAttached) {
+            musicListenerAttached = false
+            NovaMusicEngine.removeListener(musicSyncListener)
         }
-
-        override fun setColorFilter(cf: ColorFilter?) {
-            strokePaint.colorFilter = cf
-            fillPaint.colorFilter = cf
-        }
-
-        @Suppress("OVERRIDE_DEPRECATION")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    // ================= FLAGSHIP GLASSMORPHISM MUSIC ROOMS & LIVE RADIO UI =================
+    // ================= SMOKED LIQUID-GLASS BOTTOM-SHEET UI (ZERO GREEN PAINT, PURE ICONS, NO RADIO!) =================
 
-    @SuppressLint("ClickableViewAccessibility")
     fun buildLiveRoomsAndRadioOverlay(
         activity: Activity,
         rootFrame: FrameLayout,
         insertBefore: View,
         makeBackBtn: (() -> Unit) -> View,
         onClose: () -> Unit,
-        onPickSongInMusicTab: () -> Unit = { onClose() }
+        onPickSongInMusicTab: () -> Unit
     ): Triple<FrameLayout, (Int) -> Unit, () -> Unit> {
-        val density = activity.resources.displayMetrics.density
-        fun dp(v: Int): Int = (v * density).toInt()
+        ensureMusicSyncAttached(activity)
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
 
-        fun clipRounded(view: View, cornerDp: Int) {
-            val r = dp(cornerDp).toFloat()
-            view.outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, v.width, v.height, r)
-                }
-            }
-            view.clipToOutline = true
+        val glyphCache = HashMap<String, RoomGlyph>()
+        fun glyph(kind: String, tint: Int): RoomGlyph =
+            glyphCache.getOrPut("$kind|$tint") { RoomGlyph(kind, tint) }
+
+        val roundedOutline14 = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+        }
+        val roundedOutline10 = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat()) }
         }
 
-        fun iconView(kind: String, sizeDp: Int, color: Int, stroke: Float = 2.1f): ImageView {
-            return ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
-                setImageDrawable(LiveVectorDrawable(kind, color, stroke))
-            }
-        }
-
-        fun applySpringTouch(target: View) {
-            target.setOnTouchListener { v, ev ->
+        @SuppressLint("ClickableViewAccessibility")
+        fun applyGlassSpring(v: View, scaleDown: Float = 0.91f) {
+            v.setOnTouchListener { target, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        v.animate().scaleX(0.96f).scaleY(0.96f).alpha(0.9f).setDuration(85L)
+                        target.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        target.animate().scaleX(scaleDown).scaleY(scaleDown).alpha(0.86f).setDuration(75L)
                             .setInterpolator(DecelerateInterpolator()).start()
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(165L)
-                            .setInterpolator(OvershootInterpolator(2.0f)).start()
+                        target.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(165L)
+                            .setInterpolator(OvershootInterpolator(2.1f)).start()
                     }
                 }
                 false
             }
         }
 
-        fun makeRipplePill(
-            startHex: String,
-            endHex: String,
-            strokeHex: String? = null,
-            cornerDp: Int = 16
-        ): Drawable {
-            val base = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor(startHex), Color.parseColor(endHex))
-            ).apply {
-                cornerRadius = dp(cornerDp).toFloat()
-                if (strokeHex != null) setStroke(dp(1), Color.parseColor(strokeHex))
-            }
-            return RippleDrawable(ColorStateList.valueOf(Color.parseColor("#55FFFFFF")), base, null)
-        }
-
-        fun makeGlassCardBg(
-            topHex: String = "#CC0C1D3A",
-            botHex: String = "#CC061024",
-            strokeHex: String = "#5538BDF8",
-            cornerDp: Int = 20
-        ): GradientDrawable {
-            return GradientDrawable(
+        fun makeGlassCardBg(radiusDp: Int = 22, elevated: Boolean = false): GradientDrawable =
+            GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor(topHex), Color.parseColor(botHex))
+                if (elevated) {
+                    intArrayOf(Color.parseColor("#2EFFFFFF"), Color.parseColor("#18FFFFFF"), Color.parseColor("#12FFFFFF"))
+                } else {
+                    intArrayOf(Color.parseColor("#1EFFFFFF"), Color.parseColor("#10FFFFFF"))
+                }
             ).apply {
-                cornerRadius = dp(cornerDp).toFloat()
-                setStroke(dp(1), Color.parseColor(strokeHex))
+                cornerRadius = dp(radiusDp).toFloat()
+                setStroke(dp(1), Color.parseColor(if (elevated) "#48FFFFFF" else "#28FFFFFF"))
+            }
+
+        fun makeGlassIconBtn(
+            iconKind: String,
+            iconTint: Int = Color.WHITE,
+            bgColor: Int = Color.parseColor("#20FFFFFF"),
+            strokeColor: Int = Color.parseColor("#3BFFFFFF"),
+            sizeDp: Int = 38,
+            onClick: () -> Unit
+        ): FrameLayout {
+            return FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(bgColor)
+                    setStroke(dp(1), strokeColor)
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(sizeDp * 48 / 100), dp(sizeDp * 48 / 100), Gravity.CENTER)
+                    setImageDrawable(glyph(iconKind, iconTint))
+                })
+                setOnClickListener { onClick() }
+                applyGlassSpring(this, 0.88f)
             }
         }
 
+        fun loadRealSongArt(iv: ImageView, artworkUrl: String?, trackId: String?) {
+            try {
+                var src: Any? = null
+                val cur = NovaMusicEngine.currentTrack
+                if (cur != null && (trackId.isNullOrBlank() || cur.id == trackId)) {
+                    val cached = NovaMusicEngine.getCachedArtPath(activity, cur)
+                    if (!cached.isNullOrBlank() && File(cached).exists()) src = File(cached)
+                    else if (!cur.artworkUrl.isNullOrBlank()) src = cur.artworkUrl
+                }
+                if (src == null && !artworkUrl.isNullOrBlank()) src = artworkUrl
+                if (src == null) {
+                    val defUri = PrefsManager(activity).defaultMusicCoverUri
+                    if (!defUri.isNullOrBlank()) src = Uri.parse(defUri)
+                }
+                val finalSrc: Any = src ?: R.drawable.img_music_cover_default
+                val tagKey = "room_art|$finalSrc"
+                if (iv.tag == tagKey && iv.drawable != null) return
+                iv.tag = tagKey
+                iv.clearColorFilter() // CRITICAL: NEVER tint song artwork!
+                Glide.with(activity)
+                    .load(finalSrc)
+                    .override(160, 160)
+                    .format(DecodeFormat.PREFER_RGB_565)
+                    .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+                    .dontAnimate()
+                    .centerCrop()
+                    .error(R.drawable.img_music_cover_default)
+                    .into(iv)
+            } catch (_: Throwable) {
+                iv.clearColorFilter()
+                iv.setImageResource(R.drawable.img_music_cover_default)
+            }
+        }
+
+        // Root Dim Backdrop (Tap outside sheet to dismiss smoothly)
         val overlay = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#FF030917"))
+            setBackgroundColor(Color.parseColor("#B8040508"))
             visibility = View.GONE
             isClickable = true
             isFocusable = true
+            setOnClickListener { onClose() }
         }
 
-        // Ambient Cosmic Glass Backdrop (replaces flat boring black screen)
-        val cosmicBg = ImageView(activity).apply {
+        val sheetH = (activity.resources.displayMetrics.heightPixels * 0.84f).toInt()
+        val sheet = LinearLayout(activity).apply {
+            tag = "nova_rooms_sheet_card"
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = ObsidianAuroraSheetDrawable(dp(30).toFloat(), dp(1).coerceAtLeast(2).toFloat())
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
+                sheetH,
+                Gravity.BOTTOM
             )
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.42f
+            setPadding(dp(16), dp(10), dp(16), dp(16))
         }
-        try {
-            Glide.with(activity)
-                .load(R.drawable.bg_app_cosmic)
-                .override(540, 1080)
-                .format(DecodeFormat.PREFER_RGB_565)
-                .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
-                .centerCrop()
-                .into(cosmicBg)
-        } catch (_: Throwable) {
-            cosmicBg.setImageResource(R.drawable.bg_app_cosmic)
-        }
-        cosmicBg.setLayerType(View.LAYER_TYPE_HARDWARE, null)
 
-        val ambientScrim = View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor("#B8040C1E"),
-                    Color.parseColor("#D6030917"),
-                    Color.parseColor("#F0030917")
-                )
-            )
-        }
-        overlay.addView(cosmicBg)
-        overlay.addView(ambientScrim)
+        // Specular Top Drag Handle
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(2).toFloat()
+                setColor(Color.parseColor("#66FFFFFF"))
+            }
+        })
 
+        // Clean Glass Header (NO Radio tab! Pure Music Rooms!)
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val hTitleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hTitleCol.addView(TextView(activity).apply {
+            text = "Music Rooms"
+            setTextColor(Color.WHITE)
+            textSize = 21f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = -0.01f
+        })
+        hTitleCol.addView(TextView(activity).apply {
+            text = "Listen together in real-time sync"
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 11.5f
+        })
+
+        val liveCountPill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#1EFFFFFF"))
+                setStroke(dp(1), Color.parseColor("#35FFFFFF"))
+            }
+            setPadding(dp(10), dp(6), dp(11), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(8)
+            }
+        }
+        liveCountPill.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#FF4B5C")) }
+        })
+        val tvHeaderLiveCnt = TextView(activity).apply {
+            text = "0 LIVE"
+            setTextColor(Color.WHITE)
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+        }
+        liveCountPill.addView(tvHeaderLiveCnt)
+
+        val btnCloseSheet = makeGlassIconBtn("close", Color.WHITE, sizeDp = 36) { onClose() }
+        header.addView(hTitleCol)
+        header.addView(liveCountPill)
+        header.addView(btnCloseSheet)
+        sheet.addView(header)
+
+        // Scrollable Body inside Bottom Sheet
         val scroll = ScrollView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = dp(14)
+            }
             isVerticalScrollBarEnabled = false
-            isSmoothScrollingEnabled = true
             overScrollMode = View.OVER_SCROLL_NEVER
         }
-
-        val inner = LinearLayout(activity).apply {
+        val bodyCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            setPadding(dp(14), dp(26), dp(14), dp(46))
+            setPadding(0, 0, 0, dp(18))
         }
+        scroll.addView(bodyCol)
+        sheet.addView(scroll)
+        overlay.addView(sheet)
 
-        // ---- TOP GLASS HEADER ----
-        val topRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(50))
-        }
-        val btnBack = makeBackBtn { onClose() }
-        val headerTitleCol = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        headerTitleCol.addView(TextView(activity).apply {
-            text = "LIVE STUDIO"
-            setTextColor(Color.WHITE)
-            textSize = 15.5f
-            setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.14f
-        })
-        val tvHeaderSub = TextView(activity).apply {
-            text = "Synced Rooms • 24/7 Streams"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 10.5f
-        }
-        headerTitleCol.addView(tvHeaderSub)
+        // Forward declaration for Live Poster Card Share Studio Modal
+        var openPosterShareStudio: ((LiveRoom) -> Unit)? = null
 
-        val tvTopLiveChip = TextView(activity).apply {
-            text = "0 LIVE"
-            setTextColor(Color.parseColor("#4ADE80"))
-            textSize = 9.5f
-            setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#22143B2E"))
-                setStroke(dp(1), Color.parseColor("#884ADE80"))
+        fun showJoinByCodeDialog() {
+            val et = EditText(activity).apply {
+                hint = "Enter 6-char code or paste invite link"
+                setSingleLine(true)
             }
-            setPadding(dp(9), dp(5), dp(9), dp(5))
-        }
-        topRow.addView(btnBack)
-        topRow.addView(headerTitleCol)
-        topRow.addView(tvTopLiveChip)
-        inner.addView(topRow)
-
-        // ---- GLASS SEGMENTED SWITCHER (MUSIC ROOMS | LIVE RADIO) ----
-        val roomsPanel = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-        val radioPanel = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-
-        val tabRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#CC08152C"))
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            val wrap = LinearLayout(activity).apply {
+                setPadding(dp(20), dp(12), dp(20), dp(4))
+                addView(et)
             }
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            AlertDialog.Builder(activity)
+                .setTitle("Join Music Room")
+                .setView(wrap)
+                .setPositiveButton("Join") { _, _ ->
+                    val input = et.text.toString().trim()
+                    if (input.isNotBlank()) {
+                        joinRoomByInviteInput(activity, input) { _, msg ->
+                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
 
-        val btnTabRooms = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        fun showRenameRoomDialog(room: LiveRoom) {
+            val et = EditText(activity).apply {
+                hint = "Room name"
+                setText(room.name)
+                setSelection(room.name.length)
+                setSingleLine(true)
+            }
+            val wrap = LinearLayout(activity).apply {
+                setPadding(dp(20), dp(12), dp(20), dp(4))
+                addView(et)
+            }
+            AlertDialog.Builder(activity)
+                .setTitle("Rename Room")
+                .setView(wrap)
+                .setPositiveButton("Save") { _, _ ->
+                    val v = et.text.toString().trim()
+                    if (v.isNotBlank()) {
+                        renameActiveRoom(activity, v)
+                        Toast.makeText(activity, "Room renamed to \"$v\"", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
-        val ivTabRooms = iconView("headphones", 15, Color.WHITE).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7)
-        }
-        val tvTabRooms = TextView(activity).apply {
-            text = "Music Rooms"
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-        }
-        btnTabRooms.addView(ivTabRooms)
-        btnTabRooms.addView(tvTabRooms)
 
-        val btnTabRadio = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val ivTabRadio = iconView("radio", 15, Color.parseColor("#FDE047")).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7)
-        }
-        val tvTabRadio = TextView(activity).apply {
-            text = "Live Radio"
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-        }
-        btnTabRadio.addView(ivTabRadio)
-        btnTabRadio.addView(tvTabRadio)
+        var lastRenderedSig = ""
 
-        tabRow.addView(btnTabRooms)
-        tabRow.addView(btnTabRadio)
-        inner.addView(tabRow)
+        fun renderRoomsBody(force: Boolean = false) {
+            val curRoom = activeRoom
+            val allPub = publicRooms
+            val curTrk = NovaMusicEngine.currentTrack
+            val isEngPlaying = NovaMusicEngine.isPlaying
+            val liveCnt = maxOf(allPub.size, if (curRoom != null) 1 else 0)
+            tvHeaderLiveCnt.text = "$liveCnt LIVE"
 
-        fun selectSection(idx: Int) {
-            val roomsActive = idx == 0
-            btnTabRooms.background = if (roomsActive) {
-                makeRipplePill("#38BDF8", "#0284C7", "#BAE6FD", 16)
+            val sig = buildString {
+                append(curRoom?.code).append('|').append(curRoom?.name).append('|')
+                append(curRoom?.locked).append('|').append(curRoom?.memberCount).append('|')
+                append(curRoom?.trackId).append('|').append(curRoom?.isPlaying).append('|')
+                append(curTrk?.id).append('|').append(isEngPlaying).append('|')
+                append(allPub.joinToString(",") { "${it.code}:${it.name}:${it.memberCount}:${it.trackId}" })
+            }
+            if (!force && sig == lastRenderedSig && bodyCol.childCount > 0) return
+            lastRenderedSig = sig
+            bodyCol.removeAllViews()
+
+            val myUid = resolveUserUid(activity)
+
+            // 1. TOP CARD: EITHER HERO CREATE/JOIN OR ACTIVE LIVE ROOM
+            if (curRoom == null) {
+                val hero = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeGlassCardBg(24, elevated = true)
+                    setPadding(dp(18), dp(18), dp(18), dp(18))
+                }
+                hero.addView(TextView(activity).apply {
+                    text = "REAL-TIME AUDIO SYNC"
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    textSize = 10f
+                    setTypeface(null, Typeface.BOLD)
+                    letterSpacing = 0.14f
+                })
+                hero.addView(TextView(activity).apply {
+                    text = "Listen Together Live"
+                    setTextColor(Color.WHITE)
+                    textSize = 20f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(4), 0, dp(4))
+                })
+                hero.addView(TextView(activity).apply {
+                    text = "Tap + to spin up an instant room with a cool name — edit anytime with the pencil icon."
+                    setTextColor(Color.parseColor("#A1A1AA"))
+                    textSize = 12f
+                })
+
+                // Action Row: Primary Frosted White Pill (+ Create) + Smoked Glass Icon Pill (Join)
+                val actRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(16)
+                    }
+                }
+                val btnCreate = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(24).toFloat()
+                        setColor(Color.parseColor("#F5F5F7"))
+                    }
+                    setPadding(dp(16), dp(12), dp(18), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(0, dp(46), 1.35f).apply { marginEnd = dp(10) }
+                    setOnClickListener {
+                        createInstantRoom(activity) { created ->
+                            Toast.makeText(activity, "Live Room \"${created.name}\" created!", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                btnCreate.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(7) }
+                    setImageDrawable(glyph("plus", Color.parseColor("#0B0D12")))
+                })
+                btnCreate.addView(TextView(activity).apply {
+                    text = "Create Room"
+                    setTextColor(Color.parseColor("#0B0D12"))
+                    textSize = 13.5f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                applyGlassSpring(btnCreate, 0.94f)
+
+                val btnJoin = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(24).toFloat()
+                        setColor(Color.parseColor("#20FFFFFF"))
+                        setStroke(dp(1), Color.parseColor("#42FFFFFF"))
+                    }
+                    setPadding(dp(14), dp(12), dp(16), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+                    setOnClickListener { showJoinByCodeDialog() }
+                }
+                btnJoin.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(7) }
+                    setImageDrawable(glyph("link", Color.WHITE))
+                })
+                btnJoin.addView(TextView(activity).apply {
+                    text = "Join Code"
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                applyGlassSpring(btnJoin, 0.94f)
+
+                actRow.addView(btnCreate)
+                actRow.addView(btnJoin)
+                hero.addView(actRow)
+                bodyCol.addView(hero)
             } else {
-                GradientDrawable().apply { setColor(Color.TRANSPARENT) }
+                // ACTIVE ROOM LIQUID-GLASS CARD (Pure Icon Controls + Pencil Rename + Real Song Art!)
+                val isHost = curRoom.hostUid == myUid
+                val activeCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeGlassCardBg(24, elevated = true)
+                    setPadding(dp(16), dp(16), dp(16), dp(16))
+                }
+
+                // Row 1: [● LIVE]  Room Name [✎]   .....   [🔒] [🚪 Leave] [✕ Close]
+                val topRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val liveBadge = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(8) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#FF4B5C")) }
+                }
+                val tvRoomName = TextView(activity).apply {
+                    text = curRoom.name
+                    setTextColor(Color.WHITE)
+                    textSize = 19f
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                topRow.addView(liveBadge)
+                topRow.addView(tvRoomName)
+
+                if (isHost) {
+                    val btnRename = makeGlassIconBtn("pencil", Color.WHITE, sizeDp = 34) {
+                        showRenameRoomDialog(curRoom)
+                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6) }
+                    topRow.addView(btnRename)
+
+                    val btnLock = makeGlassIconBtn(
+                        iconKind = if (curRoom.locked) "lock" else "unlock",
+                        iconTint = if (curRoom.locked) Color.parseColor("#FDE047") else Color.WHITE,
+                        bgColor = if (curRoom.locked) Color.parseColor("#2EFDE047") else Color.parseColor("#20FFFFFF"),
+                        strokeColor = if (curRoom.locked) Color.parseColor("#66FDE047") else Color.parseColor("#3BFFFFFF"),
+                        sizeDp = 34
+                    ) {
+                        toggleLockActiveRoom(activity)
+                        Toast.makeText(activity, if (!curRoom.locked) "Room locked (Host only)" else "Room unlocked (Open)", Toast.LENGTH_SHORT).show()
+                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6) }
+                    topRow.addView(btnLock)
+                }
+
+                val btnLeave = makeGlassIconBtn(
+                    iconKind = "leave",
+                    iconTint = Color.parseColor("#FCA5A5"),
+                    bgColor = Color.parseColor("#26EF4444"),
+                    strokeColor = Color.parseColor("#55F87171"),
+                    sizeDp = 34
+                ) {
+                    leaveActiveRoom(activity)
+                    Toast.makeText(activity, "Left room", Toast.LENGTH_SHORT).show()
+                }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6) }
+                topRow.addView(btnLeave)
+
+                if (isHost) {
+                    val btnCloseRm = makeGlassIconBtn(
+                        iconKind = "power",
+                        iconTint = Color.parseColor("#FF6B7A"),
+                        bgColor = Color.parseColor("#33DC2626"),
+                        strokeColor = Color.parseColor("#66EF4444"),
+                        sizeDp = 34
+                    ) {
+                        closeActiveRoom(activity)
+                        Toast.makeText(activity, "Room closed", Toast.LENGTH_SHORT).show()
+                    }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6) }
+                    topRow.addView(btnCloseRm)
+                }
+                activeCard.addView(topRow)
+
+                // Row 2: Status Meta Pills (Open/Locked • Live Count • Host)
+                val metaLine = "${if (curRoom.locked) "Host Only" else "Open Room"}  •  ${curRoom.memberCount} listening  •  Host: ${curRoom.hostName}"
+                activeCard.addView(TextView(activity).apply {
+                    text = metaLine
+                    setTextColor(Color.parseColor("#A1A1AA"))
+                    textSize = 11.5f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(5), 0, dp(12))
+                })
+
+                // Row 3: REAL ALBUM ARTWORK NOW-PLAYING GLASS CARD + [Play/Pause] [Pick Song] Icons!
+                val displayTitle = curRoom.trackTitle.ifBlank { curTrk?.title ?: "No song playing yet" }
+                val displayArtist = curRoom.trackArtist.ifBlank { curTrk?.artist ?: "Tap the music icon to pick a track" }
+                val displayArtUrl = curRoom.trackArtworkUrl.ifBlank { curTrk?.artworkUrl ?: "" }
+                val displayTrackId = curRoom.trackId.ifBlank { curTrk?.id ?: "" }
+                val isCurrentlySpinning = if (curTrk != null && (displayTrackId.isBlank() || curTrk.id == displayTrackId)) isEngPlaying else curRoom.isPlaying
+
+                val trackCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(18).toFloat()
+                        setColor(Color.parseColor("#1AFFFFFF"))
+                        setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+                    }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                }
+
+                val ivArt = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(62), dp(62)).apply { marginEnd = dp(12) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    outlineProvider = roundedOutline14
+                    clipToOutline = true
+                    setOnClickListener { onPickSongInMusicTab() }
+                }
+                loadRealSongArt(ivArt, displayArtUrl, displayTrackId)
+
+                val tCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                }
+                tCol.addView(TextView(activity).apply {
+                    text = if (isCurrentlySpinning) "PLAYING IN SYNC" else if (curRoom.trackTitle.isNotBlank() || curTrk != null) "PAUSED IN ROOM" else "READY TO PLAY"
+                    setTextColor(if (isCurrentlySpinning) Color.parseColor("#E4E4E7") else Color.parseColor("#94A3B8"))
+                    textSize = 9.5f
+                    setTypeface(null, Typeface.BOLD)
+                    letterSpacing = 0.12f
+                })
+                tCol.addView(TextView(activity).apply {
+                    text = displayTitle
+                    setTextColor(Color.WHITE)
+                    textSize = 14.5f
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(2), 0, dp(1))
+                })
+                tCol.addView(TextView(activity).apply {
+                    text = displayArtist
+                    setTextColor(Color.parseColor("#A1A1AA"))
+                    textSize = 11.5f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+
+                val btnPlayPause = makeGlassIconBtn(
+                    iconKind = if (isCurrentlySpinning) "pause" else "play",
+                    iconTint = Color.parseColor("#0B0D12"),
+                    bgColor = Color.parseColor("#F5F5F7"),
+                    strokeColor = Color.WHITE,
+                    sizeDp = 38
+                ) {
+                    if (NovaMusicEngine.currentTrack == null) {
+                        onPickSongInMusicTab()
+                    } else {
+                        NovaMusicEngine.togglePlayPause(activity)
+                    }
+                }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7) }
+
+                val btnPickSong = makeGlassIconBtn("music_add", Color.WHITE, sizeDp = 38) {
+                    onPickSongInMusicTab()
+                }
+
+                trackCard.addView(ivArt)
+                trackCard.addView(tCol)
+                trackCard.addView(btnPlayPause)
+                trackCard.addView(btnPickSong)
+                activeCard.addView(trackCard)
+
+                // Row 4: Frosted Invite Code Dock + [Copy Icon] + [Share Poster Card Icon]
+                val inviteDock = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(18).toFloat()
+                        setColor(Color.parseColor("#14FFFFFF"))
+                        setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                    }
+                    setPadding(dp(14), dp(11), dp(10), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(12)
+                    }
+                }
+                val codeCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                }
+                codeCol.addView(TextView(activity).apply {
+                    text = "INVITE CODE"
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 9.5f
+                    setTypeface(null, Typeface.BOLD)
+                    letterSpacing = 0.14f
+                })
+                codeCol.addView(TextView(activity).apply {
+                    text = curRoom.code
+                    setTextColor(Color.WHITE)
+                    textSize = 18.5f
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    letterSpacing = 0.16f
+                })
+                codeCol.addView(TextView(activity).apply {
+                    text = "getnovapulse.vercel.app/?room=${curRoom.code}"
+                    setTextColor(Color.parseColor("#A1A1AA"))
+                    textSize = 10.5f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+
+                val btnCopyCode = makeGlassIconBtn("copy", Color.WHITE, sizeDp = 40) {
+                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Room Code", curRoom.code))
+                    Toast.makeText(activity, "Room code ${curRoom.code} copied!", Toast.LENGTH_SHORT).show()
+                }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) }
+
+                val btnSharePoster = makeGlassIconBtn(
+                    iconKind = "share",
+                    iconTint = Color.parseColor("#0B0D12"),
+                    bgColor = Color.parseColor("#F5F5F7"),
+                    strokeColor = Color.WHITE,
+                    sizeDp = 40
+                ) {
+                    openPosterShareStudio?.invoke(curRoom)
+                }
+
+                inviteDock.addView(codeCol)
+                inviteDock.addView(btnCopyCode)
+                inviteDock.addView(btnSharePoster)
+                activeCard.addView(inviteDock)
+
+                // Listeners list
+                if (curRoom.members.isNotEmpty()) {
+                    activeCard.addView(TextView(activity).apply {
+                        text = "Listening now: ${curRoom.members.joinToString(", ")}"
+                        setTextColor(Color.parseColor("#8E8E98"))
+                        textSize = 11f
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(dp(4), dp(10), dp(4), 0)
+                    })
+                }
+
+                bodyCol.addView(activeCard)
             }
-            tvTabRooms.setTextColor(if (roomsActive) Color.WHITE else Color.parseColor("#94A3B8"))
-            ivTabRooms.setImageDrawable(LiveVectorDrawable("headphones", if (roomsActive) Color.WHITE else Color.parseColor("#94A3B8")))
 
-            btnTabRadio.background = if (!roomsActive) {
-                makeRipplePill("#FDE047", "#F59E0B", "#FEF08A", 16)
-            } else {
-                GradientDrawable().apply { setColor(Color.TRANSPARENT) }
+            // 2. LIVE PUBLIC ROOMS LIST
+            val secRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(20); bottomMargin = dp(10)
+                }
             }
-            tvTabRadio.setTextColor(if (!roomsActive) Color.parseColor("#030917") else Color.parseColor("#FDE047"))
-            ivTabRadio.setImageDrawable(LiveVectorDrawable("radio", if (!roomsActive) Color.parseColor("#030917") else Color.parseColor("#FDE047")))
-
-            val showView = if (roomsActive) roomsPanel else radioPanel
-            val hideView = if (roomsActive) radioPanel else roomsPanel
-            hideView.visibility = View.GONE
-            if (showView.visibility != View.VISIBLE) {
-                showView.visibility = View.VISIBLE
-                showView.alpha = 0f
-                showView.translationY = dp(10).toFloat()
-                showView.animate().alpha(1f).translationY(0f).setDuration(190L)
-                    .setInterpolator(DecelerateInterpolator()).start()
-            }
-        }
-
-        applySpringTouch(btnTabRooms)
-        applySpringTouch(btnTabRadio)
-        btnTabRooms.setOnClickListener { selectSection(0) }
-        btnTabRadio.setOnClickListener { selectSection(1) }
-
-        // ================== PANEL 0: FLAGSHIP MUSIC ROOMS ==================
-
-        // 1. ACTIVE ROOM HERO STAGE (Shown when joined!)
-        val activeRoomCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            background = makeGlassCardBg("#EB0D254D", "#EB050F24", "#BBFBBF24", 22)
-            setPadding(dp(15), dp(15), dp(15), dp(15))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(14) }
-        }
-        activeRoomCard.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        roomsPanel.addView(activeRoomCard)
-
-        // 2. SPOTLIGHT HERO BANNER (Photo-backed Glass Banner + Quick Toggle Pills for Create / Join)
-        val heroBanner = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(158)
-            ).apply { bottomMargin = dp(12) }
-            background = makeGlassCardBg("#CC0A1C3A", "#CC040C1C", "#8838BDF8", 22)
-        }
-        clipRounded(heroBanner, 22)
-        heroBanner.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-
-        val heroImg = ImageView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            scaleType = ImageView.ScaleType.CENTER_CROP
-        }
-        val roomBgRes = activity.resources.getIdentifier("img_music_room_bg", "drawable", activity.packageName)
-        val fallbackHero = if (roomBgRes != 0) roomBgRes else R.drawable.img_mix_card_bg
-        try {
-            Glide.with(activity)
-                .load(fallbackHero)
-                .override(760, 380)
-                .format(DecodeFormat.PREFER_RGB_565)
-                .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
-                .centerCrop()
-                .into(heroImg)
-        } catch (_: Throwable) {
-            heroImg.setImageResource(fallbackHero)
-        }
-
-        val heroScrim = View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(
-                    Color.parseColor("#EB040B1B"),
-                    Color.parseColor("#C206142B"),
-                    Color.parseColor("#5506142B")
-                )
-            )
-        }
-
-        val heroInner = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-        }
-
-        val heroTag = TextView(activity).apply {
-            text = "REAL-TIME AUDIO SYNC"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 9.5f
-            setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.14f
-        }
-        val heroTitle = TextView(activity).apply {
-            text = "Listen Together Live"
-            setTextColor(Color.WHITE)
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(2), 0, dp(2))
-        }
-        val heroSub = TextView(activity).apply {
-            text = "Play any track in NovaMusic — friends hear the exact same beat in sync."
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 11.5f
-            setPadding(0, 0, 0, dp(12))
-        }
-
-        val heroActionRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val btnToggleCreate = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = makeRipplePill("#38BDF8", "#0284C7", "#BAE6FD", 16)
-            setPadding(dp(14), dp(9), dp(15), dp(9))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(8) }
-        }
-        btnToggleCreate.addView(iconView("plus", 14, Color.WHITE, 2.4f).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-        })
-        btnToggleCreate.addView(TextView(activity).apply {
-            text = "Create Room"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-        })
-        applySpringTouch(btnToggleCreate)
-
-        val btnToggleJoin = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = makeRipplePill("#CC0A1C3A", "#CC061329", "#99FDE047", 16)
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        btnToggleJoin.addView(iconView("link", 14, Color.parseColor("#FDE047")).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-        })
-        btnToggleJoin.addView(TextView(activity).apply {
-            text = "Join Code"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-        })
-        applySpringTouch(btnToggleJoin)
-
-        heroActionRow.addView(btnToggleCreate)
-        heroActionRow.addView(btnToggleJoin)
-        heroInner.addView(heroTag)
-        heroInner.addView(heroTitle)
-        heroInner.addView(heroSub)
-        heroInner.addView(heroActionRow)
-
-        heroBanner.addView(heroImg)
-        heroBanner.addView(heroScrim)
-        heroBanner.addView(heroInner)
-        roomsPanel.addView(heroBanner)
-
-        // 3. COMPACT COLLAPSIBLE JOIN DRAWER (With 1-Tap Paste Button — ZERO automatic clipboard spam!)
-        val joinDrawer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            background = makeGlassCardBg("#DD0B1E3D", "#DD061124", "#88FBBF24", 18)
-            setPadding(dp(14), dp(13), dp(14), dp(13))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
-        }
-        val joinTopRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        joinTopRow.addView(TextView(activity).apply {
-            text = "Join via Invite Link or Code"
-            setTextColor(Color.WHITE)
-            textSize = 13.5f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val btnCloseJoin = iconView("close", 18, Color.parseColor("#94A3B8")).apply {
-            setPadding(dp(2), dp(2), dp(2), dp(2))
-            setOnClickListener { joinDrawer.visibility = View.GONE }
-        }
-        joinTopRow.addView(btnCloseJoin)
-        joinDrawer.addView(joinTopRow)
-
-        val joinRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        val etInviteCode = EditText(activity).apply {
-            hint = "Room code (e.g. NGXBUA)"
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setSingleLine(true)
-            imeOptions = EditorInfo.IME_ACTION_GO
-            background = GradientDrawable().apply {
-                cornerRadius = dp(13).toFloat()
-                setColor(Color.parseColor("#B8030A18"))
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
-            }
-            setPadding(dp(12), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
-        }
-
-        // Explicit 1-tap Paste button (NO background clipboard popup!)
-        val btnPasteCode = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(6) }
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#CC14294A"))
-                setStroke(dp(1), Color.parseColor("#667DD3FC"))
-            }
-            addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                setImageDrawable(LiveVectorDrawable("paste", Color.parseColor("#7DD3FC")))
+            secRow.addView(TextView(activity).apply {
+                text = "Live Public Rooms"
+                setTextColor(Color.WHITE)
+                textSize = 16.5f
+                setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            setOnClickListener {
-                val pasted = readClipboardTokenExplicit(activity)
-                if (!pasted.isNullOrBlank()) {
-                    etInviteCode.setText(pasted)
-                    etInviteCode.setSelection(pasted.length)
-                } else {
-                    Toast.makeText(activity, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+            secRow.addView(TextView(activity).apply {
+                text = "${allPub.size} Active"
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#18FFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
                 }
-            }
-        }
-        applySpringTouch(btnPasteCode)
-
-        val btnJoinByCode = TextView(activity).apply {
-            text = "Join"
-            setTextColor(Color.parseColor("#030917"))
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = makeRipplePill("#FDE047", "#F59E0B", null, 12)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            setOnClickListener {
-                val input = etInviteCode.text.toString().trim()
-                if (input.isEmpty()) {
-                    Toast.makeText(activity, "Paste invite link or room code first", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                joinRoomByInviteInput(activity, input) { ok, msg ->
-                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                    if (ok) {
-                        etInviteCode.setText("")
-                        joinDrawer.visibility = View.GONE
-                    }
-                }
-            }
-        }
-        applySpringTouch(btnJoinByCode)
-        joinRow.addView(etInviteCode)
-        joinRow.addView(btnPasteCode)
-        joinRow.addView(btnJoinByCode)
-        joinDrawer.addView(joinRow)
-        roomsPanel.addView(joinDrawer)
-
-        // 4. COMPACT COLLAPSIBLE CREATE DRAWER (With Vector Lock/Unlock Cards)
-        val createDrawer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            background = makeGlassCardBg("#DD0B1E3D", "#DD061124", "#8838BDF8", 18)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
-        }
-        val createTopRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        createTopRow.addView(TextView(activity).apply {
-            text = "Start a New Music Room"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        createTopRow.addView(iconView("close", 18, Color.parseColor("#94A3B8")).apply {
-            setOnClickListener { createDrawer.visibility = View.GONE }
-        })
-        createDrawer.addView(createTopRow)
-
-        val etRoomName = EditText(activity).apply {
-            hint = "Room Name (e.g. Late Night Study Vibe)"
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setSingleLine(true)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(13).toFloat()
-                setColor(Color.parseColor("#B8030A18"))
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-
-        var createLocked = true
-        val modeRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-
-        val btnModeLock = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
-        }
-        val ivLockMode = iconView("lock", 15, Color.parseColor("#FDE047")).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7)
-        }
-        val tvLockMode = TextView(activity).apply {
-            text = "Host Only"
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-        }
-        btnModeLock.addView(ivLockMode)
-        btnModeLock.addView(tvLockMode)
-
-        val btnModeUnlock = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(5) }
-        }
-        val ivUnlockMode = iconView("unlock", 15, Color.parseColor("#94A3B8")).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7)
-        }
-        val tvUnlockMode = TextView(activity).apply {
-            text = "Open Room"
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-        }
-        btnModeUnlock.addView(ivUnlockMode)
-        btnModeUnlock.addView(tvUnlockMode)
-
-        fun updateCreateModePills() {
-            btnModeLock.background = GradientDrawable().apply {
-                cornerRadius = dp(13).toFloat()
-                if (createLocked) {
-                    setColor(Color.parseColor("#38FBBF24"))
-                    setStroke(dp(1), Color.parseColor("#FDE047"))
-                } else {
-                    setColor(Color.parseColor("#88040C1C"))
-                    setStroke(dp(1), Color.parseColor("#3364748B"))
-                }
-            }
-            val lockCol = Color.parseColor(if (createLocked) "#FDE047" else "#94A3B8")
-            tvLockMode.setTextColor(lockCol)
-            ivLockMode.setImageDrawable(LiveVectorDrawable("lock", lockCol))
-
-            btnModeUnlock.background = GradientDrawable().apply {
-                cornerRadius = dp(13).toFloat()
-                if (!createLocked) {
-                    setColor(Color.parseColor("#3322C55E"))
-                    setStroke(dp(1), Color.parseColor("#4ADE80"))
-                } else {
-                    setColor(Color.parseColor("#88040C1C"))
-                    setStroke(dp(1), Color.parseColor("#3364748B"))
-                }
-            }
-            val unlockCol = Color.parseColor(if (!createLocked) "#4ADE80" else "#94A3B8")
-            tvUnlockMode.setTextColor(unlockCol)
-            ivUnlockMode.setImageDrawable(LiveVectorDrawable("unlock", unlockCol))
-        }
-
-        applySpringTouch(btnModeLock)
-        applySpringTouch(btnModeUnlock)
-        btnModeLock.setOnClickListener {
-            createLocked = true
-            updateCreateModePills()
-        }
-        btnModeUnlock.setOnClickListener {
-            createLocked = false
-            updateCreateModePills()
-        }
-        updateCreateModePills()
-        modeRow.addView(btnModeLock)
-        modeRow.addView(btnModeUnlock)
-
-        val btnCreateRoom = TextView(activity).apply {
-            text = "Launch Live Room"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = makeRipplePill("#38BDF8", "#0284C7", "#BAE6FD", 14)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-            setOnClickListener {
-                createMusicRoom(etRoomName.text.toString(), createLocked) { ok, msg, newRoomId ->
-                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                    if (ok && newRoomId != null) {
-                        etRoomName.setText("")
-                        createDrawer.visibility = View.GONE
-                        joinMusicRoom(activity, newRoomId)
-                    }
-                }
-            }
-        }
-        applySpringTouch(btnCreateRoom)
-
-        createDrawer.addView(etRoomName)
-        createDrawer.addView(modeRow)
-        createDrawer.addView(btnCreateRoom)
-        roomsPanel.addView(createDrawer)
-
-        fun toggleDrawer(target: View, other: View) {
-            other.visibility = View.GONE
-            if (target.visibility == View.VISIBLE) {
-                target.visibility = View.GONE
-            } else {
-                target.visibility = View.VISIBLE
-                target.alpha = 0f
-                target.translationY = -dp(8).toFloat()
-                target.animate().alpha(1f).translationY(0f).setDuration(180L)
-                    .setInterpolator(DecelerateInterpolator()).start()
-            }
-        }
-        btnToggleCreate.setOnClickListener { toggleDrawer(createDrawer, joinDrawer) }
-        btnToggleJoin.setOnClickListener { toggleDrawer(joinDrawer, createDrawer) }
-
-        // 5. LIVE PUBLIC ROOMS DIRECTORY HEADER
-        val dirHeaderRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6); bottomMargin = dp(6) }
-        }
-        dirHeaderRow.addView(View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(4), dp(18)).apply { marginEnd = dp(8) }
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FBBF24"))
-            ).apply { cornerRadius = dp(4).toFloat() }
-        })
-        dirHeaderRow.addView(TextView(activity).apply {
-            text = "Live Public Rooms"
-            setTextColor(Color.WHITE)
-            textSize = 15.5f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val tvRoomsCountPill = TextView(activity).apply {
-            text = "0 Active"
-            setTextColor(Color.parseColor("#4ADE80"))
-            textSize = 10.5f
-            setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor("#26143B2E"))
-                setStroke(dp(1), Color.parseColor("#6622C55E"))
-            }
-            setPadding(dp(9), dp(4), dp(9), dp(4))
-        }
-        dirHeaderRow.addView(tvRoomsCountPill)
-        roomsPanel.addView(dirHeaderRow)
-
-        val roomsDirectoryContainer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        roomsPanel.addView(roomsDirectoryContainer)
-
-        // ================== PANEL 1: FLAGSHIP LIVE RADIO STUDIO ==================
-
-        val radioHeroCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = makeGlassCardBg("#E610264C", "#E6061124", "#BBFBBF24", 20)
-            setPadding(dp(14), dp(15), dp(12), dp(15))
-        }
-        radioHeroCard.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-
-        val radioDisc = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(12) }
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#D97706"))
-            ).apply { shape = GradientDrawable.OVAL }
-            addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
-                setImageDrawable(LiveVectorDrawable("radio", Color.parseColor("#030917"), 2.3f))
+                setPadding(dp(10), dp(4), dp(10), dp(4))
             })
-        }
-        val radioStatusCol = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-        }
-        val tvRadioNowTitle = TextView(activity).apply {
-            text = "NovaPulse Live Radio"
-            setTextColor(Color.WHITE)
-            textSize = 15.5f
-            setTypeface(null, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        val tvRadioNowSub = TextView(activity).apply {
-            text = radioStatusText
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 11.5f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(3), 0, 0)
-        }
-        radioStatusCol.addView(tvRadioNowTitle)
-        radioStatusCol.addView(tvRadioNowSub)
+            bodyCol.addView(secRow)
 
-        val radioSpinner = ProgressBar(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) }
-            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#FDE047"))
-            visibility = View.GONE
-        }
-        val btnRadioStop = TextView(activity).apply {
-            text = "STOP"
-            setTextColor(Color.parseColor("#FCA5A5"))
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            visibility = View.GONE
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#3B1219"))
-                setStroke(dp(1), Color.parseColor("#F87171"))
-            }
-            setPadding(dp(12), dp(7), dp(12), dp(7))
-            setOnClickListener { stopRadio() }
-        }
-        applySpringTouch(btnRadioStop)
-        radioHeroCard.addView(radioDisc)
-        radioHeroCard.addView(radioStatusCol)
-        radioHeroCard.addView(radioSpinner)
-        radioHeroCard.addView(btnRadioStop)
-        radioPanel.addView(radioHeroCard)
-
-        // Admin-Only Add Radio Station Card
-        val adminAddStationCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
-            background = makeGlassCardBg("#CC0A1A36", "#CC050E20", "#55FBBF24", 18)
-            setPadding(dp(13), dp(12), dp(13), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        adminAddStationCard.addView(TextView(activity).apply {
-            text = "Admin: Add Live Radio Station"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-        })
-        val etStName = EditText(activity).apply {
-            hint = "Station Name (e.g. Study Lo-Fi FM)"
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.WHITE)
-            textSize = 12.5f
-            setSingleLine(true)
-        }
-        val etStGenre = EditText(activity).apply {
-            hint = "Genre (e.g. Hindi Chill / Instrumental)"
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.WHITE)
-            textSize = 12.5f
-            setSingleLine(true)
-        }
-        val etStUrl = EditText(activity).apply {
-            hint = "Direct MP3/AAC Stream URL (https://...)"
-            setHintTextColor(Color.parseColor("#64748B"))
-            setTextColor(Color.WHITE)
-            textSize = 12.5f
-            setSingleLine(true)
-        }
-        val btnAddStation = TextView(activity).apply {
-            text = "+ Add Station to Cloud"
-            setTextColor(Color.parseColor("#030917"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = makeRipplePill("#FDE047", "#F59E0B", null, 12)
-            setPadding(dp(10), dp(9), dp(10), dp(9))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6) }
-            setOnClickListener {
-                addCloudRadioStation(
-                    etStName.text.toString(),
-                    etStGenre.text.toString(),
-                    etStUrl.text.toString()
-                ) { ok, msg ->
-                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                    if (ok) {
-                        etStName.setText("")
-                        etStGenre.setText("")
-                        etStUrl.setText("")
-                    }
+            if (allPub.isEmpty()) {
+                val emptyGlass = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = makeGlassCardBg(22, elevated = false)
+                    setPadding(dp(20), dp(26), dp(20), dp(26))
                 }
-            }
-        }
-        applySpringTouch(btnAddStation)
-        adminAddStationCard.addView(etStName)
-        adminAddStationCard.addView(etStGenre)
-        adminAddStationCard.addView(etStUrl)
-        adminAddStationCard.addView(btnAddStation)
-        radioPanel.addView(adminAddStationCard)
-
-        val stationsContainer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        radioPanel.addView(stationsContainer)
-
-        inner.addView(roomsPanel)
-        inner.addView(radioPanel)
-        scroll.addView(inner)
-        overlay.addView(scroll)
-
-        val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
-        rootFrame.addView(overlay, idx)
-        selectSection(0)
-
-        // ================== 0% LAG SIGNATURE-DIFFED UI RENDERER ==================
-        var lastActiveSig = ""
-        var lastDirectorySig = ""
-        var lastRadioSig = ""
-
-        val renderAll: () -> Unit = {
-            val isAdminNow = NovaCloudHub.isCurrentUserAdmin()
-            adminAddStationCard.visibility = if (isAdminNow) View.VISIBLE else View.GONE
-            tvTopLiveChip.text = "${roomsList.size} LIVE"
-            tvRoomsCountPill.text = "${roomsList.size} Active"
-
-            // 1. DIFFED ACTIVE ROOM STAGE
-            val joined = activeRoomData
-            val activeSig = if (joined == null) "NONE" else {
-                "${joined.id}|${joined.locked}|${joined.trackId}|${joined.trackTitle}|${joined.isPlaying}|${joined.memberCount}|${joined.memberNames.joinToString(",")}|$isAdminNow|${NovaPyqHub.getActiveShareBaseUrl()}"
-            }
-            if (activeSig != lastActiveSig) {
-                lastActiveSig = activeSig
-                if (joined == null) {
-                    activeRoomCard.visibility = View.GONE
-                    heroBanner.visibility = View.VISIBLE
-                } else {
-                    heroBanner.visibility = View.GONE
-                    joinDrawer.visibility = View.GONE
-                    createDrawer.visibility = View.GONE
-                    activeRoomCard.visibility = View.VISIBLE
-                    activeRoomCard.removeAllViews()
-
-                    val canControl = canCurrentUserControlRoom(joined)
-                    val isHost = isCurrentUserRoomHost(joined)
-
-                    // Top Status Row
-                    val topStatusRow = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
+                emptyGlass.addView(FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { bottomMargin = dp(10) }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#18FFFFFF"))
+                        setStroke(dp(1), Color.parseColor("#33FFFFFF"))
                     }
-                    val liveChip = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor("#22143B2E"))
-                            setStroke(dp(1), Color.parseColor("#4ADE80"))
-                        }
-                        setPadding(dp(8), dp(4), dp(8), dp(4))
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { marginEnd = dp(8) }
-                    }
-                    liveChip.addView(View(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(5) }
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(Color.parseColor("#4ADE80"))
-                        }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+                        setImageDrawable(glyph("headphones", Color.WHITE))
                     })
-                    liveChip.addView(TextView(activity).apply {
-                        text = "LIVE"
-                        setTextColor(Color.parseColor("#4ADE80"))
-                        textSize = 9.5f
-                        setTypeface(null, Typeface.BOLD)
-                    })
-
-                    val tvRoomHeading = TextView(activity).apply {
-                        text = joined.name
-                        setTextColor(Color.WHITE)
-                        textSize = 18f
-                        setTypeface(null, Typeface.BOLD)
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                    }
-                    val btnLeave = TextView(activity).apply {
-                        text = "Leave"
-                        setTextColor(Color.parseColor("#FCA5A5"))
-                        textSize = 11f
-                        setTypeface(null, Typeface.BOLD)
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(12).toFloat()
-                            setColor(Color.parseColor("#3B1219"))
-                            setStroke(dp(1), Color.parseColor("#F87171"))
-                        }
-                        setPadding(dp(12), dp(6), dp(12), dp(6))
-                        setOnClickListener { leaveCurrentRoom(silent = false) }
-                    }
-                    applySpringTouch(btnLeave)
-                    topStatusRow.addView(liveChip)
-                    topStatusRow.addView(tvRoomHeading)
-                    topStatusRow.addView(btnLeave)
-                    activeRoomCard.addView(topStatusRow)
-
-                    // Meta Row with Crisp Vector Icons
-                    val metaRow = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(8) }
-                    }
-                    val lockBadge = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor(if (joined.locked) "#33FBBF24" else "#2222C55E"))
-                            setStroke(dp(1), Color.parseColor(if (joined.locked) "#88FBBF24" else "#664ADE80"))
-                        }
-                        setPadding(dp(8), dp(4), dp(9), dp(4))
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { marginEnd = dp(8) }
-                    }
-                    val modeTint = Color.parseColor(if (joined.locked) "#FDE047" else "#4ADE80")
-                    lockBadge.addView(iconView(if (joined.locked) "lock" else "unlock", 12, modeTint).apply {
-                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
-                    })
-                    lockBadge.addView(TextView(activity).apply {
-                        text = if (joined.locked) "Host Only" else "Open Room"
-                        setTextColor(modeTint)
-                        textSize = 10.5f
-                        setTypeface(null, Typeface.BOLD)
-                    })
-                    metaRow.addView(lockBadge)
-                    metaRow.addView(iconView("users", 13, Color.parseColor("#7DD3FC")).apply {
-                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
-                    })
-                    metaRow.addView(TextView(activity).apply {
-                        text = "${joined.memberCount} live • Host: ${joined.hostName}"
-                        setTextColor(Color.parseColor("#CBD5E1"))
-                        textSize = 11f
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    })
-                    activeRoomCard.addView(metaRow)
-
-                    // Visual Now-Playing Stage
-                    val npCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(16).toFloat()
-                            setColor(Color.parseColor("#CC040B1B"))
-                            setStroke(dp(1), Color.parseColor("#7738BDF8"))
-                        }
-                        setPadding(dp(10), dp(10), dp(10), dp(10))
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(12) }
-                    }
-                    val ivArt = ImageView(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(62), dp(62)).apply { marginEnd = dp(12) }
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        setImageResource(R.drawable.img_music_cover_default)
-                    }
-                    clipRounded(ivArt, 14)
-                    if (joined.artworkUrl.isNotBlank()) {
-                        try {
-                            Glide.with(activity)
-                                .load(Uri.parse(joined.artworkUrl))
-                                .override(160, 160)
-                                .format(DecodeFormat.PREFER_RGB_565)
-                                .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
-                                .dontAnimate()
-                                .centerCrop()
-                                .error(R.drawable.img_music_cover_default)
-                                .into(ivArt)
-                        } catch (_: Throwable) {
-                        }
-                    }
-
-                    val npTextCol = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                    }
-                    npTextCol.addView(TextView(activity).apply {
-                        text = if (joined.streamUrl.isBlank()) "WAITING FOR SONG" else if (joined.isPlaying) "SYNCED LIVE NOW" else "PAUSED IN ROOM"
-                        setTextColor(Color.parseColor(if (joined.isPlaying) "#4ADE80" else "#7DD3FC"))
-                        textSize = 9f
-                        setTypeface(null, Typeface.BOLD)
-                        letterSpacing = 0.12f
-                    })
-                    npTextCol.addView(TextView(activity).apply {
-                        text = joined.trackTitle
-                        setTextColor(Color.WHITE)
-                        textSize = 15f
-                        setTypeface(null, Typeface.BOLD)
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(0, dp(2), 0, 0)
-                    })
-                    npTextCol.addView(TextView(activity).apply {
-                        text = if (joined.streamUrl.isBlank()) {
-                            "Pick any online song in NovaMusic"
-                        } else {
-                            "${joined.trackArtist.ifBlank { "Online Track" }} • By ${joined.updatedBy}"
-                        }
-                        setTextColor(Color.parseColor("#94A3B8"))
-                        textSize = 11f
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(0, dp(2), 0, 0)
-                    })
-
-                    npCard.addView(ivArt)
-                    npCard.addView(npTextCol)
-
-                    if (canControl && joined.streamUrl.isNotBlank()) {
-                        val btnPlayToggle = FrameLayout(activity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
-                            background = makeRipplePill("#38BDF8", "#0284C7", "#BAE6FD", 21)
-                            addView(ImageView(activity).apply {
-                                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                                setImageDrawable(LiveVectorDrawable(if (joined.isPlaying) "pause" else "play", Color.WHITE))
-                            })
-                            setOnClickListener {
-                                toggleRoomPlayPause(joined) { _, msg ->
-                                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                        applySpringTouch(btnPlayToggle)
-                        npCard.addView(btnPlayToggle)
-                    }
-                    activeRoomCard.addView(npCard)
-
-                    if (canControl) {
-                        val btnPickSong = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER
-                            background = makeRipplePill("#38BDF8", "#0284C7", "#BAE6FD", 14)
-                            setPadding(dp(12), dp(11), dp(12), dp(11))
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { topMargin = dp(10) }
-                            setOnClickListener { onPickSongInMusicTab() }
-                        }
-                        btnPickSong.addView(iconView("music", 15, Color.WHITE).apply {
-                            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
-                        })
-                        btnPickSong.addView(TextView(activity).apply {
-                            text = "Open NovaMusic & Play Song"
-                            setTextColor(Color.WHITE)
-                            textSize = 12.5f
-                            setTypeface(null, Typeface.BOLD)
-                        })
-                        applySpringTouch(btnPickSong)
-                        activeRoomCard.addView(btnPickSong)
-                    }
-
-                    // Invite Link & Room Code Strip
-                    val inviteCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(14).toFloat()
-                            setColor(Color.parseColor("#99040C1C"))
-                            setStroke(dp(1), Color.parseColor("#55FBBF24"))
-                        }
-                        setPadding(dp(12), dp(10), dp(10), dp(10))
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(10) }
-                    }
-                    val invCol = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                    }
-                    invCol.addView(TextView(activity).apply {
-                        text = "Room Code: ${joined.roomCode}"
-                        setTextColor(Color.parseColor("#FDE047"))
-                        textSize = 12.5f
-                        setTypeface(null, Typeface.BOLD)
-                    })
-                    invCol.addView(TextView(activity).apply {
-                        text = buildInviteLink(joined).removePrefix("https://").removePrefix("http://")
-                        setTextColor(Color.parseColor("#94A3B8"))
-                        textSize = 9.8f
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    })
-
-                    val btnCopyLink = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(34)).apply { marginEnd = dp(6) }
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor("#1E3A5F"))
-                            setStroke(dp(1), Color.parseColor("#5538BDF8"))
-                        }
-                        addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
-                            setImageDrawable(LiveVectorDrawable("copy", Color.WHITE))
-                        })
-                        setOnClickListener { copyRoomInvite(activity, joined) }
-                    }
-                    applySpringTouch(btnCopyLink)
-
-                    val btnShareLink = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER
-                        background = makeRipplePill("#FDE047", "#F59E0B", null, 10)
-                        setPadding(dp(11), dp(8), dp(11), dp(8))
-                        setOnClickListener { shareRoomInvite(activity, joined) }
-                    }
-                    btnShareLink.addView(iconView("share", 13, Color.parseColor("#030917")).apply {
-                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
-                    })
-                    btnShareLink.addView(TextView(activity).apply {
-                        text = "Share"
-                        setTextColor(Color.parseColor("#030917"))
-                        textSize = 11f
-                        setTypeface(null, Typeface.BOLD)
-                    })
-                    applySpringTouch(btnShareLink)
-
-                    inviteCard.addView(invCol)
-                    inviteCard.addView(btnCopyLink)
-                    inviteCard.addView(btnShareLink)
-                    activeRoomCard.addView(inviteCard)
-
-                    if (joined.memberNames.isNotEmpty()) {
-                        activeRoomCard.addView(TextView(activity).apply {
-                            text = "Listening now: ${joined.memberNames.take(8).joinToString(", ")}"
-                            setTextColor(Color.parseColor("#94A3B8"))
-                            textSize = 10.5f
-                            maxLines = 2
-                            ellipsize = TextUtils.TruncateAt.END
-                            setPadding(dp(2), dp(8), dp(2), 0)
-                        })
-                    }
-
-                    if (isHost) {
-                        val hostRow = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { topMargin = dp(10) }
-                        }
-                        val btnSwitchLock = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER
-                            background = GradientDrawable().apply {
-                                cornerRadius = dp(12).toFloat()
-                                setColor(Color.parseColor("#26FBBF24"))
-                                setStroke(dp(1), Color.parseColor("#88FBBF24"))
-                            }
-                            setPadding(dp(8), dp(9), dp(8), dp(9))
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f).apply { marginEnd = dp(6) }
-                            setOnClickListener {
-                                toggleRoomLockMode(joined) { _, msg ->
-                                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                        btnSwitchLock.addView(iconView(if (joined.locked) "unlock" else "lock", 13, Color.parseColor("#FDE047")).apply {
-                            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-                        })
-                        btnSwitchLock.addView(TextView(activity).apply {
-                            text = if (joined.locked) "Unlock Room" else "Lock (Host Only)"
-                            setTextColor(Color.parseColor("#FDE047"))
-                            textSize = 11.5f
-                            setTypeface(null, Typeface.BOLD)
-                        })
-                        applySpringTouch(btnSwitchLock)
-
-                        val btnCloseRoom = TextView(activity).apply {
-                            text = "Close Room"
-                            setTextColor(Color.parseColor("#FCA5A5"))
-                            textSize = 11.5f
-                            setTypeface(null, Typeface.BOLD)
-                            gravity = Gravity.CENTER
-                            background = GradientDrawable().apply {
-                                cornerRadius = dp(12).toFloat()
-                                setColor(Color.parseColor("#3B1219"))
-                                setStroke(dp(1), Color.parseColor("#88F87171"))
-                            }
-                            setPadding(dp(8), dp(9), dp(8), dp(9))
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.75f)
-                            setOnClickListener {
-                                deleteMusicRoom(joined) { _, msg ->
-                                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                        applySpringTouch(btnCloseRoom)
-                        hostRow.addView(btnSwitchLock)
-                        hostRow.addView(btnCloseRoom)
-                        activeRoomCard.addView(hostRow)
-                    }
-                }
-            }
-
-            // 2. DIFFED ALBUM-ART PUBLIC ROOMS DIRECTORY
-            val dirSig = "$activeRoomId|" + roomsList.joinToString(";") {
-                "${it.id}:${it.name}:${it.locked}:${it.memberCount}:${it.trackTitle}:${it.artworkUrl}:${it.isPlaying}"
-            }
-            if (dirSig != lastDirectorySig) {
-                lastDirectorySig = dirSig
-                roomsDirectoryContainer.removeAllViews()
-                if (roomsList.isEmpty()) {
-                    val emptyCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER
-                        background = makeGlassCardBg("#B80A1934", "#B8050E20", "#4438BDF8", 18)
-                        setPadding(dp(18), dp(22), dp(18), dp(22))
-                    }
-                    emptyCard.addView(iconView("headphones", 28, Color.parseColor("#7DD3FC")).apply {
-                        (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(8)
-                    })
-                    emptyCard.addView(TextView(activity).apply {
-                        text = "No Live Rooms Right Now"
-                        setTextColor(Color.WHITE)
-                        textSize = 14f
-                        setTypeface(null, Typeface.BOLD)
-                    })
-                    emptyCard.addView(TextView(activity).apply {
-                        text = "Tap 'Create Room' above to start a live listening session with friends."
-                        setTextColor(Color.parseColor("#94A3B8"))
-                        textSize = 11.5f
-                        gravity = Gravity.CENTER
-                        setPadding(0, dp(3), 0, 0)
-                    })
-                    roomsDirectoryContainer.addView(emptyCard)
-                } else {
-                    for (r in roomsList) {
-                        val isHere = activeRoomId == r.id
-                        val card = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            background = makeGlassCardBg(
-                                if (isHere) "#E6112E5B" else "#CC0B1C38",
-                                if (isHere) "#E6071834" else "#CC050E20",
-                                if (isHere) "#CCFBBF24" else "#5538BDF8",
-                                18
-                            )
-                            setPadding(dp(10), dp(10), dp(10), dp(10))
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { topMargin = dp(8) }
-                            setOnClickListener {
-                                if (!isHere) {
-                                    joinMusicRoom(activity, r.id)
-                                    scroll.smoothScrollTo(0, 0)
-                                }
-                            }
-                        }
-                        applySpringTouch(card)
-
-                        // Rounded 54dp Album Artwork Thumbnail
-                        val artFrame = FrameLayout(activity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(11) }
-                        }
-                        clipRounded(artFrame, 13)
-                        val ivThumb = ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                            )
-                            scaleType = ImageView.ScaleType.CENTER_CROP
-                            setImageResource(R.drawable.img_music_cover_default)
-                        }
-                        if (r.artworkUrl.isNotBlank()) {
-                            try {
-                                Glide.with(activity)
-                                    .load(Uri.parse(r.artworkUrl))
-                                    .override(140, 140)
-                                    .format(DecodeFormat.PREFER_RGB_565)
-                                    .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
-                                    .dontAnimate()
-                                    .centerCrop()
-                                    .error(R.drawable.img_music_cover_default)
-                                    .into(ivThumb)
-                            } catch (_: Throwable) {
-                            }
-                        }
-                        artFrame.addView(ivThumb)
-                        if (r.isPlaying) {
-                            artFrame.addView(View(activity).apply {
-                                layoutParams = FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP or Gravity.END).apply {
-                                    topMargin = dp(5); marginEnd = dp(5)
-                                }
-                                background = GradientDrawable().apply {
-                                    shape = GradientDrawable.OVAL
-                                    setColor(Color.parseColor("#4ADE80"))
-                                    setStroke(dp(1), Color.parseColor("#030917"))
-                                }
-                            })
-                        }
-
-                        val col = LinearLayout(activity).apply {
-                            orientation = LinearLayout.VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                        }
-                        val nameRow = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                        }
-                        nameRow.addView(TextView(activity).apply {
-                            text = r.name
-                            setTextColor(Color.WHITE)
-                            textSize = 14.5f
-                            setTypeface(null, Typeface.BOLD)
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                        })
-                        nameRow.addView(TextView(activity).apply {
-                            text = r.roomCode
-                            setTextColor(Color.parseColor("#FDE047"))
-                            textSize = 9.5f
-                            setTypeface(null, Typeface.BOLD)
-                            background = GradientDrawable().apply {
-                                cornerRadius = dp(7).toFloat()
-                                setColor(Color.parseColor("#2E3B2809"))
-                                setStroke(dp(1), Color.parseColor("#66FBBF24"))
-                            }
-                            setPadding(dp(6), dp(2), dp(6), dp(2))
-                            layoutParams = LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { marginStart = dp(6) }
-                        })
-
-                        val metaSubRow = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { topMargin = dp(3) }
-                        }
-                        metaSubRow.addView(iconView(if (r.locked) "lock" else "unlock", 11, Color.parseColor(if (r.locked) "#FDE047" else "#4ADE80")).apply {
-                            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4)
-                        })
-                        metaSubRow.addView(TextView(activity).apply {
-                            val modeStr = if (r.locked) "Host Only" else "Open"
-                            text = "$modeStr • ${r.memberCount} live • ${r.hostName}"
-                            setTextColor(Color.parseColor("#7DD3FC"))
-                            textSize = 10.5f
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                        })
-
-                        val trackSubRow = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { topMargin = dp(3) }
-                        }
-                        trackSubRow.addView(iconView(if (r.isPlaying) "wave" else "music", 11, Color.parseColor(if (r.isPlaying) "#4ADE80" else "#94A3B8")).apply {
-                            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
-                        })
-                        trackSubRow.addView(TextView(activity).apply {
-                            text = r.trackTitle
-                            setTextColor(Color.parseColor("#CBD5E1"))
-                            textSize = 11f
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                        })
-
-                        col.addView(nameRow)
-                        col.addView(metaSubRow)
-                        col.addView(trackSubRow)
-
-                        val btnJoin = TextView(activity).apply {
-                            text = if (isHere) "LIVE" else "JOIN"
-                            setTextColor(if (isHere) Color.parseColor("#4ADE80") else Color.WHITE)
-                            textSize = 11f
-                            setTypeface(null, Typeface.BOLD)
-                            background = if (isHere) {
-                                GradientDrawable().apply {
-                                    cornerRadius = dp(12).toFloat()
-                                    setColor(Color.parseColor("#22143B2E"))
-                                    setStroke(dp(1), Color.parseColor("#4ADE80"))
-                                }
-                            } else {
-                                makeRipplePill("#38BDF8", "#0284C7", "#BAE6FD", 12)
-                            }
-                            setPadding(dp(14), dp(8), dp(14), dp(8))
-                            setOnClickListener {
-                                if (!isHere) {
-                                    joinMusicRoom(activity, r.id)
-                                    scroll.smoothScrollTo(0, 0)
-                                }
-                            }
-                        }
-                        applySpringTouch(btnJoin)
-
-                        card.addView(artFrame)
-                        card.addView(col)
-                        card.addView(btnJoin)
-                        roomsDirectoryContainer.addView(card)
-                    }
-                }
-            }
-
-            // 3. DIFFED LIVE RADIO STUDIO
-            val stations = getAllRadioStations()
-            val radioSig = "${activeRadioStation?.id}|$isRadioPlaying|$isRadioBuffering|$radioStatusText|$isAdminNow|" +
-                stations.joinToString(";") { "${it.id}:${it.name}" }
-            if (radioSig != lastRadioSig) {
-                lastRadioSig = radioSig
-                tvRadioNowTitle.text = activeRadioStation?.name ?: "NovaPulse Live Radio"
-                tvRadioNowSub.text = radioStatusText
-                radioSpinner.visibility = if (isRadioBuffering) View.VISIBLE else View.GONE
-                btnRadioStop.visibility = if (isRadioPlaying || isRadioBuffering) View.VISIBLE else View.GONE
-
-                stationsContainer.removeAllViews()
-                for (st in stations) {
-                    val isCur = activeRadioStation?.id == st.id && (isRadioPlaying || isRadioBuffering)
+                })
+                emptyGlass.addView(TextView(activity).apply {
+                    text = "No Live Rooms Right Now"
+                    setTextColor(Color.WHITE)
+                    textSize = 14.5f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                emptyGlass.addView(TextView(activity).apply {
+                    text = "Tap '+ Create Room' above to start a synced session with friends."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 11.8f
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(4), 0, 0)
+                })
+                bodyCol.addView(emptyGlass)
+            } else {
+                for (rm in allPub) {
+                    val isMine = curRoom?.code == rm.code
                     val row = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        background = makeGlassCardBg(
-                            if (isCur) "#DD132B52" else "#CC0A1934",
-                            if (isCur) "#DD081732" else "#CC050E20",
-                            if (isCur) "#CCFBBF24" else "#4438BDF8",
-                            16
-                        )
-                        setPadding(dp(11), dp(11), dp(10), dp(11))
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { topMargin = dp(8) }
-                        setOnClickListener { playRadioStation(activity, st) }
-                    }
-                    applySpringTouch(row)
-
-                    val emblem = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(11) }
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(12).toFloat()
-                            setColor(Color.parseColor(if (isCur) "#33FBBF24" else "#2238BDF8"))
-                            setStroke(dp(1), Color.parseColor(if (isCur) "#FDE047" else "#5538BDF8"))
+                        background = makeGlassCardBg(18, elevated = isMine)
+                        setPadding(dp(11), dp(11), dp(12), dp(11))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(9)
                         }
-                        addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                            setImageDrawable(
-                                LiveVectorDrawable(
-                                    if (isCur && isRadioPlaying) "wave" else "radio",
-                                    Color.parseColor(if (isCur) "#FDE047" else "#7DD3FC")
-                                )
-                            )
-                        })
+                        setOnClickListener {
+                            if (!isMine) {
+                                joinRoomByInviteInput(activity, rm.code) { _, msg ->
+                                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     }
+                    applyGlassSpring(row, 0.96f)
 
-                    val col = LinearLayout(activity).apply {
+                    val ivThumb = ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(12) }
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        outlineProvider = roundedOutline10
+                        clipToOutline = true
+                    }
+                    loadRealSongArt(ivThumb, rm.trackArtworkUrl, rm.trackId)
+
+                    val infoCol = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
                     }
-                    col.addView(TextView(activity).apply {
-                        text = st.name
-                        setTextColor(if (isCur) Color.parseColor("#FDE047") else Color.WHITE)
-                        textSize = 14f
+                    infoCol.addView(TextView(activity).apply {
+                        text = rm.name
+                        setTextColor(Color.WHITE)
+                        textSize = 14.5f
                         setTypeface(null, Typeface.BOLD)
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
                     })
-                    col.addView(TextView(activity).apply {
-                        text = st.genre
-                        setTextColor(Color.parseColor("#94A3B8"))
-                        textSize = 10.5f
+                    infoCol.addView(TextView(activity).apply {
+                        text = "${rm.memberCount} live • ${rm.hostName}"
+                        setTextColor(Color.parseColor("#A1A1AA"))
+                        textSize = 11f
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
-                        setPadding(0, dp(2), 0, 0)
                     })
-
-                    val pill = TextView(activity).apply {
-                        text = when {
-                            isCur && isRadioBuffering -> "TUNING"
-                            isCur && isRadioPlaying -> "ON AIR"
-                            else -> "PLAY"
-                        }
-                        setTextColor(Color.parseColor(if (isCur) "#030917" else "#7DD3FC"))
-                        textSize = 10.5f
-                        setTypeface(null, Typeface.BOLD)
-                        background = if (isCur) {
-                            makeRipplePill("#FDE047", "#F59E0B", null, 12)
-                        } else {
-                            GradientDrawable().apply {
-                                cornerRadius = dp(12).toFloat()
-                                setColor(Color.parseColor("#152B49"))
-                                setStroke(dp(1), Color.parseColor("#4438BDF8"))
-                            }
-                        }
-                        setPadding(dp(11), dp(6), dp(11), dp(6))
-                    }
-                    row.addView(emblem)
-                    row.addView(col)
-                    row.addView(pill)
-
-                    if (isAdminNow && st.fromCloud) {
-                        row.addView(iconView("close", 16, Color.parseColor("#F87171")).apply {
-                            setPadding(dp(8), dp(4), dp(2), dp(4))
-                            setOnClickListener {
-                                deleteCloudRadioStation(st.id) { _, m ->
-                                    Toast.makeText(activity, m, Toast.LENGTH_SHORT).show()
-                                }
-                            }
+                    if (rm.trackTitle.isNotBlank()) {
+                        infoCol.addView(TextView(activity).apply {
+                            text = "♪ ${rm.trackTitle}"
+                            setTextColor(Color.parseColor("#E4E4E7"))
+                            textSize = 11f
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                            setPadding(0, dp(2), 0, 0)
                         })
                     }
-                    stationsContainer.addView(row)
+
+                    val codeTag = TextView(activity).apply {
+                        text = if (isMine) "JOINED" else rm.code
+                        setTextColor(if (isMine) Color.parseColor("#0B0D12") else Color.WHITE)
+                        textSize = 10f
+                        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(if (isMine) Color.parseColor("#F5F5F7") else Color.parseColor("#22FFFFFF"))
+                            if (!isMine) setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+                        }
+                        setPadding(dp(9), dp(5), dp(9), dp(5))
+                    }
+
+                    row.addView(ivThumb)
+                    row.addView(infoCol)
+                    row.addView(codeTag)
+                    bodyCol.addView(row)
                 }
             }
         }
 
-        uiRefreshCallback = {
-            if (!activity.isFinishing && !activity.isDestroyed && overlay.visibility == View.VISIBLE) {
-                renderAll()
+        // ================= LIVE IN-APP CUSTOM ROOM POSTER SHARE STUDIO MODAL =================
+        var posterModal: FrameLayout? = null
+        var posterCardView: LinearLayout? = null
+        var ivPosterPreview: ImageView? = null
+        var pbPosterLoading: ProgressBar? = null
+        var currentPosterBitmap: Bitmap? = null
+        var activeThemeIdx = 0
+        var customPosterNote = "Join in NovaPulse App  •  Real-Time Beat Sync"
+        var posterRoomRef: LiveRoom? = null
+        val themePills = mutableListOf<TextView>()
+
+        fun regeneratePosterPreview() {
+            val rm = posterRoomRef ?: return
+            pbPosterLoading?.visibility = View.VISIBLE
+            val themeIdxNow = activeThemeIdx
+            val noteNow = customPosterNote
+            val curTrk = NovaMusicEngine.currentTrack
+            val artUrl = rm.trackArtworkUrl.ifBlank { curTrk?.artworkUrl ?: "" }
+            val artCached = if (curTrk != null && (rm.trackId.isBlank() || curTrk.id == rm.trackId)) {
+                NovaMusicEngine.getCachedArtPath(activity, curTrk)
+            } else null
+
+            posterExec.execute {
+                val coverBmp = loadCoverBitmapBlocking(activity, artCached, artUrl)
+                val rendered = renderCustomRoomPosterBitmap(
+                    room = rm.copy(
+                        trackTitle = rm.trackTitle.ifBlank { curTrk?.title ?: "Live Listening Session" },
+                        trackArtist = rm.trackArtist.ifBlank { curTrk?.artist ?: "NovaMusic Synced Room" }
+                    ),
+                    coverArt = coverBmp,
+                    themeIndex = themeIdxNow,
+                    footerNote = noteNow
+                )
+                mainHandler.post {
+                    if (activity.isFinishing || activity.isDestroyed) return@post
+                    currentPosterBitmap = rendered
+                    ivPosterPreview?.setImageBitmap(rendered)
+                    pbPosterLoading?.visibility = View.GONE
+                }
             }
         }
 
-        return Triple(overlay, ::selectSection, renderAll)
+        fun ensurePosterModal(): FrameLayout {
+            posterModal?.let { return it }
+
+            val modal = FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                setBackgroundColor(Color.parseColor("#D8040508"))
+                visibility = View.GONE
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    animate().alpha(0f).setDuration(140L).withEndAction { visibility = View.GONE }.start()
+                }
+            }
+
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                isClickable = true
+                isFocusable = true
+                background = ObsidianAuroraSheetDrawable(dp(28).toFloat(), dp(1).coerceAtLeast(2).toFloat())
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM
+                )
+                setPadding(dp(16), dp(12), dp(16), dp(22))
+            }
+
+            // Header
+            val mHead = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            }
+            val mTitleCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            mTitleCol.addView(TextView(activity).apply {
+                text = "Room Invite Card"
+                setTextColor(Color.WHITE); textSize = 18f; setTypeface(null, Typeface.BOLD)
+            })
+            mTitleCol.addView(TextView(activity).apply {
+                text = "Live generated HD pass • Customize & share"
+                setTextColor(Color.parseColor("#A1A1AA")); textSize = 11f
+            })
+            val btnEditNote = makeGlassIconBtn("pencil", Color.WHITE, sizeDp = 34) {
+                val et = EditText(activity).apply { hint = "Custom tagline on card"; setText(customPosterNote); setSingleLine(true) }
+                val wrap = LinearLayout(activity).apply { setPadding(dp(20), dp(10), dp(20), dp(4)); addView(et) }
+                AlertDialog.Builder(activity)
+                    .setTitle("Customize Card Tagline")
+                    .setView(wrap)
+                    .setPositiveButton("Apply") { _, _ ->
+                        customPosterNote = et.text.toString().trim().ifBlank { "Join in NovaPulse App  •  Real-Time Beat Sync" }
+                        regeneratePosterPreview()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) }
+            val btnCloseModal = makeGlassIconBtn("close", Color.WHITE, sizeDp = 34) {
+                modal.animate().alpha(0f).setDuration(140L).withEndAction { modal.visibility = View.GONE }.start()
+            }
+            mHead.addView(mTitleCol); mHead.addView(btnEditNote); mHead.addView(btnCloseModal)
+            card.addView(mHead)
+
+            // Live HD Poster Preview Frame
+            val previewH = (activity.resources.displayMetrics.heightPixels * 0.44f).toInt().coerceIn(dp(260), dp(390))
+            val previewBox = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, previewH)
+            }
+            val ivPrev = ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                outlineProvider = roundedOutline14
+                clipToOutline = true
+            }
+            val pb = ProgressBar(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+                visibility = View.GONE
+            }
+            previewBox.addView(ivPrev); previewBox.addView(pb)
+            ivPosterPreview = ivPrev; pbPosterLoading = pb
+            card.addView(previewBox)
+
+            // 4 Live Card Theme Pills
+            val themeRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(12); bottomMargin = dp(14)
+                }
+            }
+            themePills.clear()
+            fun syncThemePills() {
+                themePills.forEachIndexed { idx, tv ->
+                    val sel = idx == activeThemeIdx
+                    tv.setTextColor(if (sel) Color.parseColor("#0B0D12") else Color.parseColor("#D4D4D8"))
+                    tv.background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(if (sel) Color.parseColor("#F5F5F7") else Color.parseColor("#1AFFFFFF"))
+                        if (!sel) setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+                    }
+                }
+            }
+            CARD_THEMES.forEachIndexed { idx, name ->
+                val pill = TextView(activity).apply {
+                    text = name; textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx < CARD_THEMES.lastIndex) marginEnd = dp(6)
+                    }
+                    setOnClickListener {
+                        activeThemeIdx = idx
+                        syncThemePills()
+                        regeneratePosterPreview()
+                    }
+                }
+                applyGlassSpring(pill, 0.93f)
+                themePills.add(pill); themeRow.addView(pill)
+            }
+            syncThemePills()
+            card.addView(themeRow)
+
+            // 4 Advanced Glass Icon Actions: [Share Card+Code]  [Save]  [Code]  [Link]
+            val shareActRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            fun makeShareTile(icon: String, label: String, primary: Boolean, onTap: () -> Unit): LinearLayout {
+                val col = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, if (primary) 1.35f else 1f)
+                    setOnClickListener { onTap() }
+                }
+                val circle = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(if (primary) Color.parseColor("#F5F5F7") else Color.parseColor("#20FFFFFF"))
+                        setStroke(dp(1), if (primary) Color.WHITE else Color.parseColor("#3BFFFFFF"))
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+                        setImageDrawable(glyph(icon, if (primary) Color.parseColor("#0B0D12") else Color.WHITE))
+                    })
+                }
+                val lbl = TextView(activity).apply {
+                    text = label; setTextColor(if (primary) Color.WHITE else Color.parseColor("#CBD5E1"))
+                    textSize = 10.5f; setTypeface(null, if (primary) Typeface.BOLD else Typeface.NORMAL)
+                    setPadding(0, dp(5), 0, 0)
+                }
+                col.addView(circle); col.addView(lbl)
+                applyGlassSpring(col, 0.90f)
+                return col
+            }
+
+            shareActRow.addView(makeShareTile("share", "Share Card", true) {
+                val rm = posterRoomRef ?: return@makeShareTile
+                val bmp = currentPosterBitmap
+                if (bmp == null) {
+                    Toast.makeText(activity, "Generating card, wait a moment...", Toast.LENGTH_SHORT).show()
+                    return@makeShareTile
+                }
+                sharePosterBitmapWithInvite(activity, bmp, rm)
+            })
+            shareActRow.addView(makeShareTile("download", "Save", false) {
+                val rm = posterRoomRef ?: return@makeShareTile
+                val bmp = currentPosterBitmap ?: return@makeShareTile
+                val saved = savePosterToGallery(activity, bmp, rm.code)
+                Toast.makeText(activity, if (saved != null) "Poster saved to Gallery!" else "Could not save poster", Toast.LENGTH_SHORT).show()
+            })
+            shareActRow.addView(makeShareTile("copy", "Code", false) {
+                val rm = posterRoomRef ?: return@makeShareTile
+                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Room Code", rm.code))
+                Toast.makeText(activity, "Code ${rm.code} copied!", Toast.LENGTH_SHORT).show()
+            })
+            shareActRow.addView(makeShareTile("link", "Link", false) {
+                val rm = posterRoomRef ?: return@makeShareTile
+                val link = roomInviteUrl(rm.code)
+                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Room Link", link))
+                Toast.makeText(activity, "Invite link copied!", Toast.LENGTH_SHORT).show()
+            })
+            card.addView(shareActRow)
+
+            modal.addView(card)
+            overlay.addView(modal)
+            posterModal = modal
+            posterCardView = card
+            return modal
+        }
+
+        openPosterShareStudio = { rm ->
+            posterRoomRef = rm
+            val m = ensurePosterModal()
+            m.visibility = View.VISIBLE
+            m.alpha = 0f
+            m.animate().alpha(1f).setDuration(170L).start()
+            posterCardView?.let { c ->
+                c.translationY = dp(200).toFloat()
+                c.animate().translationY(0f).setDuration(230L).setInterpolator(DecelerateInterpolator()).start()
+            }
+            regeneratePosterPreview()
+        }
+
+        // Attach cleanly above all app content
+        rootFrame.addView(overlay)
+        uiRefreshCallback = { renderRoomsBody(force = false) }
+        renderRoomsBody(force = true)
+
+        val selectSectionFn: (Int) -> Unit = { _ -> renderRoomsBody(force = true) }
+        val refreshFn: () -> Unit = { renderRoomsBody(force = true) }
+        return Triple(overlay, selectSectionFn, refreshFn)
+    }
+
+    // ================= IN-APP LIVE HD 1080x1350 POSTER CARD CANVAS ENGINE =================
+
+    private fun loadCoverBitmapBlocking(ctx: Context, cachedFilePath: String?, artUrl: String): Bitmap? {
+        try {
+            if (!cachedFilePath.isNullOrBlank()) {
+                val f = File(cachedFilePath)
+                if (f.exists()) {
+                    BitmapFactory.decodeFile(f.absolutePath)?.let { return it }
+                }
+            }
+            if (artUrl.isNotBlank()) {
+                return Glide.with(ctx.applicationContext).asBitmap().load(artUrl).submit(430, 430).get()
+            }
+            val defUri = PrefsManager(ctx).defaultMusicCoverUri
+            if (!defUri.isNullOrBlank()) {
+                return Glide.with(ctx.applicationContext).asBitmap().load(Uri.parse(defUri)).submit(430, 430).get()
+            }
+        } catch (_: Throwable) {}
+        return null
+    }
+
+    private fun renderCustomRoomPosterBitmap(
+        room: LiveRoom,
+        coverArt: Bitmap?,
+        themeIndex: Int,
+        footerNote: String
+    ): Bitmap {
+        val w = 1080
+        val h = 1350
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+
+        // Theme Orbs (0=Aurora, 1=Obsidian Mono, 2=Midnight, 3=Velvet)
+        val (bgHex, orb1, orb2, orb3) = when (themeIndex) {
+            1 -> listOf(Color.parseColor("#09090B"), Color.argb(65, 220, 224, 235), Color.argb(48, 120, 128, 145), Color.argb(40, 180, 186, 198))
+            2 -> listOf(Color.parseColor("#060914"), Color.argb(120, 56, 130, 246), Color.argb(108, 124, 58, 237), Color.argb(80, 34, 211, 238))
+            3 -> listOf(Color.parseColor("#11070A"), Color.argb(135, 225, 29, 72), Color.argb(100, 190, 90, 40), Color.argb(85, 136, 19, 55))
+            else -> listOf(Color.parseColor("#07080C"), Color.argb(115, 190, 68, 98), Color.argb(105, 72, 88, 220), Color.argb(78, 215, 125, 65))
+        }
+        c.drawColor(bgHex)
+
+        // Soft ambient blurred aurora orbs
+        val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        orbPaint.shader = RadialGradient(240f, 240f, 620f, orb1, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(240f, 240f, 620f, orbPaint)
+        orbPaint.shader = RadialGradient(860f, 520f, 560f, orb2, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(860f, 520f, 560f, orbPaint)
+        orbPaint.shader = RadialGradient(520f, 1150f, 540f, orb3, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(520f, 1150f, 540f, orbPaint)
+
+        // Subtle Nothing-OS dot matrix
+        val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(16, 255, 255, 255) }
+        var yy = 44f
+        while (yy < h) {
+            var xx = 44f
+            while (xx < w) {
+                c.drawCircle(xx, yy, 1.5f, dotP)
+                xx += 42f
+            }
+            yy += 42f
+        }
+
+        fun drawGlassBox(rect: RectF, rad: Float, fillColor: Int, borderColor: Int) {
+            val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor; style = Paint.Style.FILL }
+            c.drawRoundRect(rect, rad, rad, fillP)
+            val sheenP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(rect.left, rect.top, rect.left, rect.top + 130f, Color.argb(26, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            }
+            c.save()
+            val clipP = Path().apply { addRoundRect(rect, rad, rad, Path.Direction.CW) }
+            c.clipPath(clipP)
+            c.drawRect(rect.left, rect.top, rect.right, rect.top + 130f, sheenP)
+            c.restore()
+            val rimP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = borderColor; style = Paint.Style.STROKE; strokeWidth = 2.4f }
+            c.drawRoundRect(rect, rad, rad, rimP)
+        }
+
+        // Main Frosted Pass Card
+        val cardRect = RectF(64f, 72f, w - 64f, h - 72f)
+        drawGlassBox(cardRect, 54f, Color.argb(182, 16, 18, 25), Color.argb(68, 255, 255, 255))
+
+        // Header: NOVAMUSIC + LIVE SYNC pill
+        val pBrand = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 34f; typeface = Typeface.create("sans-serif", Typeface.BOLD) }
+        val pSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(195, 185, 193, 210); textSize = 21f; letterSpacing = 0.08f }
+        c.drawText("NOVAMUSIC", 118f, 154f, pBrand)
+        c.drawText("LIVE LISTENING ROOM", 118f, 186f, pSub)
+
+        val livePill = RectF(734f, 122f, 956f, 182f)
+        drawGlassBox(livePill, 30f, Color.argb(26, 255, 255, 255), Color.argb(72, 255, 255, 255))
+        c.drawCircle(766f, 152f, 8.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF4B5C") })
+        c.drawText("LIVE SYNC", 788f, 161f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 24f; typeface = Typeface.create("sans-serif", Typeface.BOLD) })
+
+        // Centerpiece Real Album Art (430x430 rounded 38px)
+        val artSide = 430f
+        val artL = (w - artSide) / 2f
+        val artT = 236f
+        val artRect = RectF(artL, artT, artL + artSide, artT + artSide)
+
+        c.save()
+        val artPath = Path().apply { addRoundRect(artRect, 38f, 38f, Path.Direction.CW) }
+        c.clipPath(artPath)
+        if (coverArt != null && !coverArt.isRecycled) {
+            val srcSize = minOf(coverArt.width, coverArt.height)
+            val sx = (coverArt.width - srcSize) / 2
+            val sy = (coverArt.height - srcSize) / 2
+            c.drawBitmap(coverArt, Rect(sx, sy, sx + srcSize, sy + srcSize), artRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        } else {
+            // Premium vinyl fallback graphic (if no song chosen yet)
+            val vGrad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(artL, artT, artL, artT + artSide, Color.parseColor("#D94A5A"), Color.parseColor("#2A2246"), Shader.TileMode.CLAMP)
+            }
+            c.drawRect(artRect, vGrad)
+            val cx = artRect.centerX(); val cy = artRect.centerY() - 20f
+            c.drawCircle(cx, cy, 118f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 255, 200, 150) })
+            c.drawCircle(cx, cy, 95f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 232, 95, 108) })
+            val grP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 2f }
+            for (r in 36..110 step 16) c.drawCircle(cx, cy, r.toFloat(), grP)
+            c.drawCircle(cx, cy, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#12101B") })
+        }
+        // Bottom vignette on artwork
+        c.drawRect(
+            artL, artT + artSide * 0.58f, artL + artSide, artT + artSide,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, artT + artSide * 0.58f, 0f, artT + artSide, Color.TRANSPARENT, Color.argb(205, 10, 11, 16), Shader.TileMode.CLAMP)
+            }
+        )
+        c.drawText("NOW SPINNING", artL + 26f, artT + artSide - 56f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(210, 240, 220, 215); textSize = 18f; typeface = Typeface.create("sans-serif", Typeface.BOLD); letterSpacing = 0.08f })
+        val shortSong = ellipsizeText(room.trackTitle.ifBlank { "Live Listening Room" }, 22)
+        c.drawText(shortSong, artL + 26f, artT + artSide - 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 28f; typeface = Typeface.create("sans-serif", Typeface.BOLD) })
+        c.restore()
+        c.drawRoundRect(artRect, 38f, 38f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(90, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 2.6f })
+
+        // Mini EQ Glass Badge on Top-Right of Artwork
+        val eqRect = RectF(artRect.right - 84f, artRect.top + 20f, artRect.right - 20f, artRect.top + 68f)
+        drawGlassBox(eqRect, 18f, Color.argb(175, 12, 14, 20), Color.argb(82, 255, 255, 255))
+        val eqP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+        val heights = floatArrayOf(13f, 24f, 18f, 26f, 14f)
+        heights.forEachIndexed { idx, bh ->
+            val bx = eqRect.left + 15f + idx * 8.5f
+            c.drawRoundRect(RectF(bx, eqRect.centerY() - bh / 2f, bx + 4.2f, eqRect.centerY() + bh / 2f), 2f, 2f, eqP)
+        }
+
+        // Room Name + Host & Live Count (Centered)
+        val rnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 58f; typeface = Typeface.create("sans-serif", Typeface.BOLD); textAlign = Paint.Align.CENTER
+        }
+        c.drawText(ellipsizeText(room.name, 22), w / 2f, 744f, rnPaint)
+
+        val hostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 198, 205, 220); textSize = 25f; textAlign = Paint.Align.CENTER
+        }
+        c.drawText("Hosted by ${ellipsizeText(room.hostName, 22)}  •  ${room.memberCount} Listening Now", w / 2f, 792f, hostPaint)
+
+        // Now Playing Glass Strip
+        val npRect = RectF(122f, 834f, w - 122f, 922f)
+        drawGlassBox(npRect, 26f, Color.argb(22, 255, 255, 255), Color.argb(52, 255, 255, 255))
+        c.drawCircle(168f, npRect.centerY(), 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(242, 255, 255, 255) })
+        val tri = Path().apply {
+            moveTo(162f, npRect.centerY() - 10f); lineTo(162f, npRect.centerY() + 10f); lineTo(179f, npRect.centerY()); close()
+        }
+        c.drawPath(tri, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B0D12") })
+        c.drawText(ellipsizeText(room.trackTitle, 34), 212f, 874f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 25f; typeface = Typeface.create("sans-serif", Typeface.BOLD) })
+        c.drawText(ellipsizeText("${room.trackArtist}  •  Synced Beat-to-Beat", 44), 212f, 904f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 178, 186, 204); textSize = 19.5f })
+
+        // Ticket Perforation Line + Side Cutout Notches
+        val perfY = 964f
+        val dashP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(54, 255, 255, 255); strokeWidth = 2.4f }
+        var px = 112f
+        while (px < w - 118f) {
+            c.drawLine(px, perfY, px + 11f, perfY, dashP)
+            px += 24f
+        }
+        val notchP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgHex }
+        c.drawCircle(cardRect.left, perfY, 22f, notchP)
+        c.drawCircle(cardRect.right, perfY, 22f, notchP)
+
+        // Bottom Invite Code + Link + Crisp Stylized QR Pass Block
+        val passRect = RectF(110f, 1002f, w - 110f, 1186f)
+        drawGlassBox(passRect, 32f, Color.argb(18, 255, 255, 255), Color.argb(56, 255, 255, 255))
+
+        c.drawText("ROOM INVITE CODE", 148f, 1044f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 172, 182, 200); textSize = 20f; typeface = Typeface.create("sans-serif", Typeface.BOLD); letterSpacing = 0.08f })
+        val spacedCode = room.code.toCharArray().joinToString(" ")
+        c.drawText(spacedCode, 148f, 1114f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 62f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) })
+        c.drawText("getnovapulse.vercel.app/?room=${room.code}", 148f, 1158f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 214, 220, 236); textSize = 21f })
+
+        // Stylized Pass QR Box on right
+        val qrSize = 136f
+        val qrL = passRect.right - qrSize - 26f
+        val qrT = passRect.centerY() - qrSize / 2f
+        c.drawRoundRect(RectF(qrL, qrT, qrL + qrSize, qrT + qrSize), 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(245, 255, 255, 255) })
+        drawStylizedQrMatrix(c, qrL + 14f, qrT + 14f, 108f, room.code)
+
+        // Footer Note
+        c.drawText(ellipsizeText(footerNote, 52), w / 2f, 1236f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(195, 175, 184, 202); textSize = 22f; textAlign = Paint.Align.CENTER
+        })
+
+        return bmp
+    }
+
+    private fun drawStylizedQrMatrix(c: Canvas, ox: Float, oy: Float, size: Float, seedText: String) {
+        val n = 12
+        val cell = size / n
+        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0D0F16") }
+        val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+        fun finder(gx: Int, gy: Int) {
+            val fx = ox + gx * cell; val fy = oy + gy * cell
+            c.drawRoundRect(RectF(fx, fy, fx + 3 * cell, fy + 3 * cell), 4f, 4f, dark)
+            c.drawRect(fx + cell * 0.55f, fy + cell * 0.55f, fx + cell * 2.45f, fy + cell * 2.45f, white)
+            c.drawRect(fx + cell * 1.0f, fy + cell * 1.0f, fx + cell * 2.0f, fy + cell * 2.0f, dark)
+        }
+        finder(0, 0); finder(n - 3, 0); finder(0, n - 3)
+        val rnd = Random(seedText.hashCode().toLong())
+        for (gy in 0 until n) {
+            for (gx in 0 until n) {
+                if ((gx < 4 && gy < 4) || (gx >= n - 4 && gy < 4) || (gx < 4 && gy >= n - 4)) continue
+                if (rnd.nextFloat() > 0.44f) {
+                    val rx = ox + gx * cell + 1f; val ry = oy + gy * cell + 1f
+                    c.drawRoundRect(RectF(rx, ry, rx + cell - 2f, ry + cell - 2f), 2f, 2f, dark)
+                }
+            }
+        }
+    }
+
+    private fun ellipsizeText(s: String, maxChars: Int): String =
+        if (s.length <= maxChars) s else s.take(maxChars - 1).trimEnd() + "…"
+
+    private fun savePosterToGallery(ctx: Context, bmp: Bitmap, code: String): Uri? {
+        return try {
+            val fileName = "NovaRoom_${code}_${System.currentTimeMillis() % 10000}.png"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val vals = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/NovaPulse")
+                }
+                val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, vals) ?: return null
+                ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 96, out)
+                }
+                uri
+            } else {
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "NovaPulse")
+                if (!dir.exists()) dir.mkdirs()
+                val f = File(dir, fileName)
+                FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 96, it) }
+                Uri.fromFile(f)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun sharePosterBitmapWithInvite(activity: Activity, bmp: Bitmap, room: LiveRoom) {
+        val inviteText = buildString {
+            append("Join my Live Music Room on NovaPulse!\n")
+            append("Room: ${room.name}\n")
+            append("Code: ${room.code}\n")
+            append("Join Link: ${roomInviteUrl(room.code)}")
+        }
+        val uri = savePosterToGallery(activity, bmp, room.code)
+        try {
+            if (uri != null) {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/png"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_TEXT, inviteText)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                activity.startActivity(Intent.createChooser(share, "Share Room Poster & Invite"))
+            } else {
+                val fallback = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, inviteText)
+                }
+                activity.startActivity(Intent.createChooser(fallback, "Share Room Invite"))
+            }
+        } catch (t: Throwable) {
+            Toast.makeText(activity, "Share failed: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ================= SMOKED OBSIDIAN LIQUID-GLASS SHEET BACKDROP (ZERO GREEN!) =================
+
+    private class ObsidianAuroraSheetDrawable(private val cornerPx: Float, private val strokePx: Float) : Drawable() {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val orb1Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val orb2Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokePx
+        }
+        private val path = Path()
+        private var lastW = -1; private var lastH = -1
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val w = b.width(); val h = b.height()
+            if (w <= 0 || h <= 0) return
+            if (w != lastW || h != lastH) {
+                lastW = w; lastH = h
+                path.reset()
+                path.addRoundRect(
+                    RectF(0f, 0f, w.toFloat(), h.toFloat()),
+                    floatArrayOf(cornerPx, cornerPx, cornerPx, cornerPx, 0f, 0f, 0f, 0f),
+                    Path.Direction.CW
+                )
+                bgPaint.shader = LinearGradient(
+                    0f, 0f, 0f, h.toFloat(),
+                    intArrayOf(Color.parseColor("#F013151D"), Color.parseColor("#F70D0E14"), Color.parseColor("#FC090A0E")),
+                    floatArrayOf(0f, 0.35f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                orb1Paint.shader = RadialGradient(
+                    w * 0.16f, h * 0.04f, w * 0.62f,
+                    Color.argb(46, 195, 76, 112), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                orb2Paint.shader = RadialGradient(
+                    w * 0.86f, h * 0.14f, w * 0.56f,
+                    Color.argb(44, 88, 102, 225), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                rimPaint.shader = LinearGradient(
+                    0f, 0f, w.toFloat(), 0f,
+                    intArrayOf(Color.parseColor("#18FFFFFF"), Color.parseColor("#66FFFFFF"), Color.parseColor("#38FFFFFF"), Color.parseColor("#18FFFFFF")),
+                    floatArrayOf(0f, 0.30f, 0.70f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.save()
+            canvas.clipPath(path)
+            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+            canvas.drawCircle(w * 0.16f, h * 0.04f, w * 0.62f, orb1Paint)
+            canvas.drawCircle(w * 0.86f, h * 0.14f, w * 0.56f, orb2Paint)
+            canvas.restore()
+            canvas.drawPath(path, rimPaint)
+        }
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: ColorFilter?) {}
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    // ================= PURE VECTOR ICON SET FOR ROOMS & POSTER SHARE =================
+
+    private class RoomGlyph(private val kind: String, tint: Int) : Drawable() {
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint; style = Paint.Style.STROKE; strokeWidth = 2.1f
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.FILL }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val s = minOf(b.width(), b.height()).toFloat()
+            canvas.save()
+            canvas.translate(b.left + (b.width() - s) / 2f, b.top + (b.height() - s) / 2f)
+            canvas.scale(s / 24f, s / 24f)
+            when (kind) {
+                "close" -> {
+                    canvas.drawLine(6.5f, 6.5f, 17.5f, 17.5f, stroke)
+                    canvas.drawLine(17.5f, 6.5f, 6.5f, 17.5f, stroke)
+                }
+                "plus" -> {
+                    canvas.drawLine(12f, 5f, 12f, 19f, stroke)
+                    canvas.drawLine(5f, 12f, 19f, 12f, stroke)
+                }
+                "pencil" -> {
+                    val p = Path().apply {
+                        moveTo(4f, 20f); lineTo(8.5f, 19f); lineTo(19f, 8.5f); lineTo(15.5f, 5f); lineTo(5f, 15.5f); close()
+                    }
+                    canvas.drawPath(p, stroke)
+                }
+                "lock" -> {
+                    canvas.drawRoundRect(RectF(5f, 11f, 19f, 20f), 2.2f, 2.2f, stroke)
+                    canvas.drawArc(RectF(8f, 4.5f, 16f, 14f), 180f, 180f, false, stroke)
+                }
+                "unlock" -> {
+                    canvas.drawRoundRect(RectF(5f, 11f, 19f, 20f), 2.2f, 2.2f, stroke)
+                    canvas.drawArc(RectF(8f, 4.5f, 16f, 14f), 180f, 140f, false, stroke)
+                }
+                "leave" -> {
+                    canvas.drawPath(Path().apply { moveTo(10f, 4.5f); lineTo(5f, 4.5f); lineTo(5f, 19.5f); lineTo(10f, 19.5f) }, stroke)
+                    canvas.drawLine(10f, 12f, 19.5f, 12f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(15.5f, 8f); lineTo(19.5f, 12f); lineTo(15.5f, 16f) }, stroke)
+                }
+                "power" -> {
+                    canvas.drawLine(12f, 4f, 12f, 12f, stroke)
+                    canvas.drawArc(RectF(5f, 5.5f, 19f, 19.5f), -50f, 280f, false, stroke)
+                }
+                "play" -> {
+                    canvas.drawPath(Path().apply { moveTo(8f, 5.5f); lineTo(19f, 12f); lineTo(8f, 18.5f); close() }, fill)
+                }
+                "pause" -> {
+                    canvas.drawRoundRect(RectF(7f, 5.5f, 10.5f, 18.5f), 1.4f, 1.4f, fill)
+                    canvas.drawRoundRect(RectF(13.5f, 5.5f, 17f, 18.5f), 1.4f, 1.4f, fill)
+                }
+                "music_add" -> {
+                    canvas.drawPath(Path().apply { moveTo(9f, 17f); lineTo(9f, 6.5f); lineTo(18f, 4.5f); lineTo(18f, 14.5f) }, stroke)
+                    canvas.drawCircle(7f, 17f, 2.3f, fill)
+                    canvas.drawCircle(16f, 14.8f, 2.3f, fill)
+                }
+                "copy" -> {
+                    canvas.drawRoundRect(RectF(9f, 9f, 19f, 19f), 2f, 2f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(6.5f, 15f); lineTo(5f, 15f); lineTo(5f, 5f); lineTo(15f, 5f); lineTo(15f, 6.5f) }, stroke)
+                }
+                "share" -> {
+                    canvas.drawCircle(17.5f, 6f, 2.4f, fill)
+                    canvas.drawCircle(6.5f, 12f, 2.4f, fill)
+                    canvas.drawCircle(17.5f, 18f, 2.4f, fill)
+                    canvas.drawLine(8.6f, 10.8f, 15.4f, 7.2f, stroke)
+                    canvas.drawLine(8.6f, 13.2f, 15.4f, 16.8f, stroke)
+                }
+                "link" -> {
+                    canvas.drawRoundRect(RectF(4f, 9f, 13f, 15f), 3f, 3f, stroke)
+                    canvas.drawRoundRect(RectF(11f, 9f, 20f, 15f), 3f, 3f, stroke)
+                }
+                "download" -> {
+                    canvas.drawLine(12f, 4.5f, 12f, 15f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(7.5f, 11f); lineTo(12f, 15.5f); lineTo(16.5f, 11f) }, stroke)
+                    canvas.drawPath(Path().apply { moveTo(5f, 18f); lineTo(5f, 19.5f); lineTo(19f, 19.5f); lineTo(19f, 18f) }, stroke)
+                }
+                "headphones" -> {
+                    canvas.drawArc(RectF(4.5f, 5f, 19.5f, 20f), 180f, 180f, false, stroke)
+                    canvas.drawRoundRect(RectF(4f, 12.5f, 7.8f, 19f), 1.8f, 1.8f, fill)
+                    canvas.drawRoundRect(RectF(16.2f, 12.5f, 20f, 19f), 1.8f, 1.8f, fill)
+                }
+            }
+            canvas.restore()
+        }
+        override fun setAlpha(a: Int) { stroke.alpha = a; fill.alpha = a }
+        override fun setColorFilter(cf: ColorFilter?) { stroke.colorFilter = cf; fill.colorFilter = cf }
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 }

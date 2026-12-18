@@ -52,6 +52,16 @@ data class NovaAlbum(
     val songCount: Int = 0
 )
 
+data class NovaArtistInfo(
+    val id: String,
+    val name: String,
+    val imageUrl: String?,
+    val followerCount: String,
+    val bio: String,
+    val topSongs: List<NovaTrack>,
+    val topAlbums: List<NovaAlbum>
+)
+
 /**
  * NovaMusicEngine v5.1 — Spotify & YouTube Music Style Smart Autoplay Engine:
  * - Zero repeats: tracks both IDs AND normalized song titles (prevents remix/re-upload loops)
@@ -103,6 +113,8 @@ object NovaMusicEngine {
     private data class CachedSearchEntry(val tsMs: Long, val tracks: List<NovaTrack>)
     private val searchCache = LinkedHashMap<String, CachedSearchEntry>(24, 0.75f, true)
     private val searchCacheLock = Any()
+    private val artistInfoCache = ConcurrentHashMap<String, NovaArtistInfo>()
+    private val artistPhotoCache = ConcurrentHashMap<String, String>()
 
     // Studio AudioFX Engine (Normal / Bass Boost / Vocal Clear / Lo-Fi Warm)
     const val FX_NORMAL = "NORMAL"
@@ -1530,6 +1542,206 @@ object NovaMusicEngine {
         return list
     }
 
+    fun fetchArtistPhotoUrl(
+        context: Context,
+        artistName: String,
+        onResult: (String?) -> Unit
+    ) {
+        val clean = extractPrimaryArtist(artistName)
+        if (clean.length < 2) {
+            onResult(null)
+            return
+        }
+        val key = clean.lowercase(Locale.ENGLISH)
+        artistPhotoCache[key]?.let { hit ->
+            onResult(hit.ifBlank { null })
+            return
+        }
+        val sp = context.applicationContext.getSharedPreferences("novapulse_artist_photos_v1", Context.MODE_PRIVATE)
+        val persisted = sp.getString("p_$key", null)
+        if (!persisted.isNullOrBlank()) {
+            artistPhotoCache[key] = persisted
+            onResult(persisted)
+            return
+        }
+        val mirrors = getBaseApiMirrors(context)
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        radioExecutor.execute {
+            var photo: String? = null
+            for (base in mirrors) {
+                val urls = listOf(
+                    "$base/api/search/artists?query=$encoded&limit=3",
+                    "$base/search/artists?query=$encoded&limit=3"
+                )
+                for (u in urls) {
+                    val body = httpGet(u) ?: continue
+                    try {
+                        val root = JSONObject(body)
+                        val arr = root.optJSONObject("data")?.optJSONArray("results")
+                            ?: root.optJSONArray("data")
+                            ?: root.optJSONArray("results")
+                        val first = arr?.optJSONObject(0)
+                        val img = extractBestMediaUrl(first?.optJSONArray("image"))
+                        if (!img.isNullOrBlank()) {
+                            photo = img
+                            break
+                        }
+                    } catch (_: Exception) {}
+                }
+                if (!photo.isNullOrBlank()) break
+            }
+            if (photo.isNullOrBlank()) {
+                photo = searchOnlineSync(mirrors, clean, 3).firstOrNull()?.artworkUrl
+            }
+            if (!photo.isNullOrBlank()) {
+                artistPhotoCache[key] = photo!!
+                sp.edit().putString("p_$key", photo).apply()
+            } else {
+                artistPhotoCache[key] = ""
+            }
+            val finalUrl = photo
+            mainHandler.post { onResult(finalUrl) }
+        }
+    }
+
+    fun fetchArtistInfo(
+        context: Context,
+        rawArtistName: String,
+        onResult: (NovaArtistInfo) -> Unit
+    ) {
+        val clean = extractPrimaryArtist(rawArtistName).ifBlank { rawArtistName.trim() }
+        val key = clean.lowercase(Locale.ENGLISH)
+        artistInfoCache[key]?.let { hit ->
+            onResult(hit)
+            return
+        }
+        val appCtx = context.applicationContext
+        val mirrors = getBaseApiMirrors(appCtx)
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+
+        radioExecutor.execute {
+            var artId = ""
+            var artName = clean
+            var artImg: String? = artistPhotoCache[key]?.takeIf { it.isNotBlank() }
+            var followers = ""
+            var bioText = ""
+            var topSongs: List<NovaTrack> = emptyList()
+            var topAlbums: List<NovaAlbum> = emptyList()
+
+            for (base in mirrors) {
+                val urls = listOf(
+                    "$base/api/search/artists?query=$encoded&limit=3",
+                    "$base/search/artists?query=$encoded&limit=3"
+                )
+                for (u in urls) {
+                    val body = httpGet(u) ?: continue
+                    try {
+                        val root = JSONObject(body)
+                        val arr = root.optJSONObject("data")?.optJSONArray("results")
+                            ?: root.optJSONArray("data")
+                            ?: root.optJSONArray("results")
+                        val first = arr?.optJSONObject(0) ?: continue
+                        artId = first.optString("id", "").trim()
+                        val nm = first.optString("name", first.optString("title", "")).trim()
+                        if (nm.isNotBlank()) artName = decodeHtml(nm)
+                        extractBestMediaUrl(first?.optJSONArray("image"))?.let { artImg = it }
+                        break
+                    } catch (_: Exception) {}
+                }
+                if (artId.isNotBlank()) break
+            }
+
+            if (artId.isNotBlank()) {
+                val encId = URLEncoder.encode(artId, "UTF-8")
+                for (base in mirrors) {
+                    val urls = listOf(
+                        "$base/api/artists/$encId?songCount=10&albumCount=6",
+                        "$base/api/artists?id=$encId&songCount=10&albumCount=6",
+                        "$base/artists?id=$encId"
+                    )
+                    var gotDetail = false
+                    for (u in urls) {
+                        val body = httpGet(u) ?: continue
+                        try {
+                            val root = JSONObject(body)
+                            val data = root.optJSONObject("data") ?: root
+                            val nm = data.optString("name", "").trim()
+                            if (nm.isNotBlank()) artName = decodeHtml(nm)
+                            extractBestMediaUrl(data.optJSONArray("image"))?.let { artImg = it }
+                            val fRaw = data.optLong("followerCount", 0L)
+                            if (fRaw > 0L) {
+                                followers = when {
+                                    fRaw >= 1_000_000L -> String.format(Locale.ENGLISH, "%.1fM Followers", fRaw / 1_000_000.0)
+                                    fRaw >= 1_000L -> String.format(Locale.ENGLISH, "%.1fK Followers", fRaw / 1_000.0)
+                                    else -> "$fRaw Followers"
+                                }
+                            }
+                            val bioArr = data.optJSONArray("bio")
+                            if (bioArr != null && bioArr.length() > 0) {
+                                bioText = decodeHtml(bioArr.optJSONObject(0)?.optString("text", "").orEmpty())
+                            } else {
+                                val dom = data.optString("dominantLanguage", "").trim()
+                                val typ = data.optString("dominantType", "").trim()
+                                if (dom.isNotBlank()) bioText = "${dom.replaceFirstChar { it.uppercaseChar() }} ${typ.replaceFirstChar { it.uppercaseChar() }}".trim()
+                            }
+
+                            val tsArr = data.optJSONArray("topSongs")
+                            if (tsArr != null && tsArr.length() > 0) {
+                                val wrap = JSONObject().put("results", tsArr)
+                                topSongs = parseSaavnResponse(wrap.toString())
+                            }
+                            val taArr = data.optJSONArray("topAlbums")
+                            if (taArr != null && taArr.length() > 0) {
+                                val wrap = JSONObject().put("results", taArr)
+                                topAlbums = parseSaavnAlbumsResponse(wrap.toString())
+                            }
+                            gotDetail = true
+                            break
+                        } catch (_: Exception) {}
+                    }
+                    if (gotDetail) break
+                }
+            }
+
+            if (topSongs.isEmpty()) {
+                topSongs = searchOnlineSync(mirrors, artName, 10)
+            }
+            if (topAlbums.isEmpty()) {
+                for (base in mirrors) {
+                    val body = httpGet("$base/api/search/albums?query=$encoded&limit=6&page=1")
+                        ?: httpGet("$base/search/albums?query=$encoded&limit=6&page=1")
+                    if (body != null) {
+                        val parsed = parseSaavnAlbumsResponse(body)
+                        if (parsed.isNotEmpty()) {
+                            topAlbums = parsed
+                            break
+                        }
+                    }
+                }
+            }
+            if (artImg.isNullOrBlank()) {
+                artImg = topSongs.firstOrNull()?.artworkUrl ?: topAlbums.firstOrNull()?.artworkUrl
+            }
+            if (!artImg.isNullOrBlank()) {
+                artistPhotoCache[key] = artImg!!
+                appCtx.getSharedPreferences("novapulse_artist_photos_v1", Context.MODE_PRIVATE)
+                    .edit().putString("p_$key", artImg).apply()
+            }
+
+            val info = NovaArtistInfo(
+                id = artId,
+                name = artName,
+                imageUrl = artImg,
+                followerCount = followers.ifBlank { "Verified Artist" },
+                bio = bioText,
+                topSongs = topSongs.take(10),
+                topAlbums = topAlbums.take(6)
+            )
+            artistInfoCache[key] = info
+            mainHandler.post { onResult(info) }
+        }
+    }
+
     /**
      * Instagram-style Infinite Music Feed loader:
      * Fetches fresh, deduplicated batches of 12-15 songs seamlessly as the user scrolls down!
@@ -2007,18 +2219,60 @@ object NovaMusicEngine {
         return list
     }
 
-    private fun extractArtist(obj: JSONObject): String {
-        val primaryStr = obj.optString("primaryArtists")
-        if (primaryStr.isNotBlank()) return decodeHtml(primaryStr)
-        val artistsObj = obj.optJSONObject("artists")
-        val primaryArr = artistsObj?.optJSONArray("primary")
-        if (primaryArr != null && primaryArr.length() > 0) {
+    private fun extractArtistNamesFromAny(raw: Any?): String {
+        if (raw == null || raw === JSONObject.NULL) return ""
+        if (raw is JSONArray) {
             val names = mutableListOf<String>()
-            for (i in 0 until minOf(primaryArr.length(), 2)) {
-                val n = primaryArr.getJSONObject(i).optString("name")
+            for (i in 0 until minOf(raw.length(), 3)) {
+                val el = raw.opt(i)
+                val n = when (el) {
+                    is JSONObject -> el.optString("name", el.optString("title", "")).trim()
+                    is String -> el.trim()
+                    else -> ""
+                }
                 if (n.isNotBlank()) names.add(decodeHtml(n))
             }
-            if (names.isNotEmpty()) return names.joinToString(", ")
+            return names.distinct().joinToString(", ")
+        }
+        val s = raw.toString().trim()
+        if (s.isBlank() || s.equals("null", true)) return ""
+        if (s.startsWith("[")) {
+            try {
+                return extractArtistNamesFromAny(JSONArray(s))
+            } catch (_: Exception) {}
+        }
+        if (s.startsWith("{")) {
+            try {
+                val o = JSONObject(s)
+                val fromPrim = extractArtistNamesFromAny(o.opt("primary"))
+                if (fromPrim.isNotBlank()) return fromPrim
+                val fromAll = extractArtistNamesFromAny(o.opt("all"))
+                if (fromAll.isNotBlank()) return fromAll
+                val n = o.optString("name", "").trim()
+                if (n.isNotBlank()) return decodeHtml(n)
+            } catch (_: Exception) {}
+        }
+        return decodeHtml(s)
+    }
+
+    private fun extractArtist(obj: JSONObject): String {
+        val fromPrimaryField = extractArtistNamesFromAny(obj.opt("primaryArtists"))
+        if (fromPrimaryField.isNotBlank()) return fromPrimaryField
+
+        val artistsObj = obj.optJSONObject("artists")
+        if (artistsObj != null) {
+            val fromPrim = extractArtistNamesFromAny(artistsObj.opt("primary"))
+            if (fromPrim.isNotBlank()) return fromPrim
+            val fromAll = extractArtistNamesFromAny(artistsObj.opt("all"))
+            if (fromAll.isNotBlank()) return fromAll
+        } else {
+            val fromArtistsAny = extractArtistNamesFromAny(obj.opt("artists"))
+            if (fromArtistsAny.isNotBlank()) return fromArtistsAny
+        }
+
+        val fromSubtitle = obj.optString("subtitle", "").trim()
+        if (fromSubtitle.isNotBlank() && !fromSubtitle.startsWith("[") && !fromSubtitle.startsWith("{")) {
+            return decodeHtml(fromSubtitle.substringBefore(" - "))
         }
         return "JioSaavn Stream"
     }

@@ -7305,6 +7305,7 @@ class MainActivity : AppCompatActivity() {
     // ================= DEDICATED SMART EDITORS (GOOGLE LOGO/BG, 3-MODE CHARGE, MUSIC DECK, ROUTINE, BG+SCRIM) =================
 
     private fun showGoogleWidgetEditorDialog() {
+        if (!requireWidgetCustomization("Google Logo, Prompt & BG Editor")) return
         val cur = NovaWidgetEffectsEngine.getGoogleWidgetConfig(this)
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
@@ -7449,6 +7450,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showChargeModeEditorDialog() {
+        if (!requireWidgetCustomization("3-Mode Charging Profile")) return
         val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(this)
         val cur = NovaWidgetEffectsEngine.getChargeModeOverride(this)
         val modes = arrayOf(
@@ -7476,6 +7478,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMusicDeckStyleDialog() {
+        if (!requireWidgetCustomization("Music Deck Style Studio")) return
         val cur = NovaWidgetEffectsEngine.getMusicDeckStyle(this)
         val items = arrayOf(
             "Style A: Vinyl Turntable (Circular Vinyl + Tonearm)",
@@ -7497,6 +7500,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRoutineEditorDialog() {
+        if (!requireWidgetCustomization("Daily Routine Checklist Editor")) return
         val tasks = NovaWidgetEffectsEngine.getRoutineTasks(this)
         val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_routine_list")
         val d = resources.displayMetrics.density
@@ -7592,6 +7596,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMetaBgTextEditorDialog(widgetKey: String, title: String, showTextField: Boolean, textHint: String = "Top Label") {
+        if (!requireWidgetCustomization("Customize $title")) return
         val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, widgetKey)
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
@@ -7658,12 +7663,12 @@ class MainActivity : AppCompatActivity() {
 
     // ================= OMEGA-REBORN EDITORS (MOTION POLAROID VIDEO/GIF/PHOTO, TYPO, FOLDER, TIMELINE, MONOLITH) =================
 
-    private fun requireBasicCustomMedia(featureLabel: String): Boolean {
-        if (NovaPremiumSystem.canUseCustomMediaOnWidgets(this)) return true
+    private fun requireWidgetCustomization(featureLabel: String): Boolean {
+        if (NovaPremiumSystem.canCustomizeWidgets(this)) return true
         NovaPremiumSystem.showUpgradePromptDialog(
             activity = this,
             featureTitle = featureLabel,
-            reason = "Custom Photo, Animated GIF & Video support on widgets requires NovaPulse Basic (₹49/mo) or Pro (₹99/mo). Also unlocks up to 5 widgets & custom watermark!",
+            reason = "\"$featureLabel\" is protected by Customization Lock on Free plan. All 36 widgets are free to add — upgrade to Basic (₹49/mo) or Pro (₹99/mo) to unlock full editing, BG photos, GIF/Video & custom watermark!",
             recommendedTier = NovaPremiumSystem.TIER_BASIC
         ) {
             NovaPremiumSystem.openPremiumPlansDialog(this) {
@@ -7674,14 +7679,17 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
+    private fun requireBasicCustomMedia(featureLabel: String): Boolean =
+        requireWidgetCustomization(featureLabel)
+
     private fun updateStudioPlanBannerText() {
         val tv = tvStudioPlanBanner ?: return
         val tierLbl = NovaPremiumSystem.getTierDisplayLabel(this)
         val activeW = NovaPremiumSystem.countActiveNovaWidgets(this)
         val maxW = NovaPremiumSystem.getMaxHomeWidgets(this)
         val slotStr = if (maxW >= 999) "$activeW / Unlimited" else "$activeW / $maxW Slots"
-        val wmNow = NovaPremiumSystem.resolveWatermarkText(this).ifBlank { "HIDDEN" }
-        tv.text = "$tierLbl  •  $slotStr  •  Mark: $wmNow"
+        val custStr = if (NovaPremiumSystem.canCustomizeWidgets(this)) "Customize: ON" else "Customize: LOCKED"
+        tv.text = "$tierLbl  •  $slotStr  •  $custStr"
     }
 
     private fun showPolaroidMotionEditorDialog() {
@@ -7776,6 +7784,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTypoClockEditorDialog() {
+        if (!requireWidgetCustomization("Editorial Typo Clock Editor")) return
         val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_typo")
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
@@ -7856,6 +7865,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showCarbonFolderEditorDialog() {
+        if (!requireWidgetCustomization("Carbon Folder Pack & BG Editor")) return
         val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_folder")
         val d = resources.displayMetrics.density
         fun px(v: Int) = (v * d).toInt()
@@ -7936,6 +7946,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showDayTimelineEditorDialog() {
+        if (!requireWidgetCustomization("Day Timeline Editor")) return
         val tl = NovaRebornHub.getTimelineConfig(this)
         val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_reborn_timeline")
         val d = resources.displayMetrics.density
@@ -8005,6 +8016,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRoyalMonolithEditorDialog() {
+        if (!requireWidgetCustomization("Editorial Signature Monolith Editor")) return
         val meta = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_royal_greeting")
         val curMotto = NovaPremiumWidgetsHub.getCustomText(this, "wid_royal_greeting", "")
         val hasBg = NovaPremiumWidgetsHub.getWidgetPhotoUri(this, "wid_royal_greeting").isNotBlank()
@@ -8327,25 +8339,27 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dp(1), 0, 0)
             })
 
-            val reqTier = NovaPremiumSystem.getRequiredTierForWidget(item.id)
-            val unlocked = NovaPremiumSystem.canUseWidget(this, item.id)
-            if (reqTier != NovaPremiumSystem.TIER_FREE) {
-                val tierHex = if (reqTier == NovaPremiumSystem.TIER_BASIC) "#38BDF8" else "#FACC15"
+            val custUnlocked = NovaPremiumSystem.canCustomizeWidgets(this)
+            if (!custUnlocked && item.editKind != "none") {
                 badgeRow.addView(TextView(this).apply {
-                    text = if (reqTier == NovaPremiumSystem.TIER_BASIC) "BASIC ₹49" else "PRO ₹99"
-                    setTextColor(Color.parseColor("#04060A")); textSize = 8.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                    background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.parseColor(tierHex)) }
+                    text = "CUSTOMIZE LOCK"
+                    setTextColor(Color.parseColor("#FDE047")); textSize = 8.0f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(6).toFloat()
+                        setColor(Color.parseColor("#26FACC15"))
+                        setStroke(dp(1), Color.parseColor("#66FACC15"))
+                    }
                     setPadding(dp(6), dp(2), dp(6), dp(2))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(5) }
                 })
             }
 
             val btnAdd = TextView(this).apply {
-                text = if (unlocked) "+ Add" else "Unlock"
+                text = "+ Add"
                 setTextColor(Color.parseColor("#04060A")); textSize = 11.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
                     cornerRadius = dp(13).toFloat()
-                    setColor(Color.parseColor(if (unlocked) "#F8FAFC" else if (reqTier == NovaPremiumSystem.TIER_BASIC) "#38BDF8" else "#FACC15"))
+                    setColor(Color.parseColor("#F8FAFC"))
                 }
                 setPadding(dp(14), dp(8), dp(14), dp(8))
                 setOnClickListener { pinWidgetToHomeScreen(item.providerClass, item.title, item.id) }
@@ -8527,6 +8541,7 @@ class MainActivity : AppCompatActivity() {
                 "id_card" -> {
                     val hasP = NovaPremiumWidgetsHub.getWidgetPhotoUri(this, item.id).isNotBlank()
                     actRow.addView(makeChip("Edit ID", "#EF4444") {
+                        if (!requireWidgetCustomization("Custom ID Card Editor")) return@makeChip
                         NovaPremiumWidgetsHub.showCustomIdEditorDialog(this@MainActivity) {
                             widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true); renderWidgetStudioCards()
                         }
@@ -8601,6 +8616,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (item.editKind == "prem_photo_text") {
                         actRow.addView(makeChip("Edit Text", "#C084FC") {
+                            if (!requireWidgetCustomization("Edit ${item.title} Text")) return@makeChip
                             val et = EditText(this@MainActivity).apply {
                                 hint = if (item.id == "wid_quote_photo") "Custom quote (blank = auto)" else "Tagline (e.g. DREAM / ACHIEVE)"
                                 setText(NovaPremiumWidgetsHub.getCustomText(this@MainActivity, item.id, ""))
@@ -8620,7 +8636,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 "classic_notes" -> {
                     val m = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_quick_notes")
-                    actRow.addView(makeChip("Edit Note", "#C084FC") { etQuickNote.requestFocus() })
+                    actRow.addView(makeChip("Edit Note", "#C084FC") {
+                        if (!requireWidgetCustomization("Sticky Note Text Editor")) return@makeChip
+                        etQuickNote.requestFocus()
+                    })
                     actRow.addView(makeChip("Custom BG", "#FDE047") {
                         showMetaBgTextEditorDialog("wid_quick_notes", "Cyber Sticky Notes", showTextField = false)
                     })
@@ -8633,11 +8652,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 "classic_sig" -> {
-                    actRow.addView(makeChip("Edit Name", "#FDE047") { etSigName.requestFocus() })
+                    actRow.addView(makeChip("Edit Name", "#FDE047") {
+                        if (!requireWidgetCustomization("VIP Signature Name Editor")) return@makeChip
+                        etSigName.requestFocus()
+                    })
                 }
                 "classic_photo" -> {
                     val hasP = !prefs.photoWidgetUri.isNullOrBlank()
                     actRow.addView(makeChip(if (hasP) "Change Photo" else "Pick Photo", "#FDE047") {
+                        if (!requireWidgetCustomization("Neon Photo Frame Picker")) return@makeChip
                         pickingMode = "widget_photo"; mediaPicker.launch(arrayOf("image/*"))
                     })
                     if (hasP) {
@@ -8761,23 +8784,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pinWidgetToHomeScreen(providerClass: Class<*>, widgetName: String, widgetId: String = "") {
-        if (widgetId.isNotBlank() && !NovaPremiumSystem.canUseWidget(this, widgetId)) {
-            val req = NovaPremiumSystem.getRequiredTierForWidget(widgetId)
-            val planText = if (req == NovaPremiumSystem.TIER_BASIC) "NovaPulse Basic (₹49/mo)" else "NovaPulse Pro (₹99/mo)"
-            NovaPremiumSystem.showUpgradePromptDialog(
-                activity = this,
-                featureTitle = widgetName,
-                reason = "\"$widgetName\" requires $planText. Upgrade to unlock premium widgets, higher slot limits, and custom watermark!",
-                recommendedTier = req
-            ) {
-                NovaPremiumSystem.openPremiumPlansDialog(this) {
-                    syncCloudAuthUiState()
-                    widgetPreviewCache.evictAll()
-                    if (widgetGalleryBuilt) renderWidgetStudioCards()
-                }
-            }
-            return
-        }
+        // All 36 widgets are free to add; enforce only active Home Screen slot limit (Free=3, Basic=5, Pro+=Unlimited)
         val activeCnt = NovaPremiumSystem.countActiveNovaWidgets(this, force = true)
         val maxAllowed = NovaPremiumSystem.getMaxHomeWidgets(this)
         if (activeCnt >= maxAllowed) {

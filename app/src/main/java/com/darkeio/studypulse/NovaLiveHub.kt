@@ -636,9 +636,8 @@ object NovaLiveHub {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
 
-        val glyphCache = HashMap<String, RoomGlyph>()
-        fun glyph(kind: String, tint: Int): RoomGlyph =
-            glyphCache.getOrPut("$kind|$tint") { RoomGlyph(kind, tint) }
+        // Fresh lightweight RoomGlyph per ImageView -> ZERO icon bounds clipping!
+        fun glyph(kind: String, tint: Int): RoomGlyph = RoomGlyph(kind, tint)
 
         val roundedOutline14 = object : ViewOutlineProvider() {
             override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
@@ -967,6 +966,15 @@ object NovaLiveHub {
                     setPadding(dp(16), dp(12), dp(18), dp(12))
                     layoutParams = LinearLayout.LayoutParams(0, dp(46), 1.35f).apply { marginEnd = dp(10) }
                     setOnClickListener {
+                        if (!NovaPremiumSystem.canHostLiveRooms(activity)) {
+                            NovaPremiumSystem.showUpgradePromptDialog(
+                                activity = activity,
+                                featureTitle = "Host & Create Live Rooms",
+                                reason = "Joining Live Rooms is unlocked with Nova Pro. Hosting & creating your own private Live Rooms unlocks with Nova Ultra (Lifetime)!",
+                                recommendedTier = NovaPremiumSystem.TIER_ULTRA
+                            ) { NovaPremiumSystem.openPremiumPlansDialog(activity) }
+                            return@setOnClickListener
+                        }
                         createInstantRoom(activity) { created ->
                             Toast.makeText(activity, "Live Room \"${created.name}\" created!", Toast.LENGTH_SHORT).show()
                         }
@@ -1218,6 +1226,38 @@ object NovaLiveHub {
                     ellipsize = TextUtils.TruncateAt.END
                 })
 
+                val btnInviteFriend = makeGlassIconBtn(
+                    iconKind = "user_plus",
+                    iconTint = Color.parseColor("#1ED760"),
+                    bgColor = Color.parseColor("#241ED760"),
+                    strokeColor = Color.parseColor("#661ED760"),
+                    sizeDp = 40
+                ) {
+                    val friends = NovaFriendZone.getFriendsList()
+                    if (friends.isEmpty()) {
+                        Toast.makeText(activity, "No friends added yet — open Friend Zone (top-right) to add by 5-digit ID!", Toast.LENGTH_LONG).show()
+                    } else {
+                        val labels = friends.map { f ->
+                            val st = when {
+                                f.isActivelyListening() -> "Listening: ${f.nowPlayingTitle}"
+                                f.isRecentlyOnline() -> "Online"
+                                else -> "Offline"
+                            }
+                            "${f.name}  •  $st"
+                        }.toTypedArray()
+                        AlertDialog.Builder(activity)
+                            .setTitle("Invite Friend to \"${curRoom.name}\"")
+                            .setItems(labels) { _, which ->
+                                val target = friends[which]
+                                NovaFriendZone.inviteFriendToSpecificRoom(activity, target, curRoom.code, curRoom.name) { _, msg ->
+                                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .setNegativeButton("Close", null)
+                            .show()
+                    }
+                }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) }
+
                 val btnCopyCode = makeGlassIconBtn("copy", Color.WHITE, sizeDp = 40) {
                     val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Room Code", curRoom.code))
@@ -1235,6 +1275,7 @@ object NovaLiveHub {
                 }
 
                 inviteDock.addView(codeCol)
+                inviteDock.addView(btnInviteFriend)
                 inviteDock.addView(btnCopyCode)
                 inviteDock.addView(btnSharePoster)
                 activeCard.addView(inviteDock)
@@ -2016,6 +2057,14 @@ object NovaLiveHub {
                 "plus" -> {
                     canvas.drawLine(12f, 5f, 12f, 19f, stroke)
                     canvas.drawLine(5f, 12f, 19f, 12f, stroke)
+                }
+                "user_plus" -> {
+                    canvas.drawCircle(9.2f, 8.0f, 3.3f, stroke)
+                    canvas.drawPath(Path().apply {
+                        moveTo(3.5f, 18.8f); cubicTo(3.5f, 15.4f, 6.1f, 13.8f, 9.2f, 13.8f); cubicTo(12.3f, 13.8f, 14.9f, 15.4f, 14.9f, 18.8f)
+                    }, stroke)
+                    canvas.drawLine(18.5f, 8.8f, 18.5f, 14.6f, stroke)
+                    canvas.drawLine(15.6f, 11.7f, 21.4f, 11.7f, stroke)
                 }
                 "pencil" -> {
                     val p = Path().apply {

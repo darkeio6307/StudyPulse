@@ -13,8 +13,11 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -281,6 +284,103 @@ object NovaPremiumSystem {
         TIER_PRO -> Color.parseColor("#1ED760")
         TIER_ULTRA -> Color.parseColor("#FACC15")
         else -> Color.parseColor("#94A3B8")
+    }
+
+    /**
+     * Verified Badge Color by Premium Tier:
+     * - Nova Lite / Nova Plus -> Blue Verified (#1D9BF0)
+     * - Nova Pro              -> Golden Verified (#F59E0B)
+     * - Nova Ultra / Owner    -> Red Verified (#FF2E4C)
+     * - Free                  -> null (unverified)
+     */
+    fun getVerifiedBadgeKind(tier: String, isOwner: Boolean = false): String? {
+        if (isOwner) return "red"
+        return when (normalizeTier(tier)) {
+            TIER_ULTRA -> "red"
+            TIER_PRO -> "gold"
+            TIER_PLUS, TIER_LITE -> "blue"
+            else -> null
+        }
+    }
+
+    fun getVerifiedBadgeColor(tier: String, isOwner: Boolean = false): Int? = when (getVerifiedBadgeKind(tier, isOwner)) {
+        "red" -> Color.parseColor("#FF2E4C")
+        "gold" -> Color.parseColor("#F59E0B")
+        "blue" -> Color.parseColor("#1D9BF0")
+        else -> null
+    }
+
+    fun createVerifiedBadgeDrawable(tier: String, isOwner: Boolean = false): Drawable? {
+        val kind = getVerifiedBadgeKind(tier, isOwner) ?: return null
+        return VerifiedSealDrawable(kind)
+    }
+
+    private class VerifiedSealDrawable(private val kind: String) : Drawable() {
+        private val sealPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.7f
+        }
+        private val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.45f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.WHITE
+        }
+        private var lastSize = -1f
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val s = minOf(b.width(), b.height()).toFloat()
+            if (s != lastSize) {
+                lastSize = s
+                val (cTop, cBot, rimCol) = when (kind) {
+                    "red" -> Triple(Color.parseColor("#FF4B64"), Color.parseColor("#D90429"), Color.parseColor("#55FFFFFF"))
+                    "gold" -> Triple(Color.parseColor("#FDE047"), Color.parseColor("#D97706"), Color.parseColor("#66FFFFFF"))
+                    else -> Triple(Color.parseColor("#38BDF8"), Color.parseColor("#1D4ED8"), Color.parseColor("#55FFFFFF"))
+                }
+                sealPaint.shader = LinearGradient(2f, 2f, 22f, 22f, cTop, cBot, Shader.TileMode.CLAMP)
+                rimPaint.color = rimCol
+            }
+            canvas.save()
+            canvas.translate(b.left + (b.width() - s) / 2f, b.top + (b.height() - s) / 2f)
+            canvas.scale(s / 24f, s / 24f)
+
+            // Seamless 8-lobe scalloped verified seal
+            for (k in 0 until 8) {
+                val rad = Math.toRadians(k * 45.0)
+                val lx = (12.0 + 6.35 * kotlin.math.cos(rad)).toFloat()
+                val ly = (12.0 + 6.35 * kotlin.math.sin(rad)).toFloat()
+                canvas.drawCircle(lx, ly, 4.05f, sealPaint)
+            }
+            canvas.drawCircle(12f, 12f, 7.9f, sealPaint)
+            canvas.drawCircle(12f, 12f, 7.6f, rimPaint)
+
+            // Crisp centered verified tick
+            val tick = Path().apply {
+                moveTo(7.7f, 12.2f)
+                lineTo(10.7f, 15.2f)
+                lineTo(16.6f, 9.1f)
+            }
+            canvas.drawPath(tick, checkPaint)
+            canvas.restore()
+        }
+
+        override fun setAlpha(alpha: Int) {
+            sealPaint.alpha = alpha
+            rimPaint.alpha = alpha
+            checkPaint.alpha = alpha
+        }
+
+        override fun setColorFilter(cf: ColorFilter?) {
+            sealPaint.colorFilter = cf
+            checkPaint.colorFilter = cf
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     fun getTierDisplayLabel(ctx: Context): String = getPlanDisplayName(getMusicPlan(ctx))

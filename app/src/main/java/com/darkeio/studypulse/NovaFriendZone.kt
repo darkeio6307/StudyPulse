@@ -876,25 +876,60 @@ object NovaFriendZone {
             textSize = 11.8f
             setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
         }
-        val myIdPill = LinearLayout(activity).apply {
+        val ivMyIdCopyIcon = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginStart = dp(7) }
+            setImageDrawable(glyph("copy", GREEN))
+        }
+        val myIdFillSweep = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(GREEN)
+            pivotX = 0f
+            scaleX = 0f
+            alpha = 0f
+        }
+        val myIdFgRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(7), dp(11), dp(7))
+            addView(tvMyIdPillText)
+            addView(ivMyIdCopyIcon)
+        }
+        var myIdResetTask: Runnable? = null
+        val myIdPill = FrameLayout(activity).apply {
             background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
                 setColor(SOLID_CARD_2)
                 setStroke(dp(1), Color.parseColor("#381ED760"))
             }
-            setPadding(dp(11), dp(7), dp(10), dp(7))
-            addView(tvMyIdPillText)
-            addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginStart = dp(7) }
-                setImageDrawable(glyph("copy", GREEN))
-            })
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(18).toFloat()) }
+            }
+            clipToOutline = true
+            addView(myIdFillSweep)
+            addView(myIdFgRow)
             setOnClickListener {
                 val code = getMyFriendCode(activity)
                 val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("NovaMusic User ID", code))
-                Toast.makeText(activity, "User ID copied: $code", Toast.LENGTH_SHORT).show()
+                myIdResetTask?.let { mainHandler.removeCallbacks(it) }
+                myIdFillSweep.animate().cancel()
+                myIdFillSweep.pivotX = 0f
+                myIdFillSweep.scaleX = 0f
+                myIdFillSweep.alpha = 1f
+                myIdFillSweep.animate().scaleX(1f).setDuration(230L).setInterpolator(DecelerateInterpolator()).start()
+                tvMyIdPillText.text = "Copied!"
+                tvMyIdPillText.setTextColor(Color.parseColor("#0B0C10"))
+                ivMyIdCopyIcon.setImageDrawable(glyph("check", Color.parseColor("#0B0C10")))
+                ivMyIdCopyIcon.scaleX = 0.65f; ivMyIdCopyIcon.scaleY = 0.65f
+                ivMyIdCopyIcon.animate().scaleX(1f).scaleY(1f).setDuration(200L).setInterpolator(OvershootInterpolator(2.0f)).start()
+                val reset = Runnable {
+                    myIdFillSweep.animate().alpha(0f).scaleX(0f).setDuration(190L).start()
+                    tvMyIdPillText.text = "ID • ${getMyFriendCode(activity)}"
+                    tvMyIdPillText.setTextColor(Color.WHITE)
+                    ivMyIdCopyIcon.setImageDrawable(glyph("copy", GREEN))
+                }
+                myIdResetTask = reset
+                mainHandler.postDelayed(reset, 1500L)
             }
         }
         spring(myIdPill, 0.92f)
@@ -1672,21 +1707,50 @@ object NovaFriendZone {
 
             if (allFriends.isEmpty()) {
                 val empty = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                    background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(SOLID_CARD); setStroke(dp(1), Color.parseColor("#14FFFFFF")) }
-                    setPadding(dp(20), dp(26), dp(20), dp(26))
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(20).toFloat()
+                        setColor(SOLID_CARD)
+                        setStroke(dp(1), Color.parseColor("#1CFFFFFF"))
+                    }
+                    setPadding(dp(22), dp(28), dp(22), dp(26))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
-                empty.addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(10) }
-                    setImageDrawable(glyph("user_plus", GREEN))
-                })
+                val iconCircle = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        bottomMargin = dp(14)
+                    }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#1F1ED760"))
+                        setStroke(dp(1), Color.parseColor("#441ED760"))
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER)
+                        setImageDrawable(glyph("user_plus", GREEN))
+                    })
+                }
+                empty.addView(iconCircle)
                 empty.addView(TextView(activity).apply {
                     text = if (q.isNotEmpty()) "No matching friend found" else "No friends added yet"
-                    setTextColor(Color.WHITE); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    textSize = 15.5f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 })
                 empty.addView(TextView(activity).apply {
-                    text = if (q.isNotEmpty()) "Try another name or 5-digit ID." else "Tap the Add Friend icon on the left and enter a 5-digit User ID to listen together."
-                    setTextColor(SUB); textSize = 11.8f; gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0)
+                    text = if (q.isNotEmpty()) "Try another name or 5-digit User ID." else "Tap the Add Friend button above and enter a 5-digit User ID to listen together."
+                    setTextColor(SUB)
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    setLineSpacing(dp(2).toFloat(), 1.15f)
+                    setPadding(dp(6), dp(6), dp(6), 0)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 })
                 friendsListCol.addView(empty)
                 return

@@ -1020,6 +1020,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (onlyMusicBoot) {
+            safeRun("syncMusicPremium") { NovaPremiumSystem.syncFromCloud(this) }
             safeRun("switchTabMusic") { switchTab(2) }
             safeRun("onlyMusicDeepLinks") {
                 val u = intent?.data
@@ -4300,26 +4301,34 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "This song is already on your phone storage", Toast.LENGTH_SHORT).show()
             return
         }
-        if (!NovaPremiumSystem.canDownloadMusic(this)) {
+        val (allowedDl, quotaMsg) = NovaPremiumSystem.canDownloadSongNow(this)
+        if (!allowedDl) {
             NovaPremiumSystem.showUpgradePromptDialog(
                 activity = this,
-                featureTitle = "Download Music (Save MP3)",
-                reason = "Offline MP3 downloads are a NovaPulse Pro feature. Upgrade to Pro (₹99/mo, ₹499/yr, or ₹9999/lifetime) to save songs directly to your device and unlock all 36 widgets!",
-                recommendedTier = NovaPremiumSystem.TIER_PRO_MONTHLY
+                featureTitle = "Save to Device (MP3)",
+                reason = quotaMsg,
+                recommendedTier = NovaPremiumSystem.TIER_LITE
             ) {
-                NovaPremiumSystem.openPremiumPlansDialog(this) { syncCloudAuthUiState() }
+                NovaPremiumSystem.openPremiumPlansDialog(
+                    activity = this,
+                    onUpdated = { syncCloudAuthUiState() },
+                    onOpenAdminGrant = if (NovaPremiumSystem.isAdminUser()) ({ openAdminPremiumManager() }) else null
+                )
             }
             return
         }
-        Toast.makeText(this, "Saving \"${track.title}\" with album cover...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Saving \"${track.title}\" ($quotaMsg)...", Toast.LENGTH_SHORT).show()
         NovaSpotifyTasteEngine.saveTrackArtworkLocally(this, track)
         NovaMusicEngine.downloadTrackToDevice(this, track) { ok, msg ->
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             if (ok) {
+                NovaPremiumSystem.recordSongDownload(this)
                 NovaSpotifyTasteEngine.embedArtIntoDownloadedMp3IfSafe(this, track)
                 if (hasAudioPermission()) {
                     mainHandler.postDelayed({ loadLocalSongsIntoUnifiedList(forceShow = false) }, 650L)
                 }
+                Toast.makeText(this, "$msg  •  ${NovaPremiumSystem.getWeeklyDownloadStatusText(this)}", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -5598,14 +5607,14 @@ class MainActivity : AppCompatActivity() {
             NovaCloudHub.checkForAppUpdate(this, silentOnLatest = false)
         })
 
-        content.addView(makeSideRow("NovaPulse Premium Plans", "Basic ₹49 • Pro ₹99 • Yearly ₹499 • Lifetime", "star", "#FACC15") {
+        content.addView(makeSideRow("NovaMusic Premium Plans", "Lite • Plus • Pro • Ultra (Lifetime)", "star", "#FACC15") {
             NovaPremiumSystem.openPremiumPlansDialog(this) {
                 syncCloudAuthUiState()
                 if (widgetGalleryBuilt) { widgetPreviewCache.evictAll(); renderWidgetStudioCards() }
                 refreshWidgetsAsync(force = true)
             }
         })
-        content.addView(makeSideRow("Widget Watermark & Brand", "Hide NOVAPULSE or set custom text (Basic+)", "sparkle", "#38BDF8") {
+        content.addView(makeSideRow("Widget Watermark & Brand", "Hide NOVAPULSE or set custom text (100% Free)", "sparkle", "#38BDF8") {
             NovaPremiumSystem.showWatermarkEditorDialog(this) {
                 widgetPreviewCache.evictAll()
                 refreshWidgetsAsync(force = true)
@@ -6030,7 +6039,7 @@ class MainActivity : AppCompatActivity() {
             if (adminScrollCol != null && adminScrollCol.findViewWithTag<View>("admin_prem_inject_btn") == null) {
                 val btnPremMgr = TextView(this).apply {
                     tag = "admin_prem_inject_btn"
-                    text = "★  MANAGE USER PREMIUM  (Grant ₹49 / ₹99 / ₹499 / ₹9999)"
+                    text = "★  GIVE PREMIUM  (Nova Lite / Plus / Pro / Ultra)"
                     setTextColor(Color.parseColor("#040915"))
                     textSize = 12.5f
                     setTypeface(null, Typeface.BOLD)
@@ -6187,6 +6196,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openLiveRoomsAndRadio(sectionIndex: Int) {
+        if (!NovaPremiumSystem.canJoinLiveRooms(this)) {
+            NovaPremiumSystem.showUpgradePromptDialog(
+                activity = this,
+                featureTitle = "Live Music Rooms",
+                reason = "Listen together in real-time sync with friends! Join Live Rooms with Nova Pro, or Host & Create Rooms with Nova Ultra (Lifetime).",
+                recommendedTier = NovaPremiumSystem.TIER_PRO
+            ) {
+                NovaPremiumSystem.openPremiumPlansDialog(
+                    activity = this,
+                    onUpdated = { syncCloudAuthUiState() },
+                    onOpenAdminGrant = if (NovaPremiumSystem.isAdminUser()) ({ openAdminPremiumManager() }) else null
+                )
+            }
+            return
+        }
         hideSoftKeyboard()
         val ov = ensureLiveRoomsOverlay() ?: return
         ov.bringToFront()
@@ -6229,18 +6253,19 @@ class MainActivity : AppCompatActivity() {
         btnSideAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         btnSideAdminPremium?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         btnTopPremium?.let { pBtn ->
-            val hasPro = NovaPremiumSystem.hasProAccess(this)
-            val hasBasic = NovaPremiumSystem.hasBasicAccess(this)
-            pBtn.text = when {
-                hasPro -> "VIP"
-                hasBasic -> "BASIC"
-                else -> "PRO"
+            val curTier = NovaPremiumSystem.getMusicPlan(this)
+            val acc = NovaPremiumSystem.getPlanAccentColor(curTier)
+            pBtn.text = when (curTier) {
+                NovaPremiumSystem.TIER_ULTRA -> "ULTRA"
+                NovaPremiumSystem.TIER_PRO -> "PRO"
+                NovaPremiumSystem.TIER_PLUS -> "PLUS"
+                NovaPremiumSystem.TIER_LITE -> "LITE"
+                else -> "MUSIC+"
             }
-            pBtn.setTextColor(Color.parseColor(if (hasPro || hasBasic) "#030917" else "#FDE047"))
+            pBtn.setTextColor(Color.parseColor(if (curTier != NovaPremiumSystem.TIER_FREE) "#030917" else "#FDE047"))
             pBtn.background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                if (hasPro) setColor(Color.parseColor("#FACC15"))
-                else if (hasBasic) setColor(Color.parseColor("#38BDF8"))
+                if (curTier != NovaPremiumSystem.TIER_FREE) setColor(acc)
                 else {
                     setColor(Color.parseColor("#26FACC15"))
                     setStroke(dp(1), Color.parseColor("#99FACC15"))
@@ -7849,12 +7874,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateStudioPlanBannerText() {
         val tv = tvStudioPlanBanner ?: return
-        val tierLbl = NovaPremiumSystem.getTierDisplayLabel(this)
-        val activeW = NovaPremiumSystem.countActiveNovaWidgets(this)
-        val maxW = NovaPremiumSystem.getMaxHomeWidgets(this)
-        val slotStr = if (maxW >= 999) "$activeW / Unlimited" else "$activeW / $maxW Slots"
-        val custStr = if (NovaPremiumSystem.canCustomizeWidgets(this)) "Customize: ON" else "Customize: LOCKED"
-        tv.text = "$tierLbl  •  $slotStr  •  $custStr"
+        tv.text = "ALL 36 WIDGETS 100% UNLOCKED  •  UNLIMITED SLOTS  •  FREE CUSTOMIZE"
     }
 
     private fun showPolaroidMotionEditorDialog() {
@@ -9002,24 +9022,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pinWidgetToHomeScreen(providerClass: Class<*>, widgetName: String, widgetId: String = "") {
-        // All 36 widgets are free to add; enforce only active Home Screen slot limit (Free=3, Basic=5, Pro+=Unlimited)
-        val activeCnt = NovaPremiumSystem.countActiveNovaWidgets(this, force = true)
-        val maxAllowed = NovaPremiumSystem.getMaxHomeWidgets(this)
-        if (activeCnt >= maxAllowed) {
-            val recTier = if (maxAllowed <= 3) NovaPremiumSystem.TIER_BASIC else NovaPremiumSystem.TIER_PRO_MONTHLY
-            NovaPremiumSystem.showUpgradePromptDialog(
-                activity = this,
-                featureTitle = "More Home Screen Widgets",
-                reason = "Your current plan (${NovaPremiumSystem.getTierDisplayLabel(this)}) allows max $maxAllowed active widgets ($activeCnt/$maxAllowed used).\n\n• Basic (₹49/mo): Up to 5 widgets\n• Pro (₹99/mo): UNLIMITED widgets + All 36 widgets!",
-                recommendedTier = recTier
-            ) {
-                NovaPremiumSystem.openPremiumPlansDialog(this) {
-                    syncCloudAuthUiState()
-                    if (widgetGalleryBuilt) renderWidgetStudioCards()
-                }
-            }
-            return
-        }
+        // ALL 36 widgets & unlimited home screen slots are 100% FREE & UNLOCKED!
         NovaPremiumSystem.invalidateWidgetCountCache()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val mgr = AppWidgetManager.getInstance(this)
@@ -10104,6 +10107,9 @@ class MainActivity : AppCompatActivity() {
             onPickProfilePhoto = {
                 pickingMode = "dev_photo"
                 mediaPicker.launch(arrayOf("image/*"))
+            },
+            onOpenAdminGivePremium = {
+                openAdminPremiumManager()
             }
         )
         ui.build(rootFrame, fullPlayerOverlay)

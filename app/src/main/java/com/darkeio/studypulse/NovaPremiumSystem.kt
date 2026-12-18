@@ -20,7 +20,6 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -32,7 +31,6 @@ import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import java.util.Calendar
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -613,10 +611,11 @@ object NovaPremiumSystem {
     }
 
     private fun applySyncedPlanFromMap(ctx: Context, map: Map<*, *>?, onUpdated: (() -> Unit)? = null) {
-        val rawTier = map?.get("plan")?.toString() ?: map?.get("tier")?.toString()
+        val safeMap = map ?: return
+        val rawTier = safeMap["plan"]?.toString() ?: safeMap["tier"]?.toString()
         if (rawTier.isNullOrBlank()) return
         val newTier = normalizeTier(rawTier)
-        val newTag = map["specialTag"]?.toString()?.trim().orEmpty()
+        val newTag = safeMap["specialTag"]?.toString()?.trim().orEmpty()
         val prevTier = sp(ctx).getString("music_plan_tier", TIER_FREE) ?: TIER_FREE
         val prevBitrate = bitrateForTier(prevTier)
 
@@ -797,8 +796,8 @@ object NovaPremiumSystem {
     @SuppressLint("SetTextI18n")
     fun openPremiumPlansDialog(
         activity: Activity,
-        onUpdated: () -> Unit = {},
-        onOpenAdminGrant: (() -> Unit)? = null
+        onOpenAdminGrant: (() -> Unit)? = null,
+        onUpdated: () -> Unit = {}
     ) {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
@@ -1003,7 +1002,7 @@ object NovaPremiumSystem {
                 featureTitle = "Special Profile Tags",
                 reason = "Special Tags unlock with Nova Pro, and Exclusive Rare + Custom Tags unlock with Nova Ultra!",
                 recommendedTier = TIER_PRO
-            ) { openPremiumPlansDialog(activity, onDone) }
+            ) { openPremiumPlansDialog(activity = activity, onUpdated = onDone) }
             return
         }
         val tags = getAvailableTagsForUser(activity).toMutableList()

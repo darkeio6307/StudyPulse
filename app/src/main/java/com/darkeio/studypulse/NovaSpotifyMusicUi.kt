@@ -99,8 +99,13 @@ class NovaSpotifyMusicUi(
 
     // Home Views
     private lateinit var homeContent: LinearLayout
+    private lateinit var searchContent: LinearLayout
+    private lateinit var libraryContent: LinearLayout
+    private lateinit var ownerDetailContent: LinearLayout
     private lateinit var ivHeaderAvatar: ImageView
     private lateinit var homeQuickGrid: LinearLayout
+    private lateinit var trendingSection: LinearLayout
+    private lateinit var trendingRow: LinearLayout
     private lateinit var jumpBackRow: LinearLayout
     private lateinit var jumpBackSection: LinearLayout
     private lateinit var ownerHeroStrip: LinearLayout
@@ -249,14 +254,42 @@ class NovaSpotifyMusicUi(
         }
     }
 
+    private var resolvedTopPadPx: Int = 0
+
     private fun resolveTopInsetPx(): Int {
-        if (statusBarTopPx > 0) return statusBarTopPx
-        val resId = activity.resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (resId > 0) activity.resources.getDimensionPixelSize(resId) else dp(28)
+        if (resolvedTopPadPx > 0) return resolvedTopPadPx
+        return dp(8) // Default crisp compact top padding (no double status-bar gap!)
+    }
+
+    private fun syncAdaptiveTopPadding() {
+        if (!::rootOverlay.isInitialized) return
+        rootOverlay.post {
+            val loc = IntArray(2)
+            rootOverlay.getLocationOnScreen(loc)
+            // If window ALREADY starts below the status bar (loc[1] >= 10dp), use tight dp(8) padding!
+            // Only add statusBarTopPx if truly edge-to-edge under transparent status bar (loc[1] < 10dp).
+            val edgeToEdge = loc[1] < dp(10)
+            val stBar = if (statusBarTopPx > 0) {
+                statusBarTopPx
+            } else {
+                val resId = activity.resources.getIdentifier("status_bar_height", "dimen", "android")
+                if (resId > 0) activity.resources.getDimensionPixelSize(resId) else dp(26)
+            }
+            val targetTop = if (edgeToEdge) stBar + dp(6) else dp(8)
+            if (targetTop != resolvedTopPadPx) {
+                resolvedTopPadPx = targetTop
+                homeContent.setPadding(dp(14), targetTop, dp(14), dp(28))
+                searchContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(24))
+                libraryContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(24))
+                ownerDetailContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(24))
+                profileTasteContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(26))
+                npRootCol.setPadding(dp(20), targetTop + dp(4), dp(20), dp(34))
+            }
+        }
     }
 
     fun build(parentFrame: FrameLayout, insertBefore: View): FrameLayout {
-        val topSafe = resolveTopInsetPx()
+        val topSafe = dp(8)
 
         rootOverlay = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -313,16 +346,19 @@ class NovaSpotifyMusicUi(
 
         NovaSpotifyTasteEngine.addUiListener(tasteListener)
         NovaMusicEngine.addListener(playbackListener)
+        syncAdaptiveTopPadding()
         return rootOverlay
     }
 
     fun show(initialSubPage: Int = 0) {
         rootOverlay.visibility = View.VISIBLE
+        syncAdaptiveTopPadding()
         switchSubPage(initialSubPage)
         refreshHomeShelvesIfNeeded(force = true)
         updateMiniPlayer(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
         if (!hasLoadedInitialFeed) {
             hasLoadedInitialFeed = true
+            loadTrendingVibeShelf()
             loadFreshHomeFeed(reset = true)
         }
         // ONE-TIME language prompt ONLY — permanently marked seen immediately so it NEVER repeats!
@@ -399,9 +435,9 @@ class NovaSpotifyMusicUi(
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#FF193626"), Color.parseColor("#FF131A16"), SP_BG, SP_BG, SP_BG)
+                intArrayOf(Color.parseColor("#FF183324"), Color.parseColor("#FF121815"), SP_BG, SP_BG, SP_BG)
             )
-            setPadding(dp(14), topSafe + dp(6), dp(14), dp(28))
+            setPadding(dp(14), topSafe, dp(14), dp(28))
         }
 
         // Top Bar: [<- Back to App]  [Profile Avatar]  NovaMusic    [Editable Queue Icon]
@@ -532,6 +568,46 @@ class NovaSpotifyMusicUi(
             }
         }
         homeContent.addView(homeQuickGrid)
+
+        // NEW: "Trending For Your Vibe" Verified High-Budget Chart Shelf!
+        trendingSection = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(18)
+            }
+        }
+        val trHead = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        trHead.addView(TextView(activity).apply {
+            text = "Trending For Your Vibe"
+            setTextColor(Color.WHITE)
+            textSize = 18.5f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        trHead.addView(TextView(activity).apply {
+            text = "CHARTS"
+            setTextColor(SP_GREEN)
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.10f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#1F1DB954"))
+            }
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+        })
+        trendingSection.addView(trHead)
+        trendingRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        trendingSection.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+            addView(trendingRow)
+        })
+        homeContent.addView(trendingSection)
 
         // Horizontal "Jump Back In" Recent Album Cover Shelf (just like Spotify!)
         jumpBackSection = LinearLayout(activity).apply {
@@ -770,18 +846,18 @@ class NovaSpotifyMusicUi(
             val cStart: String, val cEnd: String, val onClick: () -> Unit
         )
         val tiles = listOf(
-            QuickTile("Owner Playlist", "$ownerCnt picks", "crown", "#1DB954", "#0E6A30") { switchSubPage(3) },
-            QuickTile("Liked Songs", "$likedCnt songs", "heart", "#7C3AED", "#4338CA") { libChip = "LIKED"; switchSubPage(2) },
-            QuickTile("Up Next Queue", if (queueCnt > 0) "$queueCnt queued" else "Edit queue", "queue", "#0284C7", "#1D4ED8") { showEditableQueueSheet() },
-            QuickTile("Offline Ready", "Saved & local", "download", "#059669", "#0F766E") { libChip = "OFFLINE"; switchSubPage(2) },
-            QuickTile("Phone Music", if (localCnt > 0) "$localCnt MP3s" else "Scan device", "headphones", "#EA580C", "#B45309") { libChip = "LOCAL"; requestLoadLocalSongs(); switchSubPage(2) },
-            QuickTile("Live Rooms", "Listen live", "rooms", "#E11D48", "#9F1239") { onOpenLiveRooms(0) }
+            QuickTile("Owner Playlist", "$ownerCnt picks", "crown", "#1DB954", "#0C4A22") { switchSubPage(3) },
+            QuickTile("Liked Songs", "$likedCnt songs", "heart", "#6D28D9", "#312E81") { libChip = "LIKED"; switchSubPage(2) },
+            QuickTile("Up Next Queue", if (queueCnt > 0) "$queueCnt queued" else "Edit queue", "queue", "#0369A1", "#1E3A8A") { showEditableQueueSheet() },
+            QuickTile("Offline Ready", "Saved & local", "download", "#047857", "#115E59") { libChip = "OFFLINE"; switchSubPage(2) },
+            QuickTile("Phone Music", if (localCnt > 0) "$localCnt MP3s" else "Scan device", "headphones", "#C2410C", "#7C2D12") { libChip = "LOCAL"; requestLoadLocalSongs(); switchSubPage(2) },
+            QuickTile("Rooms & Radio", "Live sync", "rooms", "#BE123C", "#881337") { onOpenLiveRooms(0) }
         )
         for (r in 0 until 3) {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply {
-                    if (r > 0) topMargin = dp(8)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(50)).apply {
+                    if (r > 0) topMargin = dp(7)
                 }
             }
             for (cIdx in 0 until 2) {
@@ -790,24 +866,25 @@ class NovaSpotifyMusicUi(
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(8).toFloat()
-                        setColor(SP_CARD_2)
+                        cornerRadius = dp(7).toFloat()
+                        setColor(Color.parseColor("#FF202025"))
+                        setStroke(dp(1), Color.parseColor("#14FFFFFF"))
                     }
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                        if (cIdx == 0) marginEnd = dp(8)
+                        if (cIdx == 0) marginEnd = dp(7)
                     }
                     setOnClickListener { t.onClick() }
                 }
                 val iconTile = FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(54), dp(56))
+                    layoutParams = LinearLayout.LayoutParams(dp(48), dp(50))
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
                         intArrayOf(Color.parseColor(t.cStart), Color.parseColor(t.cEnd))
                     ).apply {
-                        cornerRadii = floatArrayOf(dp(8).toFloat(), dp(8).toFloat(), 0f, 0f, 0f, 0f, dp(8).toFloat(), dp(8).toFloat())
+                        cornerRadii = floatArrayOf(dp(7).toFloat(), dp(7).toFloat(), 0f, 0f, 0f, 0f, dp(7).toFloat(), dp(7).toFloat())
                     }
                     addView(ImageView(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER)
+                        layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
                         setImageDrawable(SpGlyph(t.icon, Color.WHITE))
                     })
                 }
@@ -839,14 +916,78 @@ class NovaSpotifyMusicUi(
         }
     }
 
+    private fun loadTrendingVibeShelf() {
+        NovaSpotifyTasteEngine.fetchTrendingVibeShelf(activity) { tracks ->
+            trendingRow.removeAllViews()
+            if (tracks.isEmpty()) {
+                trendingSection.visibility = View.GONE
+                return@fetchTrendingVibeShelf
+            }
+            trendingSection.visibility = View.VISIBLE
+            for (trk in tracks.take(8)) {
+                val card = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(dp(136), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(12)
+                    }
+                    setOnClickListener {
+                        NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, trk, tracks)
+                    }
+                }
+                val artFrame = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(136), dp(136))
+                }
+                val iv = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                clipRounded(iv, 10)
+                loadThumb(iv, resolveArt(trk), 220)
+                val miniPlay = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END).apply {
+                        marginEnd = dp(6); bottomMargin = dp(6)
+                    }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E61DB954")) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                        setImageResource(R.drawable.ic_play)
+                        setColorFilter(Color.BLACK)
+                    })
+                }
+                artFrame.addView(iv)
+                artFrame.addView(miniPlay)
+                card.addView(artFrame)
+                card.addView(TextView(activity).apply {
+                    text = trk.title
+                    setTextColor(Color.WHITE)
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(6), 0, 0)
+                })
+                card.addView(TextView(activity).apply {
+                    text = trk.artist
+                    setTextColor(SP_SUB)
+                    textSize = 10.5f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                trendingRow.addView(card)
+            }
+        }
+    }
+
     private fun renderJumpBackShelf(recent: List<NovaTrack>) {
         jumpBackRow.removeAllViews()
-        if (recent.isEmpty()) {
+        val cleanRecent = recent.filter { NovaSpotifyTasteEngine.isTrackAllowedByLanguageAndQuality(activity, it) }
+            .ifEmpty { recent.filterNot { NovaSpotifyTasteEngine.isJunkOrPoetryTrack(it) } }
+        if (cleanRecent.isEmpty()) {
             jumpBackSection.visibility = View.GONE
             return
         }
         jumpBackSection.visibility = View.VISIBLE
-        for (trk in recent.take(8)) {
+        for (trk in cleanRecent.take(8)) {
             val card = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(dp(134), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -987,10 +1128,11 @@ class NovaSpotifyMusicUi(
             setBackgroundColor(SP_BG)
         }
 
-        val col = LinearLayout(activity).apply {
+        searchContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), topSafe + dp(10), dp(14), dp(24))
+            setPadding(dp(14), topSafe + dp(2), dp(14), dp(24))
         }
+        val col = searchContent
 
         val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val btnBack = FrameLayout(activity).apply {
@@ -1307,10 +1449,11 @@ class NovaSpotifyMusicUi(
             overScrollMode = View.OVER_SCROLL_NEVER
             setBackgroundColor(SP_BG)
         }
-        val col = LinearLayout(activity).apply {
+        libraryContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), topSafe + dp(10), dp(14), dp(24))
+            setPadding(dp(14), topSafe + dp(2), dp(14), dp(24))
         }
+        val col = libraryContent
 
         val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val btnBack = FrameLayout(activity).apply {
@@ -1416,10 +1559,11 @@ class NovaSpotifyMusicUi(
                 intArrayOf(Color.parseColor("#FF1A4B2E"), SP_BG, SP_BG)
             )
         }
-        val col = LinearLayout(activity).apply {
+        ownerDetailContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), topSafe + dp(10), dp(14), dp(24))
+            setPadding(dp(14), topSafe + dp(2), dp(14), dp(24))
         }
+        val col = ownerDetailContent
         val backBtn = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#44000000")) }
@@ -1668,6 +1812,7 @@ class NovaSpotifyMusicUi(
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                 setOnClickListener {
                     NovaSpotifyTasteEngine.setPrimaryLanguage(activity, lang)
+                    loadTrendingVibeShelf()
                     loadFreshHomeFeed(reset = true)
                     renderProfileTastePage()
                     Toast.makeText(activity, "Primary language: $lang", Toast.LENGTH_SHORT).show()
@@ -1743,6 +1888,7 @@ class NovaSpotifyMusicUi(
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                 setOnClickListener {
                     NovaSpotifyTasteEngine.setManualMoodOverride(activity, code)
+                    loadTrendingVibeShelf()
                     loadFreshHomeFeed(reset = true)
                     renderProfileTastePage()
                 }

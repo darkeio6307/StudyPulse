@@ -8,7 +8,9 @@ import android.app.DatePickerDialog
 import android.app.PendingIntent
 import android.app.TimePickerDialog
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
+import android.content.IntentFilter
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentUris
@@ -108,6 +110,23 @@ class MainActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var uiInitialized = false
+    private var powerReceiverRegistered = false
+    private val livePowerStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!uiInitialized) return
+            mainHandler.postDelayed({
+                try {
+                    HyperReactorChargingWidgetProvider.updateAll(applicationContext)
+                    BatteryPulseRingWidgetProvider.updateAll(applicationContext)
+                    if (widgetGalleryBuilt) {
+                        widgetPreviewCache.evictAll()
+                        renderWidgetStudioCards()
+                    }
+                } catch (_: Throwable) {
+                }
+            }, 250L)
+        }
+    }
     private val startupErrors = mutableListOf<String>()
 
     // Global Art & Top Bar
@@ -276,6 +295,16 @@ class MainActivity : AppCompatActivity() {
     // Coin chips removed cleanly in OMEGA-22
     private var tvSettingsAccountSummary: TextView? = null
     private var tvSettingsAccountRole: TextView? = null
+
+    // Pure Full-Screen Spotify Music UI & Taste Engine Sync
+    private var spotifyMusicUi: NovaSpotifyMusicUi? = null
+    private val ownerHomeSyncListener: () -> Unit = {
+        if (uiInitialized && !isFinishing && !isDestroyed) {
+            refreshMusicStatsAndCarousels(force = true)
+            tvFullTastePill?.text = NovaSpotifyTasteEngine.getTasteBadgeText(this)
+            updateSleepTimerPill()
+        }
+    }
 
     // Dedicated Full-Screen Collection Page Overlay
     private var collectionOverlay: FrameLayout? = null
@@ -912,7 +941,11 @@ class MainActivity : AppCompatActivity() {
         safeRun("switchTab") { switchTab(0) }
 
         safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
-        safeRun("musicEngine") { NovaMusicEngine.addListener(novaMusicListener) }
+        safeRun("musicEngine") {
+            NovaMusicEngine.addListener(novaMusicListener)
+            NovaSpotifyTasteEngine.init(this)
+            NovaSpotifyTasteEngine.addUiListener(ownerHomeSyncListener)
+        }
         mainHandler.post {
             if (!uiInitialized || isFinishing || isDestroyed) return@post
             bgUiExecutor.execute {
@@ -976,6 +1009,21 @@ class MainActivity : AppCompatActivity() {
         }
         safeRun("syncUiState") { syncUiState() }
         refreshWidgetsAsync(force = false)
+        if (!powerReceiverRegistered) {
+            try {
+                val pFilter = IntentFilter().apply {
+                    addAction(Intent.ACTION_POWER_CONNECTED)
+                    addAction(Intent.ACTION_POWER_DISCONNECTED)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(livePowerStateReceiver, pFilter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    registerReceiver(livePowerStateReceiver, pFilter)
+                }
+                powerReceiverRegistered = true
+            } catch (_: Throwable) {
+            }
+        }
         if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
             mainHandler.removeCallbacks(musicSeekTicker)
             mainHandler.post(musicSeekTicker)
@@ -983,6 +1031,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        if (powerReceiverRegistered) {
+            try { unregisterReceiver(livePowerStateReceiver) } catch (_: Throwable) {}
+            powerReceiverRegistered = false
+        }
         mainHandler.removeCallbacks(musicSeekTicker)
         mainHandler.removeCallbacks(inboxTimerTicker)
         super.onPause()
@@ -991,6 +1043,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         if (uiInitialized) {
             NovaMusicEngine.removeListener(novaMusicListener)
+            NovaSpotifyTasteEngine.removeUiListener(ownerHomeSyncListener)
+            spotifyMusicUi?.destroy()
             NovaLiveHub.shutdown()
         }
         mainHandler.removeCallbacksAndMessages(null)
@@ -4060,8 +4114,13 @@ class MainActivity : AppCompatActivity() {
                 }
                 setPadding(dp(11), dp(8), dp(11), dp(8))
                 setOnClickListener {
-                    NovaMusicEngine.recordDislikeAndSkip(this@MainActivity)
-                    Toast.makeText(this@MainActivity, "Got it — skipping & tuning your Smart Taste!", Toast.LENGTH_SHORT).show()
+                    val cur = NovaMusicEngine.currentTrack
+                    if (cur != null) {
+                        NovaSpotifyTasteEngine.recordLessLikeThis(this@MainActivity, cur)
+                    } else {
+                        NovaMusicEngine.recordDislikeAndSkip(this@MainActivity)
+                    }
+                    Toast.makeText(this@MainActivity, "Hidden — skipping & tuning your Smart Taste!", Toast.LENGTH_SHORT).show()
                 }
             }
             applyTactileSpring(dislikeBtn, 0.94f)
@@ -4109,7 +4168,7 @@ class MainActivity : AppCompatActivity() {
                 setStroke(dp(1), Color.parseColor("#66FBBF24"))
             }
         }
-        val upCount = NovaMusicEngine.getUpNextTracks().size
+        val upCount = NovaSpotifyTasteEngine.getManualQueue().size + NovaSpotifyTasteEngine.getSmartUpNextPreview().size
         btnFullUpNext?.text = if (upCount > 0) "Up Next ($upCount)" else "Up Next"
         btnFullSoundFx?.let { fx ->
             val fxLbl = NovaMusicEngine.getSoundPresetLabel()
@@ -4129,19 +4188,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showUpNextQueueDialog() {
-        val upcoming = NovaMusicEngine.getUpNextTracks()
-        if (upcoming.isEmpty()) {
-            Toast.makeText(this, "Smart Radio is preparing fresh songs for you...", Toast.LENGTH_SHORT).show()
+        spotifyMusicUi?.let {
+            it.showQueueBottomDialog()
             return
         }
-        val labels = upcoming.take(15).mapIndexed { idx, t ->
-            "${idx + 1}. ${t.title}\n    ${t.artist}"
-        }.toTypedArray()
-
+        val manual = NovaSpotifyTasteEngine.getManualQueue()
+        val smart = NovaSpotifyTasteEngine.getSmartUpNextPreview()
+        val labels = mutableListOf<String>()
+        manual.forEachIndexed { idx, t -> labels.add("[QUEUE #${idx + 1}] ${t.title} — ${t.artist}") }
+        smart.take(10).forEach { t -> labels.add("[AUTO] ${t.title} — ${t.artist}") }
+        if (labels.isEmpty()) {
+            Toast.makeText(this, "Queue empty — tap '+Q' in Music to queue your next song!", Toast.LENGTH_SHORT).show()
+            return
+        }
         AlertDialog.Builder(this)
-            .setTitle("Up Next • Smart Radio Queue")
-            .setItems(labels) { _, which ->
-                NovaMusicEngine.jumpToUpNextOffset(this, which)
+            .setTitle("Up Next Queue (${manual.size} Queued)")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which < manual.size) {
+                    val t = manual[which]
+                    NovaSpotifyTasteEngine.removeFromManualQueue(which)
+                    NovaSpotifyTasteEngine.playTrackWithSmartQueue(this, t)
+                } else {
+                    smart.getOrNull(which - manual.size)?.let { NovaSpotifyTasteEngine.playTrackWithSmartQueue(this, it) }
+                }
+            }
+            .setNeutralButton("Clear Queue") { _, _ ->
+                NovaSpotifyTasteEngine.clearManualQueue()
+                Toast.makeText(this, "Queue cleared", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null)
             .show()
@@ -7731,8 +7804,8 @@ class MainActivity : AppCompatActivity() {
 
         val statusTxt = when {
             cur.mediaUri.isBlank() -> "No media selected (supports MP4 Video, Animated GIF & Photo)"
-            cur.mediaType == "video" -> "Active: Animated Video Loop (6-Frame Home Screen Playback)"
-            cur.mediaType == "gif" -> "Active: Animated GIF Loop (6-Frame Home Screen Playback)"
+            cur.mediaType == "video" -> "Active: 16-Frame Smooth Video Clip Loop (Home Screen Playback)"
+            cur.mediaType == "gif" -> "Active: 16-Frame Smooth GIF Loop (Home Screen Playback)"
             else -> "Active: Static HD Photo"
         }
         root.addView(TextView(this).apply {
@@ -7745,15 +7818,15 @@ class MainActivity : AppCompatActivity() {
         root.addView(etIssue); root.addView(etCap); root.addView(etDate)
 
         val tvSpeed = TextView(this).apply {
-            text = "Animation Speed: ${flipMs}ms per frame"
+            text = "Video Speed: ${flipMs}ms/frame (~${(1000 / flipMs.coerceAtLeast(65))} FPS)"
             textSize = 11f; setTypeface(null, Typeface.BOLD); setPadding(0, px(10), 0, px(4))
         }
         val sbSpeed = SeekBar(this).apply {
-            max = 350; progress = (flipMs - 100).coerceIn(0, 350)
+            max = 195; progress = (flipMs - 65).coerceIn(0, 195)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    flipMs = (100 + p).coerceIn(100, 450)
-                    tvSpeed.text = "Animation Speed: ${flipMs}ms per frame"
+                    flipMs = (65 + p).coerceIn(65, 260)
+                    tvSpeed.text = "Video Speed: ${flipMs}ms/frame (~${(1000 / flipMs)} FPS)"
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
@@ -8254,7 +8327,7 @@ class MainActivity : AppCompatActivity() {
             onConfigApplied = {
                 widgetPreviewCache.evictAll()
                 refreshWidgetsAsync(force = true)
-                renderWidgetStudioCards()
+                buildWidgetGallery()
             }
         )
         widgetGalleryContainer.addView(studioCard)
@@ -9785,16 +9858,10 @@ class MainActivity : AppCompatActivity() {
                 refreshPyqFn?.invoke()
             }
             2 -> {
-                if (!musicFeedInitialized) {
-                    musicFeedInitialized = true
-                    if (hasAudioPermission()) {
-                        loadLocalSongsIntoUnifiedList(forceShow = false)
-                    }
-                    applyMusicFilter("ALL")
-                } else if (localSongsCache.isEmpty() && hasAudioPermission()) {
+                if (localSongsCache.isEmpty() && hasAudioPermission()) {
                     loadLocalSongsIntoUnifiedList(forceShow = false)
                 }
-                refreshMusicStatsAndCarousels(force = false)
+                ensureSpotifyMusicUi()?.show(initialSubPage = 0)
             }
             3 -> {
                 ensureStudyPdfUiBuilt()
@@ -9809,7 +9876,33 @@ class MainActivity : AppCompatActivity() {
             }
 
         }
+        if (index != 2) {
+            spotifyMusicUi?.hide()
+        }
         updateMiniPlayerVisibility()
+    }
+
+    private fun ensureSpotifyMusicUi(): NovaSpotifyMusicUi? {
+        spotifyMusicUi?.let { return it }
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
+        val ui = NovaSpotifyMusicUi(
+            activity = this,
+            prefs = prefs,
+            statusBarTopPx = cachedStatusBarTop,
+            onExitToAppHome = { switchTab(0) },
+            onOpenFullPlayer = { openFullPlayerOverlay() },
+            onOpenLiveRooms = { sec -> openLiveRoomsAndRadio(sec) },
+            onDownloadTrack = { trk -> triggerDownloadToDevice(trk) },
+            onOpenApiDialog = { showCustomMusicApiDialog() },
+            getLocalSongs = { localSongsCache },
+            requestLoadLocalSongs = {
+                if (hasAudioPermission()) loadLocalSongsIntoUnifiedList(forceShow = false)
+                else requestAudioPermission()
+            }
+        )
+        ui.build(rootFrame, fullPlayerOverlay)
+        spotifyMusicUi = ui
+        return ui
     }
 
     private fun openSidebar() {
@@ -9864,6 +9957,7 @@ class MainActivity : AppCompatActivity() {
                     scratchpadOverlay?.visibility == View.VISIBLE -> closeScratchpadOverlay()
                     helpOverlay?.visibility == View.VISIBLE -> closeHelpSection()
                     collectionOverlay?.visibility == View.VISIBLE -> closeCollectionPage()
+                    spotifyMusicUi?.handleBackPress() == true -> Unit
                     sidebarBackdrop.visibility == View.VISIBLE -> closeSidebar()
                     currentTab == 1 && (tabPyq?.tag as? (() -> Boolean))?.invoke() == true -> Unit
                     currentTab != 0 -> switchTab(0)
@@ -10034,14 +10128,14 @@ class MainActivity : AppCompatActivity() {
         miniPlayerBar.setOnClickListener { openFullPlayerOverlay() }
         btnMiniPlayPause.setOnClickListener { NovaMusicEngine.togglePlayPause(this) }
         findViewById<View>(R.id.btnMiniNext)?.setOnClickListener {
-            if (!NovaMusicEngine.isLoading) NovaMusicEngine.playNext(this)
+            if (!NovaMusicEngine.isLoading) NovaSpotifyTasteEngine.playNextSmartOrQueued(this)
         }
 
         findViewById<View>(R.id.btnFullPlayerClose)?.setOnClickListener { closeFullPlayerOverlay() }
         btnFullPlayerLike.setOnClickListener {
             val t = NovaMusicEngine.currentTrack ?: return@setOnClickListener
             val liked = prefs.toggleLikedTrack(t)
-            NovaMusicEngine.recordLikeSignal(this, t, liked)
+            NovaSpotifyTasteEngine.recordExplicitLike(this, t, liked)
             btnFullPlayerLike.text = if (liked) "♥" else "♡"
             refreshMusicStatsAndCarousels(force = true)
             if (collectionOverlay?.visibility == View.VISIBLE) refreshActiveCollectionContent()
@@ -10057,7 +10151,7 @@ class MainActivity : AppCompatActivity() {
         }
         btnFullPlayPause.setOnClickListener { NovaMusicEngine.togglePlayPause(this) }
         findViewById<View>(R.id.btnFullNext)?.setOnClickListener {
-            if (!NovaMusicEngine.isLoading) NovaMusicEngine.playNext(this)
+            if (!NovaMusicEngine.isLoading) NovaSpotifyTasteEngine.playNextSmartOrQueued(this)
         }
         btnFullRepeat.setOnClickListener {
             NovaMusicEngine.repeatOneEnabled = !NovaMusicEngine.repeatOneEnabled
@@ -10679,7 +10773,8 @@ class MainActivity : AppCompatActivity() {
             "${localSongsCache.size} local songs ready on your phone • Tap to open"
         }
 
-        val sig = "${liked.size}|${localSongsCache.size}|$offlineCount|${recent.take(5).joinToString(",") { it.id }}"
+        val ownerCnt = NovaSpotifyTasteEngine.getOwnerPlaylist().size
+        val sig = "$ownerCnt|${liked.size}|${localSongsCache.size}|$offlineCount|${recent.take(5).joinToString(",") { it.id }}"
         if (!force && sig == lastCarouselSignature) return
         lastCarouselSignature = sig
 
@@ -10702,6 +10797,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun populateHomeCarousel(container: LinearLayout, recent: List<NovaTrack>) {
         val specs = mutableListOf<MixCardSpec>()
+        val ownerSongs = NovaSpotifyTasteEngine.getOwnerPlaylist()
+        specs.add(
+            MixCardSpec(
+                title = "Owner Playlist",
+                subtitle = if (ownerSongs.isEmpty()) "80%+ Picks" else "${ownerSongs.size} Songs",
+                topIconKind = "sparkle",
+                topBadgeText = "OWNER",
+                topColor = Color.parseColor("#1DB954"),
+                artSource = ownerSongs.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() },
+                fallbackRes = R.drawable.img_music_cover_default,
+                borderStart = Color.parseColor("#DD1DB954"),
+                borderEnd = Color.parseColor("#AA38BDF8")
+            ) {
+                currentTab = 2
+                ensureSpotifyMusicUi()?.openOwnerPlaylist()
+                updateMiniPlayerVisibility()
+            }
+        )
         recent.take(5).forEachIndexed { idx, track ->
             val isOff = !track.isLocal && NovaMusicEngine.isTrackCachedOffline(this, track)
             specs.add(
@@ -11076,7 +11189,7 @@ class MainActivity : AppCompatActivity() {
         loadArtSafe(ivMiniArt, artSource, R.drawable.img_music_cover_default, 140, 140)
         loadArtSafe(ivFullPlayerArt, artSource, R.drawable.img_music_cover_default, 600, 600)
 
-        val tasteLabel = NovaMusicEngine.getTasteSummaryLabel(this)
+        val tasteLabel = NovaSpotifyTasteEngine.getTasteBadgeText(this)
         tvFullTastePill?.text = tasteLabel
         if (NovaLiveHub.getActiveRoom() == null) {
             tvMusicLiveRoomBadge?.text = tasteLabel
@@ -11089,7 +11202,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateMiniPlayerVisibility() {
         val hasTrack = NovaMusicEngine.currentTrack != null
-        miniPlayerBar.visibility = if (hasTrack && fullPlayerOverlay.visibility != View.VISIBLE) {
+        miniPlayerBar.visibility = if (hasTrack && fullPlayerOverlay.visibility != View.VISIBLE && currentTab != 2) {
             View.VISIBLE
         } else {
             View.GONE

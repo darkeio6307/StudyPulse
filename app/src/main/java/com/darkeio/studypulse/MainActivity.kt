@@ -448,6 +448,66 @@ class MainActivity : AppCompatActivity() {
     private var musicFeedInitialized = false
     private var pdfVisibleLimit = 20
     private var cachedStatusBarTop = 0
+    private var fullAppBooted = false
+
+    private fun onlyMusicPrefs() = getSharedPreferences("novapulse_only_music_v1", Context.MODE_PRIVATE)
+    private fun isOnlyMusicModeEnabled(): Boolean = onlyMusicPrefs().getBoolean("only_music_enabled", false)
+
+    private fun silenceAllNonMusicServicesAndAlarms() {
+        try {
+            if (OverlayService.isRunning) {
+                prefs.overlayWasRunning = false
+                stopService(Intent(this, OverlayService::class.java))
+            }
+        } catch (_: Throwable) {}
+        try {
+            prefs.getExamSheetList().forEach { ExamReminderManager.cancelExamReminder(this, it.id) }
+        } catch (_: Throwable) {}
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val pi = PendingIntent.getBroadcast(
+                this,
+                501,
+                Intent(this, BootReceiver::class.java).apply { action = BootReceiver.ACTION_REFRESH_WIDGETS },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.cancel(pi)
+        } catch (_: Throwable) {}
+    }
+
+    private fun setOnlyMusicModeEnabled(enabled: Boolean) {
+        onlyMusicPrefs().edit().putBoolean("only_music_enabled", enabled).apply()
+        if (enabled) {
+            silenceAllNonMusicServicesAndAlarms()
+            mainHandler.removeCallbacks(musicSeekTicker)
+            mainHandler.removeCallbacks(inboxTimerTicker)
+            Toast.makeText(this, "Only Music Mode ON — Sirf NovaMusic chalega (0% Lag)", Toast.LENGTH_LONG).show()
+            switchTab(2)
+        } else {
+            ensureFullAppBooted()
+            Toast.makeText(this, "Only Music Mode OFF — Full NovaPulse restored!", Toast.LENGTH_SHORT).show()
+            switchTab(0)
+        }
+    }
+
+    private fun ensureFullAppBooted() {
+        if (fullAppBooted) return
+        fullAppBooted = true
+        safeRun("seedPdfLib") { seedLastPdfIntoLibraryIfNeeded() }
+        safeRun("mockupMusic") { buildMockupNovaMusicUi() }
+        safeRun("flushCards") {
+            applyFlushHomeCards()
+            upgradeHomeWelcomeAndOverlayUi()
+        }
+        safeRun("homeExamSheet") { injectHomeExamSheetCard() }
+        safeRun("pyqAndMastFooter") { setupPyqAndMastFooterUi() }
+        safeRun("artwork") { loadAppArtwork() }
+        bgUiExecutor.execute {
+            try { schedulePeriodicWidgetRefresh() } catch (_: Throwable) {}
+            try { ExamReminderManager.rescheduleAll(applicationContext) } catch (_: Throwable) {}
+        }
+        safeRun("weather") { fetchAndDisplayWeather() }
+    }
 
     // Guaranteed Voice Search fallback launcher for Google Widget Mic button
     private val voiceSearchFallbackLauncher = registerForActivityResult(
@@ -901,25 +961,17 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // 20-day auto-cache removed to protect phone storage (manual Save MP3 remains active)
+        val onlyMusicBoot = isOnlyMusicModeEnabled()
         safeRun("highRefresh") { unlockHighRefreshRate() }
-        safeRun("seedPdfLib") { seedLastPdfIntoLibraryIfNeeded() }
-
         safeRun("smoothScroll") { optimizeScrollPerformance() }
-        safeRun("mockupMusic") { buildMockupNovaMusicUi() }
         safeRun("enhanceMini") { enhanceMiniPlayerBar() }
         safeRun("redesignFullPlayer") {
             redesignFullPlayerOverlay()
             stylePremiumMusicSlider()
         }
-        safeRun("flushCards") {
-            applyFlushHomeCards()
-            upgradeHomeWelcomeAndOverlayUi()
-        }
-        safeRun("homeExamSheet") { injectHomeExamSheetCard() }
         safeRun("cloudHubInit") {
             NovaCloudHub.init(this) {
-                if (uiInitialized && !isFinishing && !isDestroyed) {
+                if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
                     syncCloudAuthUiState()
                     renderHomeExamSheetList(force = true)
                     refreshAllNewsSlots()
@@ -930,59 +982,78 @@ class MainActivity : AppCompatActivity() {
             }
             setupCloudHubUi()
         }
-        safeRun("pyqAndMastFooter") { setupPyqAndMastFooterUi() }
+
+        if (!onlyMusicBoot) {
+            fullAppBooted = true
+            safeRun("seedPdfLib") { seedLastPdfIntoLibraryIfNeeded() }
+            safeRun("mockupMusic") { buildMockupNovaMusicUi() }
+            safeRun("flushCards") {
+                applyFlushHomeCards()
+                upgradeHomeWelcomeAndOverlayUi()
+            }
+            safeRun("homeExamSheet") { injectHomeExamSheetCard() }
+            safeRun("pyqAndMastFooter") { setupPyqAndMastFooterUi() }
+            safeRun("artwork") { loadAppArtwork() }
+        } else {
+            // Only Music Mode: keep legacy music views safely initialized without heavy home/widget/weather load!
+            safeRun("mockupMusic") { buildMockupNovaMusicUi() }
+            safeRun("silenceNonMusic") { silenceAllNonMusicServicesAndAlarms() }
+        }
+
         safeRun("topSpacing") { applyTopSafeSpacing() }
         safeRun("switchTints") { fixNeonSwitchTints() }
         safeRun("fonts") { applyStylishFonts() }
-        safeRun("artwork") { loadAppArtwork() }
         safeRun("navSidebar") { setupNavigationAndSidebar() }
         safeRun("homeListeners") { setupHomeAndWidgetsListeners() }
         safeRun("musicListeners") { setupMusicAndPlayerListeners() }
         safeRun("studyListeners") { setupStudyListeners() }
         safeRun("settingsListeners") { setupSettingsListeners() }
         safeRun("backNav") { setupBackNavigation() }
-        safeRun("switchTab") { switchTab(0) }
 
-        safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
         safeRun("musicEngine") {
             NovaMusicEngine.addListener(novaMusicListener)
             NovaSpotifyTasteEngine.init(this)
             NovaSpotifyTasteEngine.addUiListener(ownerHomeSyncListener)
         }
-        mainHandler.post {
-            if (!uiInitialized || isFinishing || isDestroyed) return@post
-            bgUiExecutor.execute {
-                try { schedulePeriodicWidgetRefresh() } catch (_: Throwable) {}
-                try { ExamReminderManager.rescheduleAll(applicationContext) } catch (_: Throwable) {}
-            }
-            NovaPremiumSystem.syncFromCloud(this) {
-                if (uiInitialized && !isFinishing && !isDestroyed) {
-                    syncCloudAuthUiState()
-                    if (widgetGalleryBuilt) {
-                        widgetPreviewCache.evictAll()
-                        renderWidgetStudioCards()
+
+        if (onlyMusicBoot) {
+            safeRun("switchTabMusic") { switchTab(2) }
+        } else {
+            safeRun("switchTab") { switchTab(0) }
+            safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
+            mainHandler.post {
+                if (!uiInitialized || isFinishing || isDestroyed) return@post
+                bgUiExecutor.execute {
+                    try { schedulePeriodicWidgetRefresh() } catch (_: Throwable) {}
+                    try { ExamReminderManager.rescheduleAll(applicationContext) } catch (_: Throwable) {}
+                }
+                NovaPremiumSystem.syncFromCloud(this) {
+                    if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
+                        syncCloudAuthUiState()
+                        if (widgetGalleryBuilt) {
+                            widgetPreviewCache.evictAll()
+                            renderWidgetStudioCards()
+                        }
+                        refreshWidgetsAsync(force = false)
                     }
-                    refreshWidgetsAsync(force = false)
                 }
             }
-        }
-
-        if (!prefs.termsAccepted) {
-            safeRun("terms") { showTermsDialog(mandatory = true) }
-        }
-
-        safeRun("widgetIntent") { handleWidgetLaunchIntent(intent) }
-        safeRun("weather") { fetchAndDisplayWeather() }
-        mainHandler.postDelayed({
-            if (uiInitialized && !isFinishing && !isDestroyed) {
-                maybeShowStartupPopupNews()
+            if (!prefs.termsAccepted) {
+                safeRun("terms") { showTermsDialog(mandatory = true) }
             }
-        }, 900L)
-        mainHandler.postDelayed({
-            if (uiInitialized && !isFinishing && !isDestroyed) {
-                NovaCloudHub.checkForAppUpdate(this, silentOnLatest = true)
-            }
-        }, 3200L)
+            safeRun("widgetIntent") { handleWidgetLaunchIntent(intent) }
+            safeRun("weather") { fetchAndDisplayWeather() }
+            mainHandler.postDelayed({
+                if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
+                    maybeShowStartupPopupNews()
+                }
+            }, 900L)
+            mainHandler.postDelayed({
+                if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
+                    NovaCloudHub.checkForAppUpdate(this, silentOnLatest = true)
+                }
+            }, 3200L)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1003,6 +1074,10 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!uiInitialized) return
+        if (isOnlyMusicModeEnabled()) {
+            if (currentTab != 2) switchTab(2)
+            return
+        }
         safeRun("seedPdf") { seedLastPdfIntoLibraryIfNeeded() }
         if (currentTab == 3 && studyPdfUiBuilt) {
             safeRun("rescanPdfs") { scanDevicePdfsAsync(forceRefresh = false) }
@@ -3379,19 +3454,7 @@ class MainActivity : AppCompatActivity() {
 
         scrollParent.addView(musicRootLinear)
 
-        // Attach Instagram-Style Infinite Scroll Listener on tabMusic ScrollView
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && tabMusic is ScrollView) {
-            val sv = tabMusic as ScrollView
-            sv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                if (currentTab != 2 || isFetchingEndlessBatch) return@setOnScrollChangeListener
-                if (activeMusicFilter != "ALL" && activeMusicFilter != "ONLINE" && activeMusicFilter != "VIBE") return@setOnScrollChangeListener
-                val contentH = musicRootLinear.measuredHeight
-                val viewH = sv.height
-                if (contentH > 0 && viewH > 0 && (scrollY + viewH) >= (contentH - dp(540))) {
-                    loadNextEndlessSongsBatch()
-                }
-            }
-        }
+        // Infinite auto-scroll disabled for 0% lag (manual Load More tap only)
 
         updateMusicFilterChipStyles()
     }
@@ -9242,6 +9305,53 @@ class MainActivity : AppCompatActivity() {
             return tv
         }
 
+        // ==================== CARD 0: ONLY MUSIC MODE (0% LAG • NO OTHER NOTIFICATIONS) ====================
+        val onlyMusicCard = makeGolCard("#881ED760")
+        onlyMusicCard.addView(
+            makeCardHeader(
+                title = "Only Music Mode",
+                subtitle = "Open directly in NovaMusic only — 0% lag & zero other notifications",
+                iconKind = "music",
+                accentHex = "#1ED760"
+            )
+        )
+        val omToggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#B004120A"))
+                setStroke(dp(1), Color.parseColor("#441ED760"))
+            }
+            setPadding(dp(14), dp(10), dp(12), dp(10))
+        }
+        val omDescCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+        }
+        omDescCol.addView(TextView(this).apply {
+            text = "Sirf Music App Chalao"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+        })
+        omDescCol.addView(TextView(this).apply {
+            text = "Widgets, Weather, Exam Alerts aur baaki saari notifications band ho jayengi. Baad me NovaMusic → Profile se kabhi bhi OFF kar sakte ho."
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 10.5f
+            setPadding(0, dp(2), 0, 0)
+        })
+        val swSettingsOnlyMusic = SwitchCompat(this).apply {
+            isChecked = isOnlyMusicModeEnabled()
+            setOnCheckedChangeListener { _, checked ->
+                setOnlyMusicModeEnabled(checked)
+            }
+        }
+        omToggleRow.addView(omDescCol)
+        omToggleRow.addView(swSettingsOnlyMusic)
+        onlyMusicCard.addView(omToggleRow)
+        settingsInner.addView(onlyMusicCard)
+
         // ==================== CARD 1: ACCOUNT & GOOGLE CLOUD ====================
         val accountCard = makeGolCard("#7738BDF8")
         val accTop = LinearLayout(this).apply {
@@ -9944,7 +10054,13 @@ class MainActivity : AppCompatActivity() {
             activity = this,
             prefs = prefs,
             statusBarTopPx = cachedStatusBarTop,
-            onExitToAppHome = { switchTab(0) },
+            onExitToAppHome = {
+                if (isOnlyMusicModeEnabled()) {
+                    moveTaskToBack(true)
+                } else {
+                    switchTab(0)
+                }
+            },
             onOpenLiveRooms = { sec -> openLiveRoomsAndRadio(sec) },
             onPreWarmRooms = {
                 mainHandler.postDelayed({
@@ -9967,7 +10083,9 @@ class MainActivity : AppCompatActivity() {
                 val msg = NovaMusicEngine.cycleSoundPreset(this)
                 updateSleepTimerPill()
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-            }
+            },
+            isOnlyMusicMode = { isOnlyMusicModeEnabled() },
+            onSetOnlyMusicMode = { enabled -> setOnlyMusicModeEnabled(enabled) }
         )
         ui.build(rootFrame, fullPlayerOverlay)
         spotifyMusicUi = ui

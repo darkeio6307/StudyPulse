@@ -37,7 +37,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.animation.ValueAnimator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -96,6 +98,7 @@ class NovaSpotifyMusicUi(
     private val SP_GREEN = Color.parseColor("#1ED760")
     private val SP_SUB = Color.parseColor("#9DA3B4")
     private val SP_BAR = Color.parseColor("#F70B0C10")
+    private val NOVA_WAVE_ROW_TAG = "nova_wave_row"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val d = activity.resources.displayMetrics.density
@@ -192,6 +195,7 @@ class NovaSpotifyMusicUi(
     private lateinit var tvMiniArtist: TextView
     private lateinit var btnMiniHeart: ImageView
     private lateinit var btnMiniPlay: ImageView
+    private lateinit var miniPlaySpinner: NovaSpiralLoaderView
     private lateinit var miniProgressFill: View
     private lateinit var miniProgressTrack: FrameLayout
     private data class NavTabHolder(val indicator: View, val icon: ImageView, val label: TextView)
@@ -213,6 +217,9 @@ class NovaSpotifyMusicUi(
     private lateinit var npRootCol: LinearLayout
     private lateinit var tvNpContextSub: TextView
     private lateinit var ivNpArt: ImageView
+    private lateinit var npArtLoadingOverlay: FrameLayout
+    private lateinit var npArtLoadingSpinner: NovaSpiralLoaderView
+    private lateinit var npPlayLoadingSpinner: NovaSpiralLoaderView
     private lateinit var tvNpTitle: TextView
     private lateinit var tvNpArtist: TextView
     private lateinit var ivNpHeart: ImageView
@@ -711,7 +718,7 @@ class NovaSpotifyMusicUi(
     // ================= SUB-PAGE 0: FLAGSHIP NOVAMUSIC x SPOTIFY HOME =================
 
     private fun buildHomePage(topSafe: Int): ScrollView {
-        val sv = ScrollView(activity).apply {
+        val sv = TactileWaveScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -1632,7 +1639,7 @@ class NovaSpotifyMusicUi(
     // ================= SUB-PAGE 1: SPOTIFY SEARCH + SEARCH HISTORY =================
 
     private fun buildSearchPage(topSafe: Int): ScrollView {
-        val sv = ScrollView(activity).apply {
+        val sv = TactileWaveScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             visibility = View.GONE
             isVerticalScrollBarEnabled = false
@@ -1950,6 +1957,7 @@ class NovaSpotifyMusicUi(
         searchHistorySection.visibility = View.VISIBLE
         items.take(8).forEachIndexed { idx, entry ->
             val row = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(6), 0, dp(6))
@@ -2115,6 +2123,7 @@ class NovaSpotifyMusicUi(
     private fun appendAlbumRows(container: LinearLayout, albums: List<NovaAlbum>) {
         for (alb in albums) {
             val row = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
@@ -2128,7 +2137,6 @@ class NovaSpotifyMusicUi(
                 }
                 setOnClickListener { openAlbumDetail(alb) }
             }
-            applySmoothSpring(row, 0.97f)
             val iv = ImageView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(12) }
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -2163,7 +2171,7 @@ class NovaSpotifyMusicUi(
     }
 
     private fun buildAlbumDetailPage(topSafe: Int): ScrollView {
-        val sv = ScrollView(activity).apply {
+        val sv = TactileWaveScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             visibility = View.GONE
             isVerticalScrollBarEnabled = false
@@ -2247,9 +2255,14 @@ class NovaSpotifyMusicUi(
         activeAlbumTracks = emptyList()
         albumDetailList.removeAllViews()
         albumRowHolders.clear()
-        albumDetailList.addView(TextView(activity).apply {
-            text = "Loading album tracks..."; setTextColor(SP_SUB); textSize = 12.5f; setPadding(dp(4), dp(14), dp(4), dp(14))
-        })
+        albumDetailList.addView(
+            buildSpiralLoadingScreen(
+                titleText = "Loading Album Tracks",
+                subtitleText = "Preparing HD tracklist...",
+                skeletonCount = 5,
+                accentColor = Color.parseColor("#38BDF8")
+            )
+        )
         NovaMusicEngine.fetchAlbumSongs(activity, alb.id) { tracks ->
             if (subPage != 5) return@fetchAlbumSongs
             albumDetailList.removeAllViews()
@@ -2267,7 +2280,7 @@ class NovaSpotifyMusicUi(
     // ================= SUB-PAGE 2: CARD-BASED "YOUR LIBRARY" + SHAREABLE PLAYLISTS =================
 
     private fun buildLibraryPage(topSafe: Int): ScrollView {
-        val sv = ScrollView(activity).apply {
+        val sv = TactileWaveScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             visibility = View.GONE
             isVerticalScrollBarEnabled = false
@@ -3101,7 +3114,7 @@ class NovaSpotifyMusicUi(
     // ================= SUB-PAGE 3: FULL OWNER PLAYLIST PAGE =================
 
     private fun buildOwnerDetailPage(topSafe: Int): ScrollView {
-        val sv = ScrollView(activity).apply {
+        val sv = TactileWaveScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             visibility = View.GONE
             isVerticalScrollBarEnabled = false
@@ -3167,9 +3180,18 @@ class NovaSpotifyMusicUi(
         val isAdmin = NovaCloudHub.isCurrentUserAdmin()
         for (e in entries) {
             val row = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(7), 0, dp(7))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#12141B"))
+                    setStroke(dp(1), Color.parseColor("#12FFFFFF"))
+                }
+                setPadding(dp(8), dp(7), dp(6), dp(7))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6)
+                }
                 setOnClickListener {
                     NovaSpotifyTasteEngine.playOwnerPlaylistEntry(activity, e) { msg ->
                         Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
@@ -4216,6 +4238,7 @@ class NovaSpotifyMusicUi(
                 setStroke(dp(1), Color.parseColor(if (isNow) "#441ED760" else "#12FFFFFF"))
             }
             val row = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = rowBg
@@ -4232,7 +4255,6 @@ class NovaSpotifyMusicUi(
                     }
                 }
             }
-            applySmoothSpring(row, 0.97f)
 
             val iv = ImageView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(11) }
@@ -4364,7 +4386,7 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
             background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#44FFFFFF")) }
         })
-        val scroll = ScrollView(activity).apply {
+        val scroll = TactileWaveScrollView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -4395,10 +4417,14 @@ class NovaSpotifyMusicUi(
         }
         loadHead.addView(btnCloseL)
         artistSheetBody.addView(loadHead)
-        artistSheetBody.addView(TextView(activity).apply {
-            text = "Loading artist profile, top songs & albums..."
-            setTextColor(SP_SUB); textSize = 12.5f; setPadding(0, dp(14), 0, dp(14))
-        })
+        artistSheetBody.addView(
+            buildSpiralLoadingScreen(
+                titleText = "Loading $mainArtist",
+                subtitleText = "Fetching profile, top hits & albums...",
+                skeletonCount = 5,
+                accentColor = SP_GREEN
+            )
+        )
 
         artistBackdrop.bringToFront()
         artistBackdrop.visibility = View.VISIBLE
@@ -4804,7 +4830,7 @@ class NovaSpotifyMusicUi(
         head.addView(hCol); head.addView(btnClearQ); head.addView(btnCloseQ)
         queueSheetCard.addView(head)
 
-        val scroll = ScrollView(activity).apply {
+        val scroll = TactileWaveScrollView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(10) }
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -5061,6 +5087,43 @@ class NovaSpotifyMusicUi(
         }
         clipRounded(ivNpArt, 14)
         artWrap.addView(ivNpArt)
+
+        // Centered Smoked-Glass Orbital Spiral Loader right over Album Art when song buffers!
+        npArtLoadingSpinner = NovaSpiralLoaderView(activity, primaryColor = SP_GREEN, secondaryColor = Color.parseColor("#7DD3FC")).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        }
+        val npLoaderPill = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#E6161B26"), Color.parseColor("#EC0C0F16"))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#441ED760"))
+            }
+            setPadding(dp(22), dp(18), dp(22), dp(16))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            addView(npArtLoadingSpinner)
+            addView(TextView(activity).apply {
+                text = "Loading Stream..."
+                setTextColor(Color.WHITE)
+                textSize = 11.8f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.04f
+                setPadding(0, dp(10), 0, 0)
+            })
+        }
+        npArtLoadingOverlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.parseColor("#8807090E"))
+            visibility = View.GONE
+            addView(npLoaderPill)
+        }
+        clipRounded(npArtLoadingOverlay, 14)
+        artWrap.addView(npArtLoadingOverlay)
         npRootCol.addView(artWrap)
 
         // 3. Title + Artist + Animated Heart (Exact Spotify Row!)
@@ -5163,7 +5226,12 @@ class NovaSpotifyMusicUi(
             setImageResource(R.drawable.ic_play)
             setColorFilter(Color.BLACK)
         }
+        npPlayLoadingSpinner = NovaSpiralLoaderView(activity, primaryColor = Color.parseColor("#0B0C10"), secondaryColor = SP_GREEN).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER)
+            visibility = View.GONE
+        }
         playCircle.addView(ivNpPlayPause)
+        playCircle.addView(npPlayLoadingSpinner)
 
         val ivNext = ImageView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
@@ -5416,10 +5484,26 @@ class NovaSpotifyMusicUi(
 
     private fun updateNowPlayingAll(track: NovaTrack?, playing: Boolean) {
         if (track == null) return
+        val loading = NovaMusicEngine.isLoading
         tvNpTitle.text = track.title
-        tvNpArtist.text = if (NovaMusicEngine.isLoading) "Buffering stream..." else track.artist
+        tvNpArtist.text = if (loading) "Buffering HD stream..." else track.artist
         tvNpContextSub.text = NovaSpotifyTasteEngine.getTasteBadgeText(activity)
         ivNpPlayPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        ivNpPlayPause.visibility = if (loading) View.GONE else View.VISIBLE
+        npPlayLoadingSpinner.visibility = if (loading) View.VISIBLE else View.GONE
+        if (loading) {
+            if (npArtLoadingOverlay.visibility != View.VISIBLE) {
+                npArtLoadingOverlay.visibility = View.VISIBLE
+                npArtLoadingOverlay.alpha = 0f
+                npArtLoadingOverlay.animate().cancel()
+                npArtLoadingOverlay.animate().alpha(1f).setDuration(140L).start()
+            }
+        } else if (npArtLoadingOverlay.visibility == View.VISIBLE) {
+            npArtLoadingOverlay.animate().cancel()
+            npArtLoadingOverlay.animate().alpha(0f).setDuration(150L).withEndAction {
+                if (!NovaMusicEngine.isLoading) npArtLoadingOverlay.visibility = View.GONE
+            }.start()
+        }
         val liked = prefs.isTrackLiked(track.id)
         ivNpHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else Color.WHITE))
         btnNpSaveWrap.visibility = if (track.isLocal) View.GONE else View.VISIBLE
@@ -5669,13 +5753,22 @@ class NovaSpotifyMusicUi(
                 Toast.makeText(activity, if (liked) "Saved to Liked Songs" else "Removed from Liked", Toast.LENGTH_SHORT).show()
             }
         }
-        btnMiniPlay = ImageView(activity).apply {
+        val miniPlayBox = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(2) }
+            setOnClickListener { NovaMusicEngine.togglePlayPause(activity) }
+        }
+        btnMiniPlay = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             setPadding(dp(7), dp(7), dp(7), dp(7))
             setImageResource(R.drawable.ic_play)
             setColorFilter(Color.WHITE)
-            setOnClickListener { NovaMusicEngine.togglePlayPause(activity) }
         }
+        miniPlaySpinner = NovaSpiralLoaderView(activity, primaryColor = SP_GREEN, secondaryColor = Color.WHITE).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+            visibility = View.GONE
+        }
+        miniPlayBox.addView(btnMiniPlay)
+        miniPlayBox.addView(miniPlaySpinner)
         val btnMiniNext = ImageView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             setPadding(dp(5), dp(5), dp(5), dp(5))
@@ -5683,7 +5776,7 @@ class NovaSpotifyMusicUi(
             setColorFilter(Color.WHITE)
             setOnClickListener { NovaSpotifyTasteEngine.playNextSmartOrQueued(activity) }
         }
-        row.addView(ivMiniCover); row.addView(col); row.addView(btnMiniHeart); row.addView(btnMiniPlay); row.addView(btnMiniNext)
+        row.addView(ivMiniCover); row.addView(col); row.addView(btnMiniHeart); row.addView(miniPlayBox); row.addView(btnMiniNext)
 
         // GPU-only scaleX hairline bar (0% layout pass overhead!)
         miniProgressTrack = FrameLayout(activity).apply {
@@ -5712,11 +5805,14 @@ class NovaSpotifyMusicUi(
             return
         }
         miniBar.visibility = View.VISIBLE
+        val loading = NovaMusicEngine.isLoading
         tvMiniTitle.text = track.title
-        tvMiniArtist.text = track.artist
+        tvMiniArtist.text = if (loading) "Loading stream..." else track.artist
         val liked = prefs.isTrackLiked(track.id)
         btnMiniHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else SP_SUB))
         btnMiniPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        btnMiniPlay.visibility = if (loading) View.GONE else View.VISIBLE
+        miniPlaySpinner.visibility = if (loading) View.VISIBLE else View.GONE
         loadTrackThumb(ivMiniCover, track, 100)
         mainHandler.removeCallbacks(progressTicker)
         if (playing && (rootOverlay.visibility == View.VISIBLE || npVisible)) {
@@ -5945,6 +6041,311 @@ class NovaSpotifyMusicUi(
     private fun formatMs(ms: Int): String {
         val totalSec = (ms / 1000).coerceAtLeast(0)
         return String.format(Locale.ENGLISH, "%d:%02d", totalSec / 60, totalSec % 60)
+    }
+
+    // ================= SILKY FINGER-GLIDE WAVE-PRESS SCROLLVIEW (0% SCROLL INTERFERENCE!) =================
+
+    private inner class TactileWaveScrollView(ctx: Context) : ScrollView(ctx) {
+        private val tmpLoc = IntArray(2)
+        private var activeWaveRow: View? = null
+        private var lastHapticMs: Long = 0L
+
+        private fun findWaveRowUnder(group: ViewGroup, rawX: Float, rawY: Float): View? {
+            val count = group.childCount
+            for (i in 0 until count) {
+                val child = group.getChildAt(i)
+                if (child.visibility != View.VISIBLE) continue
+                if (child.tag === NOVA_WAVE_ROW_TAG) {
+                    child.getLocationOnScreen(tmpLoc)
+                    val l = tmpLoc[0]
+                    val t = tmpLoc[1]
+                    if (rawX >= l && rawX <= l + child.width && rawY >= t && rawY <= t + child.height) {
+                        return child
+                    }
+                } else if (child is ViewGroup) {
+                    child.getLocationOnScreen(tmpLoc)
+                    val t = tmpLoc[1]
+                    if (rawY < t || rawY > t + child.height) continue
+                    val found = findWaveRowUnder(child, rawX, rawY)
+                    if (found != null) return found
+                }
+            }
+            return null
+        }
+
+        private fun pressRowInward(v: View) {
+            v.animate().cancel()
+            v.animate()
+                .scaleX(0.955f)
+                .scaleY(0.955f)
+                .alpha(0.86f)
+                .setDuration(72L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+            val now = System.currentTimeMillis()
+            if (now - lastHapticMs >= 46L) {
+                lastHapticMs = now
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        }
+
+        private fun releaseRowOutward(v: View) {
+            v.animate().cancel()
+            v.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(175L)
+                .setInterpolator(OvershootInterpolator(1.75f))
+                .start()
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    val hit = findWaveRowUnder(this, ev.rawX, ev.rawY)
+                    if (hit !== activeWaveRow) {
+                        activeWaveRow?.let { releaseRowOutward(it) }
+                        activeWaveRow = hit
+                        hit?.let { pressRowInward(it) }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activeWaveRow?.let { releaseRowOutward(it) }
+                    activeWaveRow = null
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
+
+        override fun onDetachedFromWindow() {
+            activeWaveRow?.let {
+                it.animate().cancel()
+                it.scaleX = 1f
+                it.scaleY = 1f
+                it.alpha = 1f
+            }
+            activeWaveRow = null
+            super.onDetachedFromWindow()
+        }
+    }
+
+    // ================= DUAL-RING GPU SPIRAL ORBITAL LOADER + SHIMMER SKELETON =================
+
+    private class NovaSpiralLoaderView(
+        ctx: Context,
+        private val primaryColor: Int,
+        private val secondaryColor: Int
+    ) : View(ctx) {
+        private var angleDeg = 0f
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.argb(38, 255, 255, 255)
+        }
+        private val outerArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            color = primaryColor
+        }
+        private val innerArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            color = secondaryColor
+        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = primaryColor
+        }
+        private val outerRect = RectF()
+        private val innerRect = RectF()
+
+        private var spinAnim: ValueAnimator? = null
+
+        private fun syncAnimatorState() {
+            val shouldRun = isAttachedToWindow && visibility == VISIBLE
+            if (shouldRun) {
+                if (spinAnim == null) {
+                    spinAnim = ValueAnimator.ofFloat(0f, 360f).apply {
+                        duration = 1050L
+                        repeatCount = ValueAnimator.INFINITE
+                        interpolator = LinearInterpolator()
+                        addUpdateListener {
+                            angleDeg = it.animatedValue as Float
+                            invalidate()
+                        }
+                        start()
+                    }
+                } else if (spinAnim?.isRunning == false) {
+                    spinAnim?.start()
+                }
+            } else {
+                spinAnim?.cancel()
+                spinAnim = null
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            syncAnimatorState()
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            syncAnimatorState()
+        }
+
+        override fun onDetachedFromWindow() {
+            spinAnim?.cancel()
+            spinAnim = null
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val s = minOf(w, h)
+            if (s <= 4f) return
+
+            val cx = w / 2f
+            val cy = h / 2f
+            val outerStroke = (s * 0.088f).coerceIn(2.2f, 8.5f)
+            val innerStroke = (outerStroke * 0.78f).coerceAtLeast(1.8f)
+
+            trackPaint.strokeWidth = outerStroke
+            outerArcPaint.strokeWidth = outerStroke
+            innerArcPaint.strokeWidth = innerStroke
+
+            val outerR = (s / 2f) - outerStroke
+            val innerR = outerR * 0.62f
+
+            outerRect.set(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+            innerRect.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
+
+            // Base circular glass track
+            canvas.drawCircle(cx, cy, outerR, trackPaint)
+
+            // Outer glowing spiral arc (smoothly breathes 160°..245°)
+            val wave = kotlin.math.sin(Math.toRadians((angleDeg * 2f).toDouble())).toFloat()
+            val outerSweep = 200f + wave * 38f
+            canvas.drawArc(outerRect, angleDeg, outerSweep, false, outerArcPaint)
+
+            // Counter-rotating inner orbital spiral arc
+            val innerStart = -angleDeg * 1.6f + 60f
+            val innerSweep = 135f - wave * 25f
+            canvas.drawArc(innerRect, innerStart, innerSweep, false, innerArcPaint)
+
+            // Subtle pulsing center core dot
+            val coreR = (s * 0.068f) * (0.85f + 0.18f * wave)
+            canvas.drawCircle(cx, cy, coreR, dotPaint)
+        }
+    }
+
+    private fun buildSpiralLoadingScreen(
+        titleText: String,
+        subtitleText: String,
+        skeletonCount: Int,
+        accentColor: Int
+    ): LinearLayout {
+        val shimmerBars = ArrayList<View>()
+        val wrap = object : LinearLayout(activity) {
+            private var pulseAnim: ValueAnimator? = null
+            override fun onAttachedToWindow() {
+                super.onAttachedToWindow()
+                pulseAnim?.cancel()
+                pulseAnim = ValueAnimator.ofFloat(0.35f, 0.88f).apply {
+                    duration = 820L
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener { a ->
+                        val v = a.animatedValue as Float
+                        for (b in shimmerBars) b.alpha = v
+                    }
+                    start()
+                }
+            }
+            override fun onDetachedFromWindow() {
+                pulseAnim?.cancel()
+                pulseAnim = null
+                super.onDetachedFromWindow()
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), dp(18), dp(4), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        // Centered Glowing Spiral Ring Hero
+        val ringBox = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(26, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                setStroke(dp(1), Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+            }
+            addView(NovaSpiralLoaderView(activity, primaryColor = accentColor, secondaryColor = Color.WHITE).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER)
+            })
+        }
+        wrap.addView(ringBox)
+
+        wrap.addView(TextView(activity).apply {
+            text = titleText
+            setTextColor(Color.WHITE)
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        wrap.addView(TextView(activity).apply {
+            text = subtitleText
+            setTextColor(SP_SUB)
+            textSize = 11.4f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, dp(18))
+        })
+
+        // Shimmer Skeleton Song Rows Preview
+        for (i in 0 until skeletonCount) {
+            val skRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#13161E"))
+                    setStroke(dp(1), Color.parseColor("#10FFFFFF"))
+                }
+                setPadding(dp(9), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7)
+                }
+            }
+            val thumb = View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(12) }
+                background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#252A38")) }
+            }
+            val txtCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val line1 = View(activity).apply {
+                val wDp = if (i % 2 == 0) 156 else 128
+                layoutParams = LinearLayout.LayoutParams(dp(wDp), dp(12)).apply { bottomMargin = dp(8) }
+                background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.parseColor("#2A3040")) }
+            }
+            val line2 = View(activity).apply {
+                val wDp = if (i % 2 == 0) 96 else 112
+                layoutParams = LinearLayout.LayoutParams(dp(wDp), dp(9))
+                background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(Color.parseColor("#1F2432")) }
+            }
+            shimmerBars.add(thumb); shimmerBars.add(line1); shimmerBars.add(line2)
+            txtCol.addView(line1); txtCol.addView(line2)
+            skRow.addView(thumb); skRow.addView(txtCol)
+            wrap.addView(skRow)
+        }
+        return wrap
     }
 
     // Razor-Sharp Spotify / iOS Grade Precision Vector Icon Set (Clean Active-Filled + Crisp Stroke!)

@@ -3573,114 +3573,154 @@ class NovaSpotifyMusicUi(
         })
         profileTasteContent.addView(topRow)
 
-        // 2. Clean Profile Hero Card + 5-Digit Unique User ID Pill
+        // 2. Flagship Structured Profile & User ID Card (Verified Badge + Top-Right Pencil + Zero-Stretch Copy Pill!)
+        val curPlan = NovaPremiumSystem.getMusicPlan(activity)
+        val curPlanCol = NovaPremiumSystem.getPlanAccentColor(curPlan)
+        val mySpecialTag = NovaPremiumSystem.getUserSpecialTag(activity)
+        val verifiedDrawable = NovaPremiumSystem.createVerifiedBadgeDrawable(curPlan, isOwner = isAdmin)
+        val verifiedTint = NovaPremiumSystem.getVerifiedBadgeColor(curPlan, isOwner = isAdmin) ?: curPlanCol
+
         val hero = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(SP_CARD)
-                setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#1B1F2B"), Color.parseColor("#12141C"))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(
+                    dp(1),
+                    if (verifiedDrawable != null) {
+                        Color.argb(72, Color.red(verifiedTint), Color.green(verifiedTint), Color.blue(verifiedTint))
+                    } else {
+                        Color.parseColor("#24FFFFFF")
+                    }
+                )
             }
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(16), dp(15), dp(15), dp(14))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(14)
             }
         }
+
+        // Top Row: [Avatar + Glowing Ring]  [Name + Verified Badge / Compact Meta]  [Top-Right Pencil]
+        val heroTopRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        val avRing = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(60), dp(60)).apply { marginEnd = dp(13) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(SP_CARD_2)
+                setStroke(dp(2), verifiedTint)
+            }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
         val ivDp = ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(14) }
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
         clipCircle(ivDp)
         loadThumb(ivDp, prefs.devPhotoUri?.takeIf { it.isNotBlank() }, 150)
+        avRing.addView(ivDp)
 
         val pCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                topMargin = dp(3)
+                marginEnd = dp(8)
+            }
         }
-        val nameRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+
+        // Line 1: Display Name + Blue / Golden / Red Verified Seal Badge right beside name
+        val nameRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         nameRow.addView(TextView(activity).apply {
-            text = userName; setTextColor(Color.WHITE); textSize = 17.5f; setTypeface(null, Typeface.BOLD)
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            text = userName
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(176)
         })
-        if (isAdmin) {
-            nameRow.addView(TextView(activity).apply {
-                text = "OWNER"; setTextColor(Color.BLACK); textSize = 8.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
-                background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(SP_GREEN) }
-                setPadding(dp(6), dp(2), dp(6), dp(2))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
+        if (verifiedDrawable != null) {
+            nameRow.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginStart = dp(6) }
+                setImageDrawable(verifiedDrawable)
             })
         }
         pCol.addView(nameRow)
 
-        val tvIdPill = TextView(activity).apply {
-            text = "User ID • $myCode"; setTextColor(Color.WHITE); textSize = 11.5f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        }
-        val ivIdCopy = ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(7) }
-            setImageDrawable(glyph("copy", SP_GREEN))
-        }
-        val idFillSweep = View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            setBackgroundColor(SP_GREEN)
-            pivotX = 0f
-            scaleX = 0f
-            alpha = 0f
-        }
-        val idFgRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-            setPadding(dp(11), dp(6), dp(10), dp(6))
-            addView(tvIdPill); addView(ivIdCopy)
-        }
-        var idResetTask: Runnable? = null
-        val idRow = FrameLayout(activity).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(13).toFloat(); setColor(SP_CARD_2); setStroke(dp(1), Color.parseColor("#381ED760"))
+        // Line 2: Clean Single-Line Role & Special Tag Row (Zero clutter!)
+        val metaRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
             }
-            clipRounded(this, 13)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }
-            addView(idFillSweep)
-            addView(idFgRow)
-            setOnClickListener { v ->
-                if (v.width > 0) v.minimumWidth = v.width
-                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("NovaMusic User ID", myCode))
-                idResetTask?.let { mainHandler.removeCallbacks(it) }
-                idFillSweep.animate().cancel()
-                idFillSweep.pivotX = 0f
-                idFillSweep.scaleX = 0f
-                idFillSweep.alpha = 1f
-                idFillSweep.animate().scaleX(1f).setDuration(230L).setInterpolator(DecelerateInterpolator()).start()
-                tvIdPill.text = "Copied!"
-                tvIdPill.setTextColor(Color.parseColor("#0B0C10"))
-                ivIdCopy.setImageDrawable(glyph("check", Color.parseColor("#0B0C10")))
-                ivIdCopy.scaleX = 0.65f; ivIdCopy.scaleY = 0.65f
-                ivIdCopy.animate().scaleX(1f).scaleY(1f).setDuration(200L).setInterpolator(OvershootInterpolator(2.0f)).start()
-                val reset = Runnable {
-                    idFillSweep.animate().alpha(0f).scaleX(0f).setDuration(190L).start()
-                    tvIdPill.text = "User ID • $myCode"
-                    tvIdPill.setTextColor(Color.WHITE)
-                    ivIdCopy.setImageDrawable(glyph("copy", SP_GREEN))
+        }
+        if (isAdmin) {
+            metaRow.addView(TextView(activity).apply {
+                text = "OWNER"
+                setTextColor(SP_GREEN)
+                textSize = 8.8f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.08f
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(7).toFloat()
+                    setColor(Color.parseColor("#221ED760"))
+                    setStroke(dp(1), Color.parseColor("#551ED760"))
                 }
-                idResetTask = reset
-                mainHandler.postDelayed(reset, 1500L)
-            }
+                setPadding(dp(7), dp(3), dp(7), dp(3))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6)
+                }
+            })
         }
-        applySmoothSpring(idRow, 0.93f)
-        pCol.addView(idRow)
+        if (mySpecialTag.isNotBlank()) {
+            metaRow.addView(TextView(activity).apply {
+                text = mySpecialTag
+                setTextColor(curPlanCol)
+                textSize = 8.8f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.06f
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(7).toFloat()
+                    setColor(Color.argb(26, Color.red(curPlanCol), Color.green(curPlanCol), Color.blue(curPlanCol)))
+                    setStroke(dp(1), Color.argb(85, Color.red(curPlanCol), Color.green(curPlanCol), Color.blue(curPlanCol)))
+                }
+                setPadding(dp(7), dp(3), dp(7), dp(3))
+                setOnClickListener {
+                    NovaPremiumSystem.openSpecialTagPickerDialog(activity) { renderProfileTastePage() }
+                }
+            })
+        }
+        if (!isAdmin && mySpecialTag.isBlank()) {
+            metaRow.addView(TextView(activity).apply {
+                text = "NovaMusic Listener"
+                setTextColor(SP_SUB)
+                textSize = 11.5f
+            })
+        }
+        pCol.addView(metaRow)
 
+        // Top-Right Anchored Pencil Edit Button (cleanly aligned with top-right corner!)
         val btnEditProf = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(SP_CARD_2)
-                setStroke(dp(1), Color.parseColor("#381ED760"))
+                setColor(Color.parseColor("#222634"))
+                setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
             }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                setImageDrawable(glyph("pencil", SP_GREEN))
+                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                setImageDrawable(glyph("pencil", Color.WHITE))
             })
             setOnClickListener {
                 if (!NovaPremiumSystem.canEditProfile(activity)) {
@@ -3703,39 +3743,135 @@ class NovaSpotifyMusicUi(
         }
         applySmoothSpring(btnEditProf, 0.88f)
 
-        // Show Active Lifetime Plan Badge + Special Tag right inside the User ID Profile Card!
-        val curPlan = NovaPremiumSystem.getMusicPlan(activity)
-        val curPlanCol = NovaPremiumSystem.getPlanAccentColor(curPlan)
-        val mySpecialTag = NovaPremiumSystem.getUserSpecialTag(activity)
-        val tierTagRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
-        }
-        tierTagRow.addView(TextView(activity).apply {
-            text = NovaPremiumSystem.getPlanBadgeText(curPlan)
-            setTextColor(Color.parseColor("#0B0C10")); textSize = 9f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
-            background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(curPlanCol) }
-            setPadding(dp(7), dp(3), dp(7), dp(3))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
-        })
-        if (mySpecialTag.isNotBlank()) {
-            tierTagRow.addView(TextView(activity).apply {
-                text = mySpecialTag
-                setTextColor(curPlanCol); textSize = 9f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(7).toFloat()
-                    setColor(Color.argb(30, Color.red(curPlanCol), Color.green(curPlanCol), Color.blue(curPlanCol)))
-                    setStroke(dp(1), Color.argb(95, Color.red(curPlanCol), Color.green(curPlanCol), Color.blue(curPlanCol)))
-                }
-                setPadding(dp(7), dp(3), dp(7), dp(3))
-                setOnClickListener {
-                    NovaPremiumSystem.openSpecialTagPickerDialog(activity) { renderProfileTastePage() }
-                }
-            })
-        }
-        pCol.addView(tierTagRow)
+        heroTopRow.addView(avRing)
+        heroTopRow.addView(pCol)
+        heroTopRow.addView(btnEditProf)
+        hero.addView(heroTopRow)
 
-        hero.addView(ivDp); hero.addView(pCol); hero.addView(btnEditProf)
+        // Hairline Divider separating Identity from Action Bar
+        hero.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                topMargin = dp(13)
+                bottomMargin = dp(12)
+            }
+            setBackgroundColor(Color.parseColor("#16FFFFFF"))
+        })
+
+        // Bottom Structured Strip: [ ● NOVA ULTRA ]   <spacer>   [ ID • 93913  ❐ ]
+        val heroBottomRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        val planPill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.argb(28, Color.red(curPlanCol), Color.green(curPlanCol), Color.blue(curPlanCol)))
+                setStroke(dp(1), Color.argb(88, Color.red(curPlanCol), Color.green(curPlanCol), Color.blue(curPlanCol)))
+            }
+            setPadding(dp(10), dp(6), dp(11), dp(6))
+            addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(6) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(curPlanCol) }
+            })
+            addView(TextView(activity).apply {
+                text = NovaPremiumSystem.getPlanBadgeText(curPlan)
+                setTextColor(curPlanCol)
+                textSize = 10.2f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.06f
+            })
+            setOnClickListener {
+                NovaPremiumSystem.openPremiumPlansDialog(
+                    activity = activity,
+                    onUpdated = { renderProfileTastePage() },
+                    onOpenAdminGrant = if (NovaPremiumSystem.isAdminUser()) onOpenAdminGivePremium else null
+                )
+            }
+        }
+        applySmoothSpring(planPill, 0.94f)
+
+        val spacerMid = View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
+        }
+
+        // Zero-Stretch, Zero-Lag GPU Fill-Sweep + Tick Copy Pill!
+        val tvIdPill = TextView(activity).apply {
+            text = "ID • $myCode"
+            setTextColor(Color.WHITE)
+            textSize = 11.8f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        val ivIdCopy = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(7) }
+            setImageDrawable(glyph("copy", SP_GREEN))
+        }
+        val idFillSweep = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(0, 0)
+            setBackgroundColor(SP_GREEN)
+            pivotX = 0f
+            scaleX = 0f
+            alpha = 0f
+        }
+        val idFgRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            setPadding(dp(12), dp(6), dp(11), dp(6))
+            addView(tvIdPill)
+            addView(ivIdCopy)
+        }
+        var idResetTask: Runnable? = null
+        val idRow = object : FrameLayout(activity) {
+            override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                super.onLayout(changed, left, top, right, bottom)
+                idFillSweep.layout(0, 0, right - left, bottom - top)
+            }
+        }.apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(SP_CARD_2)
+                setStroke(dp(1), Color.parseColor("#381ED760"))
+            }
+            clipRounded(this, 12)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(idFillSweep)
+            addView(idFgRow)
+            setOnClickListener { v ->
+                if (v.width > 0) v.minimumWidth = v.width
+                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("NovaMusic User ID", myCode))
+                idResetTask?.let { mainHandler.removeCallbacks(it) }
+                idFillSweep.animate().cancel()
+                idFillSweep.pivotX = 0f
+                idFillSweep.scaleX = 0f
+                idFillSweep.alpha = 1f
+                idFillSweep.animate().scaleX(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
+                tvIdPill.text = "Copied!"
+                tvIdPill.setTextColor(Color.parseColor("#0B0C10"))
+                ivIdCopy.setImageDrawable(glyph("check", Color.parseColor("#0B0C10")))
+                ivIdCopy.scaleX = 0.65f; ivIdCopy.scaleY = 0.65f
+                ivIdCopy.animate().scaleX(1f).scaleY(1f).setDuration(190L).setInterpolator(OvershootInterpolator(2.0f)).start()
+                val reset = Runnable {
+                    idFillSweep.animate().alpha(0f).scaleX(0f).setDuration(180L).start()
+                    tvIdPill.text = "ID • $myCode"
+                    tvIdPill.setTextColor(Color.WHITE)
+                    ivIdCopy.setImageDrawable(glyph("copy", SP_GREEN))
+                }
+                idResetTask = reset
+                mainHandler.postDelayed(reset, 1500L)
+            }
+        }
+        applySmoothSpring(idRow, 0.93f)
+
+        heroBottomRow.addView(planPill)
+        heroBottomRow.addView(spacerMid)
+        heroBottomRow.addView(idRow)
+        hero.addView(heroBottomRow)
         profileTasteContent.addView(hero)
 
         // 2b. BRAND-NEW NOVAMUSIC PREMIUM CARD (Tap -> Opens Full Premium Plans Offer Window!)

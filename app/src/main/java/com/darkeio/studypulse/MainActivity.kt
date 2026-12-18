@@ -7074,7 +7074,8 @@ class MainActivity : AppCompatActivity() {
         val fp = NovaRebornHub.getFolderPack(this)
         val wm = NovaPremiumSystem.resolveWatermarkText(this)
         val tier = NovaPremiumSystem.getEffectiveTier(this)
-        return "${c.paletteId}|${c.useCustom}|${c.isGradient}|${c.primaryHex}|${c.secondaryHex}|${c.glassOpacityPct}|${c.glowPct}|${c.borderOpacityPct}|$eff|${g.logoMode}|${g.monogram}|${g.bgPhotoUri.hashCode()}|$chg|$ms|${pol.mediaUri.hashCode()}|${pol.mediaType}|${pol.caption}|$typo|$fp|$wm|$tier"
+        val goldOn = NovaPremiumSystem.isProGoldActive(this)
+        return "${c.paletteId}|${c.useCustom}|${c.isGradient}|${c.primaryHex}|${c.secondaryHex}|${c.glassOpacityPct}|${c.glowPct}|${c.borderOpacityPct}|$eff|${g.logoMode}|${g.monogram}|${g.bgPhotoUri.hashCode()}|$chg|$ms|${pol.mediaUri.hashCode()}|${pol.mediaType}|${pol.caption}|$typo|$fp|$wm|$tier|$goldOn"
     }
 
     private fun renderAccuratePreviewBitmapBg(ctx: Context, item: StudioWidgetCardItem): Bitmap {
@@ -8171,25 +8172,78 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        val btnProGold = TextView(this).apply {
+            fun syncGoldBtn() {
+                val hasPro = NovaPremiumSystem.hasProAccess(this@MainActivity)
+                val goldOn = NovaPremiumSystem.isProGoldActive(this@MainActivity)
+                text = when {
+                    !hasPro -> "VIP Gold (Pro)"
+                    goldOn -> "VIP Gold: ON"
+                    else -> "VIP Gold: OFF"
+                }
+                setTextColor(Color.parseColor(if (goldOn) "#0B0802" else "#FDE047"))
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    if (goldOn) intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#EAB308"))
+                    else intArrayOf(Color.parseColor("#CC141006"), Color.parseColor("#CC0A0804"))
+                ).apply {
+                    cornerRadius = dp(11).toFloat()
+                    if (!goldOn) setStroke(dp(1), Color.parseColor("#88EAB308"))
+                }
+            }
+            textSize = 10.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            syncGoldBtn()
+            setOnClickListener {
+                if (!NovaPremiumSystem.hasProAccess(this@MainActivity)) {
+                    NovaPremiumSystem.showUpgradePromptDialog(
+                        activity = this@MainActivity,
+                        featureTitle = "Brushed-Gold VIP Finish (All 36 Widgets)",
+                        reason = "Apply the luxury Brushed-Gold Metal VIP finish (Obsidian-Gold sheen, golden micro-circuits, double gold bevel frame & metallic rivets) across ALL 36 widgets with NovaPulse Pro!",
+                        recommendedTier = NovaPremiumSystem.TIER_PRO_MONTHLY
+                    ) {
+                        NovaPremiumSystem.openPremiumPlansDialog(this@MainActivity) {
+                            syncCloudAuthUiState()
+                            widgetPreviewCache.evictAll()
+                            buildWidgetGallery()
+                            refreshWidgetsAsync(force = true)
+                        }
+                    }
+                    return@setOnClickListener
+                }
+                val next = !NovaPremiumSystem.isProGoldEditionEnabled(this@MainActivity)
+                NovaPremiumSystem.setProGoldEditionEnabled(this@MainActivity, next)
+                syncGoldBtn()
+                widgetPreviewCache.evictAll()
+                buildWidgetGallery()
+                refreshWidgetsAsync(force = true)
+                Toast.makeText(
+                    this@MainActivity,
+                    if (next) "Brushed-Gold VIP Edition ON for ALL 36 widgets!" else "VIP Gold OFF — using standard palette",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
         val btnPlans = TextView(this).apply {
-            text = if (NovaPremiumSystem.hasProAccess(this@MainActivity)) "My VIP Plan" else "Upgrade (₹49+)"
-            setTextColor(Color.parseColor("#040812")); textSize = 11f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            text = if (NovaPremiumSystem.hasProAccess(this@MainActivity)) "VIP Plan" else "Upgrade"
+            setTextColor(Color.parseColor("#040812")); textSize = 10.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
             ).apply { cornerRadius = dp(11).toFloat() }
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
             setOnClickListener {
                 NovaPremiumSystem.openPremiumPlansDialog(this@MainActivity) {
                     syncCloudAuthUiState()
                     widgetPreviewCache.evictAll()
-                    renderWidgetStudioCards()
+                    buildWidgetGallery()
                     refreshWidgetsAsync(force = true)
                 }
             }
         }
-        planActRow.addView(btnWm); planActRow.addView(btnPlans)
+        planActRow.addView(btnWm); planActRow.addView(btnProGold); planActRow.addView(btnPlans)
         planBar.addView(planActRow)
         widgetGalleryContainer.addView(planBar)
 

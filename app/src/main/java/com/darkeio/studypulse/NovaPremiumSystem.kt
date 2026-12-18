@@ -144,7 +144,7 @@ object NovaPremiumSystem {
             accentHex = "#FACC15",
             highlights = listOf(
                 "Everything in Basic + UNLIMITED Home Screen Widgets",
-                "Luxury Brushed-Gold Metal VIP ID Card Widget",
+                "Brushed-Gold Metal VIP Finish on ALL 36 Widgets",
                 "Download Music (Save MP3 directly to phone storage)",
                 "All 36 Flagship Widgets + Full Studio Customization"
             )
@@ -159,7 +159,7 @@ object NovaPremiumSystem {
             accentHex = "#34D399",
             highlights = listOf(
                 "Full Pro & Customization access for 12 months (₹41/mo)",
-                "Unlimited Widgets + Brushed-Gold VIP ID Card + Save MP3",
+                "Unlimited Widgets + Brushed-Gold VIP Finish (All 36) + Save MP3",
                 "Custom Watermark + Animated Video/GIF Polaroid",
                 "Priority Cloud Sync & Future Flagship Widgets"
             )
@@ -175,7 +175,7 @@ object NovaPremiumSystem {
             highlights = listOf(
                 "One-time activation — NEVER expires",
                 "Permanent Unlimited Access to all current & future features",
-                "Exclusive LIFETIME VIP Gold Metal ID Card",
+                "Permanent Brushed-Gold Metal VIP Finish on ALL 36 Widgets",
                 "Full Customization, Save MP3 & Custom Branding forever"
             )
         )
@@ -327,6 +327,187 @@ object NovaPremiumSystem {
     fun canUseCustomMediaOnWidgets(ctx: Context): Boolean = hasBasicAccess(ctx)
     fun canCustomizeWatermark(ctx: Context): Boolean = hasBasicAccess(ctx)
     fun canDownloadMusic(ctx: Context): Boolean = hasProAccess(ctx)
+
+    // ================= PRO VIP BRUSHED-GOLD METAL EDITION (ALL 36 WIDGETS!) =================
+
+    val GOLD_BRIGHT: Int = Color.parseColor("#FEF9C3")
+    val GOLD_LIGHT: Int = Color.parseColor("#FDE047")
+    val GOLD_MID: Int = Color.parseColor("#EAB308")
+    val GOLD_WARM: Int = Color.parseColor("#CA8A04")
+    val GOLD_DEEP: Int = Color.parseColor("#854D0E")
+    val GOLD_ACCENT_SOFT: Int = Color.parseColor("#FEF08A")
+
+    /** Pro users get the full Brushed-Gold Metal VIP Edition on ALL 36 widgets by default (toggleable 1-tap in Studio). */
+    fun isProGoldEditionEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("pro_gold_all_widgets", true)
+
+    fun setProGoldEditionEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean("pro_gold_all_widgets", enabled).apply()
+    }
+
+    fun isProGoldActive(ctx: Context): Boolean =
+        hasProAccess(ctx) && isProGoldEditionEnabled(ctx)
+
+    /**
+     * Draws the signature ID-Card-grade Brushed-Gold Metal VIP interior finish inside ANY widget card:
+     * - Obsidian-gold ambient metallic sheen
+     * - Delicate golden micro-circuit traces + glowing nodes (proportionally scaled to 4x1, 4x2, 2x2 or circle)
+     * - Inner luxury brushed-gold hairline frame lifted safely above the bottom micro-watermark (zero overlap!)
+     * - 4 golden corner micro-rivets on rounded cards (or concentric gold bezel halo on circular watch dials)
+     */
+    fun drawProGoldInnerFinish(
+        canvas: Canvas,
+        rect: RectF,
+        radius: Float,
+        customClipPath: Path? = null,
+        hasWatermark: Boolean = false
+    ) {
+        val w = rect.width()
+        val h = rect.height()
+        if (w < 60f || h < 60f) return
+        val m = minOf(w, h)
+        val isCircle = customClipPath != null && radius >= m * 0.45f
+
+        // 1. Deep Obsidian-Gold ambient metallic gradient finish
+        canvas.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(
+                    Color.argb(62, 250, 204, 21),
+                    Color.argb(14, 12, 14, 22),
+                    Color.argb(44, 180, 83, 9)
+                ),
+                floatArrayOf(0f, 0.50f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // 2. Subtle golden micro-circuit traces + glowing nodes in quiet bottom-right zone
+        if (w >= 140f && h >= 110f && !isCircle) {
+            val traceW = (m * 0.0032f).coerceIn(1.2f, 2.2f)
+            val traceP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                this.strokeWidth = traceW
+                this.color = Color.argb(36, 253, 224, 71)
+            }
+            val nodeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.FILL
+                this.color = Color.argb(56, 253, 224, 71)
+            }
+            val t1 = Path().apply {
+                moveTo(rect.left + w * 0.62f, rect.top + h * 0.80f)
+                lineTo(rect.left + w * 0.71f, rect.top + h * 0.69f)
+                lineTo(rect.left + w * 0.71f, rect.top + h * 0.55f)
+                lineTo(rect.left + w * 0.82f, rect.top + h * 0.44f)
+            }
+            val t2 = Path().apply {
+                moveTo(rect.left + w * 0.74f, rect.top + h * 0.80f)
+                lineTo(rect.left + w * 0.82f, rect.top + h * 0.70f)
+                lineTo(rect.left + w * 0.91f, rect.top + h * 0.70f)
+            }
+            val t3 = Path().apply {
+                moveTo(rect.left + w * 0.52f, rect.top + h * 0.80f)
+                lineTo(rect.left + w * 0.59f, rect.top + h * 0.71f)
+                lineTo(rect.left + w * 0.59f, rect.top + h * 0.61f)
+            }
+            canvas.drawPath(t1, traceP)
+            canvas.drawPath(t2, traceP)
+            canvas.drawPath(t3, traceP)
+            val nR = (m * 0.0056f).coerceIn(2.0f, 3.6f)
+            canvas.drawCircle(rect.left + w * 0.82f, rect.top + h * 0.44f, nR, nodeP)
+            canvas.drawCircle(rect.left + w * 0.91f, rect.top + h * 0.70f, nR, nodeP)
+            canvas.drawCircle(rect.left + w * 0.59f, rect.top + h * 0.61f, nR * 0.88f, nodeP)
+        }
+
+        // 3. Soft warm golden corner aura in top-left
+        val auraR = maxOf(w, h) * 0.36f
+        canvas.drawCircle(rect.left + w * 0.16f, rect.top + h * 0.22f, auraR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.shader = RadialGradient(
+                rect.left + w * 0.16f, rect.top + h * 0.22f, auraR,
+                Color.argb(46, 250, 204, 21),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        })
+
+        // 4. Inner luxury brushed-gold metallic hairline frame + corner micro-rivets
+        val frameStroke = (m * 0.0034f).coerceIn(1.3f, 2.2f)
+        if (isCircle) {
+            val insetR = (m / 2f) - (m * 0.032f).coerceIn(6f, 16f)
+            if (insetR > 20f) {
+                canvas.drawCircle(rect.centerX(), rect.centerY(), insetR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = frameStroke
+                    this.shader = LinearGradient(
+                        rect.left, rect.top, rect.right, rect.bottom,
+                        intArrayOf(GOLD_LIGHT, Color.argb(85, 255, 255, 255), GOLD_MID, GOLD_DEEP),
+                        floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
+            }
+        } else if (customClipPath == null && w >= 120f && h >= 100f) {
+            val insetSide = (m * 0.036f).coerceIn(6f, 20f)
+            val insetTop = (m * 0.036f).coerceIn(6f, 20f)
+            val insetBot = if (hasWatermark) (m * 0.062f).coerceIn(14f, 34f) else insetTop
+            val innerR = RectF(
+                rect.left + insetSide,
+                rect.top + insetTop,
+                rect.right - insetSide,
+                rect.bottom - insetBot
+            )
+            if (innerR.width() > 40f && innerR.height() > 40f) {
+                val inRad = (radius - insetSide * 0.62f).coerceAtLeast(8f)
+                canvas.drawRoundRect(innerR, inRad, inRad, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = frameStroke
+                    this.shader = LinearGradient(
+                        innerR.left, innerR.top, innerR.right, innerR.bottom,
+                        intArrayOf(GOLD_LIGHT, Color.argb(80, 255, 255, 255), GOLD_MID, GOLD_DEEP),
+                        floatArrayOf(0f, 0.34f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
+                // Subtle golden corner micro-rivets on spacious cards
+                if (w >= 200f && h >= 170f) {
+                    val rvOff = (m * 0.024f).coerceIn(7f, 14f)
+                    val rvR = (m * 0.0055f).coerceIn(1.8f, 3.2f)
+                    val rvPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(165, 254, 240, 138) }
+                    canvas.drawCircle(innerR.left + rvOff, innerR.top + rvOff, rvR, rvPaint)
+                    canvas.drawCircle(innerR.right - rvOff, innerR.top + rvOff, rvR, rvPaint)
+                    canvas.drawCircle(innerR.left + rvOff, innerR.bottom - rvOff, rvR, rvPaint)
+                    canvas.drawCircle(innerR.right - rvOff, innerR.bottom - rvOff, rvR, rvPaint)
+                }
+            }
+        }
+    }
+
+    /**
+     * Draws the crisp 4-stop Brushed-Gold Metal outer bevel rim around ANY widget shell!
+     */
+    fun drawProGoldOuterRim(
+        canvas: Canvas,
+        rect: RectF,
+        radius: Float,
+        strokeW: Float,
+        customClipPath: Path? = null
+    ) {
+        val rimP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            this.strokeWidth = strokeW.coerceIn(2.0f, 4.2f)
+            this.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(GOLD_BRIGHT, GOLD_MID, GOLD_DEEP, GOLD_LIGHT),
+                floatArrayOf(0f, 0.36f, 0.70f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        if (customClipPath != null) {
+            canvas.drawPath(customClipPath, rimP)
+        } else {
+            canvas.drawRoundRect(rect, radius, radius, rimP)
+        }
+    }
 
     // ================= ACTIVE HOME SCREEN WIDGET COUNTER (CACHED FOR ZERO LAG) =================
 
@@ -1308,7 +1489,7 @@ object NovaPremiumSystem {
             "Up to 5 Active Home Screen Widgets — Basic ₹49/mo"
         ) else listOf(
             "UNLIMITED Home Screen Widgets + Full Customization",
-            "Luxury Brushed-Gold Metal VIP ID Card Widget",
+            "Brushed-Gold Metal VIP Finish on ALL 36 Widgets",
             "Download Music (Save MP3 offline) directly to phone",
             "Pro ₹99/mo  •  Yearly ₹499/yr  •  Lifetime ₹9,999"
         )
@@ -1535,7 +1716,7 @@ object NovaPremiumSystem {
         addMatrixRow("Home Slots", "3 Max", "5 Max", "Unlimited")
         addMatrixRow("Customization", "Locked", "Full", "Full")
         addMatrixRow("Custom Watermark", "Locked", "Yes", "Yes")
-        addMatrixRow("VIP Gold ID & MP3", "—", "—", "Yes")
+        addMatrixRow("All-36 Gold VIP & MP3", "—", "—", "Yes")
         root.addView(matrixCard)
 
         for (plan in ALL_PLANS) {

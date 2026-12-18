@@ -543,6 +543,22 @@ object NovaPremiumWidgetsHub {
         val effId = NovaWidgetEffectsEngine.getActiveEffectId(ctx)
         val isWhite = effId == "snow_white_frost"
         val cfg = NovaWidgetEffectsEngine.getWidgetColorConfig(ctx)
+        val proGold = NovaPremiumSystem.isProGoldActive(ctx) && !isWhite
+        if (proGold) {
+            return StylePack(
+                c1 = NovaPremiumSystem.GOLD_ACCENT_SOFT,
+                c2 = NovaPremiumSystem.GOLD_MID,
+                bg1 = NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#181308"), cfg.glassOpacityPct),
+                bgMid = NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#0A0804"), cfg.glassOpacityPct),
+                bg2 = NovaWidgetEffectsEngine.applyGlassAlpha(Color.parseColor("#130E05"), cfg.glassOpacityPct),
+                isWhite = false,
+                isNothing = false,
+                textMain = Color.WHITE,
+                textSub = Color.parseColor("#FDE68A"),
+                effId = effId,
+                cfg = cfg
+            )
+        }
         val (c1, c2) = NovaWidgetEffectsEngine.resolveAccentPair(
             ctx,
             Color.parseColor("#F8FAFC"),
@@ -707,6 +723,12 @@ object NovaPremiumWidgetsHub {
             c.restore()
         }
 
+        val proGoldShell = NovaPremiumSystem.isProGoldActive(ctx) && !(sp.isWhite && bgPhoto == null)
+        val hasActiveWm = showWatermark && NovaPremiumSystem.resolveWatermarkText(ctx).isNotBlank()
+        if (proGoldShell) {
+            NovaPremiumSystem.drawProGoldInnerFinish(c, rect, radius, customClipPath, hasWatermark = hasActiveWm)
+        }
+
         drawContent(c)
 
         if (showWatermark) {
@@ -732,23 +754,28 @@ object NovaPremiumWidgetsHub {
 
         c.restore()
 
-        val rimAlpha = ((sp.cfg.borderOpacityPct * 220) / 100).coerceIn(0, 230)
-        if (rimAlpha > 6) {
-            val rimW = (minOf(rect.width(), rect.height()) * 0.0056f).coerceIn(1.8f, 3.0f)
-            c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE
-                this.strokeWidth = rimW
-                this.shader = LinearGradient(
-                    rect.left, rect.top, rect.right, rect.bottom,
-                    intArrayOf(
-                        Color.argb(rimAlpha, 255, 255, 255),
-                        Color.argb((rimAlpha * 0.72f).toInt(), Color.red(sp.c1), Color.green(sp.c1), Color.blue(sp.c1)),
-                        Color.argb((rimAlpha * 0.85f).toInt(), Color.red(sp.c2), Color.green(sp.c2), Color.blue(sp.c2))
-                    ),
-                    floatArrayOf(0f, 0.48f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            })
+        if (proGoldShell) {
+            val goldRimW = (minOf(rect.width(), rect.height()) * 0.0066f).coerceIn(2.2f, 3.6f)
+            NovaPremiumSystem.drawProGoldOuterRim(c, rect, radius, goldRimW, customClipPath)
+        } else {
+            val rimAlpha = ((sp.cfg.borderOpacityPct * 220) / 100).coerceIn(0, 230)
+            if (rimAlpha > 6) {
+                val rimW = (minOf(rect.width(), rect.height()) * 0.0056f).coerceIn(1.8f, 3.0f)
+                c.drawPath(clip, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.STROKE
+                    this.strokeWidth = rimW
+                    this.shader = LinearGradient(
+                        rect.left, rect.top, rect.right, rect.bottom,
+                        intArrayOf(
+                            Color.argb(rimAlpha, 255, 255, 255),
+                            Color.argb((rimAlpha * 0.72f).toInt(), Color.red(sp.c1), Color.green(sp.c1), Color.blue(sp.c1)),
+                            Color.argb((rimAlpha * 0.85f).toInt(), Color.red(sp.c2), Color.green(sp.c2), Color.blue(sp.c2))
+                        ),
+                        floatArrayOf(0f, 0.48f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                })
+            }
         }
     }
 
@@ -1817,8 +1844,9 @@ object NovaPremiumWidgetsHub {
         val cardW = w * 0.80f; val cardH = h * 0.80f
         val cardR = m * 0.115f
 
+        val proGoldPrism = NovaPremiumSystem.isProGoldActive(ctx)
         val frontBmp = loadSampledPhoto(ctx, uris[idx], cardW.toInt().coerceAtLeast(380), cardH.toInt().coerceAtLeast(380))
-        val bleedCol = if (frontBmp != null) extractDominantGlowColor(frontBmp, st.c2) else st.c2
+        val bleedCol = if (proGoldPrism) NovaPremiumSystem.GOLD_MID else if (frontBmp != null) extractDominantGlowColor(frontBmp, st.c2) else st.c2
 
         c.drawCircle(cx, cy, m * 0.49f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.shader = RadialGradient(cx, cy, m * 0.49f, Color.argb(155, Color.red(bleedCol), Color.green(bleedCol), Color.blue(bleedCol)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
@@ -1854,8 +1882,18 @@ object NovaPremiumWidgetsHub {
             c.restore()
 
             c.drawPath(cp, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE; this.strokeWidth = if (isFront) 3.6f else 2.6f
-                this.color = Color.argb(borderAl, 255, 255, 255)
+                this.style = Paint.Style.STROKE; this.strokeWidth = if (isFront) (if (proGoldPrism) 4.4f else 3.6f) else 2.6f
+                if (proGoldPrism) {
+                    this.shader = LinearGradient(
+                        cr.left, cr.top, cr.right, cr.bottom,
+                        intArrayOf(NovaPremiumSystem.GOLD_BRIGHT, NovaPremiumSystem.GOLD_MID, NovaPremiumSystem.GOLD_DEEP, NovaPremiumSystem.GOLD_LIGHT),
+                        floatArrayOf(0f, 0.36f, 0.70f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    this.alpha = borderAl
+                } else {
+                    this.color = Color.argb(borderAl, 255, 255, 255)
+                }
             })
             c.restore()
         }
@@ -1978,6 +2016,7 @@ object NovaPremiumWidgetsHub {
         val fgSub = if (hasBg) Color.parseColor("#CBD5E1") else st.textSub
 
         val isVip = NovaPremiumSystem.hasProAccess(ctx)
+        val proGoldShellDone = NovaPremiumSystem.isProGoldActive(ctx) && !(st.isWhite && !hasBg)
         val isBasic = NovaPremiumSystem.hasBasicAccess(ctx)
         val isFounder = NovaPremiumSystem.isAdminUser() && NovaPremiumSystem.getAdminPreviewOverride(ctx) == "real"
         val isLife = NovaPremiumSystem.isLifetimeVip(ctx)
@@ -2005,7 +2044,7 @@ object NovaPremiumWidgetsHub {
             scrimAlpha = if (isVip) 184 else 165,
             showWatermark = true
         ) { canvas ->
-            if (isVip) {
+            if (isVip && !proGoldShellDone) {
                 canvas.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     this.shader = LinearGradient(
                         rect.left, rect.top, rect.right, rect.bottom,
@@ -2070,7 +2109,7 @@ object NovaPremiumWidgetsHub {
                 rect.bottom - innerBottom
             )
 
-            if (isVip) {
+            if (isVip && !proGoldShellDone) {
                 canvas.drawRoundRect(
                     RectF(rect.left + 2f, rect.top + 2f, rect.right - 2f, rect.bottom - 2f),
                     m * 0.132f, m * 0.132f,

@@ -31,6 +31,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -156,7 +157,7 @@ object NovaRebornHub {
             issueTag = p.getString("pol_issue", "ISSUE 01")?.takeIf { it.isNotBlank() } ?: "ISSUE 01",
             caption = p.getString("pol_cap", "WINTER FRAME")?.takeIf { it.isNotBlank() } ?: "WINTER FRAME",
             dateStamp = p.getString("pol_date", "") ?: "",
-            flipMs = p.getInt("pol_flip", 180).coerceIn(100, 450)
+            flipMs = p.getInt("pol_flip", 85).coerceIn(65, 260)
         )
     }
 
@@ -167,7 +168,7 @@ object NovaRebornHub {
             .putString("pol_issue", cfg.issueTag.trim().ifBlank { "ISSUE 01" })
             .putString("pol_cap", cfg.caption.trim().ifBlank { "WINTER FRAME" })
             .putString("pol_date", cfg.dateStamp.trim())
-            .putInt("pol_flip", cfg.flipMs.coerceIn(100, 450))
+            .putInt("pol_flip", cfg.flipMs.coerceIn(65, 260))
             .apply()
     }
 
@@ -735,14 +736,15 @@ object NovaRebornHub {
     }
 
     /**
-     * Extracts 6 crisp rounded-corner motion frames from ANY Video (.mp4/.webm) or Animated GIF (.gif)!
-     * 180x144 ARGB_8888 x 6 frames stays ultra-light and 100% safe under Android's RemoteViews Binder cap.
+     * Extracts 16 consecutive real-time video frames (~100ms apart using OPTION_CLOSEST) from ANY Video (.mp4/.webm)
+     * or Animated GIF (.gif) so it plays like a genuinely smooth looping video clip instead of a choppy slideshow!
+     * 176x140 ARGB_8888 x 16 frames = ~1.58 MB total -> crisp rounded viewfinder & safe on Android 12-15.
      */
     @Suppress("DEPRECATION")
-    fun extractMotionFrames(ctx: Context, uriStr: String, mediaType: String, frameCount: Int = 6): List<Bitmap> {
+    fun extractMotionFrames(ctx: Context, uriStr: String, mediaType: String, frameCount: Int = 16): List<Bitmap> {
         if (uriStr.isBlank()) return emptyList()
         val st = NovaPremiumWidgetsHub.resolveStyle(ctx)
-        val targetW = 180; val targetH = 144
+        val targetW = 176; val targetH = 140
         val uri = Uri.parse(uriStr)
         val out = mutableListOf<Bitmap>()
 
@@ -750,14 +752,32 @@ object NovaRebornHub {
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(ctx, uri)
-                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(600L) ?: 4000L
-                val windowMs = durMs.coerceAtMost(14_000L)
+                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(600L) ?: 2400L
+                // Sample a tight real-time continuous 1.6s motion window (NOT 14s keyframe jumps!)
+                val startMs = if (durMs > 2600L) 300L else 0L
+                val clipMs = (durMs - startMs).coerceIn(700L, 1750L)
+                val stepMs = clipMs.toFloat() / frameCount.coerceAtLeast(1).toFloat()
                 for (i in 0 until frameCount) {
-                    val tUs = (((windowMs * i) / frameCount.coerceAtLeast(1)) + 120L) * 1000L
-                    val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                        retriever.getScaledFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 280, 280)
-                    } else {
-                        retriever.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    val tUs = (startMs + (stepMs * i).toLong()) * 1000L
+                    var raw = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            retriever.getScaledFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST, 260, 260)
+                        } else {
+                            retriever.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        }
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (raw == null) {
+                        raw = try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                retriever.getScaledFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 260, 260)
+                            } else {
+                                retriever.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            }
+                        } catch (_: Throwable) {
+                            null
+                        }
                     }
                     if (raw != null) {
                         out.add(centerCropToFrame(raw, targetW, targetH, st.c2, isMotion = true))
@@ -789,12 +809,13 @@ object NovaRebornHub {
                 if (bytes != null && bytes.isNotEmpty()) {
                     val movie = Movie.decodeByteArray(bytes, 0, bytes.size)
                     if (movie != null && movie.width() > 0 && movie.height() > 0) {
-                        val dur = movie.duration().let { if (it > 0) it else 1200 }
+                        val dur = movie.duration().let { if (it > 0) it else 1400 }
+                        val clipDur = dur.coerceAtMost(2400)
                         val mw = movie.width(); val mh = movie.height()
                         val temp = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
                         val tc = Canvas(temp)
                         for (i in 0 until frameCount) {
-                            val t = (dur * i) / frameCount.coerceAtLeast(1)
+                            val t = (clipDur * i) / frameCount.coerceAtLeast(1)
                             movie.setTime(t)
                             temp.eraseColor(Color.BLACK)
                             movie.draw(tc, 0f, 0f)
@@ -1138,16 +1159,36 @@ class PolaroidMotionWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val a = intent.action ?: return
-        if (a == BootReceiver.ACTION_REFRESH_WIDGETS || a == Intent.ACTION_DATE_CHANGED) updateAll(context)
+        if (a == BootReceiver.ACTION_REFRESH_WIDGETS || a == Intent.ACTION_DATE_CHANGED) {
+            val pr = goAsync()
+            val appCtx = context.applicationContext
+            decodeExecutor.execute {
+                try { updateAll(appCtx) } finally { try { pr.finish() } catch (_: Throwable) {} }
+            }
+        }
     }
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        updateSingle(context, appWidgetManager, appWidgetId)
+        val pr = goAsync()
+        val appCtx = context.applicationContext
+        decodeExecutor.execute {
+            try { updateSingle(appCtx, appWidgetManager, appWidgetId) } finally { try { pr.finish() } catch (_: Throwable) {} }
+        }
     }
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        for (id in appWidgetIds) updateSingle(context, appWidgetManager, id)
+        val pr = goAsync()
+        val appCtx = context.applicationContext
+        decodeExecutor.execute {
+            try {
+                for (id in appWidgetIds) updateSingle(appCtx, appWidgetManager, id)
+            } finally {
+                try { pr.finish() } catch (_: Throwable) {}
+            }
+        }
     }
     companion object {
+        private val decodeExecutor = Executors.newSingleThreadExecutor()
+
         fun updateAll(ctx: Context) {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, PolaroidMotionWidgetProvider::class.java))) updateSingle(ctx, m, id)
@@ -1164,18 +1205,20 @@ class PolaroidMotionWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.ivPolaroidReticle, View.GONE)
 
                 val isMotion = cfg.mediaUri.isNotBlank() && (cfg.mediaType == "video" || cfg.mediaType == "gif")
-                val frames = if (isMotion) NovaRebornHub.extractMotionFrames(ctx, cfg.mediaUri, cfg.mediaType, frameCount = 6) else emptyList()
+                val frames = if (isMotion) NovaRebornHub.extractMotionFrames(ctx, cfg.mediaUri, cfg.mediaType, frameCount = 16) else emptyList()
 
                 if (frames.size >= 2) {
-                    views.setTextViewText(R.id.tvPolaroidMode, if (cfg.mediaType == "video") "VIDEO" else "GIF")
+                    views.setTextViewText(R.id.tvPolaroidMode, if (cfg.mediaType == "video") "LIVE VID" else "LIVE GIF")
                     views.setViewVisibility(R.id.ivPolaroidStatic, View.GONE)
                     views.setViewVisibility(R.id.vfPolaroidMotion, View.VISIBLE)
-                    views.setInt(R.id.vfPolaroidMotion, "setFlipInterval", cfg.flipMs.coerceIn(100, 450))
+                    views.setInt(R.id.vfPolaroidMotion, "setFlipInterval", cfg.flipMs.coerceIn(65, 260))
                     val fIds = intArrayOf(
-                        R.id.ivPolaroidF0, R.id.ivPolaroidF1, R.id.ivPolaroidF2,
-                        R.id.ivPolaroidF3, R.id.ivPolaroidF4, R.id.ivPolaroidF5
+                        R.id.ivPolaroidF0, R.id.ivPolaroidF1, R.id.ivPolaroidF2, R.id.ivPolaroidF3,
+                        R.id.ivPolaroidF4, R.id.ivPolaroidF5, R.id.ivPolaroidF6, R.id.ivPolaroidF7,
+                        R.id.ivPolaroidF8, R.id.ivPolaroidF9, R.id.ivPolaroidF10, R.id.ivPolaroidF11,
+                        R.id.ivPolaroidF12, R.id.ivPolaroidF13, R.id.ivPolaroidF14, R.id.ivPolaroidF15
                     )
-                    for (i in 0 until 6) {
+                    for (i in fIds.indices) {
                         val fb = frames[i % frames.size]
                         views.setImageViewBitmap(fIds[i], fb)
                     }

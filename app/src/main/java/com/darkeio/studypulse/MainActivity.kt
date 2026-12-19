@@ -1501,6 +1501,19 @@ class MainActivity : AppCompatActivity() {
             color = tintColor
             style = Paint.Style.FILL
         }
+        private val tmpPath = Path()
+        private val tmpRect = RectF()
+        private val gearStrokePaint = Paint(strokePaint).apply { strokeWidth = 1.75f }
+        private val dimStrokePaint = Paint(strokePaint).apply { alpha = 185; strokeWidth = 1.85f }
+        private inline fun path(build: Path.() -> Unit): Path {
+            tmpPath.reset()
+            tmpPath.build()
+            return tmpPath
+        }
+        private fun rect(l: Float, t: Float, r: Float, b: Float): RectF {
+            tmpRect.set(l, t, r, b)
+            return tmpRect
+        }
 
         override fun draw(canvas: Canvas) {
             val b = bounds
@@ -1533,7 +1546,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawLine(5f, 12f, 19f, 12f, strokePaint)
                 }
                 "chevron_right" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(9f, 6f)
                         lineTo(15.5f, 12f)
                         lineTo(9f, 18f)
@@ -1541,7 +1554,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p, strokePaint)
                 }
                 "chevron_down" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(6.5f, 9.5f)
                         lineTo(12f, 15f)
                         lineTo(17.5f, 9.5f)
@@ -1549,7 +1562,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p, strokePaint)
                 }
                 "chevron_up" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(6.5f, 14.5f)
                         lineTo(12f, 9f)
                         lineTo(17.5f, 14.5f)
@@ -1557,7 +1570,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p, strokePaint)
                 }
                 "back" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(15f, 6f)
                         lineTo(8.5f, 12f)
                         lineTo(15f, 18f)
@@ -1566,13 +1579,13 @@ class MainActivity : AppCompatActivity() {
                 }
                 "download" -> {
                     canvas.drawLine(12f, 4f, 12f, 15f, strokePaint)
-                    val arrow = Path().apply {
+                    val arrow = path {
                         moveTo(7.8f, 11.2f)
                         lineTo(12f, 15.5f)
                         lineTo(16.2f, 11.2f)
                     }
                     canvas.drawPath(arrow, strokePaint)
-                    val tray = Path().apply {
+                    val tray = path {
                         moveTo(5f, 17.5f)
                         lineTo(5f, 19.5f)
                         lineTo(19f, 19.5f)
@@ -1581,7 +1594,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(tray, strokePaint)
                 }
                 "heart_outline", "heart_filled" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(12f, 20f)
                         cubicTo(5f, 14.8f, 3f, 10.6f, 3f, 7.8f)
                         cubicTo(3f, 4.9f, 5.4f, 3.2f, 8.1f, 3.2f)
@@ -1594,7 +1607,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p, if (kind == "heart_filled") fillPaint else strokePaint)
                 }
                 "star", "star_outline" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(12f, 2.8f)
                         lineTo(14.8f, 8.5f)
                         lineTo(21f, 9.4f)
@@ -1615,7 +1628,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawLine(12f, 12f, 15.2f, 14f, strokePaint)
                 }
                 "pdf_doc" -> {
-                    val doc = Path().apply {
+                    val doc = path {
                         moveTo(6f, 3f)
                         lineTo(14.5f, 3f)
                         lineTo(18.5f, 7f)
@@ -1628,7 +1641,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawLine(9f, 16f, 14f, 16f, strokePaint)
                 }
                 "sparkle" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(12f, 2.5f)
                         lineTo(14.4f, 9.6f)
                         lineTo(21.5f, 12f)
@@ -1642,13 +1655,13 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p, fillPaint)
                 }
                 "grid" -> {
-                    canvas.drawRoundRect(RectF(4f, 4f, 10.5f, 10.5f), 1.8f, 1.8f, strokePaint)
-                    canvas.drawRoundRect(RectF(13.5f, 4f, 20f, 10.5f), 1.8f, 1.8f, strokePaint)
-                    canvas.drawRoundRect(RectF(4f, 13.5f, 10.5f, 20f), 1.8f, 1.8f, strokePaint)
-                    canvas.drawRoundRect(RectF(13.5f, 13.5f, 20f, 20f), 1.8f, 1.8f, strokePaint)
+                    canvas.drawRoundRect(rect(4f, 4f, 10.5f, 10.5f), 1.8f, 1.8f, strokePaint)
+                    canvas.drawRoundRect(rect(13.5f, 4f, 20f, 10.5f), 1.8f, 1.8f, strokePaint)
+                    canvas.drawRoundRect(rect(4f, 13.5f, 10.5f, 20f), 1.8f, 1.8f, strokePaint)
+                    canvas.drawRoundRect(rect(13.5f, 13.5f, 20f, 20f), 1.8f, 1.8f, strokePaint)
                 }
                 "music" -> {
-                    val stem = Path().apply {
+                    val stem = path {
                         moveTo(9f, 17.5f)
                         lineTo(9f, 6.2f)
                         lineTo(19f, 4.2f)
@@ -1659,22 +1672,22 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawCircle(16.8f, 15.5f, 2.5f, fillPaint)
                 }
                 "phone" -> {
-                    canvas.drawRoundRect(RectF(6.5f, 3f, 17.5f, 21f), 2.5f, 2.5f, strokePaint)
+                    canvas.drawRoundRect(rect(6.5f, 3f, 17.5f, 21f), 2.5f, 2.5f, strokePaint)
                     canvas.drawCircle(12f, 18f, 1.1f, fillPaint)
                 }
                 "eq" -> {
-                    canvas.drawRoundRect(RectF(4f, 11f, 7.5f, 20f), 1.5f, 1.5f, fillPaint)
-                    canvas.drawRoundRect(RectF(10.2f, 4.5f, 13.8f, 20f), 1.5f, 1.5f, fillPaint)
-                    canvas.drawRoundRect(RectF(16.5f, 8.5f, 20f, 20f), 1.5f, 1.5f, fillPaint)
+                    canvas.drawRoundRect(rect(4f, 11f, 7.5f, 20f), 1.5f, 1.5f, fillPaint)
+                    canvas.drawRoundRect(rect(10.2f, 4.5f, 13.8f, 20f), 1.5f, 1.5f, fillPaint)
+                    canvas.drawRoundRect(rect(16.5f, 8.5f, 20f, 20f), 1.5f, 1.5f, fillPaint)
                 }
                 "shuffle" -> {
-                    val p1 = Path().apply {
+                    val p1 = path {
                         moveTo(4f, 7f)
                         lineTo(9f, 7f)
                         lineTo(15f, 17f)
                         lineTo(20f, 17f)
                     }
-                    val p2 = Path().apply {
+                    val p2 = path {
                         moveTo(4f, 17f)
                         lineTo(9f, 17f)
                         lineTo(15f, 7f)
@@ -1684,14 +1697,14 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p2, strokePaint)
                 }
                 "api" -> {
-                    canvas.drawRoundRect(RectF(4f, 5f, 20f, 10.5f), 2f, 2f, strokePaint)
-                    canvas.drawRoundRect(RectF(4f, 13.5f, 20f, 19f), 2f, 2f, strokePaint)
+                    canvas.drawRoundRect(rect(4f, 5f, 20f, 10.5f), 2f, 2f, strokePaint)
+                    canvas.drawRoundRect(rect(4f, 13.5f, 20f, 19f), 2f, 2f, strokePaint)
                     canvas.drawCircle(7.5f, 7.8f, 1.1f, fillPaint)
                     canvas.drawCircle(7.5f, 16.3f, 1.1f, fillPaint)
                 }
                 "pyq_book" -> {
                     // Distinct Exam Paper + Checkmark Sheet icon (completely distinct from Study open book!)
-                    val sheet = Path().apply {
+                    val sheet = path {
                         moveTo(6f, 3.5f)
                         lineTo(14.5f, 3.5f)
                         lineTo(18.5f, 7.5f)
@@ -1703,7 +1716,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(sheet, strokePaint)
                     canvas.drawLine(9f, 9.2f, 14.8f, 9.2f, strokePaint)
                     canvas.drawLine(9f, 13f, 12.6f, 13f, strokePaint)
-                    val tick = Path().apply {
+                    val tick = path {
                         moveTo(13.8f, 16.8f)
                         lineTo(16f, 19f)
                         lineTo(20.5f, 14.2f)
@@ -1711,7 +1724,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(tick, strokePaint)
                 }
                 "bell" -> {
-                    val bellPath = Path().apply {
+                    val bellPath = path {
                         moveTo(18f, 8f)
                         cubicTo(18f, 4.7f, 15.3f, 2.5f, 12f, 2.5f)
                         cubicTo(8.7f, 2.5f, 6f, 4.7f, 6f, 8f)
@@ -1723,7 +1736,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawLine(10f, 19.5f, 14f, 19.5f, strokePaint)
                 }
                 "system_bolt" -> {
-                    val hex = Path().apply {
+                    val hex = path {
                         moveTo(12f, 2.5f)
                         lineTo(20f, 7.2f)
                         lineTo(20f, 16.8f)
@@ -1733,7 +1746,7 @@ class MainActivity : AppCompatActivity() {
                         close()
                     }
                     canvas.drawPath(hex, strokePaint)
-                    val bolt = Path().apply {
+                    val bolt = path {
                         moveTo(13.2f, 6.8f)
                         lineTo(8.8f, 12.6f)
                         lineTo(12.2f, 12.6f)
@@ -1746,7 +1759,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 "settings_gear" -> {
                     // Authentic 8-Tooth Precision Settings Cogwheel (zero sniper-scope crosshair!)
-                    val gearPath = Path()
+                    val gearPath = tmpPath.apply { reset() }
                     val outerR = 9.3f
                     val innerR = 7.0f
                     for (t in 0 until 8) {
@@ -1769,12 +1782,11 @@ class MainActivity : AppCompatActivity() {
                         gearPath.lineTo(x4, y4)
                     }
                     gearPath.close()
-                    val gearStroke = Paint(strokePaint).apply { strokeWidth = 1.75f }
-                    canvas.drawPath(gearPath, gearStroke)
-                    canvas.drawCircle(12f, 12f, 3.1f, gearStroke)
+                    canvas.drawPath(gearPath, gearStrokePaint)
+                    canvas.drawCircle(12f, 12f, 3.1f, gearStrokePaint)
                 }
                 "shield_admin" -> {
-                    val sh = Path().apply {
+                    val sh = path {
                         moveTo(12f, 3.2f)
                         lineTo(18.8f, 5.8f)
                         lineTo(18.8f, 11.4f)
@@ -1784,7 +1796,7 @@ class MainActivity : AppCompatActivity() {
                         close()
                     }
                     canvas.drawPath(sh, strokePaint)
-                    val tick = Path().apply {
+                    val tick = path {
                         moveTo(9.1f, 12.1f)
                         lineTo(11.2f, 14.2f)
                         lineTo(15.2f, 9.8f)
@@ -1792,7 +1804,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(tick, strokePaint)
                 }
                 "home_outline" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(3.8f, 10.6f); lineTo(12f, 3.8f); lineTo(20.2f, 10.6f)
                         lineTo(20.2f, 19.6f); lineTo(14.5f, 19.6f); lineTo(14.5f, 14.4f)
                         lineTo(9.5f, 14.4f); lineTo(9.5f, 19.6f); lineTo(3.8f, 19.6f); close()
@@ -1800,7 +1812,7 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p, strokePaint)
                 }
                 "home_filled" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(3.5f, 10.4f); lineTo(12f, 3.4f); lineTo(20.5f, 10.4f)
                         lineTo(20.5f, 19.8f); lineTo(14.6f, 19.8f); lineTo(14.6f, 14.2f)
                         lineTo(9.4f, 14.2f); lineTo(9.4f, 19.8f); lineTo(3.5f, 19.8f); close()
@@ -1808,13 +1820,13 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p, fillPaint)
                 }
                 "study_book" -> {
-                    val left = Path().apply {
+                    val left = path {
                         moveTo(12f, 6.2f)
                         cubicTo(9.8f, 4.8f, 6.4f, 4.8f, 3.8f, 5.8f)
                         lineTo(3.8f, 18.2f)
                         cubicTo(6.4f, 17.2f, 9.8f, 17.2f, 12f, 18.8f)
                     }
-                    val right = Path().apply {
+                    val right = path {
                         moveTo(12f, 6.2f)
                         cubicTo(14.2f, 4.8f, 17.6f, 4.8f, 20.2f, 5.8f)
                         lineTo(20.2f, 18.2f)
@@ -1825,13 +1837,13 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawLine(12f, 6.2f, 12f, 18.8f, strokePaint)
                 }
                 "grid_filled" -> {
-                    canvas.drawRoundRect(RectF(3.6f, 3.6f, 10.6f, 10.6f), 2.2f, 2.2f, fillPaint)
-                    canvas.drawRoundRect(RectF(13.4f, 3.6f, 20.4f, 10.6f), 2.2f, 2.2f, fillPaint)
-                    canvas.drawRoundRect(RectF(3.6f, 13.4f, 10.6f, 20.4f), 2.2f, 2.2f, fillPaint)
-                    canvas.drawRoundRect(RectF(13.4f, 13.4f, 20.4f, 20.4f), 2.2f, 2.2f, fillPaint)
+                    canvas.drawRoundRect(rect(3.6f, 3.6f, 10.6f, 10.6f), 2.2f, 2.2f, fillPaint)
+                    canvas.drawRoundRect(rect(13.4f, 3.6f, 20.4f, 10.6f), 2.2f, 2.2f, fillPaint)
+                    canvas.drawRoundRect(rect(3.6f, 13.4f, 10.6f, 20.4f), 2.2f, 2.2f, fillPaint)
+                    canvas.drawRoundRect(rect(13.4f, 13.4f, 20.4f, 20.4f), 2.2f, 2.2f, fillPaint)
                 }
                 "notes_clean" -> {
-                    canvas.drawRoundRect(RectF(5f, 3.5f, 19f, 20.5f), 2.4f, 2.4f, strokePaint)
+                    canvas.drawRoundRect(rect(5f, 3.5f, 19f, 20.5f), 2.4f, 2.4f, strokePaint)
                     canvas.drawLine(8.5f, 8.5f, 15.5f, 8.5f, strokePaint)
                     canvas.drawLine(8.5f, 12.2f, 15.5f, 12.2f, strokePaint)
                     canvas.drawLine(8.5f, 15.9f, 12.8f, 15.9f, strokePaint)
@@ -1839,19 +1851,14 @@ class MainActivity : AppCompatActivity() {
                 "floating_pill" -> {
                     // Brand-New Dynamic-Island Floating Pill Overlay Vector Icon (ZERO app logo!)
                     // Clean floating capsule perched at top
-                    canvas.drawRoundRect(RectF(4.2f, 4.0f, 19.8f, 10.2f), 3.1f, 3.1f, fillPaint)
+                    canvas.drawRoundRect(rect(4.2f, 4.0f, 19.8f, 10.2f), 3.1f, 3.1f, fillPaint)
                     // Subtle minimal screen frame floating cleanly beneath the pill
-                    val dimStroke = Paint(strokePaint).apply {
-                        alpha = 185
-                        strokeWidth = 1.85f
-                    }
-                    canvas.drawRoundRect(RectF(4.8f, 12.6f, 19.2f, 20.2f), 2.6f, 2.6f, dimStroke)
-                    // Crisp inner wave line inside lower card
-                    canvas.drawLine(8.2f, 16.4f, 15.8f, 16.4f, dimStroke)
+                    canvas.drawRoundRect(rect(4.8f, 12.6f, 19.2f, 20.2f), 2.6f, 2.6f, dimStrokePaint)
+                    canvas.drawLine(8.2f, 16.4f, 15.8f, 16.4f, dimStrokePaint)
                 }
                 "grad_cap" -> {
                     // Clean Minimal Graduation Cap Icon for Class 12 / Study Mode chip
-                    val diamond = Path().apply {
+                    val diamond = path {
                         moveTo(12f, 4.5f)
                         lineTo(21f, 9.2f)
                         lineTo(12f, 13.9f)
@@ -1859,7 +1866,7 @@ class MainActivity : AppCompatActivity() {
                         close()
                     }
                     canvas.drawPath(diamond, strokePaint)
-                    val base = Path().apply {
+                    val base = path {
                         moveTo(6.6f, 11.4f)
                         lineTo(6.6f, 16.2f)
                         cubicTo(8.4f, 18.2f, 15.6f, 18.2f, 17.4f, 16.2f)
@@ -1869,14 +1876,14 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawLine(20.2f, 9.8f, 20.2f, 15.6f, strokePaint)
                 }
                 "copy" -> {
-                    canvas.drawRoundRect(RectF(8.8f, 8.8f, 19.2f, 19.2f), 2.2f, 2.2f, strokePaint)
-                    val backSq = Path().apply {
+                    canvas.drawRoundRect(rect(8.8f, 8.8f, 19.2f, 19.2f), 2.2f, 2.2f, strokePaint)
+                    val backSq = path {
                         moveTo(15.2f, 8.2f); lineTo(15.2f, 5.4f); lineTo(5.4f, 5.4f); lineTo(5.4f, 15.2f); lineTo(8.2f, 15.2f)
                     }
                     canvas.drawPath(backSq, strokePaint)
                 }
                 "check" -> {
-                    val ck = Path().apply {
+                    val ck = path {
                         moveTo(5.4f, 12.6f); lineTo(9.8f, 17.0f); lineTo(18.8f, 7.6f)
                     }
                     canvas.drawPath(ck, strokePaint)
@@ -1887,8 +1894,8 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawCircle(12f, 18.2f, 1.8f, fillPaint)
                 }
                 "archive" -> {
-                    canvas.drawRoundRect(RectF(3.8f, 4.5f, 20.2f, 8.8f), 1.6f, 1.6f, strokePaint)
-                    val box = Path().apply {
+                    canvas.drawRoundRect(rect(3.8f, 4.5f, 20.2f, 8.8f), 1.6f, 1.6f, strokePaint)
+                    val box = path {
                         moveTo(5.4f, 8.8f); lineTo(5.4f, 19.2f); lineTo(18.6f, 19.2f); lineTo(18.6f, 8.8f)
                     }
                     canvas.drawPath(box, strokePaint)
@@ -2137,6 +2144,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val sharedOutlineCache = HashMap<Int, ViewOutlineProvider>()
+
+    private fun getSharedRoundedOutline(cornerDp: Int): ViewOutlineProvider =
+        sharedOutlineCache.getOrPut(cornerDp) {
+            val r = dp(cornerDp).toFloat()
+            object : ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, r)
+                }
+            }
+        }
+
     private fun applyFlushRoundedCard(
         view: View,
         cornerDp: Int = 16,
@@ -2152,11 +2171,7 @@ class MainActivity : AppCompatActivity() {
             setColor(Color.parseColor("#15171E"))
             setStroke(dp(1), Color.parseColor("#2A38BDF8"))
         }
-        view.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, outline: Outline) {
-                outline.setRoundRect(0, 0, v.width, v.height, radiusPx)
-            }
-        }
+        view.outlineProvider = getSharedRoundedOutline(cornerDp)
         view.clipToOutline = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             view.foreground = null
@@ -2164,12 +2179,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clipViewRounded(view: View, cornerDp: Int) {
-        val r = dp(cornerDp).toFloat()
-        view.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, outline: Outline) {
-                outline.setRoundRect(0, 0, v.width, v.height, r)
-            }
-        }
+        view.outlineProvider = getSharedRoundedOutline(cornerDp)
         view.clipToOutline = true
     }
 
@@ -2376,13 +2386,21 @@ class MainActivity : AppCompatActivity() {
             row.addView(dotBtn)
             container.addView(row)
 
-            ObjectAnimator.ofFloat(row, "alpha", 0.42f, 0.96f).apply {
+            val shimmerAnim = ObjectAnimator.ofFloat(row, "alpha", 0.42f, 0.96f).apply {
                 duration = 720L
                 startDelay = i * 95L
                 repeatCount = ValueAnimator.INFINITE
                 repeatMode = ValueAnimator.REVERSE
-                start()
             }
+            row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    if (!shimmerAnim.isRunning) shimmerAnim.start()
+                }
+                override fun onViewDetachedFromWindow(v: View) {
+                    shimmerAnim.cancel()
+                }
+            })
+            if (row.isAttachedToWindow) shimmerAnim.start()
         }
     }
 
@@ -2463,19 +2481,22 @@ class MainActivity : AppCompatActivity() {
         }
         private val rect = RectF()
         private val rimRect = RectF()
+        private val cachedClipPath = Path()
+        private var cachedDotPts = FloatArray(0)
 
         override fun onBoundsChange(bounds: Rect) {
             super.onBoundsChange(bounds)
             if (bounds.width() <= 0 || bounds.height() <= 0) return
             rect.set(bounds)
             rimRect.set(bounds.left + 1.3f, bounds.top + 1.3f, bounds.right - 1.3f, bounds.bottom - 1.3f)
+            cachedClipPath.reset()
+            cachedClipPath.addRoundRect(rect, cornerPx, cornerPx, Path.Direction.CW)
             basePaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(Color.parseColor("#FF151C2D"), Color.parseColor("#FF101522"), Color.parseColor("#FF161A2B")),
                 floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
-            // Soft Pastel Ice-Sky bloom behind the right Countdown Ring
             glowSkyPaint.shader = android.graphics.RadialGradient(
                 rect.right - rect.width() * 0.18f,
                 rect.centerY() - rect.height() * 0.08f,
@@ -2484,7 +2505,6 @@ class MainActivity : AppCompatActivity() {
                 floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
-            // Soft Pastel Lavender mist at bottom-left for depth
             glowLavPaint.shader = android.graphics.RadialGradient(
                 rect.left + rect.width() * 0.16f,
                 rect.bottom,
@@ -2499,25 +2519,31 @@ class MainActivity : AppCompatActivity() {
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
-        }
-
-        override fun draw(canvas: Canvas) {
-            if (rect.width() <= 0f || rect.height() <= 0f) return
-            val clipPath = Path().apply { addRoundRect(rect, cornerPx, cornerPx, Path.Direction.CW) }
-            canvas.save()
-            canvas.clipPath(clipPath)
-            canvas.drawRect(rect, basePaint)
-            canvas.drawRect(rect, glowSkyPaint)
-            canvas.drawRect(rect, glowLavPaint)
+            val pts = ArrayList<Float>(128)
             val step = (rect.width() / 18f).coerceAtLeast(22f)
             var x = rect.left + step * 0.7f
             while (x < rect.right * 0.68f) {
                 var y = rect.top + step * 0.7f
                 while (y < rect.bottom - step * 0.4f) {
-                    canvas.drawCircle(x, y, 1.9f, dotPaint)
+                    pts.add(x); pts.add(y)
                     y += step
                 }
                 x += step
+            }
+            cachedDotPts = FloatArray(pts.size) { pts[it] }
+            dotPaint.strokeWidth = 3.6f
+            dotPaint.strokeCap = Paint.Cap.ROUND
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (rect.width() <= 0f || rect.height() <= 0f) return
+            canvas.save()
+            canvas.clipPath(cachedClipPath)
+            canvas.drawRect(rect, basePaint)
+            canvas.drawRect(rect, glowSkyPaint)
+            canvas.drawRect(rect, glowLavPaint)
+            if (cachedDotPts.isNotEmpty()) {
+                canvas.drawPoints(cachedDotPts, dotPaint)
             }
             canvas.restore()
             canvas.drawRoundRect(rimRect, cornerPx, cornerPx, rimPaint)
@@ -3846,17 +3872,21 @@ class MainActivity : AppCompatActivity() {
                         Color.parseColor(if (entry.isFavorite) "#FDE047" else "#94A3B8")
                     )
                 )
-                setOnClickListener {
+                setOnClickListener { starView ->
                     val list = loadPdfLibraryList()
                     val idx = list.indexOfFirst { it.uri == entry.uri }
+                    val nowFav: Boolean
                     if (idx >= 0) {
                         val old = list[idx]
-                        list[idx] = old.copy(isFavorite = !old.isFavorite)
+                        nowFav = !old.isFavorite
+                        list[idx] = old.copy(isFavorite = nowFav)
                     } else {
+                        nowFav = true
                         list.add(0, entry.copy(isFavorite = true))
                     }
+                    if (nowFav) NovaMotionEngine.burstSparks(starView, Color.parseColor("#FDE047"))
                     savePdfLibraryList(list)
-                    renderPdfLibraryList()
+                    renderPdfLibraryList(force = true)
                 }
             }
 
@@ -3870,9 +3900,22 @@ class MainActivity : AppCompatActivity() {
                     setPadding(dp(6), dp(6), dp(6), dp(6))
                     setImageDrawable(VectorGlyphDrawable("close", Color.parseColor("#64748B")))
                     setOnClickListener {
-                        val list = loadPdfLibraryList().filterNot { it.uri == entry.uri }
-                        savePdfLibraryList(list)
-                        renderPdfLibraryList()
+                        val snapshot = loadPdfLibraryList().toList()
+                        NovaMotionEngine.snapDelete(this@MainActivity, row, Color.parseColor("#38BDF8")) {
+                            val updated = snapshot.filterNot { it.uri == entry.uri }
+                            savePdfLibraryList(updated)
+                            renderPdfLibraryList(force = true)
+                            NovaMotionEngine.showGlassToast(
+                                activity = this@MainActivity,
+                                message = "Removed from Recent",
+                                accentColor = Color.parseColor("#38BDF8"),
+                                bottomClearanceDp = 96,
+                                undoLabel = "Undo"
+                            ) {
+                                savePdfLibraryList(snapshot)
+                                renderPdfLibraryList(force = true)
+                            }
+                        }
                     }
                 }
                 row.addView(btnRemove)
@@ -5527,6 +5570,8 @@ class MainActivity : AppCompatActivity() {
             fun makeFlipUnit(lbl: String, addGap: Boolean): Pair<LinearLayout, TextView> {
                 val box = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    clipChildren = true
+                    clipToPadding = true
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TOP_BOTTOM,
                         intArrayOf(pastelSoftFill, Color.parseColor("#E6141926"))
@@ -5628,10 +5673,10 @@ class MainActivity : AppCompatActivity() {
                     val h = (rem % (24L * 3_600_000L)) / 3_600_000L
                     val m = (rem % 3_600_000L) / 60_000L
                     val s = (rem % 60_000L) / 1000L
-                    tvD.text = String.format(Locale.ENGLISH, "%02d", d)
-                    tvH.text = String.format(Locale.ENGLISH, "%02d", h)
-                    tvM.text = String.format(Locale.ENGLISH, "%02d", m)
-                    tvS.text = String.format(Locale.ENGLISH, "%02d", s)
+                    NovaMotionEngine.updateRollingText(tvD, String.format(Locale.ENGLISH, "%02d", d))
+                    NovaMotionEngine.updateRollingText(tvH, String.format(Locale.ENGLISH, "%02d", h))
+                    NovaMotionEngine.updateRollingText(tvM, String.format(Locale.ENGLISH, "%02d", m))
+                    NovaMotionEngine.updateRollingText(tvS, String.format(Locale.ENGLISH, "%02d", s))
                     if (rem > 0L) mainHandler.postDelayed(this, 1000L)
                 }
             }
@@ -6149,10 +6194,24 @@ class MainActivity : AppCompatActivity() {
                         background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#24FDA4AF")) }
                         setPadding(dp(9), dp(5), dp(9), dp(5))
                         setOnClickListener {
-                            val updated = loadArchivedExamSchedules().filterNot { it.id == arch.id }
-                            saveArchivedExamSchedulesLocal(updated)
-                            pushExamMetaToCloudAsync()
-                            renderArchives()
+                            val snap = loadArchivedExamSchedules().toList()
+                            NovaMotionEngine.snapDelete(this@MainActivity, card, Color.parseColor("#FDA4AF")) {
+                                val updated = snap.filterNot { it.id == arch.id }
+                                saveArchivedExamSchedulesLocal(updated)
+                                pushExamMetaToCloudAsync()
+                                renderArchives()
+                                NovaMotionEngine.showGlassToast(
+                                    activity = this@MainActivity,
+                                    message = "Deleted \"${arch.name}\"",
+                                    accentColor = Color.parseColor("#FDA4AF"),
+                                    bottomClearanceDp = 42,
+                                    undoLabel = "Undo"
+                                ) {
+                                    saveArchivedExamSchedulesLocal(snap)
+                                    pushExamMetaToCloudAsync()
+                                    renderArchives()
+                                }
+                            }
                         }
                     }
                     aHead.addView(btnDel)
@@ -6427,12 +6486,25 @@ class MainActivity : AppCompatActivity() {
                         .setTitle("Remove ${item.subject}?")
                         .setMessage("Remove this exam from the live Date-Sheet?")
                         .setPositiveButton("Remove") { _, _ ->
-                            ExamReminderManager.cancelExamReminder(this@MainActivity, item.id)
-                            val updated = prefs.getExamSheetList().filterNot { it.id == item.id }
-                            prefs.saveExamSheetList(updated)
-                            NovaCloudHub.removeGlobalExamDate(item) { _, _ -> }
-                            renderHomeExamSheetList(force = true)
-                            Toast.makeText(this@MainActivity, "Removed ${item.subject}", Toast.LENGTH_SHORT).show()
+                            val prevList = prefs.getExamSheetList().toList()
+                            NovaMotionEngine.snapDelete(this@MainActivity, view, Color.parseColor("#BAE6FD")) {
+                                ExamReminderManager.cancelExamReminder(this@MainActivity, item.id)
+                                val updated = prevList.filterNot { it.id == item.id }
+                                prefs.saveExamSheetList(updated)
+                                NovaCloudHub.removeGlobalExamDate(item) { _, _ -> }
+                                renderHomeExamSheetList(force = true)
+                                NovaMotionEngine.showGlassToast(
+                                    activity = this@MainActivity,
+                                    message = "Removed ${item.subject}",
+                                    accentColor = Color.parseColor("#BAE6FD"),
+                                    bottomClearanceDp = 96,
+                                    undoLabel = "Undo"
+                                ) {
+                                    prefs.saveExamSheetList(prevList)
+                                    NovaCloudHub.addGlobalExamDate(item.subject, item.dateMillis) { _, _ -> }
+                                    renderHomeExamSheetList(force = true)
+                                }
+                            }
                         }
                         .setNegativeButton("Cancel", null)
                         .show()
@@ -11273,17 +11345,7 @@ class MainActivity : AppCompatActivity() {
             header.setOnClickListener {
                 val expand = bodyWrap.visibility != View.VISIBLE
                 header.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                chevIcon.animate().rotation(if (expand) 180f else 0f).setDuration(190L).setInterpolator(DecelerateInterpolator()).start()
-                if (expand) {
-                    bodyWrap.visibility = View.VISIBLE
-                    bodyWrap.alpha = 0f
-                    bodyWrap.animate().alpha(1f).setDuration(190L).start()
-                } else {
-                    bodyWrap.animate().alpha(0f).setDuration(130L).withEndAction {
-                        bodyWrap.visibility = View.GONE
-                        bodyWrap.alpha = 1f
-                    }.start()
-                }
+                NovaMotionEngine.toggleSmoothAccordion(bodyWrap, chevIcon, expand)
             }
 
             card.addView(header)
@@ -11955,6 +12017,32 @@ class MainActivity : AppCompatActivity() {
         styleFooterSlot(R.id.navStudy, R.id.indNavStudy, ivNavStudy, tvNavStudy, index == 3, "study_book", "study_book")
         styleFooterSlot(R.id.navSettings, R.id.indNavSettings, ivNavSettings, tvNavSettings, index == 5, "grid", "grid_filled")
 
+        // Liquid Sliding Pill Indicator gliding across footerGlassCapsule!
+        val navBarLinear = findViewById<LinearLayout>(R.id.footerGlassCapsule)
+        val activeSlotId = when (index) {
+            0 -> R.id.navHome
+            1 -> R.id.navWidgets
+            2 -> R.id.navMusic
+            3 -> R.id.navStudy
+            5 -> R.id.navSettings
+            else -> 0
+        }
+        if (navBarLinear != null) {
+            val liquidPill = NovaMotionEngine.ensureLiquidNavPill(navBarLinear, activeColor, pillWidthDp = 24, pillHeightDp = 3, topMarginDp = 4)
+            if (liquidPill != null) {
+                for (indId in listOf(R.id.indNavHome, R.id.indNavWidgets, R.id.indNavMusic, R.id.indNavStudy, R.id.indNavSettings)) {
+                    findViewById<View>(indId)?.alpha = 0f
+                }
+                val slotView = if (activeSlotId != 0) findViewById<View>(activeSlotId) else null
+                if (slotView != null) {
+                    liquidPill.visibility = View.VISIBLE
+                    NovaMotionEngine.slideLiquidPill(liquidPill, slotView, navBarLinear)
+                } else {
+                    liquidPill.visibility = View.INVISIBLE
+                }
+            }
+        }
+
         tvTopTitle.text = when (index) {
             0 -> formatTwoToneBrandTitle("NovaPulse")
             1 -> "PYQ & Important"
@@ -12048,7 +12136,7 @@ class MainActivity : AppCompatActivity() {
             miniPlayerBar.visibility = View.GONE
             prismTransitionView?.visibility = View.GONE
         } else {
-            ivAppCosmicBg.visibility = View.VISIBLE
+            ivAppCosmicBg.visibility = View.GONE
             mainShell?.visibility = View.VISIBLE
             prismTransitionView?.visibility = View.VISIBLE
             updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)

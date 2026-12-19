@@ -10,7 +10,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -39,10 +38,14 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * NovaMotionEngine — Zero-Lag 144Hz Telegram-Grade GPU Animation Toolkit
- * Single centralized file: Thanos Snap Particle Delete, Floating Glass Undo Pill,
- * Heart/Star Spark Burst, Fly-to-Mini-Player Dot, Rolling Odometer Counter,
- * Smooth Height Accordion, Liquid Sliding Nav Pill, Live 3-Bar EQ & Elastic Swipe-to-Queue.
+ * NovaMotionEngine v2.0 — Ultra-Smooth 144Hz Telegram-Grade GPU Animation Toolkit
+ * - Thanos Snap Particle Delete
+ * - Full-Card Lift + Smoke-Vortex Fly-to-Mini-Player Queue Animation (Zero boring dot!)
+ * - Bulletproof Elastic Swipe-to-Queue (Zero stuck cards!)
+ * - Floating Glass Undo Pill with Countdown Ring
+ * - Heart / Star Spark Burst
+ * - Live 3-Bar Equalizer (0% alloc, auto-stop)
+ * - Play/Pause Smooth Morph, Rolling Odometer Counter, Smooth Height Accordion, Liquid Sliding Nav Pill
  */
 object NovaMotionEngine {
 
@@ -90,11 +93,11 @@ object NovaMotionEngine {
         val relX = (loc[0] - hostLoc[0]).toFloat()
         val relY = (loc[1] - hostLoc[1]).toFloat()
 
-        // Capture tiny downscaled snapshot (max 140px wide -> <0.1MB RAM, instant capture)
-        val scale = min(1f, 140f / w.toFloat())
-        val bw = (w * scale).toInt().coerceIn(16, 140)
-        val bh = (h * scale).toInt().coerceIn(8, 96)
-        val particles = ArrayList<SnapParticle>(52)
+        // Tiny downscaled snapshot (<0.08MB RAM, instant capture)
+        val scale = min(1f, 120f / w.toFloat())
+        val bw = (w * scale).toInt().coerceIn(16, 120)
+        val bh = (h * scale).toInt().coerceIn(8, 84)
+        val particles = ArrayList<SnapParticle>(44)
         var snapBmp: Bitmap? = null
         try {
             snapBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
@@ -102,7 +105,7 @@ object NovaMotionEngine {
             c.scale(scale, scale)
             targetView.draw(c)
 
-            val cols = 13
+            val cols = 11
             val rows = 4
             val cellW = bw.toFloat() / cols
             val cellH = bh.toFloat() / rows
@@ -117,25 +120,25 @@ object NovaMotionEngine {
                     }
                     val startX = relX + (col + 0.5f) * (w.toFloat() / cols)
                     val startY = relY + (r + 0.5f) * (h.toFloat() / rows)
-                    val delayFrac = (col.toFloat() / cols) * 0.32f + rnd.nextFloat() * 0.14f
+                    val delayFrac = (col.toFloat() / cols) * 0.30f + rnd.nextFloat() * 0.14f
                     val vx = dpf(activity, 14f + rnd.nextFloat() * 34f)
-                    val vy = -dpf(activity, 8f + rnd.nextFloat() * 26f)
-                    val radius = dpf(activity, 2.0f + rnd.nextFloat() * 2.4f)
+                    val vy = -dpf(activity, 8f + rnd.nextFloat() * 24f)
+                    val radius = dpf(activity, 2.0f + rnd.nextFloat() * 2.3f)
                     particles.add(SnapParticle(startX, startY, vx, vy, radius, colInt, delayFrac))
                 }
             }
         } catch (_: Throwable) {
             val rnd = Random(System.nanoTime())
-            for (i in 0 until 40) {
+            for (i in 0 until 36) {
                 particles.add(
                     SnapParticle(
                         relX + rnd.nextFloat() * w,
                         relY + rnd.nextFloat() * h,
-                        dpf(activity, 16f + rnd.nextFloat() * 32f),
-                        -dpf(activity, 10f + rnd.nextFloat() * 24f),
-                        dpf(activity, 2.2f + rnd.nextFloat() * 2.2f),
+                        dpf(activity, 16f + rnd.nextFloat() * 30f),
+                        -dpf(activity, 10f + rnd.nextFloat() * 22f),
+                        dpf(activity, 2.2f + rnd.nextFloat() * 2.0f),
                         accentColor,
-                        rnd.nextFloat() * 0.35f
+                        rnd.nextFloat() * 0.32f
                     )
                 )
             }
@@ -143,22 +146,20 @@ object NovaMotionEngine {
             try { snapBmp?.recycle() } catch (_: Throwable) {}
         }
 
-        // Attach temporary GPU particle canvas overlay on top of Window/Dialog
         val overlayView = ParticleDissolveView(activity, particles).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         host.addView(overlayView)
 
-        // Immediately hide target content & smoothly collapse its height so siblings glide up
         targetView.isEnabled = false
         targetView.isClickable = false
-        targetView.animate().alpha(0f).setDuration(90L).start()
+        targetView.animate().alpha(0f).setDuration(85L).start()
 
         val lp = targetView.layoutParams
         val startH = targetView.height
-        val collapseAnim = ValueAnimator.ofInt(startH, 0).apply {
-            duration = 240L
-            startDelay = 55L
+        ValueAnimator.ofInt(startH, 0).apply {
+            duration = 225L
+            startDelay = 50L
             interpolator = DecelerateInterpolator()
             addUpdateListener { a ->
                 lp.height = a.animatedValue as Int
@@ -170,8 +171,8 @@ object NovaMotionEngine {
                     onComplete()
                 }
             })
+            start()
         }
-        collapseAnim.start()
 
         overlayView.startDissolve {
             try { host.removeView(overlayView) } catch (_: Throwable) {}
@@ -205,7 +206,7 @@ object NovaMotionEngine {
         fun startDissolve(onDone: () -> Unit) {
             anim?.cancel()
             anim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 390L
+                duration = 370L
                 interpolator = LinearInterpolator()
                 addUpdateListener {
                     progress = it.animatedValue as Float
@@ -241,7 +242,267 @@ object NovaMotionEngine {
         }
     }
 
-    // ==================== 2. TELEGRAM FLOATING GLASS UNDO / TOAST PILL ====================
+    // ==================== 2. FULL-CARD LIFT + SMOKE-VORTEX FLY INTO MINI-PLAYER ====================
+
+    /**
+     * Captures the entire song card, lifts it cleanly off the list, then dissolves & sucks
+     * the whole card + glowing smoke-dust trails directly into the Mini-Player!
+     */
+    fun flyCardToQueue(
+        sourceCardView: View,
+        targetView: View?,
+        accentColor: Int = Color.parseColor("#1ED760")
+    ) {
+        val ctx = sourceCardView.context
+        val host = findOverlayHost(sourceCardView) ?: return
+        val w = sourceCardView.width
+        val h = sourceCardView.height
+        if (w <= 8 || h <= 8) return
+
+        sourceCardView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+
+        val sLoc = IntArray(2)
+        val hLoc = IntArray(2)
+        sourceCardView.getLocationInWindow(sLoc)
+        host.getLocationInWindow(hLoc)
+        val startX = (sLoc[0] - hLoc[0]).toFloat()
+        val startY = (sLoc[1] - hLoc[1]).toFloat()
+
+        val endX: Float
+        val endY: Float
+        if (targetView != null && targetView.visibility == View.VISIBLE && targetView.width > 0) {
+            val tLoc = IntArray(2)
+            targetView.getLocationInWindow(tLoc)
+            endX = (tLoc[0] - hLoc[0]) + targetView.width * 0.5f
+            endY = (tLoc[1] - hLoc[1]) + targetView.height * 0.5f
+        } else {
+            endX = host.width * 0.5f
+            endY = host.height - dp(ctx, 92).toFloat()
+        }
+
+        // Capture lightweight 0.55x snapshot of the ENTIRE song card (fast & ultra low RAM!)
+        val snapScale = min(0.60f, 320f / w.toFloat())
+        val bw = (w * snapScale).toInt().coerceIn(48, 320)
+        val bh = (h * snapScale).toInt().coerceIn(24, 140)
+        val cardBmp: Bitmap? = try {
+            Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888).also { bmp ->
+                val c = Canvas(bmp)
+                c.scale(snapScale, snapScale)
+                sourceCardView.draw(c)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+
+        // Subtle tactile recoil pulse on original row
+        sourceCardView.animate().cancel()
+        sourceCardView.animate().scaleX(0.96f).scaleY(0.96f).setDuration(85L).withEndAction {
+            sourceCardView.animate().scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(OvershootInterpolator(1.3f)).start()
+        }.start()
+
+        val flyView = CardSmokeFlyView(
+            ctx = ctx,
+            cardBmp = cardBmp,
+            startRect = RectF(startX, startY, startX + w, startY + h),
+            endX = endX,
+            endY = endY,
+            accentColor = accentColor
+        ).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        host.addView(flyView)
+
+        flyView.startFlight {
+            try { host.removeView(flyView) } catch (_: Throwable) {}
+            try { cardBmp?.recycle() } catch (_: Throwable) {}
+            targetView?.let { tgt ->
+                if (tgt.visibility == View.VISIBLE) {
+                    tgt.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    tgt.animate().cancel()
+                    tgt.animate().scaleX(1.045f).scaleY(1.045f).setDuration(95L).withEndAction {
+                        tgt.animate().scaleX(1f).scaleY(1f).setDuration(165L).setInterpolator(OvershootInterpolator(1.9f)).start()
+                    }.start()
+                }
+            }
+        }
+    }
+
+    // Legacy alias routes to full-card lift + smoke vortex automatically
+    fun flyDotToTarget(
+        sourceView: View,
+        targetView: View?,
+        color: Int = Color.parseColor("#1ED760")
+    ) {
+        flyCardToQueue(sourceView, targetView, color)
+    }
+
+    private data class SmokeMote(
+        val relX: Float,
+        val relY: Float,
+        val spreadX: Float,
+        val spreadY: Float,
+        val radius: Float,
+        val delay: Float,
+        val color: Int
+    )
+
+    private class CardSmokeFlyView(
+        ctx: Context,
+        private val cardBmp: Bitmap?,
+        private val startRect: RectF,
+        private val endX: Float,
+        private val endY: Float,
+        private val accentColor: Int
+    ) : View(ctx) {
+        private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dpf(ctx, 2.0f)
+        }
+        private val smokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val dstRect = RectF()
+        private val motes: List<SmokeMote>
+        private var progress = 0f
+        private var anim: ValueAnimator? = null
+
+        private val sx = startRect.centerX()
+        private val sy = startRect.centerY()
+        private val ctrlX = (sx + endX) * 0.5f + dpf(ctx, 32f)
+        private val ctrlY = min(sy, endY) - dpf(ctx, 52f)
+
+        init {
+            isClickable = false
+            isFocusable = false
+            setLayerType(LAYER_TYPE_HARDWARE, null)
+
+            val rnd = Random(System.nanoTime())
+            val list = ArrayList<SmokeMote>(32)
+            val cols = 8
+            val rows = 4
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val rx = (c + 0.5f) / cols - 0.5f
+                    val ry = (r + 0.5f) / rows - 0.5f
+                    val sampledCol = if (cardBmp != null && !cardBmp.isRecycled) {
+                        val px = ((c + 0.5f) / cols * cardBmp.width).toInt().coerceIn(0, cardBmp.width - 1)
+                        val py = ((r + 0.5f) / rows * cardBmp.height).toInt().coerceIn(0, cardBmp.height - 1)
+                        val raw = cardBmp.getPixel(px, py)
+                        if (Color.alpha(raw) > 80 && rnd.nextFloat() < 0.65f) raw else accentColor
+                    } else accentColor
+                    list.add(
+                        SmokeMote(
+                            relX = rx * startRect.width(),
+                            relY = ry * startRect.height(),
+                            spreadX = (rnd.nextFloat() - 0.5f) * dpf(ctx, 38f),
+                            spreadY = (rnd.nextFloat() - 0.5f) * dpf(ctx, 28f),
+                            radius = dpf(ctx, 3.2f + rnd.nextFloat() * 4.4f),
+                            delay = rnd.nextFloat() * 0.22f,
+                            color = sampledCol
+                        )
+                    )
+                }
+            }
+            motes = list
+        }
+
+        fun startFlight(onDone: () -> Unit) {
+            anim?.cancel()
+            anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 470L
+                interpolator = LinearInterpolator()
+                addUpdateListener {
+                    progress = it.animatedValue as Float
+                    invalidate()
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) { onDone() }
+                    override fun onAnimationCancel(animation: Animator) { onDone() }
+                })
+                start()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            anim?.cancel()
+            anim = null
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val t = progress
+
+            // Phase 1 (0.0 -> 0.22): Full card LIFTS off list with slight tilt + green glow rim
+            // Phase 2 (0.22 -> 0.78): Full card glides along Bezier arc while shrinking & morphing into smoke
+            // Phase 3 (0.30 -> 1.00): Luminous smoke-dust vortex pulls straight into the Mini-Player!
+            if (t < 0.80f && cardBmp != null && !cardBmp.isRecycled) {
+                val cx: Float
+                val cy: Float
+                val sc: Float
+                val rot: Float
+                val alpha: Int
+
+                if (t < 0.22f) {
+                    val p = t / 0.22f
+                    val ease = 1f - (1f - p) * (1f - p)
+                    cx = sx
+                    cy = sy - dpf(context, 14f) * ease
+                    sc = 1f + 0.055f * ease
+                    rot = -2.2f * ease
+                    alpha = 255
+                } else {
+                    val f = ((t - 0.22f) / 0.58f).coerceIn(0f, 1f)
+                    val ease = f * f * (3f - 2f * f)
+                    val inv = 1f - ease
+                    val liftY = sy - dpf(context, 14f)
+                    cx = inv * inv * sx + 2f * inv * ease * ctrlX + ease * ease * endX
+                    cy = inv * inv * liftY + 2f * inv * ease * ctrlY + ease * ease * endY
+                    sc = 1.055f * (1f - ease * 0.76f)
+                    rot = -2.2f + ease * 8.5f
+                    alpha = ((1f - ease) * 245f).toInt().coerceIn(0, 245)
+                }
+
+                val halfW = (startRect.width() * sc) * 0.5f
+                val halfH = (startRect.height() * sc) * 0.5f
+                dstRect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+
+                canvas.save()
+                canvas.rotate(rot, cx, cy)
+                bmpPaint.alpha = alpha
+                canvas.drawBitmap(cardBmp, null, dstRect, bmpPaint)
+                glowPaint.color = Color.argb((alpha * 0.75f).toInt(), Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+                val corner = dpf(context, 14f) * sc
+                canvas.drawRoundRect(dstRect, corner, corner, glowPaint)
+                canvas.restore()
+            }
+
+            // Swirling Smoke-Dust Vortex sucking into the Mini-Player (t = 0.20 -> 1.0)
+            if (t >= 0.18f) {
+                val sBase = ((t - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                val liftY = sy - dpf(context, 12f)
+                for (i in motes.indices) {
+                    val m = motes[i]
+                    val mt = ((sBase - m.delay) / (1f - m.delay).coerceAtLeast(0.2f)).coerceIn(0f, 1f)
+                    if (mt <= 0f || mt >= 1f) continue
+                    val inv = 1f - mt
+                    val p0x = sx + m.relX * 0.82f
+                    val p0y = liftY + m.relY * 0.82f
+                    val cMx = ctrlX + m.spreadX
+                    val cMy = ctrlY + m.spreadY
+                    val mx = inv * inv * p0x + 2f * inv * mt * cMx + mt * mt * endX
+                    val my = inv * inv * p0y + 2f * inv * mt * cMy + mt * mt * endY
+
+                    // Puff expands in mid-air like smoke, then narrows tightly as it enters the Mini-Player!
+                    val puffBell = sin((mt * Math.PI)).toFloat()
+                    val rad = m.radius * (0.45f + puffBell * 1.15f)
+                    val a = (puffBell * 215f).toInt().coerceIn(0, 215)
+                    smokePaint.color = Color.argb(a, Color.red(m.color), Color.green(m.color), Color.blue(m.color))
+                    canvas.drawCircle(mx, my, rad, smokePaint)
+                }
+            }
+        }
+    }
+
+    // ==================== 3. TELEGRAM FLOATING GLASS UNDO / TOAST PILL ====================
 
     fun showGlassToast(
         activity: Activity,
@@ -254,27 +515,25 @@ object NovaMotionEngine {
         if (activity.isFinishing || activity.isDestroyed) return
         val decor = activity.window?.decorView as? FrameLayout ?: return
 
-        // Dismiss previous pill cleanly
         activeToastDismissRunnable?.let { mainHandler.removeCallbacks(it) }
         activeToastRef?.get()?.let { old ->
             try { decor.removeView(old) } catch (_: Throwable) {}
         }
 
         val hasUndo = !undoLabel.isNullOrBlank() && onUndo != null
-        val durationMs = if (hasUndo) 3200L else 1900L
+        val durationMs = if (hasUndo) 3200L else 1850L
 
         val pill = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#F0181F2E"), Color.parseColor("#F4111622"))
+                intArrayOf(Color.parseColor("#F2181F2E"), Color.parseColor("#F6111622"))
             ).apply {
                 cornerRadius = dp(activity, 24).toFloat()
                 setStroke(dp(activity, 1), Color.argb(120, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
             }
-            elevation = dp(activity, 12).toFloat()
-            setPadding(dp(activity, 13), dp(activity, 10), dp(activity, 13), dp(activity, 10))
+            setPadding(dp(activity, 13), dp(activity, 9), dp(activity, 13), dp(activity, 9))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -289,7 +548,7 @@ object NovaMotionEngine {
         var ringView: CountdownRingView? = null
         if (hasUndo) {
             ringView = CountdownRingView(activity, accentColor).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(activity, 20), dp(activity, 20)).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(activity, 19), dp(activity, 19)).apply {
                     marginEnd = dp(activity, 9)
                 }
             }
@@ -309,20 +568,20 @@ object NovaMotionEngine {
         pill.addView(TextView(activity).apply {
             text = message
             setTextColor(Color.WHITE)
-            textSize = 12.2f
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            maxLines = 2
+            maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(activity, 225)
+            maxWidth = dp(activity, 228)
         })
 
         fun dismissPillNow() {
             activeToastDismissRunnable?.let { mainHandler.removeCallbacks(it) }
             ringView?.stop()
             pill.animate()
-                .translationY(dp(activity, 26).toFloat())
+                .translationY(dp(activity, 24).toFloat())
                 .alpha(0f)
-                .setDuration(170L)
+                .setDuration(165L)
                 .setInterpolator(DecelerateInterpolator())
                 .withEndAction {
                     try { decor.removeView(pill) } catch (_: Throwable) {}
@@ -334,7 +593,7 @@ object NovaMotionEngine {
             val btnUndo = TextView(activity).apply {
                 text = undoLabel!!.uppercase()
                 setTextColor(accentColor)
-                textSize = 11.2f
+                textSize = 11f
                 setTypeface(null, Typeface.BOLD)
                 letterSpacing = 0.06f
                 background = GradientDrawable().apply {
@@ -358,16 +617,16 @@ object NovaMotionEngine {
         activeToastRef = WeakReference(pill)
 
         pill.alpha = 0f
-        pill.translationY = dp(activity, 30).toFloat()
-        pill.scaleX = 0.92f
-        pill.scaleY = 0.92f
+        pill.translationY = dp(activity, 26).toFloat()
+        pill.scaleX = 0.93f
+        pill.scaleY = 0.93f
         pill.animate()
             .alpha(1f)
             .translationY(0f)
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(220L)
-            .setInterpolator(OvershootInterpolator(1.25f))
+            .setDuration(210L)
+            .setInterpolator(OvershootInterpolator(1.2f))
             .start()
 
         ringView?.start(durationMs)
@@ -424,7 +683,7 @@ object NovaMotionEngine {
         }
     }
 
-    // ==================== 3. HEART / STAR REACTION SPARK BURST ====================
+    // ==================== 4. HEART / STAR REACTION SPARK BURST ====================
 
     fun burstSparks(anchorView: View, color: Int, count: Int = 10) {
         val ctx = anchorView.context
@@ -435,8 +694,8 @@ object NovaMotionEngine {
         anchorView.animate()
             .scaleX(1f)
             .scaleY(1f)
-            .setDuration(260L)
-            .setInterpolator(OvershootInterpolator(2.6f))
+            .setDuration(250L)
+            .setInterpolator(OvershootInterpolator(2.5f))
             .start()
 
         val host = findOverlayHost(anchorView) ?: return
@@ -447,7 +706,7 @@ object NovaMotionEngine {
         val cx = (loc[0] - hostLoc[0]) + anchorView.width / 2f
         val cy = (loc[1] - hostLoc[1]) + anchorView.height / 2f
 
-        val sizePx = dp(ctx, 96)
+        val sizePx = dp(ctx, 92)
         val sparkView = SparkBurstView(ctx, color, count).apply {
             layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
             x = cx - sizePx / 2f
@@ -479,7 +738,7 @@ object NovaMotionEngine {
         fun play(onDone: () -> Unit) {
             anim?.cancel()
             anim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 360L
+                duration = 340L
                 interpolator = DecelerateInterpolator()
                 addUpdateListener {
                     t = it.animatedValue as Float
@@ -505,98 +764,20 @@ object NovaMotionEngine {
             val maxR = min(cx, cy) * 0.84f
             val alpha = ((1f - t) * 240f).toInt().coerceIn(0, 240)
 
-            // Soft expanding halo ring
-            if (t < 0.72f) {
-                val rAlpha = ((1f - t / 0.72f) * 165f).toInt().coerceIn(0, 165)
+            if (t < 0.70f) {
+                val rAlpha = ((1f - t / 0.70f) * 165f).toInt().coerceIn(0, 165)
                 ringPaint.color = Color.argb(rAlpha, Color.red(color), Color.green(color), Color.blue(color))
                 canvas.drawCircle(cx, cy, maxR * 0.62f * t, ringPaint)
             }
 
             dotPaint.color = Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
-            val baseRad = dpf(context, 3.2f) * (1f - t * 0.65f)
+            val baseRad = dpf(context, 3.0f) * (1f - t * 0.65f)
             for (i in angles.indices) {
                 val r = maxR * distMul[i] * t
                 val x = cx + cos(angles[i].toDouble()).toFloat() * r
                 val y = cy + sin(angles[i].toDouble()).toFloat() * r
                 canvas.drawCircle(x, y, baseRad, dotPaint)
             }
-        }
-    }
-
-    // ==================== 4. "+Q" FLY-TO-MINI-PLAYER GLOWING ORB ====================
-
-    fun flyDotToTarget(
-        sourceView: View,
-        targetView: View?,
-        color: Int = Color.parseColor("#1DB954")
-    ) {
-        val ctx = sourceView.context
-        val host = findOverlayHost(sourceView) ?: return
-        val sLoc = IntArray(2)
-        val hLoc = IntArray(2)
-        sourceView.getLocationInWindow(sLoc)
-        host.getLocationInWindow(hLoc)
-        val sx = (sLoc[0] - hLoc[0]) + sourceView.width / 2f
-        val sy = (sLoc[1] - hLoc[1]) + sourceView.height / 2f
-
-        val ex: Float
-        val ey: Float
-        if (targetView != null && targetView.visibility == View.VISIBLE && targetView.width > 0) {
-            val tLoc = IntArray(2)
-            targetView.getLocationInWindow(tLoc)
-            ex = (tLoc[0] - hLoc[0]) + targetView.width / 2f
-            ey = (tLoc[1] - hLoc[1]) + targetView.height / 2f
-        } else {
-            ex = host.width / 2f
-            ey = host.height - dp(ctx, 88).toFloat()
-        }
-
-        val dotSize = dp(ctx, 11)
-        val orb = View(ctx).apply {
-            layoutParams = FrameLayout.LayoutParams(dotSize, dotSize)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(color)
-                setStroke(dp(ctx, 1), Color.WHITE)
-            }
-            x = sx - dotSize / 2f
-            y = sy - dotSize / 2f
-        }
-        host.addView(orb)
-
-        // Quadratic Bezier control point slightly arched upward
-        val ctrlX = (sx + ex) * 0.5f - dp(ctx, 26)
-        val ctrlY = min(sy, ey) - dp(ctx, 56)
-
-        ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 340L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { a ->
-                val t = a.animatedValue as Float
-                val inv = 1f - t
-                val bx = inv * inv * sx + 2f * inv * t * ctrlX + t * t * ex
-                val by = inv * inv * sy + 2f * inv * t * ctrlY + t * t * ey
-                orb.x = bx - dotSize / 2f
-                orb.y = by - dotSize / 2f
-                val sc = 1.15f - t * 0.45f
-                orb.scaleX = sc
-                orb.scaleY = sc
-                orb.alpha = if (t > 0.82f) (1f - (t - 0.82f) / 0.18f) else 1f
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    try { host.removeView(orb) } catch (_: Throwable) {}
-                    targetView?.let { tgt ->
-                        if (tgt.visibility == View.VISIBLE) {
-                            tgt.animate().cancel()
-                            tgt.animate().scaleX(1.035f).scaleY(1.035f).setDuration(90L).withEndAction {
-                                tgt.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.6f)).start()
-                            }.start()
-                        }
-                    }
-                }
-            })
-            start()
         }
     }
 
@@ -622,7 +803,7 @@ object NovaMotionEngine {
             if (run) {
                 if (anim == null) {
                     anim = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
-                        duration = 760L
+                        duration = 780L
                         repeatCount = ValueAnimator.INFINITE
                         interpolator = LinearInterpolator()
                         addUpdateListener {
@@ -746,7 +927,7 @@ object NovaMotionEngine {
         chevron?.animate()?.cancel()
         chevron?.animate()
             ?.rotation(if (expand) 180f else 0f)
-            ?.setDuration(210L)
+            ?.setDuration(205L)
             ?.setInterpolator(DecelerateInterpolator())
             ?.start()
 
@@ -764,7 +945,7 @@ object NovaMotionEngine {
             body.alpha = 0f
             body.visibility = View.VISIBLE
             val anim = ValueAnimator.ofInt(0, targetH).apply {
-                duration = 230L
+                duration = 220L
                 interpolator = DecelerateInterpolator()
                 addUpdateListener { a ->
                     body.layoutParams.height = a.animatedValue as Int
@@ -787,7 +968,7 @@ object NovaMotionEngine {
                 return
             }
             val anim = ValueAnimator.ofInt(startH, 0).apply {
-                duration = 190L
+                duration = 185L
                 interpolator = DecelerateInterpolator()
                 addUpdateListener { a ->
                     body.layoutParams.height = a.animatedValue as Int
@@ -867,14 +1048,14 @@ object NovaMotionEngine {
                     pillView.animate().cancel()
                     pillView.animate()
                         .translationX(targetX)
-                        .scaleX(1.38f)
-                        .setDuration(140L)
+                        .scaleX(1.36f)
+                        .setDuration(135L)
                         .setInterpolator(DecelerateInterpolator())
                         .withEndAction {
                             pillView.animate()
                                 .scaleX(1f)
-                                .setDuration(130L)
-                                .setInterpolator(OvershootInterpolator(1.4f))
+                                .setDuration(125L)
+                                .setInterpolator(OvershootInterpolator(1.35f))
                                 .start()
                         }
                         .start()
@@ -888,19 +1069,39 @@ object NovaMotionEngine {
         }
     }
 
-    // ==================== 10. ELASTIC TELEGRAM SWIPE-RIGHT-TO-QUEUE ====================
+    // ==================== 10. BULLETPROOF ELASTIC SWIPE-RIGHT-TO-QUEUE (NEVER STUCKS!) ====================
 
     @SuppressLint("ClickableViewAccessibility")
     fun attachSwipeToQueue(row: View, onSwipeQueue: () -> Unit) {
         val ctx = row.context
         val slop = ViewConfiguration.get(ctx).scaledTouchSlop
-        val triggerPx = dpf(ctx, 42f)
-        val maxPullPx = dpf(ctx, 62f)
+        val triggerPx = dpf(ctx, 44f)
+        val maxPullPx = dpf(ctx, 64f)
 
         var downX = 0f
         var downY = 0f
         var swiping = false
         var crossed = false
+
+        fun snapBackNow(v: View) {
+            v.animate().cancel()
+            v.animate()
+                .translationX(0f)
+                .setDuration(200L)
+                .setInterpolator(OvershootInterpolator(1.25f))
+                .start()
+        }
+
+        // Guarantee reset if view is ever detached mid-swipe
+        row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                if (v.translationX != 0f) v.translationX = 0f
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                v.animate().cancel()
+                v.translationX = 0f
+            }
+        })
 
         row.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
@@ -909,17 +1110,18 @@ object NovaMotionEngine {
                     downY = ev.rawY
                     swiping = false
                     crossed = false
+                    if (v.translationX != 0f) snapBackNow(v)
                     false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downX
                     val dy = ev.rawY - downY
-                    if (!swiping && dx > slop && dx > abs(dy) * 1.45f) {
+                    if (!swiping && dx > slop * 1.2f && dx > abs(dy) * 1.75f) {
                         swiping = true
                         v.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     if (swiping) {
-                        val pull = (dx * 0.48f).coerceIn(0f, maxPullPx)
+                        val pull = (dx * 0.45f).coerceIn(0f, maxPullPx)
                         v.translationX = pull
                         if (!crossed && pull >= triggerPx) {
                             crossed = true
@@ -931,16 +1133,13 @@ object NovaMotionEngine {
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (swiping) {
-                        val shouldFire = crossed && ev.actionMasked == MotionEvent.ACTION_UP
-                        swiping = false
-                        crossed = false
-                        v.animate().cancel()
-                        v.animate()
-                            .translationX(0f)
-                            .setDuration(210L)
-                            .setInterpolator(OvershootInterpolator(1.35f))
-                            .start()
+                    val wasSwiping = swiping
+                    val shouldFire = wasSwiping && crossed && ev.actionMasked == MotionEvent.ACTION_UP
+                    swiping = false
+                    crossed = false
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (wasSwiping || v.translationX != 0f) {
+                        snapBackNow(v)
                         if (shouldFire) onSwipeQueue()
                         true
                     } else {

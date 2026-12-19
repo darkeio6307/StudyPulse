@@ -1,6 +1,10 @@
 package com.darkeio.studypulse
 
 import android.app.Activity
+import android.app.Dialog
+import android.graphics.drawable.ColorDrawable
+import android.view.Window
+import android.view.WindowManager
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -378,6 +382,9 @@ class NovaSpotifyMusicUi(
         mainHandler.post {
             if (::rootOverlay.isInitialized && subPage == 4) renderProfileTastePage()
             if (npVisible) syncNowPlayingMetaAndQueue()
+            if (::rootOverlay.isInitialized && rootOverlay.visibility == View.VISIBLE) {
+                NovaPremiumSystem.checkAndShowPendingGiftCard(activity)
+            }
         }
     }
 
@@ -550,12 +557,13 @@ class NovaSpotifyMusicUi(
             preWarmMusicCaches()
             loadFreshHomeFeed(reset = true)
         }
-        // ONE-TIME language prompt ONLY — permanently marked seen immediately so it NEVER repeats!
+        NovaPremiumSystem.checkAndShowPendingGiftCard(activity)
+        // Real Spotify-Style 2-Step Onboarding (Languages + Favourite Artists) — one-time for new users!
         val lp = NovaSpotifyTasteEngine.getLanguageProfile(activity)
         if (!lp.hasChosenLanguage) {
             NovaSpotifyTasteEngine.markLanguagePromptSeen(activity)
             mainHandler.postDelayed({
-                if (rootOverlay.visibility == View.VISIBLE) showOneTimeLanguagePicker()
+                if (rootOverlay.visibility == View.VISIBLE) showSpotifyTasteOnboarding()
             }, 320L)
         }
     }
@@ -4083,23 +4091,26 @@ class NovaSpotifyMusicUi(
             }
         }
 
-        // Row 2: Secondary Language Selector Sheet
-        val secLabel = lp.secondaryLanguage.ifBlank { "None" }
+        // Row 2: Multi-Select Extra Languages + Auto-Priority Engine!
+        val secLangs = NovaSpotifyTasteEngine.getSecondaryLanguages(activity)
+        val langShares = NovaSpotifyTasteEngine.getLanguagePriorityShares(activity)
+        val secLabel = when {
+            secLangs.isEmpty() -> "None"
+            secLangs.size == 1 -> secLangs.first()
+            else -> "${secLangs.size} Added"
+        }
+        val shareSub = if (langShares.size > 1) {
+            "Auto mix: " + langShares.entries.joinToString(" • ") { "${it.key} ${it.value}%" }
+        } else {
+            "Add 1 or more languages — Taste Engine auto-prioritizes"
+        }
         addSettingSelectorRow(
-            title = "2nd Language",
-            subtitle = "Optional second language mix",
+            title = "Extra Languages",
+            subtitle = shareSub,
             selectedLabel = secLabel,
-            accentValue = lp.secondaryLanguage.isNotBlank()
+            accentValue = secLangs.isNotEmpty()
         ) {
-            val opts = listOf("" to "None (Auto)") + NovaSpotifyTasteEngine.SUPPORTED_LANGUAGES
-                .filterNot { it.equals(lp.primaryLanguage, true) }
-                .map { it to it }
-            openSmokedSelectorSheet("2nd Language", opts, lp.secondaryLanguage) { chosen ->
-                if (chosen.isBlank()) NovaSpotifyTasteEngine.clearSecondaryLanguage(activity)
-                else NovaSpotifyTasteEngine.setSecondaryLanguageManual(activity, chosen, 15)
-                loadFreshHomeFeed(reset = true)
-                renderProfileTastePage()
-            }
+            openMultiSecondaryLanguageSheet()
         }
 
         // Row 3: Mood Vibe Selector Sheet
@@ -4202,21 +4213,408 @@ class NovaSpotifyMusicUi(
         }
     }
 
-    private fun showOneTimeLanguagePicker() {
-        val langs = NovaSpotifyTasteEngine.SUPPORTED_LANGUAGES.toTypedArray()
+    private fun openMultiSecondaryLanguageSheet() {
         val lp = NovaSpotifyTasteEngine.getLanguageProfile(activity)
-        val checked = langs.indexOfFirst { it.equals(lp.primaryLanguage, true) }.coerceAtLeast(0)
-        AlertDialog.Builder(activity)
-            .setTitle("Choose Your 1st Music Language")
-            .setSingleChoiceItems(langs, checked) { dlg, which ->
-                NovaSpotifyTasteEngine.setPrimaryLanguage(activity, langs[which])
-                refreshHomeShelvesIfNeeded(force = true)
-                loadFreshHomeFeed(reset = true)
-                Toast.makeText(activity, "Primary Language: ${langs[which]}", Toast.LENGTH_SHORT).show()
-                dlg.dismiss()
+        val selectedSet = NovaSpotifyTasteEngine.getSecondaryLanguages(activity).toMutableSet()
+        tvSelectorTitle.text = "Extra Languages (Multi-Select)"
+
+        fun renderMultiLangBody() {
+            selectorListCol.removeAllViews()
+            val shares = NovaSpotifyTasteEngine.getLanguagePriorityShares(activity)
+            selectorListCol.addView(TextView(activity).apply {
+                text = "Pick as many extra languages as you like. Taste Engine automatically calculates priority based on what you listen to most."
+                setTextColor(SP_SUB); textSize = 11.8f; setPadding(dp(2), 0, dp(2), dp(10))
+            })
+            if (shares.size > 1) {
+                selectorListCol.addView(TextView(activity).apply {
+                    text = "Live Auto-Priority: " + shares.entries.joinToString("  •  ") { "${it.key} ${it.value}%" }
+                    setTextColor(SP_GREEN); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(Color.parseColor("#1D1ED760"))
+                        setStroke(dp(1), Color.parseColor("#441ED760"))
+                    }
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(10)
+                    }
+                })
             }
-            .setNegativeButton("Keep Hindi", null)
-            .show()
+
+            for (lang in NovaSpotifyTasteEngine.SUPPORTED_LANGUAGES) {
+                if (lang.equals(lp.primaryLanguage, ignoreCase = true)) continue
+                val isChecked = selectedSet.any { it.equals(lang, ignoreCase = true) }
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(if (isChecked) Color.parseColor("#241ED760") else SP_CARD)
+                        setStroke(dp(1), Color.parseColor(if (isChecked) "#661ED760" else "#16FFFFFF"))
+                    }
+                    setPadding(dp(14), dp(11), dp(14), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(7)
+                    }
+                    setOnClickListener {
+                        if (isChecked) selectedSet.removeAll { it.equals(lang, ignoreCase = true) }
+                        else selectedSet.add(lang)
+                        NovaSpotifyTasteEngine.setSecondaryLanguages(activity, selectedSet.toList())
+                        renderMultiLangBody()
+                    }
+                }
+                applySmoothSpring(row, 0.96f)
+                val shareTxt = shares[lang]?.let { " • Auto $it%" } ?: ""
+                row.addView(TextView(activity).apply {
+                    text = "$lang$shareTxt"
+                    setTextColor(if (isChecked) SP_GREEN else Color.WHITE)
+                    textSize = 13.8f; setTypeface(null, if (isChecked) Typeface.BOLD else Typeface.NORMAL)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                val tickCircle = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(if (isChecked) SP_GREEN else Color.TRANSPARENT)
+                        setStroke(dp(1), if (isChecked) SP_GREEN else Color.parseColor("#44FFFFFF"))
+                    }
+                    if (isChecked) {
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                            setImageDrawable(glyph("check", Color.BLACK))
+                        })
+                    }
+                }
+                row.addView(tickCircle)
+                selectorListCol.addView(row)
+            }
+
+            val doneRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            }
+            val btnClear = TextView(activity).apply {
+                text = "Clear All"; setTextColor(Color.WHITE); textSize = 12.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(SP_CARD_2) }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    selectedSet.clear()
+                    NovaSpotifyTasteEngine.clearSecondaryLanguage(activity)
+                    renderMultiLangBody()
+                }
+            }
+            val btnApply = TextView(activity).apply {
+                text = "Apply Mix"; setTextColor(Color.BLACK); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(SP_GREEN) }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f)
+                setOnClickListener {
+                    closeSmokedSelectorSheet()
+                    loadFreshHomeFeed(reset = true)
+                    renderProfileTastePage()
+                }
+            }
+            applySmoothSpring(btnClear, 0.95f); applySmoothSpring(btnApply, 0.95f)
+            doneRow.addView(btnClear); doneRow.addView(btnApply)
+            selectorListCol.addView(doneRow)
+        }
+
+        renderMultiLangBody()
+        selectorBackdrop.bringToFront()
+        selectorBackdrop.visibility = View.VISIBLE
+        selectorBackdrop.alpha = 0f
+        selectorBackdrop.animate().alpha(1f).setDuration(150L).start()
+        selectorSheetCard.translationY = dp(220).toFloat()
+        selectorSheetCard.animate().translationY(0f).setDuration(210L).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /**
+     * Real Spotify-Style 2-Step New User Onboarding:
+     * Step 1: Pick Primary Language + Extra Languages (Multi-Select)
+     * Step 2: Pick 3+ Favourite Artists matched to chosen languages
+     */
+    private fun showSpotifyTasteOnboarding() {
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dlg.setCancelable(true)
+
+        var step = 1
+        var chosenPrimary = NovaSpotifyTasteEngine.getLanguageProfile(activity).primaryLanguage
+        val chosenExtras = NovaSpotifyTasteEngine.getSecondaryLanguages(activity).toMutableSet()
+        val chosenArtists = LinkedHashSet<String>()
+
+        val sheetH = (activity.resources.displayMetrics.heightPixels * 0.86f).toInt()
+        val rootCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FA171C28"), Color.parseColor("#FC0B0D13"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            }
+            setPadding(dp(18), dp(12), dp(18), dp(18))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sheetH)
+        }
+
+        rootCard.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12)
+            }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+        })
+
+        val tvStepTag = TextView(activity).apply {
+            setTextColor(SP_GREEN); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
+        }
+        val tvTitle = TextView(activity).apply {
+            setTextColor(Color.WHITE); textSize = 21.5f; setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(3), 0, dp(3))
+        }
+        val tvSub = TextView(activity).apply {
+            setTextColor(SP_SUB); textSize = 12f
+        }
+        rootCard.addView(tvStepTag)
+        rootCard.addView(tvTitle)
+        rootCard.addView(tvSub)
+
+        val sc = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = dp(14); bottomMargin = dp(10)
+            }
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val bodyCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        sc.addView(bodyCol)
+        rootCard.addView(sc)
+
+        val footerRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val btnLeft = TextView(activity).apply {
+            setTextColor(SP_SUB); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(SP_CARD_2) }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = dp(8) }
+        }
+        val btnRight = TextView(activity).apply {
+            setTextColor(Color.BLACK); textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(SP_GREEN) }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f)
+        }
+        applySmoothSpring(btnLeft, 0.94f); applySmoothSpring(btnRight, 0.94f)
+        footerRow.addView(btnLeft); footerRow.addView(btnRight)
+        rootCard.addView(footerRow)
+
+        fun renderStep() {
+            bodyCol.removeAllViews()
+            if (step == 1) {
+                tvStepTag.text = "STEP 1 OF 2 • MUSIC LANGUAGES"
+                tvTitle.text = "What music do you listen to?"
+                tvSub.text = "Pick your main language & optional extra languages. Taste Engine automatically balances their priority."
+                btnLeft.text = "Skip"
+                btnRight.text = "Next: Pick Artists →"
+
+                bodyCol.addView(TextView(activity).apply {
+                    text = "PRIMARY LANGUAGE"
+                    setTextColor(SP_SUB); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+                    setPadding(dp(2), 0, 0, dp(8))
+                })
+                val primGrid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                val langs = NovaSpotifyTasteEngine.SUPPORTED_LANGUAGES
+                for (r in langs.indices step 2) {
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                    }
+                    for (c in 0..1) {
+                        val idx = r + c
+                        if (idx >= langs.size) {
+                            row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                            continue
+                        }
+                        val lang = langs[idx]
+                        val sel = lang.equals(chosenPrimary, ignoreCase = true)
+                        val pill = TextView(activity).apply {
+                            text = if (sel) "✓  $lang" else lang
+                            setTextColor(if (sel) Color.BLACK else Color.WHITE)
+                            textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(15).toFloat()
+                                setColor(if (sel) SP_GREEN else SP_CARD)
+                                if (!sel) setStroke(dp(1), Color.parseColor("#1FFFFFFF"))
+                            }
+                            setPadding(dp(10), dp(12), dp(10), dp(12))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                if (c == 0) marginEnd = dp(8)
+                            }
+                            setOnClickListener {
+                                chosenPrimary = lang
+                                chosenExtras.removeAll { it.equals(lang, ignoreCase = true) }
+                                renderStep()
+                            }
+                        }
+                        applySmoothSpring(pill, 0.94f)
+                        row.addView(pill)
+                    }
+                    primGrid.addView(row)
+                }
+                bodyCol.addView(primGrid)
+
+                bodyCol.addView(TextView(activity).apply {
+                    text = "ADD EXTRA LANGUAGES (OPTIONAL • MULTI-SELECT)"
+                    setTextColor(SP_SUB); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+                    setPadding(dp(2), dp(10), 0, dp(8))
+                })
+                val secLangs = langs.filterNot { it.equals(chosenPrimary, ignoreCase = true) }
+                for (r in secLangs.indices step 2) {
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                    }
+                    for (c in 0..1) {
+                        val idx = r + c
+                        if (idx >= secLangs.size) {
+                            row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                            continue
+                        }
+                        val lang = secLangs[idx]
+                        val sel = chosenExtras.any { it.equals(lang, ignoreCase = true) }
+                        val pill = TextView(activity).apply {
+                            text = if (sel) "✓  $lang" else "+  $lang"
+                            setTextColor(if (sel) SP_GREEN else Color.parseColor("#CBD5E1"))
+                            textSize = 12.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(14).toFloat()
+                                setColor(if (sel) Color.parseColor("#241ED760") else SP_CARD)
+                                setStroke(dp(1), Color.parseColor(if (sel) "#771ED760" else "#18FFFFFF"))
+                            }
+                            setPadding(dp(10), dp(10), dp(10), dp(10))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                if (c == 0) marginEnd = dp(8)
+                            }
+                            setOnClickListener {
+                                if (sel) chosenExtras.removeAll { it.equals(lang, ignoreCase = true) }
+                                else chosenExtras.add(lang)
+                                renderStep()
+                            }
+                        }
+                        applySmoothSpring(pill, 0.94f)
+                        row.addView(pill)
+                    }
+                    bodyCol.addView(row)
+                }
+
+                btnLeft.setOnClickListener { dlg.dismiss() }
+                btnRight.setOnClickListener {
+                    step = 2
+                    sc.scrollTo(0, 0)
+                    renderStep()
+                }
+            } else {
+                tvStepTag.text = "STEP 2 OF 2 • FAVOURITE ARTISTS"
+                tvTitle.text = "Pick artists you love"
+                tvSub.text = "Selected: ${chosenArtists.size} • Choose 3+ artists to tune your personal mix immediately."
+                btnLeft.text = "← Back"
+                btnRight.text = if (chosenArtists.isEmpty()) "Start Listening" else "Finish (${chosenArtists.size})"
+
+                val activeLangs = listOf(chosenPrimary) + chosenExtras.toList()
+                val pool = LinkedHashSet<String>()
+                for (l in activeLangs) {
+                    NovaSpotifyTasteEngine.CURATED_ONBOARDING_ARTISTS[l]?.forEach { pool.add(it) }
+                }
+                if (pool.size < 8) {
+                    NovaSpotifyTasteEngine.CURATED_ONBOARDING_ARTISTS["Hindi"]?.forEach { pool.add(it) }
+                }
+                val artistList = pool.toList()
+
+                for (r in artistList.indices step 2) {
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                    }
+                    for (c in 0..1) {
+                        val idx = r + c
+                        if (idx >= artistList.size) {
+                            row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                            continue
+                        }
+                        val art = artistList[idx]
+                        val sel = chosenArtists.contains(art)
+                        val card = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(15).toFloat()
+                                setColor(if (sel) Color.parseColor("#261ED760") else SP_CARD)
+                                setStroke(dp(1), Color.parseColor(if (sel) "#881ED760" else "#18FFFFFF"))
+                            }
+                            setPadding(dp(11), dp(11), dp(10), dp(11))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                if (c == 0) marginEnd = dp(8)
+                            }
+                            setOnClickListener {
+                                if (sel) chosenArtists.remove(art) else chosenArtists.add(art)
+                                renderStep()
+                            }
+                        }
+                        val dot = FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) }
+                            background = GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL
+                                setColor(if (sel) SP_GREEN else SP_CARD_2)
+                            }
+                            addView(ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                                setImageDrawable(glyph(if (sel) "check" else "artist", if (sel) Color.BLACK else SP_SUB))
+                            })
+                        }
+                        card.addView(dot)
+                        card.addView(TextView(activity).apply {
+                            text = art
+                            setTextColor(if (sel) SP_GREEN else Color.WHITE)
+                            textSize = 12.2f; setTypeface(null, Typeface.BOLD)
+                            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        applySmoothSpring(card, 0.94f)
+                        row.addView(card)
+                    }
+                    bodyCol.addView(row)
+                }
+
+                btnLeft.setOnClickListener {
+                    step = 1
+                    sc.scrollTo(0, 0)
+                    renderStep()
+                }
+                btnRight.setOnClickListener {
+                    NovaSpotifyTasteEngine.setPrimaryLanguage(activity, chosenPrimary)
+                    NovaSpotifyTasteEngine.setSecondaryLanguages(activity, chosenExtras.toList())
+                    for (art in chosenArtists) {
+                        NovaSpotifyTasteEngine.boostCustomArtist(activity, art)
+                    }
+                    NovaFriendZone.schedulePresencePush()
+                    refreshHomeShelvesIfNeeded(force = true)
+                    loadFreshHomeFeed(reset = true)
+                    dlg.dismiss()
+                    Toast.makeText(activity, "Your personal NovaMusic mix is ready!", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        renderStep()
+        dlg.setContentView(rootCard)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, sheetH)
+            setDimAmount(0.72f)
+        }
+        dlg.show()
+        rootCard.translationY = dp(240).toFloat()
+        rootCard.alpha = 0f
+        rootCard.animate().translationY(0f).alpha(1f).setDuration(230L).setInterpolator(DecelerateInterpolator()).start()
     }
 
     // ================= ZERO-LAG SPOTIFY TRACK ROWS + ANIMATED GLASS 3-DOTS POPUP =================
@@ -6043,12 +6441,33 @@ class NovaSpotifyMusicUi(
         return String.format(Locale.ENGLISH, "%d:%02d", totalSec / 60, totalSec % 60)
     }
 
-    // ================= SILKY FINGER-GLIDE WAVE-PRESS SCROLLVIEW (0% SCROLL INTERFERENCE!) =================
+    // ================= SILKY 2-WAY FINGER-GLIDE WAVE-PRESS + EDGE AUTO-SCROLL (0% SCROLL INTERFERENCE!) =================
 
     private inner class TactileWaveScrollView(ctx: Context) : ScrollView(ctx) {
         private val tmpLoc = IntArray(2)
+        private val svLoc = IntArray(2)
         private var activeWaveRow: View? = null
         private var lastHapticMs: Long = 0L
+        private var touchDownY: Float = 0f
+        private var lastRawX: Float = 0f
+        private var lastRawY: Float = 0f
+        private var edgeScrollDir: Int = 0 // -1 = scroll up, +1 = scroll down, 0 = none
+        private var isPointerDown: Boolean = false
+
+        private val edgeScrollRunner = object : Runnable {
+            override fun run() {
+                if (!isPointerDown || edgeScrollDir == 0) return
+                val step = dp(6) * edgeScrollDir
+                val canMove = if (edgeScrollDir > 0) canScrollVertically(1) else canScrollVertically(-1)
+                if (canMove) {
+                    scrollBy(0, step)
+                    updateWaveUnderFinger(lastRawX, lastRawY)
+                    postDelayed(this, 16L)
+                } else {
+                    edgeScrollDir = 0
+                }
+            }
+        }
 
         private fun findWaveRowUnder(group: ViewGroup, rawX: Float, rawY: Float): View? {
             val count = group.childCount
@@ -6063,9 +6482,6 @@ class NovaSpotifyMusicUi(
                         return child
                     }
                 } else if (child is ViewGroup) {
-                    child.getLocationOnScreen(tmpLoc)
-                    val t = tmpLoc[1]
-                    if (rawY < t || rawY > t + child.height) continue
                     val found = findWaveRowUnder(child, rawX, rawY)
                     if (found != null) return found
                 }
@@ -6076,14 +6492,14 @@ class NovaSpotifyMusicUi(
         private fun pressRowInward(v: View) {
             v.animate().cancel()
             v.animate()
-                .scaleX(0.955f)
-                .scaleY(0.955f)
-                .alpha(0.86f)
-                .setDuration(72L)
+                .scaleX(0.952f)
+                .scaleY(0.952f)
+                .alpha(0.85f)
+                .setDuration(68L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
             val now = System.currentTimeMillis()
-            if (now - lastHapticMs >= 46L) {
+            if (now - lastHapticMs >= 42L) {
                 lastHapticMs = now
                 v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             }
@@ -6095,30 +6511,75 @@ class NovaSpotifyMusicUi(
                 .scaleX(1f)
                 .scaleY(1f)
                 .alpha(1f)
-                .setDuration(175L)
+                .setDuration(170L)
                 .setInterpolator(OvershootInterpolator(1.75f))
                 .start()
         }
 
+        private fun updateWaveUnderFinger(rawX: Float, rawY: Float) {
+            val hit = findWaveRowUnder(this, rawX, rawY)
+            if (hit !== activeWaveRow) {
+                activeWaveRow?.let { releaseRowOutward(it) }
+                activeWaveRow = hit
+                hit?.let { pressRowInward(it) }
+            }
+        }
+
+        private fun stopEdgeAutoScroll() {
+            edgeScrollDir = 0
+            removeCallbacks(edgeScrollRunner)
+        }
+
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            // IMPORTANT: Let ScrollView process movement FIRST so child positions are updated cleanly for BOTH up & down glides!
+            val handled = super.dispatchTouchEvent(ev)
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    val hit = findWaveRowUnder(this, ev.rawX, ev.rawY)
-                    if (hit !== activeWaveRow) {
-                        activeWaveRow?.let { releaseRowOutward(it) }
-                        activeWaveRow = hit
-                        hit?.let { pressRowInward(it) }
+                MotionEvent.ACTION_DOWN -> {
+                    isPointerDown = true
+                    touchDownY = ev.rawY
+                    lastRawX = ev.rawX
+                    lastRawY = ev.rawY
+                    stopEdgeAutoScroll()
+                    updateWaveUnderFinger(ev.rawX, ev.rawY)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastRawX = ev.rawX
+                    lastRawY = ev.rawY
+                    updateWaveUnderFinger(ev.rawX, ev.rawY)
+
+                    // Subtle Edge Auto-Scroll when finger glides near top or bottom boundary (stops automatically at ends!)
+                    if (kotlin.math.abs(ev.rawY - touchDownY) > dp(24)) {
+                        getLocationOnScreen(svLoc)
+                        val relY = ev.rawY - svLoc[1]
+                        val topZone = dp(64)
+                        val botZone = height - dp(126)
+                        val nextDir = when {
+                            relY < topZone && canScrollVertically(-1) -> -1
+                            relY > botZone && canScrollVertically(1) -> 1
+                            else -> 0
+                        }
+                        if (nextDir != edgeScrollDir) {
+                            stopEdgeAutoScroll()
+                            if (nextDir != 0) {
+                                edgeScrollDir = nextDir
+                                postDelayed(edgeScrollRunner, 120L)
+                            }
+                        }
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    isPointerDown = false
+                    stopEdgeAutoScroll()
                     activeWaveRow?.let { releaseRowOutward(it) }
                     activeWaveRow = null
                 }
             }
-            return super.dispatchTouchEvent(ev)
+            return handled
         }
 
         override fun onDetachedFromWindow() {
+            isPointerDown = false
+            stopEdgeAutoScroll()
             activeWaveRow?.let {
                 it.animate().cancel()
                 it.scaleX = 1f
@@ -6275,37 +6736,29 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // Centered Glowing Spiral Ring Hero
-        val ringBox = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
+        // Ultra-Clean Minimal Shimmer Header Bar (NO spinning circle outside Player — keeps premium polish!)
+        val topStatusRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12)
             }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.argb(26, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
-                setStroke(dp(1), Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
-            }
-            addView(NovaSpiralLoaderView(activity, primaryColor = accentColor, secondaryColor = Color.WHITE).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER)
-            })
         }
-        wrap.addView(ringBox)
-
-        wrap.addView(TextView(activity).apply {
-            text = titleText
-            setTextColor(Color.WHITE)
-            textSize = 14.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        })
-        wrap.addView(TextView(activity).apply {
-            text = subtitleText
+        val accentDot = View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(8) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accentColor) }
+        }
+        shimmerBars.add(accentDot)
+        topStatusRow.addView(accentDot)
+        topStatusRow.addView(TextView(activity).apply {
+            text = "$titleText  •  $subtitleText"
             setTextColor(SP_SUB)
-            textSize = 11.4f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(3), 0, dp(18))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         })
+        wrap.addView(topStatusRow)
 
         // Shimmer Skeleton Song Rows Preview
         for (i in 0 until skeletonCount) {

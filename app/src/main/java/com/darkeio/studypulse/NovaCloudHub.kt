@@ -3352,11 +3352,6 @@ object NovaCloudHub {
             color = Color.parseColor("#18E0F2FE")
             strokeCap = Paint.Cap.ROUND
         }
-        private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.2f * resources.displayMetrics.density
-            color = Color.parseColor("#16BAE6FD")
-        }
         private var cachedW = -1
         private var cachedH = -1
         private var dotPts = FloatArray(0)
@@ -3424,11 +3419,6 @@ object NovaCloudHub {
             if (dotPts.isNotEmpty()) {
                 canvas.drawPoints(dotPts, dotPaint)
             }
-            // Minimal architectural concentric rings centered behind squircle emblem
-            val cx = w * 0.50f
-            val cy = h * 0.20f
-            canvas.drawCircle(cx, cy, w * 0.24f, arcPaint)
-            canvas.drawCircle(cx, cy, w * 0.39f, arcPaint)
         }
     }
 

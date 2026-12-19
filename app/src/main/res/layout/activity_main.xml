@@ -4,7 +4,7 @@
     android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#090A0D">
+    android:background="#080A0F">
 
     <!-- Hidden legacy cosmic bg (kept for ID safety, zero GPU overdraw) -->
     <ImageView
@@ -15,86 +15,16 @@
         android:scaleType="centerCrop"
         android:visibility="gone" />
 
-    <LinearLayout
+    <!-- Unified Main App Shell: Content scrolls smoothly behind BOTH Top & Bottom Floating Glass Capsules! -->
+    <FrameLayout
+        android:id="@+id/mainAppShell"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical">
+        android:layout_height="match_parent">
 
-        <!-- Normal Top Brand Bar (AUTO-HIDES IN NOVAMUSIC TAB + DYNAMIC STATUS BAR PADDING) -->
-        <LinearLayout
-            android:id="@+id/topBarNormal"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="14dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="10dp">
-
-            <TextView
-                android:id="@+id/btnOpenSidebar"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:gravity="center"
-                android:text=""
-                android:textColor="#FFFFFF"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-
-            <ImageView
-                android:id="@+id/ivTopBrandLogo"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:layout_marginStart="10dp"
-                android:contentDescription="NovaPulse Logo"
-                android:src="@drawable/ic_app_logo" />
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="9dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/tvTopTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="NovaPulse"
-                    android:textColor="#FFFFFF"
-                    android:textSize="19sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvTopModeBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Class 12"
-                    android:textColor="#9DA3B4"
-                    android:textSize="10sp" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tvTopStatusBadge"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:gravity="center"
-                android:text=""
-                android:textColor="#38BDF8"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Main 5-Tab Stage + Translucent Floating Glass Dock Overlay (content scrolls smoothly behind glass footer!) -->
         <FrameLayout
+            android:id="@+id/mainTabsStage"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1">
-
-            <FrameLayout
-                android:id="@+id/mainTabsStage"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent">
+            android:layout_height="match_parent">
 
             <!-- ================= TAB 1: FLAGSHIP HOME DASHBOARD ================= -->
             <ScrollView
@@ -105,13 +35,14 @@
                 android:scrollbars="none">
 
                 <LinearLayout
+                    android:id="@+id/homeContentLinear"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:clipToPadding="false"
                     android:orientation="vertical"
                     android:paddingHorizontal="14dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="108dp">
+                    android:paddingTop="84dp"
+                    android:paddingBottom="112dp">
 
                     <!-- Legacy Photo Greeting Banner (Hidden per clean redesign — IDs preserved safely) -->
                     <FrameLayout
@@ -139,16 +70,16 @@
                             android:text="Dream Bigger... Achieve Greater" />
                     </FrameLayout>
 
-                    <!-- 1. LIGHT-SKY AIRY EXAM COUNTDOWN HERO CARD (Pops on Pure Black OLED Canvas!) -->
+                    <!-- 1. FLAGSHIP OBSIDIAN-SAPPHIRE GLASS HERO COUNTDOWN CARD -->
                     <LinearLayout
                         android:id="@+id/cardHomeCountdown"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
+                        android:layout_marginTop="2dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
                         android:paddingHorizontal="18dp"
-                        android:paddingVertical="17dp">
+                        android:paddingVertical="18dp">
 
                         <LinearLayout
                             android:layout_width="0dp"
@@ -162,10 +93,10 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:letterSpacing="0.12"
-                                android:paddingHorizontal="8dp"
+                                android:paddingHorizontal="9dp"
                                 android:paddingVertical="3dp"
-                                android:text="EXAM COUNTDOWN"
-                                android:textColor="#0369A1"
+                                android:text="BOARD COUNTDOWN"
+                                android:textColor="#BAE6FD"
                                 android:textSize="9sp"
                                 android:textStyle="bold" />
 
@@ -173,11 +104,11 @@
                                 android:id="@+id/tvHomeExamTitle"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="6dp"
+                                android:layout_marginTop="8dp"
                                 android:ellipsize="end"
                                 android:maxLines="1"
-                                android:text="UP Board Class 12"
-                                android:textColor="#090D16"
+                                android:text="UP Board Class 12 Exam"
+                                android:textColor="#FFFFFF"
                                 android:textSize="19sp"
                                 android:textStyle="bold" />
 
@@ -187,14 +118,13 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="3dp"
                                 android:text="Target: 5 Feb 2027"
-                                android:textColor="#334155"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
+                                android:textColor="#94A3B8"
+                                android:textSize="11.5sp" />
 
                             <LinearLayout
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="10dp"
+                                android:layout_marginTop="11dp"
                                 android:gravity="center_vertical"
                                 android:orientation="horizontal">
 
@@ -203,8 +133,8 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:text="48 Days"
-                                    android:textColor="#0284C7"
-                                    android:textSize="15.5sp"
+                                    android:textColor="#BAE6FD"
+                                    android:textSize="16sp"
                                     android:textStyle="bold" />
 
                                 <TextView
@@ -212,136 +142,218 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginStart="6dp"
                                     android:text="left • Tap to edit"
-                                    android:textColor="#475569"
+                                    android:textColor="#64748B"
                                     android:textSize="11sp" />
                             </LinearLayout>
                         </LinearLayout>
 
                         <ImageView
                             android:id="@+id/ivHomeCountdownRing"
-                            android:layout_width="84dp"
-                            android:layout_height="84dp"
+                            android:layout_width="86dp"
+                            android:layout_height="86dp"
                             android:contentDescription="Countdown Ring"
                             android:scaleType="fitCenter" />
                     </LinearLayout>
 
-                    <!-- 2. FULL-WIDTH SLEEK LIVE WEATHER CAPSULE (Tap -> 7-Day Forecast Glass Sheet!) -->
-                    <FrameLayout
-                        android:id="@+id/cardHomeWeather"
+                    <!-- 2. FLAGSHIP 2-COLUMN BENTO ROW: LIVE WEATHER + TODAY'S STUDY FOCUS -->
+                    <LinearLayout
+                        android:id="@+id/homeBentoRow1"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp">
+                        android:layout_marginTop="11dp"
+                        android:baselineAligned="false"
+                        android:orientation="horizontal">
 
+                        <!-- Left Bento Tile: Live Weather -->
                         <FrameLayout
-                            android:id="@+id/weatherCardClipBox"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
+                            android:id="@+id/cardHomeWeather"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:minHeight="124dp">
 
-                            <ImageView
-                                android:id="@+id/ivHomeWeatherBg"
-                                android:layout_width="1dp"
-                                android:layout_height="1dp"
-                                android:contentDescription="Weather Background"
-                                android:visibility="gone" />
+                            <FrameLayout
+                                android:id="@+id/weatherCardClipBox"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent">
+
+                                <ImageView
+                                    android:id="@+id/ivHomeWeatherBg"
+                                    android:layout_width="1dp"
+                                    android:layout_height="1dp"
+                                    android:contentDescription="Weather Background"
+                                    android:visibility="gone" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:orientation="vertical"
+                                    android:paddingHorizontal="13dp"
+                                    android:paddingVertical="12dp">
+
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:gravity="center_vertical"
+                                        android:orientation="horizontal">
+
+                                        <com.darkeio.studypulse.WeatherIconView
+                                            android:id="@+id/homeWeatherIcon"
+                                            android:layout_width="32dp"
+                                            android:layout_height="32dp" />
+
+                                        <View
+                                            android:layout_width="0dp"
+                                            android:layout_height="1dp"
+                                            android:layout_weight="1" />
+
+                                        <TextView
+                                            android:id="@+id/tvHomeCity"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:ellipsize="end"
+                                            android:gravity="center"
+                                            android:maxLines="1"
+                                            android:maxWidth="84dp"
+                                            android:paddingHorizontal="8dp"
+                                            android:paddingVertical="4dp"
+                                            android:text="Lucknow"
+                                            android:textColor="#BAE6FD"
+                                            android:textSize="10sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <TextView
+                                        android:id="@+id/tvHomeTemp"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="10dp"
+                                        android:includeFontPadding="false"
+                                        android:text="--°C"
+                                        android:textColor="#FFFFFF"
+                                        android:textSize="26sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvHomeWeatherSub"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:ellipsize="end"
+                                        android:maxLines="1"
+                                        android:text="Syncing..."
+                                        android:textColor="#CBD5E1"
+                                        android:textSize="11.5sp" />
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="4dp"
+                                        android:text="Full live weather ›"
+                                        android:textColor="#BAE6FD"
+                                        android:textSize="10sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
+                            </FrameLayout>
+                        </FrameLayout>
+
+                        <!-- Right Bento Tile: Today's Study Focus -->
+                        <LinearLayout
+                            android:id="@+id/cardHomePdf"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:minHeight="124dp"
+                            android:orientation="vertical"
+                            android:paddingHorizontal="13dp"
+                            android:paddingVertical="12dp">
 
                             <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:gravity="center_vertical"
-                                android:orientation="horizontal"
-                                android:paddingHorizontal="15dp"
-                                android:paddingVertical="13dp">
-
-                                <com.darkeio.studypulse.WeatherIconView
-                                    android:id="@+id/homeWeatherIcon"
-                                    android:layout_width="44dp"
-                                    android:layout_height="44dp" />
-
-                                <LinearLayout
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginStart="12dp"
-                                    android:layout_marginEnd="10dp"
-                                    android:layout_weight="1"
-                                    android:orientation="vertical">
-
-                                    <LinearLayout
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:gravity="bottom"
-                                        android:orientation="horizontal">
-
-                                        <TextView
-                                            android:id="@+id/tvHomeTemp"
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:includeFontPadding="false"
-                                            android:text="--°C"
-                                            android:textColor="#FFFFFF"
-                                            android:textSize="25sp"
-                                            android:textStyle="bold" />
-
-                                        <TextView
-                                            android:id="@+id/tvHomeWeatherSub"
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:layout_marginStart="8dp"
-                                            android:layout_marginBottom="3dp"
-                                            android:ellipsize="end"
-                                            android:maxLines="1"
-                                            android:text="Syncing..."
-                                            android:textColor="#CBD5E1"
-                                            android:textSize="12sp" />
-                                    </LinearLayout>
-
-                                    <TextView
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:layout_marginTop="2dp"
-                                        android:text="Tap for 7-day forecast &amp; details"
-                                        android:textColor="#7DD3FC"
-                                        android:textSize="10.5sp" />
-                                </LinearLayout>
+                                android:orientation="horizontal">
 
                                 <TextView
-                                    android:id="@+id/tvHomeCity"
-                                    android:layout_width="wrap_content"
+                                    android:layout_width="0dp"
                                     android:layout_height="wrap_content"
-                                    android:ellipsize="end"
+                                    android:layout_weight="1"
+                                    android:letterSpacing="0.08"
+                                    android:text="STUDY FOCUS"
+                                    android:textColor="#A7F3D0"
+                                    android:textSize="9sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnHomeOpenPdf"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="24dp"
                                     android:gravity="center"
-                                    android:maxLines="1"
-                                    android:maxWidth="112dp"
-                                    android:paddingHorizontal="12dp"
-                                    android:paddingVertical="7dp"
-                                    android:text="Lakhimpur"
-                                    android:textColor="#FFFFFF"
-                                    android:textSize="11.5sp"
+                                    android:paddingHorizontal="9dp"
+                                    android:text="PDF ›"
+                                    android:textColor="#090D16"
+                                    android:textSize="10sp"
                                     android:textStyle="bold" />
                             </LinearLayout>
-                        </FrameLayout>
-                    </FrameLayout>
 
-                    <!-- 3. COMPACT 1-LINE FLOATING OVERLAY CONTROL STRIP (Sleek & Space-Smart!) -->
+                            <TextView
+                                android:id="@+id/tvHomeStudyTime"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="12dp"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="0h 00m / 4h"
+                                android:textColor="#FFFFFF"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <ProgressBar
+                                android:id="@+id/pbHomeStudy"
+                                style="?android:attr/progressBarStyleHorizontal"
+                                android:layout_width="match_parent"
+                                android:layout_height="5dp"
+                                android:layout_marginTop="10dp"
+                                android:max="100"
+                                android:progress="10"
+                                android:progressDrawable="@drawable/bg_widget_progress" />
+
+                            <TextView
+                                android:id="@+id/tvHomeStudyBreakdown"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="9dp"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="Last PDF: None yet"
+                                android:textColor="#8B92A5"
+                                android:textSize="10sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- 3. SLEEK FLOATING PILL OVERLAY CONTROL CARD (Brand-New Floating Pill Vector Icon!) -->
                     <LinearLayout
                         android:id="@+id/cardHomeOverlayStrip"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="11dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
                         android:paddingHorizontal="14dp"
-                        android:paddingVertical="11dp">
+                        android:paddingVertical="12dp">
 
                         <ImageView
-                            android:layout_width="34dp"
-                            android:layout_height="34dp"
-                            android:contentDescription="Overlay Icon"
-                            android:src="@drawable/ic_app_logo" />
+                            android:id="@+id/ivHomeOverlayIcon"
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:contentDescription="Floating Pill Icon" />
 
                         <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="11dp"
+                            android:layout_marginStart="12dp"
                             android:layout_marginEnd="10dp"
                             android:layout_weight="1"
                             android:orientation="vertical">
@@ -358,11 +370,11 @@
                                 android:id="@+id/tvHomeStatus"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="1dp"
+                                android:layout_marginTop="2dp"
                                 android:ellipsize="end"
                                 android:maxLines="1"
-                                android:text="Tap Start to launch overlay"
-                                android:textColor="#9DA3B4"
+                                android:text="Tap Start to launch floating overlay"
+                                android:textColor="#8B92A5"
                                 android:textSize="10.8sp" />
                         </LinearLayout>
 
@@ -374,31 +386,31 @@
                             android:paddingHorizontal="16dp"
                             android:paddingVertical="8dp"
                             android:text="Start"
-                            android:textColor="#0B0C10"
+                            android:textColor="#090D16"
                             android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- 4. CLEAN 2-COLUMN STUDY QUICK ACTIONS (Liked/Library clutter removed!) -->
+                    <!-- 4. CLEAN 2-COLUMN STUDY QUICK ACTIONS BENTO -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
+                        android:layout_marginTop="11dp"
                         android:orientation="horizontal">
 
                         <LinearLayout
                             android:id="@+id/tileQuickNotes"
                             android:layout_width="0dp"
-                            android:layout_height="56dp"
-                            android:layout_marginEnd="8dp"
+                            android:layout_height="60dp"
+                            android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
                             android:paddingHorizontal="12dp">
 
                             <ImageView
-                                android:layout_width="22dp"
-                                android:layout_height="22dp"
+                                android:layout_width="36dp"
+                                android:layout_height="36dp"
                                 android:src="@drawable/ic_tab_widgets"
                                 app:tint="#38BDF8" />
 
@@ -414,14 +426,14 @@
                                     android:layout_height="wrap_content"
                                     android:text="My Notes"
                                     android:textColor="#FFFFFF"
-                                    android:textSize="12.5sp"
+                                    android:textSize="12.8sp"
                                     android:textStyle="bold" />
 
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:text="Quick Edit"
-                                    android:textColor="#9DA3B4"
+                                    android:textColor="#8B92A5"
                                     android:textSize="10sp" />
                             </LinearLayout>
                         </LinearLayout>
@@ -429,15 +441,16 @@
                         <LinearLayout
                             android:id="@+id/tileQuickPdf"
                             android:layout_width="0dp"
-                            android:layout_height="56dp"
+                            android:layout_height="60dp"
+                            android:layout_marginStart="6dp"
                             android:layout_weight="1"
                             android:gravity="center_vertical"
                             android:orientation="horizontal"
                             android:paddingHorizontal="12dp">
 
                             <ImageView
-                                android:layout_width="22dp"
-                                android:layout_height="22dp"
+                                android:layout_width="36dp"
+                                android:layout_height="36dp"
                                 android:src="@drawable/ic_tab_study"
                                 app:tint="#7DD3FC" />
 
@@ -453,14 +466,14 @@
                                     android:layout_height="wrap_content"
                                     android:text="PDF Reader"
                                     android:textColor="#FFFFFF"
-                                    android:textSize="12.5sp"
+                                    android:textSize="12.8sp"
                                     android:textStyle="bold" />
 
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Continue reading"
-                                    android:textColor="#9DA3B4"
+                                    android:text="Resume reading"
+                                    android:textColor="#8B92A5"
                                     android:textSize="10sp" />
                             </LinearLayout>
                         </LinearLayout>
@@ -489,81 +502,6 @@
                                 android:layout_height="wrap_content"
                                 android:text="0" />
                         </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- 5. STUDY FOCUS & LAST PDF RESUME CARD (Clean Solid + Glass Sky-Blue) -->
-                    <LinearLayout
-                        android:id="@+id/cardHomePdf"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="vertical"
-                        android:padding="15dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:letterSpacing="0.10"
-                                    android:text="TODAY'S STUDY FOCUS"
-                                    android:textColor="#38BDF8"
-                                    android:textSize="9.5sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvHomeStudyTime"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="3dp"
-                                    android:text="0h 00m / 4h goal"
-                                    android:textColor="#FFFFFF"
-                                    android:textSize="16.5sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/btnHomeOpenPdf"
-                                android:layout_width="wrap_content"
-                                android:layout_height="32dp"
-                                android:gravity="center"
-                                android:paddingHorizontal="13dp"
-                                android:text="Open PDF"
-                                android:textColor="#7DD3FC"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-
-                        <ProgressBar
-                            android:id="@+id/pbHomeStudy"
-                            style="?android:attr/progressBarStyleHorizontal"
-                            android:layout_width="match_parent"
-                            android:layout_height="6dp"
-                            android:layout_marginTop="10dp"
-                            android:max="100"
-                            android:progress="10"
-                            android:progressDrawable="@drawable/bg_widget_progress" />
-
-                        <TextView
-                            android:id="@+id/tvHomeStudyBreakdown"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="7dp"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:text="Last PDF: No PDF Opened Yet"
-                            android:textColor="#9DA3B4"
-                            android:textSize="11sp" />
                     </LinearLayout>
 
                     <!-- Recently Played & Offline Cached Row -->
@@ -622,13 +560,14 @@
                 android:visibility="gone">
 
                 <LinearLayout
+                    android:id="@+id/widgetsContentLinear"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:clipToPadding="false"
                     android:orientation="vertical"
                     android:paddingHorizontal="14dp"
-                    android:paddingTop="14dp"
-                    android:paddingBottom="108dp">
+                    android:paddingTop="84dp"
+                    android:paddingBottom="112dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -2079,13 +2018,14 @@
                 android:visibility="gone">
 
                 <LinearLayout
+                    android:id="@+id/settingsContentLinear"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:clipToPadding="false"
                     android:orientation="vertical"
                     android:paddingHorizontal="14dp"
-                    android:paddingTop="14dp"
-                    android:paddingBottom="108dp">
+                    android:paddingTop="84dp"
+                    android:paddingBottom="112dp">
 
                     <!-- Customize App & Card Artwork -->
                     <LinearLayout
@@ -2717,9 +2657,84 @@
                 </LinearLayout>
             </ScrollView>
 
-            </FrameLayout>
+        </FrameLayout>
 
-            <!-- Translucent Floating Bottom Overlay Stack (Zero solid black bar behind glass footer!) -->
+        <!-- TOP FLOATING ROUNDED SMOKED-GLASS HEADER CAPSULE (Exact Twin of Bottom Glass Footer!) -->
+        <FrameLayout
+            android:id="@+id/topBarNormal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:paddingHorizontal="12dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="12dp">
+
+            <LinearLayout
+                android:id="@+id/topHeaderGlassCapsule"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp">
+
+                <TextView
+                    android:id="@+id/btnOpenSidebar"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:gravity="center"
+                    android:text=""
+                    android:textColor="#FFFFFF"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/ivTopBrandLogo"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="8dp"
+                    android:contentDescription="NovaPulse Logo"
+                    android:src="@drawable/ic_app_logo" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="9dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvTopTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="NovaPulse"
+                        android:textColor="#FFFFFF"
+                        android:textSize="18sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvTopModeBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Class 12"
+                        android:textColor="#9DA3B4"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvTopStatusBadge"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:gravity="center"
+                    android:text=""
+                    android:textColor="#38BDF8"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Translucent Floating Bottom Overlay Stack (Zero solid black bar behind glass footer!) -->
             <LinearLayout
                 android:id="@+id/floatingBottomStack"
                 android:layout_width="match_parent"
@@ -2963,8 +2978,7 @@
                     </LinearLayout>
                 </FrameLayout>
             </LinearLayout>
-        </FrameLayout>
-    </LinearLayout>
+    </FrameLayout>
 
     <!-- Full-Screen Expandable Glass Music Player Overlay -->
     <FrameLayout

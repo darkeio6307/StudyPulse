@@ -767,17 +767,113 @@ object NovaLiveHub {
             setPadding(dp(16), dp(10), dp(16), dp(16))
         }
 
-        // Specular Top Drag Handle
-        sheet.addView(View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(12)
-            }
+        // Interactive Draggable Top Handle (----) — Grab & slide UP to expand, DOWN to peek or dismiss!
+        val screenH = activity.resources.displayMetrics.heightPixels
+        val minPeekH = (screenH * 0.54f).toInt()
+        val normalH = sheetH
+        val maxExpandH = (screenH * 0.94f).toInt()
+
+        val handlePill = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(4), Gravity.CENTER)
             background = GradientDrawable().apply {
-                cornerRadius = dp(2).toFloat()
-                setColor(Color.parseColor("#66FFFFFF"))
+                cornerRadius = dp(3).toFloat()
+                setColor(Color.parseColor("#7AFFFFFF"))
             }
-        })
+        }
+        val handleTouchZone = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30)).apply {
+                bottomMargin = dp(4)
+            }
+            isClickable = true
+            isFocusable = true
+            addView(handlePill)
+        }
+        var dragStartRawY = 0f
+        var dragStartH = normalH
+        var dragDownTime = 0L
+        handleTouchZone.setOnTouchListener { v, ev ->
+            val lp = sheet.layoutParams as? FrameLayout.LayoutParams ?: return@setOnTouchListener false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dragStartRawY = ev.rawY
+                    dragStartH = lp.height.takeIf { it > 0 } ?: sheet.height.coerceAtLeast(normalH)
+                    dragDownTime = System.currentTimeMillis()
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    handlePill.animate().scaleX(1.28f).alpha(1f).setDuration(100L).start()
+                    (handlePill.background as? GradientDrawable)?.setColor(Color.parseColor("#E0F2FE"))
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.rawY - dragStartRawY
+                    if (dy < 0f) {
+                        // Pulling UP -> smoothly expand sheet height up to 94% screen!
+                        sheet.translationY = 0f
+                        lp.height = (dragStartH - dy.toInt()).coerceIn(minPeekH, maxExpandH)
+                        sheet.layoutParams = lp
+                    } else {
+                        val candidateH = dragStartH - dy.toInt()
+                        if (candidateH >= minPeekH) {
+                            sheet.translationY = 0f
+                            lp.height = candidateH
+                            sheet.layoutParams = lp
+                        } else {
+                            // Past peek floor -> smoothly translate sheet down toward dismiss!
+                            lp.height = minPeekH
+                            sheet.layoutParams = lp
+                            sheet.translationY = (minPeekH - candidateH).toFloat()
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handlePill.animate().scaleX(1f).setDuration(140L).start()
+                    (handlePill.background as? GradientDrawable)?.setColor(Color.parseColor("#7AFFFFFF"))
+                    val totalDy = ev.rawY - dragStartRawY
+                    val dt = (System.currentTimeMillis() - dragDownTime).coerceAtLeast(1L)
+                    val fastDown = totalDy > dp(64) && dt < 240L
+                    val fastUp = totalDy < -dp(64) && dt < 240L
+
+                    if (sheet.translationY > dp(95) || (fastDown && dragStartH <= normalH + dp(12))) {
+                        // Smoothly slide off-screen & close
+                        sheet.animate()
+                            .translationY(sheet.height.toFloat().coerceAtLeast(dp(340).toFloat()))
+                            .setDuration(175L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .withEndAction {
+                                lp.height = normalH
+                                sheet.layoutParams = lp
+                                sheet.translationY = 0f
+                                onClose()
+                            }
+                            .start()
+                    } else {
+                        val targetH = when {
+                            fastUp -> maxExpandH
+                            fastDown -> minPeekH
+                            lp.height >= (normalH + maxExpandH) / 2 -> maxExpandH
+                            lp.height <= (minPeekH + normalH) / 2 -> minPeekH
+                            else -> normalH
+                        }
+                        if (sheet.translationY > 0f) {
+                            sheet.animate().translationY(0f).setDuration(190L).setInterpolator(DecelerateInterpolator()).start()
+                        }
+                        val curH = lp.height.takeIf { it > 0 } ?: normalH
+                        android.animation.ValueAnimator.ofInt(curH, targetH).apply {
+                            duration = 210L
+                            interpolator = DecelerateInterpolator()
+                            addUpdateListener { anim ->
+                                lp.height = anim.animatedValue as Int
+                                sheet.layoutParams = lp
+                            }
+                            start()
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        sheet.addView(handleTouchZone)
 
         // Clean Glass Header (NO Radio tab! Pure Music Rooms!)
         val header = LinearLayout(activity).apply {

@@ -264,6 +264,41 @@ class MainActivity : AppCompatActivity() {
     private var tvHomeExamScheduleSub: TextView? = null
     private var examMetaCloudListenerAttached = false
     private var launchedAsExternalRelay = false
+    private var cachedArchivedSchedules: MutableList<ArchivedExamSchedule>? = null
+    private var cloudSyncDebounceRunnable: Runnable? = null
+    private var pyqCloudSyncedOnce = false
+    private var friendZoneInited = false
+    private var legacyFullPlayerStyled = false
+    private var lastOverlayStyledState: Boolean? = null
+    private var lastGoalStyledMin: Int = -1
+    private var lastModeBadgeStyled: Boolean? = null
+
+    private fun ttlCachePrefs() = getSharedPreferences("novapulse_smart_ttl_v1", Context.MODE_PRIVATE)
+    private fun isCacheExpired(key: String, ttlMs: Long): Boolean {
+        val last = ttlCachePrefs().getLong(key, 0L)
+        return (System.currentTimeMillis() - last) >= ttlMs
+    }
+    private fun markCacheFresh(key: String) {
+        ttlCachePrefs().edit().putLong(key, System.currentTimeMillis()).apply()
+    }
+    private fun ensureFriendZoneInitialized() {
+        if (friendZoneInited) return
+        friendZoneInited = true
+        safeRun("lazyFriendZone") { NovaFriendZone.init(this) }
+    }
+    private fun ensurePyqCloudSyncedOnce() {
+        if (pyqCloudSyncedOnce) return
+        pyqCloudSyncedOnce = true
+        safeRun("lazyPyqSync") {
+            NovaPyqHub.initAndSync(this) {
+                if (uiInitialized && !isFinishing && !isDestroyed) {
+                    refreshPyqFn?.invoke()
+                    if (currentTab == 3) renderPdfLibraryList(force = false)
+                    if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
+                }
+            }
+        }
+    }
 
     // Settings Quick-Control Switch Refs (Synced live across Music App & Main App!)
     private var swSettingsOnlyMusicRef: SwitchCompat? = null
@@ -1142,27 +1177,31 @@ class MainActivity : AppCompatActivity() {
         safeRun("highRefresh") { unlockHighRefreshRate() }
         safeRun("smoothScroll") { optimizeScrollPerformance() }
         safeRun("enhanceMini") { enhanceMiniPlayerBar() }
-        safeRun("redesignFullPlayer") {
-            redesignFullPlayerOverlay()
-            stylePremiumMusicSlider()
-        }
+        // Legacy full player styling deferred lazily until ever needed (0ms cold-start cost!)
         safeRun("cloudHubInit") {
             NovaCloudHub.init(this) {
-                if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
+                if (!uiInitialized || isFinishing || isDestroyed || isOnlyMusicModeEnabled()) return@init
+                cloudSyncDebounceRunnable?.let { mainHandler.removeCallbacks(it) }
+                val task = Runnable {
+                    if (!uiInitialized || isFinishing || isDestroyed || isOnlyMusicModeEnabled()) return@Runnable
                     syncCloudAuthUiState()
-                    renderHomeExamSheetList(force = true)
-                    refreshAllNewsSlots()
+                    if (currentTab == 0) {
+                        renderHomeExamSheetList(force = false)
+                        refreshAllNewsSlots()
+                    }
                     maybeShowStartupPopupNews()
                     if (inboxOverlay?.visibility == View.VISIBLE) refreshInboxFn?.invoke()
                     if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
                 }
+                cloudSyncDebounceRunnable = task
+                mainHandler.postDelayed(task, 220L)
             }
             setupCloudHubUi()
         }
 
         if (!onlyMusicBoot) {
             fullAppBooted = true
-            safeRun("seedPdfLib") { seedLastPdfIntoLibraryIfNeeded() }
+            bgUiExecutor.execute { try { seedLastPdfIntoLibraryIfNeeded() } catch (_: Throwable) {} }
             safeRun("mockupMusic") { buildMockupNovaMusicUi() }
             safeRun("flushCards") {
                 applyFlushHomeCards()
@@ -1188,15 +1227,23 @@ class MainActivity : AppCompatActivity() {
         safeRun("backNav") { setupBackNavigation() }
 
         safeRun("musicEngine") {
-            NovaMusicEngine.syncGlobalApiMirrorFromCloud(this)
+            if (isCacheExpired("api_mirror_ts", 6L * 3_600_000L)) {
+                NovaMusicEngine.syncGlobalApiMirrorFromCloud(this)
+                markCacheFresh("api_mirror_ts")
+            }
             NovaMusicEngine.addListener(novaMusicListener)
             NovaSpotifyTasteEngine.init(this)
             NovaSpotifyTasteEngine.addUiListener(ownerHomeSyncListener)
-            NovaFriendZone.init(this)
+            // NovaFriendZone deferred lazily until user opens Music tab -> ZERO idle Firebase connections!
         }
 
         if (onlyMusicBoot) {
-            safeRun("syncMusicPremium") { NovaPremiumSystem.syncFromCloud(this) }
+            if (isCacheExpired("prem_sync_ts", 45L * 60_000L)) {
+                safeRun("syncMusicPremium") {
+                    NovaPremiumSystem.syncFromCloud(this)
+                    markCacheFresh("prem_sync_ts")
+                }
+            }
             safeRun("switchTabMusic") { switchTab(2) }
             safeRun("onlyMusicDeepLinks") {
                 val u = intent?.data
@@ -1213,16 +1260,19 @@ class MainActivity : AppCompatActivity() {
                     try { schedulePeriodicWidgetRefresh() } catch (_: Throwable) {}
                     try { ExamReminderManager.rescheduleAll(applicationContext) } catch (_: Throwable) {}
                 }
-                NovaPremiumSystem.syncFromCloud(this) {
-                    if (uiInitialized && !isFinishing && !isDestroyed) {
-                        NovaPremiumSystem.checkAndShowPendingGiftCard(this)
-                        if (!isOnlyMusicModeEnabled()) {
-                            syncCloudAuthUiState()
-                            if (widgetGalleryBuilt) {
-                                widgetPreviewCache.evictAll()
-                                renderWidgetStudioCards()
+                if (isCacheExpired("prem_sync_ts", 45L * 60_000L)) {
+                    NovaPremiumSystem.syncFromCloud(this) {
+                        markCacheFresh("prem_sync_ts")
+                        if (uiInitialized && !isFinishing && !isDestroyed) {
+                            NovaPremiumSystem.checkAndShowPendingGiftCard(this)
+                            if (!isOnlyMusicModeEnabled()) {
+                                syncCloudAuthUiState()
+                                if (widgetGalleryBuilt) {
+                                    widgetPreviewCache.evictAll()
+                                    renderWidgetStudioCards()
+                                }
+                                refreshWidgetsAsync(force = false)
                             }
-                            refreshWidgetsAsync(force = false)
                         }
                     }
                 }
@@ -1231,17 +1281,20 @@ class MainActivity : AppCompatActivity() {
                 safeRun("terms") { showTermsDialog(mandatory = true) }
             }
             safeRun("widgetIntent") { handleWidgetLaunchIntent(intent) }
-            safeRun("weather") { fetchAndDisplayWeather() }
+            safeRun("weather") { fetchAndDisplayWeather(showErrorToast = false, forceNetwork = false) }
             mainHandler.postDelayed({
                 if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
                     maybeShowStartupPopupNews()
                 }
-            }, 900L)
-            mainHandler.postDelayed({
-                if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
-                    NovaCloudHub.checkForAppUpdate(this, silentOnLatest = true)
-                }
-            }, 3200L)
+            }, 950L)
+            if (isCacheExpired("update_check_ts", 6L * 3_600_000L)) {
+                mainHandler.postDelayed({
+                    if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
+                        markCacheFresh("update_check_ts")
+                        NovaCloudHub.checkForAppUpdate(this, silentOnLatest = true)
+                    }
+                }, 3200L)
+            }
         }
     }
 
@@ -1268,6 +1321,7 @@ class MainActivity : AppCompatActivity() {
             if (currentTab != 2) switchTab(2)
             return
         }
+        if (mainAppSuspendedForMusic) return
         safeRun("seedPdf") { seedLastPdfIntoLibraryIfNeeded() }
         if (currentTab == 3 && studyPdfUiBuilt) {
             safeRun("rescanPdfs") { scanDevicePdfsAsync(forceRefresh = false) }
@@ -1681,20 +1735,12 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawRoundRect(rect(16.5f, 8.5f, 20f, 20f), 1.5f, 1.5f, fillPaint)
                 }
                 "shuffle" -> {
-                    val p1 = path {
-                        moveTo(4f, 7f)
-                        lineTo(9f, 7f)
-                        lineTo(15f, 17f)
-                        lineTo(20f, 17f)
-                    }
-                    val p2 = path {
-                        moveTo(4f, 17f)
-                        lineTo(9f, 17f)
-                        lineTo(15f, 7f)
-                        lineTo(20f, 7f)
-                    }
-                    canvas.drawPath(p1, strokePaint)
-                    canvas.drawPath(p2, strokePaint)
+                    canvas.drawPath(path {
+                        moveTo(4f, 7f); lineTo(9f, 7f); lineTo(15f, 17f); lineTo(20f, 17f)
+                    }, strokePaint)
+                    canvas.drawPath(path {
+                        moveTo(4f, 17f); lineTo(9f, 17f); lineTo(15f, 7f); lineTo(20f, 7f)
+                    }, strokePaint)
                 }
                 "api" -> {
                     canvas.drawRoundRect(rect(4f, 5f, 20f, 10.5f), 2f, 2f, strokePaint)
@@ -1820,20 +1866,18 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(p, fillPaint)
                 }
                 "study_book" -> {
-                    val left = path {
+                    canvas.drawPath(path {
                         moveTo(12f, 6.2f)
                         cubicTo(9.8f, 4.8f, 6.4f, 4.8f, 3.8f, 5.8f)
                         lineTo(3.8f, 18.2f)
                         cubicTo(6.4f, 17.2f, 9.8f, 17.2f, 12f, 18.8f)
-                    }
-                    val right = path {
+                    }, strokePaint)
+                    canvas.drawPath(path {
                         moveTo(12f, 6.2f)
                         cubicTo(14.2f, 4.8f, 17.6f, 4.8f, 20.2f, 5.8f)
                         lineTo(20.2f, 18.2f)
                         cubicTo(17.6f, 17.2f, 14.2f, 17.2f, 12f, 18.8f)
-                    }
-                    canvas.drawPath(left, strokePaint)
-                    canvas.drawPath(right, strokePaint)
+                    }, strokePaint)
                     canvas.drawLine(12f, 6.2f, 12f, 18.8f, strokePaint)
                 }
                 "grid_filled" -> {
@@ -2562,22 +2606,23 @@ class MainActivity : AppCompatActivity() {
         cornerDp: Int = 22,
         accentBorderHex: String? = null,
         topTintHex: String = "#18FFFFFF"
-    ): LayerDrawable {
+    ): GradientDrawable {
         val r = dp(cornerDp).toFloat()
-        val fill = GradientDrawable(
+        val tint = Color.parseColor(topTintHex)
+        val a = Color.alpha(tint) / 255f
+        val baseTop = Color.parseColor("#161B27")
+        val blendedTop = Color.rgb(
+            (Color.red(baseTop) * (1f - a) + Color.red(tint) * a).toInt().coerceIn(0, 255),
+            (Color.green(baseTop) * (1f - a) + Color.green(tint) * a).toInt().coerceIn(0, 255),
+            (Color.blue(baseTop) * (1f - a) + Color.blue(tint) * a).toInt().coerceIn(0, 255)
+        )
+        return GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.parseColor("#ED161B27"), Color.parseColor("#F510141E"))
+            intArrayOf(blendedTop, Color.parseColor("#FF10141E"))
         ).apply {
             cornerRadius = r
             setStroke(dp(1), Color.parseColor(accentBorderHex ?: "#28FFFFFF"))
         }
-        val topSheen = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.parseColor(topTintHex), Color.TRANSPARENT)
-        ).apply {
-            cornerRadius = r
-        }
-        return LayerDrawable(arrayOf(fill, topSheen))
     }
 
     private fun renderLightSkyCountdownRing(daysLeft: Int, progressPct: Int): Bitmap {
@@ -2662,7 +2707,7 @@ class MainActivity : AppCompatActivity() {
         // 1. FLAGSHIP SOFT PASTEL-GLASS HERO COUNTDOWN CARD
         findViewById<View>(R.id.cardHomeCountdown)?.let { card ->
             card.background = HeroCountdownGlassBgDrawable(dp(26).toFloat())
-            card.elevation = dp(8).toFloat()
+            card.elevation = 0f
             applyTactileSpring(card, 0.96f)
         }
         findViewById<TextView>(R.id.tvCountdownTagPill)?.let { pill ->
@@ -2708,7 +2753,7 @@ class MainActivity : AppCompatActivity() {
         // 2A. SLEEK PILL-ROUNDED LIVE WEATHER CAPSULE (Zero boxy square card!)
         findViewById<View>(R.id.cardHomeWeather)?.let { card ->
             card.background = makeBentoGlassBg(24, "#3ABAE6FD", "#1EBAE6FD")
-            card.elevation = dp(4).toFloat()
+            card.elevation = 0f
             applyTactileSpring(card, 0.96f)
         }
         tvHomeCity.background = GradientDrawable().apply {
@@ -2721,7 +2766,7 @@ class MainActivity : AppCompatActivity() {
         // 2B. SLEEK HORIZONTAL STUDY FOCUS TRACKER STRIP (Soft Mint Accent)
         findViewById<View>(R.id.cardHomePdf)?.let { card ->
             card.background = makeBentoGlassBg(20, "#34A7F3D0", "#18A7F3D0")
-            card.elevation = dp(4).toFloat()
+            card.elevation = 0f
             ((card as? LinearLayout)?.getChildAt(0) as? LinearLayout)?.getChildAt(0)?.let { dot ->
                 dot.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
@@ -2742,7 +2787,7 @@ class MainActivity : AppCompatActivity() {
         // 3. FLOATING PILL OVERLAY GLASS CARD (Soft Pastel Periwinkle-Sky Sheen + Custom Floating Pill Icon!)
         findViewById<View>(R.id.cardHomeOverlayStrip)?.let { strip ->
             strip.background = makeBentoGlassBg(20, "#30DDD6FE", "#16DDD6FE")
-            strip.elevation = dp(3).toFloat()
+            strip.elevation = 0f
         }
         styleOverlayPillIcon(OverlayService.isRunning)
 
@@ -2754,7 +2799,7 @@ class MainActivity : AppCompatActivity() {
         for ((tileId, glyphKind, tintCol) in tileConfigs) {
             (findViewById<View>(tileId) as? LinearLayout)?.let { tile ->
                 tile.background = makeBentoGlassBg(18, "#26FFFFFF", "#14FFFFFF")
-                tile.elevation = dp(3).toFloat()
+                tile.elevation = 0f
                 (tile.getChildAt(0) as? ImageView)?.let { iv ->
                     iv.clearColorFilter()
                     iv.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
@@ -2930,14 +2975,7 @@ class MainActivity : AppCompatActivity() {
         val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
         val tabContainer = tabWidgets.parent as? ViewGroup
 
-        // 1. Sync PYQ metadata quietly; inflate full PYQ Tab UI lazily on first PYQ tab tap!
-        NovaPyqHub.initAndSync(this) {
-            if (uiInitialized && !isFinishing && !isDestroyed) {
-                refreshPyqFn?.invoke()
-                if (currentTab == 3) renderPdfLibraryList(force = true)
-                if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
-            }
-        }
+        // 1. Zero-waste startup: PYQ cloud sync deferred lazily until user opens PYQ tab or Admin!
 
         // 2. Attach Prism Wave Transition Overlay cleanly above tabs (non-blocking)
         if (prismTransitionView == null) {
@@ -3953,299 +3991,16 @@ class MainActivity : AppCompatActivity() {
     // ================= MOCKUP-EXACT NOVAMUSIC UI =================
 
     private fun buildMockupNovaMusicUi() {
-        val scrollParent = tabMusic as? ViewGroup ?: return
-        scrollParent.removeAllViews()
-
-        musicRootLinear = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            setPadding(dp(14), dp(12), dp(14), dp(24))
-        }
-
-        // 1. Sleek Brand-New Music Header: [Menu] NovaMusic   [Rooms] [Radio] [API]
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
-        }
-
-        val btnMenu = makeCircleVectorBtn("menu", Color.WHITE) { openSidebar() }.apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
-        }
-
-        val titleCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(10)
-            }
-        }
-        val brandSpan = SpannableString("NovaMusic").apply {
-            setSpan(ForegroundColorSpan(Color.WHITE), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(ForegroundColorSpan(Color.parseColor("#38BDF8")), 4, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        titleCol.addView(TextView(this).apply {
-            text = brandSpan
-            textSize = 19.5f
-            setTypeface(null, Typeface.BOLD)
-        })
-        val tvRoomLiveSub = TextView(this).apply {
-            text = "Endless Studio Stream"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 10f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        tvMusicLiveRoomBadge = tvRoomLiveSub
-        titleCol.addView(tvRoomLiveSub)
-
-        // Compact 1-Tap Rooms & Radio Header Pills (zero vertical bloat!)
-        val btnHeaderRooms = TextView(this).apply {
-            text = "Rooms"
-            setTextColor(Color.WHITE)
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
-            ).apply {
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#88BAE6FD"))
-            }
-            setPadding(dp(11), dp(7), dp(11), dp(7))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
-            setOnClickListener { openLiveRoomsAndRadio(0) }
-        }
-        applyTactileSpring(btnHeaderRooms, 0.94f)
-
-        val btnHeaderRadio = TextView(this).apply {
-            text = "Radio"
-            setTextColor(Color.parseColor("#030917"))
-            textSize = 11f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
-            ).apply {
-                cornerRadius = dp(16).toFloat()
-            }
-            setPadding(dp(11), dp(7), dp(11), dp(7))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6) }
-            setOnClickListener { openLiveRoomsAndRadio(1) }
-        }
-        applyTactileSpring(btnHeaderRadio, 0.94f)
-
-        val btnApiCircle = makeCircleVectorBtn("api", Color.parseColor("#FDE047")) {
-            showCustomMusicApiDialog()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-        }
-
-        headerRow.addView(btnMenu)
-        headerRow.addView(titleCol)
-        headerRow.addView(btnHeaderRooms)
-        headerRow.addView(btnApiCircle)
-        musicRootLinear.addView(headerRow)
-
-        // Keep ivMusicHeroBanner safely bound (zero UninitializedPropertyAccessException)
+        // Ultra-Opt: NovaSpotifyMusicUi handles Tab 2 exclusively — zero dead legacy view inflation at startup!
+        musicRootLinear = LinearLayout(this)
         ivMusicHeroBanner = ImageView(this)
+        etMusicSearch = EditText(this)
+        btnMusicSearchClear = ImageView(this)
+        tvMusicListHeading = TextView(this)
+        tvMusicStatus = TextView(this)
+        musicListContainer = LinearLayout(this)
+        musicRecentCarousel = LinearLayout(this)
         tvPhoneMusicBanner = TextView(this)
-
-        // 2. Compact Glass Search Bar (44dp)
-        val searchPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
-                topMargin = dp(10)
-            }
-            background = GradientDrawable().apply {
-                cornerRadius = dp(22).toFloat()
-                setColor(Color.parseColor("#CC071428"))
-                setStroke(dp(1), Color.parseColor("#8838BDF8"))
-            }
-            setPadding(dp(13), dp(3), dp(4), dp(3))
-        }
-
-        val searchIcon = makeVectorIcon("search", 17, Color.parseColor("#94A3B8"))
-
-        etMusicSearch = EditText(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginStart = dp(9)
-            }
-            background = null
-            hint = "Search songs, artists or vibes..."
-            setHintTextColor(Color.parseColor("#94A3B8"))
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setSingleLine(true)
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-        }
-        btnMusicSearchClear = makeVectorIcon("close", 15, Color.parseColor("#94A3B8")).apply {
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(4) }
-            visibility = View.GONE
-        }
-
-        val btnSearchGo = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
-            ).apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(1), Color.parseColor("#BAE6FD"))
-            }
-            addView(ImageView(this@MainActivity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
-                setImageDrawable(VectorGlyphDrawable("chevron_right", Color.WHITE, 2.5f))
-            })
-            setOnClickListener { executeOnlineMusicSearch(etMusicSearch.text.toString()) }
-        }
-
-        searchPill.addView(searchIcon)
-        searchPill.addView(etMusicSearch)
-        searchPill.addView(btnMusicSearchClear)
-        searchPill.addView(btnSearchGo)
-        musicRootLinear.addView(searchPill)
-
-        // 3. Compact Filter Chips Row
-        val chipScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        val chipRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val chips = listOf(
-            Triple("ALL", "grid", "For You"),
-            Triple("LIKED", "heart_filled", "Liked"),
-            Triple("OFFLINE", "download", "Offline"),
-            Triple("LOCAL", "music", "Local"),
-            Triple("VIBE", "sparkle", "Vibe Mix")
-        )
-        musicFilterChips.clear()
-        for ((key, iconKind, label) in chips) {
-            val chipBox = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(11), dp(7), dp(13), dp(7))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(7) }
-                setOnClickListener { applyMusicFilter(key) }
-            }
-            val iv = makeVectorIcon(iconKind, 13, Color.WHITE).apply {
-                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-            }
-            val tv = TextView(this).apply {
-                text = label
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-            }
-            chipBox.addView(iv)
-            chipBox.addView(tv)
-            musicFilterChips[key] = Triple(chipBox, iv, tv)
-            chipRow.addView(chipBox)
-        }
-        chipScroll.addView(chipRow)
-        musicRootLinear.addView(chipScroll)
-
-        // 4. Ultra-Compact 64dp Quick Collections & Studio Dock (Liked • Favourites • Offline • Local • Rooms)
-        val mixScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        musicRecentCarousel = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        mixScroll.addView(musicRecentCarousel)
-        musicRootLinear.addView(mixScroll)
-        val (musicNewsView, musicNewsRefresh) = NovaCloudHub.buildInlineNewsSlotView(this, "MUSIC") { url -> openNewsAdLink(url) }
-        newsSlotRefreshers.add(musicNewsRefresh)
-        musicRootLinear.addView(musicNewsView)
-
-        // 5. IMMEDIATELY VISIBLE Endless Music Feed (5-6 songs visible on first screen!)
-        val songsHeader = makeSectionHeader("Endless Music Feed", "See All") {
-            openCollectionPage("ALL")
-        }
-        (songsHeader.third.layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(12)
-        tvMusicListHeading = songsHeader.first
-        tvMusicStatus = songsHeader.second
-        musicRootLinear.addView(songsHeader.third)
-
-        musicListContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(4) }
-        }
-        musicRootLinear.addView(musicListContainer)
-
-        // Sleek Endless-Scroll Footer Loader Pill (auto-triggers as you scroll down!)
-        val footerPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#CC0A1D3B"), Color.parseColor("#CC061124"))
-            ).apply {
-                cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
-            }
-            setPadding(dp(16), dp(11), dp(18), dp(11))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12); bottomMargin = dp(20) }
-            setOnClickListener { loadNextEndlessSongsBatch() }
-        }
-        val fSpin = ProgressBar(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(9) }
-            indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
-            visibility = View.GONE
-        }
-        val fText = TextView(this).apply {
-            text = "Loading fresh songs..."
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-        }
-        footerPill.addView(fSpin)
-        footerPill.addView(fText)
-        endlessFooterPill = footerPill
-        endlessFooterSpinner = fSpin
-        endlessFooterText = fText
-        musicRootLinear.addView(footerPill)
-
-        scrollParent.addView(musicRootLinear)
-
-        // Infinite auto-scroll disabled for 0% lag (manual Load More tap only)
-
-        updateMusicFilterChipStyles()
     }
 
     private fun makeSectionHeader(
@@ -5724,6 +5479,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadArchivedExamSchedules(): MutableList<ArchivedExamSchedule> {
+        cachedArchivedSchedules?.let { return it.toMutableList() }
         val raw = examMetaPrefs().getString("archived_schedules_json", "[]") ?: "[]"
         val out = mutableListOf<ArchivedExamSchedule>()
         try {
@@ -5755,10 +5511,12 @@ class MainActivity : AppCompatActivity() {
                 if (items.isNotEmpty()) out.add(ArchivedExamSchedule(id, nm, savedAt, items.sortedBy { it.dateMillis }))
             }
         } catch (_: Throwable) {}
+        cachedArchivedSchedules = out.toMutableList()
         return out
     }
 
     private fun saveArchivedExamSchedulesLocal(list: List<ArchivedExamSchedule>) {
+        cachedArchivedSchedules = list.take(20).toMutableList()
         val arr = JSONArray()
         for (sc in list.take(20)) {
             val itemsArr = JSONArray()
@@ -5802,8 +5560,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun attachExamMetaCloudSyncIfNeeded() {
-        if (examMetaCloudListenerAttached) return
+    private fun attachExamMetaCloudSyncIfNeeded(force: Boolean = false) {
+        if (examMetaCloudListenerAttached && !force) return
+        if (!force && !isCacheExpired("exam_meta_ts", 6L * 3_600_000L)) {
+            examMetaCloudListenerAttached = true
+            return
+        }
         examMetaCloudListenerAttached = true
         bgUiExecutor.execute {
             try {
@@ -5816,16 +5578,20 @@ class MainActivity : AppCompatActivity() {
                 ) { _, method, args ->
                     if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
                         try {
+                            markCacheFresh("exam_meta_ts")
                             val map = args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *>
                             if (map != null) {
                                 val remoteName = map["activeScheduleName"]?.toString()?.trim().orEmpty()
                                 val remoteArch = map["archivedSchedulesJson"]?.toString()?.trim().orEmpty()
                                 val ed = examMetaPrefs().edit()
                                 if (remoteName.isNotBlank()) ed.putString("active_schedule_name", remoteName)
-                                if (remoteArch.startsWith("[")) ed.putString("archived_schedules_json", remoteArch)
+                                if (remoteArch.startsWith("[")) {
+                                    ed.putString("archived_schedules_json", remoteArch)
+                                    cachedArchivedSchedules = null
+                                }
                                 ed.apply()
                                 runOnUiThread {
-                                    if (uiInitialized && !isFinishing && !isDestroyed) {
+                                    if (uiInitialized && !isFinishing && !isDestroyed && currentTab == 0) {
                                         renderHomeExamSheetList(force = true)
                                     }
                                 }
@@ -5834,7 +5600,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     null
                 }
-                ref.javaClass.getMethod("addValueEventListener", listenerCls).invoke(ref, proxy)
+                // One-Shot Single-Value Fetch (ZERO permanent Firebase listener!)
+                ref.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(ref, proxy)
             } catch (_: Throwable) {
                 examMetaCloudListenerAttached = false
             }
@@ -6298,7 +6065,7 @@ class MainActivity : AppCompatActivity() {
             tag = "home_exam_sheet_card"
             orientation = LinearLayout.VERTICAL
             background = makeBentoGlassBg(22, "#2AFFFFFF", "#16DDD6FE")
-            elevation = dp(4).toFloat()
+            elevation = 0f
             setPadding(dp(15), dp(14), dp(15), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -8116,6 +7883,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Admin access restricted", Toast.LENGTH_SHORT).show()
             return
         }
+        ensurePyqCloudSyncedOnce()
         val ov = ensureAdminOverlay() ?: return
         refreshAdminFn?.invoke()
         ov.visibility = View.VISIBLE
@@ -9113,11 +8881,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadAppArtwork() {
-        // Pure Obsidian Solid + Glass UI (skip cosmic/hero/weather wallpaper decoding for 0% overdraw!)
+        // Pure Obsidian Solid + Glass UI (0% wasted bitmap decodes for unused legacy views!)
         ivAppCosmicBg.visibility = View.GONE
-        loadArtSafe(ivMusicHeroBanner, prefs.defaultMusicCoverUri, R.drawable.img_music_cover_default, 760, 420)
-        loadArtSafe(ivFullPlayerArt, prefs.defaultMusicCoverUri, R.drawable.img_music_cover_default, 600, 600)
-        loadArtSafe(ivMiniArt, prefs.defaultMusicCoverUri, R.drawable.img_music_cover_default, 140, 140)
+        if (NovaMusicEngine.currentTrack != null) {
+            loadArtSafe(ivMiniArt, prefs.defaultMusicCoverUri, R.drawable.img_music_cover_default, 120, 120)
+        }
         ivPdfHeroBanner?.let { banner ->
             val customPdfHeroRes = resources.getIdentifier("img_pdf_hero", "drawable", packageName)
             val fallback = if (customPdfHeroRes != 0) customPdfHeroRes else R.drawable.img_hero_banner
@@ -10462,7 +10230,13 @@ class MainActivity : AppCompatActivity() {
         val styleSig = computeWidgetStyleCacheSig()
         val appCtx = applicationContext
 
-        for (item in filtered) {
+        val genToken = System.nanoTime()
+        listBox.tag = genToken
+        fun renderStudioSlice(startIdx: Int) {
+            if (!uiInitialized || isFinishing || isDestroyed || listBox.tag != genToken) return
+            val endIdx = minOf(startIdx + 6, filtered.size)
+            for (wIdx in startIdx until endIdx) {
+                val item = filtered[wIdx]
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable(
@@ -10856,7 +10630,12 @@ class MainActivity : AppCompatActivity() {
 
             card.addView(actRow)
             listBox.addView(card)
+            }
+            if (endIdx < filtered.size) {
+                mainHandler.post { renderStudioSlice(endIdx) }
+            }
         }
+        renderStudioSlice(0)
     }
 
     private fun buildLivePinPreviewRemoteViews(providerClass: Class<*>): android.widget.RemoteViews? {
@@ -11077,6 +10856,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensurePyqTabBuilt() {
+        ensurePyqCloudSyncedOnce()
         if (pyqTabBuilt) return
         val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
         val tabContainer = tabWidgets.parent as? ViewGroup ?: return
@@ -12017,7 +11797,6 @@ class MainActivity : AppCompatActivity() {
         styleFooterSlot(R.id.navStudy, R.id.indNavStudy, ivNavStudy, tvNavStudy, index == 3, "study_book", "study_book")
         styleFooterSlot(R.id.navSettings, R.id.indNavSettings, ivNavSettings, tvNavSettings, index == 5, "grid", "grid_filled")
 
-        // Liquid Sliding Pill Indicator gliding across footerGlassCapsule!
         val navBarLinear = findViewById<LinearLayout>(R.id.footerGlassCapsule)
         val activeSlotId = when (index) {
             0 -> R.id.navHome
@@ -12083,6 +11862,7 @@ class MainActivity : AppCompatActivity() {
                 refreshPyqFn?.invoke()
             }
             2 -> {
+                ensureFriendZoneInitialized()
                 if (localSongsCache.isEmpty() && hasAudioPermission()) {
                     loadLocalSongsIntoUnifiedList(forceShow = false)
                 }
@@ -12140,7 +11920,7 @@ class MainActivity : AppCompatActivity() {
             mainShell?.visibility = View.VISIBLE
             prismTransitionView?.visibility = View.VISIBLE
             updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
-            refreshMusicStatsAndCarousels(force = true)
+            refreshMusicStatsAndCarousels(force = false)
         }
     }
 
@@ -12159,14 +11939,7 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onOpenLiveRooms = { sec -> openLiveRoomsAndRadio(sec) },
-            onPreWarmRooms = {
-                mainHandler.postDelayed({
-                    if (uiInitialized && !isFinishing && !isDestroyed && liveRoomsOverlay == null) {
-                        ensureLiveRoomsOverlay()
-                        NovaLiveHub.attachDirectoryListeners()
-                    }
-                }, 480L)
-            },
+            onPreWarmRooms = { },
             onDownloadTrack = { trk -> triggerDownloadToDevice(trk) },
             onOpenApiDialog = { showCustomMusicApiDialog() },
             getLocalSongs = { localSongsCache },
@@ -13076,7 +12849,6 @@ class MainActivity : AppCompatActivity() {
         lastCarouselSignature = sig
 
         populateHomeCarousel(homeRecentCarousel, recent)
-        populateMusicMixCarousel(musicRecentCarousel, liked.size, recent.size, offlineCount)
     }
 
     private data class MixCardSpec(
@@ -13611,6 +13383,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (fullPlayerOverlay.visibility == View.VISIBLE) return
+        if (!legacyFullPlayerStyled) {
+            legacyFullPlayerStyled = true
+            redesignFullPlayerOverlay()
+            stylePremiumMusicSlider()
+        }
         updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
         fullPlayerOverlay.visibility = View.VISIBLE
         miniPlayerBar.visibility = View.GONE
@@ -14256,18 +14033,23 @@ class MainActivity : AppCompatActivity() {
         view.setTextColor(Color.parseColor(if (active) "#7DD3FC" else "#CBD5E1"))
     }
 
-    private fun fetchAndDisplayWeather(showErrorToast: Boolean = false) {
-        if (!showErrorToast) prefs.getCachedWeather()?.let { bindWeatherUi(it) }
+    private fun fetchAndDisplayWeather(showErrorToast: Boolean = false, forceNetwork: Boolean = true) {
+        val cachedW = prefs.getCachedWeather()
+        if (!showErrorToast && cachedW != null) {
+            bindWeatherUi(cachedW)
+            if (!forceNetwork && !isCacheExpired("weather_net_ts", 20L * 60_000L)) return
+        }
         weatherManager.fetchRealTimeWeather { fresh ->
             if (!uiInitialized || isFinishing || isDestroyed) return@fetchRealTimeWeather
             if (fresh != null) {
+                markCacheFresh("weather_net_ts")
                 bindWeatherUi(fresh)
-                refreshWidgetsAsync()
+                refreshWidgetsAsync(force = false)
                 NovaCloudHub.checkAndNotifyBadWeather(this, fresh, forceTest = false)
                 if (showErrorToast) Toast.makeText(this, "Weather updated: ${fresh.cityName}", Toast.LENGTH_SHORT).show()
             } else if (showErrorToast) {
                 Toast.makeText(this, "City not found. Check spelling (e.g. Lakhimpur Kheri)", Toast.LENGTH_LONG).show()
-                prefs.getCachedWeather()?.let { bindWeatherUi(it) }
+                cachedW?.let { bindWeatherUi(it) }
             }
         }
     }
@@ -15149,22 +14931,31 @@ class MainActivity : AppCompatActivity() {
         val running = OverlayService.isRunning
         val med = isMedicalMode()
 
-        tvTopModeBadge.text = if (med) "Medical" else "Class 12"
-        tvTopStatusBadge.text = ""
-        tvTopStatusBadge.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor(if (running) "#2638BDF8" else "#1A38BDF8"))
-            setStroke(dp(1), Color.parseColor(if (running) "#7738BDF8" else "#4038BDF8"))
+        if (lastModeBadgeStyled != med) {
+            lastModeBadgeStyled = med
+            tvTopModeBadge.text = if (med) "Medical" else "Class 12"
         }
-        tvHomeStatus.text = if (running) "Floating Pill is LIVE over your screen" else "Tap Start to launch floating overlay"
-        styleStartOverlayButton(running)
+        if (lastOverlayStyledState != running) {
+            lastOverlayStyledState = running
+            tvTopStatusBadge.text = ""
+            tvTopStatusBadge.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor(if (running) "#2638BDF8" else "#1A38BDF8"))
+                setStroke(dp(1), Color.parseColor(if (running) "#7738BDF8" else "#4038BDF8"))
+            }
+            tvHomeStatus.text = if (running) "Floating Pill is LIVE over your screen" else "Tap Start to launch floating overlay"
+            styleStartOverlayButton(running)
+        }
         tvHomeGreetingPill?.text = computeTimeGreetingLabel()
         tvStudyLastPdfTitle.text = NovaPyqHub.resolveDisplayTitleForUri(this, prefs.lastPdfUri, prefs.lastPdfTitle)
 
         val goalMin = prefs.dailyGoalMinutes
-        styleChip(btnGoal2h, goalMin == 120)
-        styleChip(btnGoal4h, goalMin == 240)
-        styleChip(btnGoal6h, goalMin == 360)
+        if (lastGoalStyledMin != goalMin) {
+            lastGoalStyledMin = goalMin
+            styleChip(btnGoal2h, goalMin == 120)
+            styleChip(btnGoal4h, goalMin == 240)
+            styleChip(btnGoal6h, goalMin == 360)
+        }
 
         val daysLeft = prefs.getDaysUntilExam()
         val countdownPct = prefs.getCountdownProgress()

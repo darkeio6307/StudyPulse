@@ -1005,8 +1005,12 @@ object NovaLiveHub {
             val allPub = publicRooms
             val curTrk = NovaMusicEngine.currentTrack
             val isEngPlaying = NovaMusicEngine.isPlaying
-            val liveCnt = maxOf(allPub.size, if (curRoom != null) 1 else 0)
-            tvHeaderLiveCnt.text = "$liveCnt LIVE"
+            if (curRoom != null) {
+                liveCountPill.visibility = View.VISIBLE
+                tvHeaderLiveCnt.text = "${curRoom.memberCount} LIVE"
+            } else {
+                liveCountPill.visibility = View.GONE
+            }
 
             val sig = buildString {
                 append(curRoom?.code).append('|').append(curRoom?.name).append('|')
@@ -1020,6 +1024,16 @@ object NovaLiveHub {
             bodyCol.removeAllViews()
 
             val myUid = resolveUserUid(activity)
+
+            // Compact height when no room joined (zero empty bottom void!)
+            val lpSheet = sheet.layoutParams as? FrameLayout.LayoutParams
+            if (lpSheet != null) {
+                val desiredH = if (curRoom == null) (screenH * 0.46f).toInt() else normalH
+                if (lpSheet.height != desiredH) {
+                    lpSheet.height = desiredH
+                    sheet.layoutParams = lpSheet
+                }
+            }
 
             // 1. TOP CARD: EITHER HERO CREATE/JOIN OR ACTIVE LIVE ROOM
             if (curRoom == null) {
@@ -1395,146 +1409,6 @@ object NovaLiveHub {
                 bodyCol.addView(activeCard)
             }
 
-            // 2. LIVE PUBLIC ROOMS LIST
-            val secRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(20); bottomMargin = dp(10)
-                }
-            }
-            secRow.addView(TextView(activity).apply {
-                text = "Live Public Rooms"
-                setTextColor(Color.WHITE)
-                textSize = 16.5f
-                setTypeface(null, Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            secRow.addView(TextView(activity).apply {
-                text = "${allPub.size} Active"
-                setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(Color.parseColor("#18FFFFFF"))
-                    setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
-                }
-                setPadding(dp(10), dp(4), dp(10), dp(4))
-            })
-            bodyCol.addView(secRow)
-
-            if (allPub.isEmpty()) {
-                val emptyGlass = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    background = makeGlassCardBg(22, elevated = false)
-                    setPadding(dp(20), dp(26), dp(20), dp(26))
-                }
-                emptyGlass.addView(FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { bottomMargin = dp(10) }
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor("#18FFFFFF"))
-                        setStroke(dp(1), Color.parseColor("#33FFFFFF"))
-                    }
-                    addView(ImageView(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
-                        setImageDrawable(glyph("headphones", Color.WHITE))
-                    })
-                })
-                emptyGlass.addView(TextView(activity).apply {
-                    text = "No Live Rooms Right Now"
-                    setTextColor(Color.WHITE)
-                    textSize = 14.5f
-                    setTypeface(null, Typeface.BOLD)
-                })
-                emptyGlass.addView(TextView(activity).apply {
-                    text = "Tap '+ Create Room' above to start a synced session with friends."
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    textSize = 11.8f
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(4), 0, 0)
-                })
-                bodyCol.addView(emptyGlass)
-            } else {
-                for (rm in allPub) {
-                    val isMine = curRoom?.code == rm.code
-                    val row = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        background = makeGlassCardBg(18, elevated = isMine)
-                        setPadding(dp(11), dp(11), dp(12), dp(11))
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            bottomMargin = dp(9)
-                        }
-                        setOnClickListener {
-                            if (!isMine) {
-                                joinRoomByInviteInput(activity, rm.code) { _, msg ->
-                                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    }
-                    applyGlassSpring(row, 0.96f)
-
-                    val ivThumb = ImageView(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(12) }
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        outlineProvider = roundedOutline10
-                        clipToOutline = true
-                    }
-                    loadRealSongArt(ivThumb, rm.trackArtworkUrl, rm.trackId)
-
-                    val infoCol = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                    }
-                    infoCol.addView(TextView(activity).apply {
-                        text = rm.name
-                        setTextColor(Color.WHITE)
-                        textSize = 14.5f
-                        setTypeface(null, Typeface.BOLD)
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    })
-                    infoCol.addView(TextView(activity).apply {
-                        text = "${rm.memberCount} live • ${rm.hostName}"
-                        setTextColor(Color.parseColor("#A1A1AA"))
-                        textSize = 11f
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    })
-                    if (rm.trackTitle.isNotBlank()) {
-                        infoCol.addView(TextView(activity).apply {
-                            text = "♪ ${rm.trackTitle}"
-                            setTextColor(Color.parseColor("#E4E4E7"))
-                            textSize = 11f
-                            maxLines = 1
-                            ellipsize = TextUtils.TruncateAt.END
-                            setPadding(0, dp(2), 0, 0)
-                        })
-                    }
-
-                    val codeTag = TextView(activity).apply {
-                        text = if (isMine) "JOINED" else rm.code
-                        setTextColor(if (isMine) Color.parseColor("#0B0D12") else Color.WHITE)
-                        textSize = 10f
-                        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(10).toFloat()
-                            setColor(if (isMine) Color.parseColor("#F5F5F7") else Color.parseColor("#22FFFFFF"))
-                            if (!isMine) setStroke(dp(1), Color.parseColor("#38FFFFFF"))
-                        }
-                        setPadding(dp(9), dp(5), dp(9), dp(5))
-                    }
-
-                    row.addView(ivThumb)
-                    row.addView(infoCol)
-                    row.addView(codeTag)
-                    bodyCol.addView(row)
-                }
-            }
         }
 
         // ================= LIVE IN-APP CUSTOM ROOM POSTER SHARE STUDIO MODAL =================

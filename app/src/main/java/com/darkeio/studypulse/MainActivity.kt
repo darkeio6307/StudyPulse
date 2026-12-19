@@ -809,6 +809,7 @@ class MainActivity : AppCompatActivity() {
                 loginOverlay?.visibility = View.GONE
             }
             safeRun("syncAfterGoogleLogin") {
+                NovaPremiumSystem.bindActiveActivity(this)
                 NovaPremiumSystem.syncFromCloud(this) {
                     if (uiInitialized && !isFinishing && !isDestroyed) {
                         syncCloudAuthUiState()
@@ -1134,11 +1135,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (onlyMusicBoot) {
-            if (isCacheExpired("prem_sync_ts", 45L * 60_000L)) {
-                safeRun("syncMusicPremium") {
-                    NovaPremiumSystem.syncFromCloud(this)
-                    markCacheFresh("prem_sync_ts")
-                }
+            safeRun("syncMusicPremium") {
+                NovaPremiumSystem.bindActiveActivity(this)
+                NovaPremiumSystem.syncFromCloud(this)
             }
             safeRun("switchTabMusic") { switchTab(2) }
             safeRun("onlyMusicDeepLinks") {
@@ -1156,19 +1155,17 @@ class MainActivity : AppCompatActivity() {
                     try { schedulePeriodicWidgetRefresh() } catch (_: Throwable) {}
                     try { ExamReminderManager.rescheduleAll(applicationContext) } catch (_: Throwable) {}
                 }
-                if (isCacheExpired("prem_sync_ts", 45L * 60_000L)) {
-                    NovaPremiumSystem.syncFromCloud(this) {
-                        markCacheFresh("prem_sync_ts")
-                        if (uiInitialized && !isFinishing && !isDestroyed) {
-                            NovaPremiumSystem.checkAndShowPendingGiftCard(this)
-                            if (!isOnlyMusicModeEnabled()) {
-                                syncCloudAuthUiState()
-                                if (widgetGalleryBuilt) {
-                                    widgetPreviewCache.evictAll()
-                                    renderWidgetStudioCards()
-                                }
-                                refreshWidgetsAsync(force = false)
+                NovaPremiumSystem.bindActiveActivity(this)
+                NovaPremiumSystem.syncFromCloud(this) {
+                    if (uiInitialized && !isFinishing && !isDestroyed) {
+                        NovaPremiumSystem.checkAndShowPendingGiftCard(this)
+                        if (!isOnlyMusicModeEnabled()) {
+                            syncCloudAuthUiState()
+                            if (widgetGalleryBuilt) {
+                                widgetPreviewCache.evictAll()
+                                renderWidgetStudioCards()
                             }
+                            refreshWidgetsAsync(force = false)
                         }
                     }
                 }
@@ -1214,6 +1211,10 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         if (!uiInitialized) return
         unlockHighRefreshRate()
+        safeRun("bindPremiumResume") {
+            NovaPremiumSystem.bindActiveActivity(this)
+            NovaPremiumSystem.syncFromCloud(this)
+        }
         if (isOnlyMusicModeEnabled()) {
             if (currentTab != 2) switchTab(2)
             return
@@ -1227,7 +1228,6 @@ class MainActivity : AppCompatActivity() {
             syncCloudAuthUiState()
         }
         safeRun("syncUiState") { syncUiState() }
-        safeRun("checkGiftCard") { NovaPremiumSystem.checkAndShowPendingGiftCard(this) }
         refreshWidgetsAsync(force = false)
         if (!powerReceiverRegistered) {
             try {
@@ -1249,6 +1249,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        NovaPremiumSystem.unbindActiveActivity(this)
         if (powerReceiverRegistered) {
             try { unregisterReceiver(livePowerStateReceiver) } catch (_: Throwable) {}
             powerReceiverRegistered = false
@@ -2021,7 +2022,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun optimizeScrollPerformance() {
-        ivAppCosmicBg.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        ivAppCosmicBg.visibility = View.GONE
         val scrolls = listOf(tabHome, tabWidgets, tabMusic, tabStudy, tabSettings)
         for (v in scrolls) {
             if (v is ScrollView) {

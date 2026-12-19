@@ -10026,7 +10026,7 @@ class MainActivity : AppCompatActivity() {
                 tv.setTextColor(if (selected) Color.WHITE else fgColor)
             }
             tv.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            iv.animate().translationY(if (selected) -dp(1.5f).toFloat() else 0f).setDuration(155L).start()
+            iv.animate().translationY(if (selected) -dp(2).toFloat() else 0f).setDuration(155L).start()
         }
 
         styleFooterSlot(R.id.navHome, ivNavHome, tvNavHome, index == 0, selectedAccent = activeColor)

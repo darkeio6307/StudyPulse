@@ -26,7 +26,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
-import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -38,6 +37,8 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -57,17 +58,18 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * NovaFriendZone v1.0 — VVIP Social Music Engine & Smoked-Glass UI (0% Lag, 0 Emojis!)
- * - 5-Digit Unique User ID (10000-99999) synced via Firebase RTDB
- * - Real-time Friend Requests (Incoming + Sent) & Live Friends List with Search
- * - Live Listening Status (pushes only on track/play/room change -> 0% lag!)
- * - VVIP Friend Profile Sheet (Now Playing + 1-Tap Play + Music Vibe + Invite / Join Room)
- * - Direct Room Invites with native Android Notifications (works even in Only Music Mode!)
+ * NovaFriendZone v2.0 — VVIP Social Music Engine & Smoked-Glass UI (0% Lag, 0 Emojis!)
+ * - Physical Draggable Bottom Sheets (pull handle UP to expand, DOWN to dismiss!)
+ * - Search-First Add Friend Flow: Search by Name OR 5-digit ID -> [ Profile  (View Eye)  (Send Request) ]
+ * - 1-Tap Copy User ID Chip on Search Results, Requests, Friends List, Profile Sheet & Header!
+ * - Real-time Friend Requests (Incoming + Sent) & Live Friends List with instant state updates
+ * - Pure GPU scaleX/scaleY springs (zero offscreen .alpha() FBO lag!)
  */
 object NovaFriendZone {
 
     private const val PREFS_NAME = "novapulse_friend_zone_v1"
     private const val INVITE_CHANNEL_ID = "novapulse_room_invites_v1"
+    private const val DIRECTORY_CACHE_TTL_MS = 25_000L
 
     data class FriendProfile(
         val uid: String,
@@ -116,6 +118,10 @@ object NovaFriendZone {
     @Volatile private var initialized = false
     @Volatile private var appCtx: Context? = null
     @Volatile private var listenersAttached = false
+    @Volatile private var listenersUid: String = ""
+
+    @Volatile private var directoryCache: List<FriendProfile> = emptyList()
+    @Volatile private var directoryCacheTs: Long = 0L
 
     private val friendUids = ConcurrentHashMap.newKeySet<String>()
     private val friendProfiles = ConcurrentHashMap<String, FriendProfile>()
@@ -127,6 +133,7 @@ object NovaFriendZone {
 
     private val badgeListeners = LinkedHashSet<() -> Unit>()
     private var uiRefreshCallback: (() -> Unit)? = null
+    private var overlayBackHandler: (() -> Boolean)? = null
     private var lastPushedPresenceKey = ""
 
     private val presencePushRunnable = Runnable {
@@ -146,13 +153,17 @@ object NovaFriendZone {
 
     private fun scheduleUiNotify() {
         mainHandler.removeCallbacks(notifyUiRunnable)
-        mainHandler.postDelayed(notifyUiRunnable, 140L)
+        mainHandler.postDelayed(notifyUiRunnable, 120L)
     }
 
     fun addBadgeListener(listener: () -> Unit) { badgeListeners.add(listener) }
     fun removeBadgeListener(listener: () -> Unit) { badgeListeners.remove(listener) }
 
     fun getPendingBadgeCount(): Int = incomingRequests.size + roomInvites.size
+
+    fun handleBackPress(): Boolean {
+        return try { overlayBackHandler?.invoke() == true } catch (_: Throwable) { false }
+    }
 
     fun getFriendsList(): List<FriendProfile> {
         return friendUids.map { uid ->
@@ -194,7 +205,11 @@ object NovaFriendZone {
         ioExec.execute {
             ensureMyCodeRegistered(app)
             pushMyProfileAndPresence(app)
-            if (!listenersAttached) attachRealtimeListeners(app)
+            val uid = resolveMyUid(app)
+            if (!listenersAttached || listenersUid != uid) {
+                listenersAttached = false
+                attachRealtimeListeners(app)
+            }
             for (fUid in friendUids) fetchFriendProfileOnce(fUid)
         }
     }
@@ -223,7 +238,6 @@ object NovaFriendZone {
         if (savedUid == uid && !savedCode.isNullOrBlank() && savedCode.length == 5 && savedCode.all { it.isDigit() }) {
             return savedCode
         }
-        // Deterministic 5-digit starting seed (10000..99999) so the same Google account keeps a clean 5-digit ID
         val h = kotlin.math.abs(uid.hashCode())
         val code = (10000 + (h % 90000)).toString()
         sp.edit().putString("code_owner_uid", uid).putString("my_5digit_code", code).apply()
@@ -284,18 +298,28 @@ object NovaFriendZone {
         } catch (_: Throwable) {}
     }
 
-    private fun singleListen(ref: Any?, onSnap: (Any?) -> Unit) {
-        if (ref == null) return
+    private fun singleListen(ref: Any?, onError: (() -> Unit)? = null, onSnap: (Any?) -> Unit) {
+        if (ref == null) {
+            onError?.invoke()
+            return
+        }
         try {
             val cls = Class.forName("com.google.firebase.database.ValueEventListener")
             val proxy = Proxy.newProxyInstance(cls.classLoader, arrayOf(cls), InvocationHandler { _, m, args ->
-                if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                    try { onSnap(args[0]) } catch (_: Throwable) {}
+                when (m.name) {
+                    "onDataChange" -> if (args != null && args.isNotEmpty()) {
+                        try { onSnap(args[0]) } catch (_: Throwable) { onError?.invoke() }
+                    }
+                    "onCancelled" -> {
+                        try { onError?.invoke() } catch (_: Throwable) {}
+                    }
                 }
                 null
             })
             ref.javaClass.getMethod("addListenerForSingleValueEvent", cls).invoke(ref, proxy)
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+            onError?.invoke()
+        }
     }
 
     private fun liveListen(ref: Any?, onSnap: (Any?) -> Unit) {
@@ -327,17 +351,15 @@ object NovaFriendZone {
     private fun ensureMyCodeRegistered(ctx: Context) {
         val root = getRootRef() ?: return
         val uid = resolveMyUid(ctx)
-        var code = getMyFriendCode(ctx)
-        val codeRef = child(child(root, "codes"), code)
+        val initialCode = getMyFriendCode(ctx)
+        val codeRef = child(child(root, "codes"), initialCode)
         singleListen(codeRef) { snap ->
             val owner = snapValue(snap)?.toString().orEmpty()
             if (owner.isBlank() || owner == uid) {
                 setVal(codeRef, uid)
             } else {
-                // Collision -> pick a fresh random 5-digit ID
                 val fresh = (10000 + Random().nextInt(90000)).toString()
                 fPrefs(ctx).edit().putString("code_owner_uid", uid).putString("my_5digit_code", fresh).apply()
-                code = fresh
                 setVal(child(child(root, "codes"), fresh), uid)
                 pushMyProfileAndPresence(ctx)
                 scheduleUiNotify()
@@ -369,7 +391,7 @@ object NovaFriendZone {
             val planTier = try { NovaPremiumSystem.getMusicPlan(app) } catch (_: Throwable) { "free" }
             val specialTag = try { NovaPremiumSystem.getUserSpecialTag(app) } catch (_: Throwable) { "" }
 
-            val dedupKey = "$uid|$code|$name|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood|$planTier|$specialTag"
+            val dedupKey = "$uid|$code|$name|$photo|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood|$planTier|$specialTag"
             if (dedupKey == lastPushedPresenceKey) return@execute
             lastPushedPresenceKey = dedupKey
 
@@ -420,13 +442,13 @@ object NovaFriendZone {
     }
 
     private fun attachRealtimeListeners(ctx: Context) {
-        if (listenersAttached) return
+        val myUid = resolveMyUid(ctx)
+        if (listenersAttached && listenersUid == myUid) return
         val root = getRootRef() ?: return
         listenersAttached = true
-        val myUid = resolveMyUid(ctx)
+        listenersUid = myUid
         val myNode = child(child(root, "users"), myUid)
 
-        // 1. Friends list
         liveListen(child(myNode, "friends")) { snap ->
             val freshUids = HashSet<String>()
             snapChildren(snap)?.forEach { ch ->
@@ -444,7 +466,6 @@ object NovaFriendZone {
             scheduleUiNotify()
         }
 
-        // 2. Incoming Requests
         liveListen(child(myNode, "incomingRequests")) { snap ->
             incomingRequests.clear()
             snapChildren(snap)?.forEach { ch ->
@@ -463,7 +484,6 @@ object NovaFriendZone {
             scheduleUiNotify()
         }
 
-        // 3. Sent Requests
         liveListen(child(myNode, "sentRequests")) { snap ->
             sentRequests.clear()
             snapChildren(snap)?.forEach { ch ->
@@ -482,7 +502,6 @@ object NovaFriendZone {
             scheduleUiNotify()
         }
 
-        // 4. Live Room Invites -> Posts native Notification (works even in Only Music Mode!)
         liveListen(child(myNode, "roomInvites")) { snap ->
             val now = System.currentTimeMillis()
             roomInvites.clear()
@@ -492,7 +511,6 @@ object NovaFriendZone {
                 val ts = (map["ts"] as? Number)?.toLong() ?: 0L
                 val rCode = map["roomCode"]?.toString().orEmpty()
                 if (invId.isBlank() || rCode.isBlank()) return@forEach
-                // Drop expired invites (> 30 min old)
                 if (ts > 0L && (now - ts) > 30L * 60_000L) {
                     removeVal(child(child(myNode, "roomInvites"), invId))
                     return@forEach
@@ -536,18 +554,144 @@ object NovaFriendZone {
         }
     }
 
-    // ================= FRIEND ACTIONS =================
+    // ================= SEARCH USERS DIRECTORY (BY 5-DIGIT ID OR NAME, TTL CACHED!) =================
 
-    fun sendFriendRequestByCode(ctx: Context, rawCode: String, onDone: (Boolean, String) -> Unit) {
-        val code = rawCode.filter { it.isDigit() }
-        if (code.length != 5) {
-            onDone(false, "Enter a valid 5-digit User ID")
+    private fun filterProfiles(list: List<FriendProfile>, rawQuery: String, myUid: String): List<FriendProfile> {
+        val q = rawQuery.trim().lowercase(Locale.ENGLISH)
+        val qDigits = q.filter { it.isDigit() }
+        if (q.isEmpty()) return emptyList()
+        return list.filter { p ->
+            p.name.lowercase(Locale.ENGLISH).contains(q) ||
+                (qDigits.isNotEmpty() && p.friendCode.contains(qDigits)) ||
+                p.friendCode.lowercase(Locale.ENGLISH).contains(q)
+        }.sortedWith(
+            compareByDescending<FriendProfile> { it.friendCode == qDigits && qDigits.length == 5 }
+                .thenByDescending { it.uid != myUid }
+                .thenByDescending { it.isActivelyListening() }
+                .thenByDescending { it.isRecentlyOnline() }
+                .thenBy { it.name.lowercase(Locale.ENGLISH) }
+        ).take(20)
+    }
+
+    fun searchUsersDirectory(
+        ctx: Context,
+        rawQuery: String,
+        forceRefresh: Boolean = false,
+        onResult: (List<FriendProfile>, String?) -> Unit
+    ) {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) {
+            onResult(emptyList(), null)
+            return
+        }
+        val root = getRootRef()
+        if (root == null) {
+            onResult(emptyList(), "Network unavailable")
             return
         }
         val myUid = resolveMyUid(ctx)
+        val digitsOnly = q.filter { it.isDigit() }
+        val isExactCode = digitsOnly.length == 5 && q.all { it.isDigit() }
+
+        // Fast path: cached directory hit (unless forceRefresh or exact 5-digit lookup miss!)
+        val cacheValid = !forceRefresh && directoryCache.isNotEmpty() &&
+            (System.currentTimeMillis() - directoryCacheTs) < DIRECTORY_CACHE_TTL_MS
+        if (cacheValid) {
+            val hits = filterProfiles(directoryCache, q, myUid)
+            if (hits.isNotEmpty() || !isExactCode) {
+                onResult(hits, null)
+                return
+            }
+        }
+
+        ioExec.execute {
+            if (isExactCode) {
+                // Instant O(1) lookup via /codes/{code}
+                singleListen(
+                    child(child(root, "codes"), digitsOnly),
+                    onError = { mainHandler.post { onResult(emptyList(), "Could not search right now") } }
+                ) { snap ->
+                    val targetUid = snapValue(snap)?.toString().orEmpty()
+                    if (targetUid.isBlank()) {
+                        // Fall back to full directory scan in case code node was not indexed
+                        fetchDirectoryAndFilter(root, q, myUid, onResult)
+                        return@singleListen
+                    }
+                    singleListen(
+                        child(child(child(root, "users"), targetUid), "profile"),
+                        onError = { mainHandler.post { onResult(emptyList(), "Could not load profile") } }
+                    ) { pSnap ->
+                        val pMap = snapValue(pSnap) as? Map<*, *>
+                        if (pMap != null) {
+                            val prof = parseProfile(targetUid, pMap)
+                            mainHandler.post { onResult(listOf(prof), null) }
+                        } else {
+                            val placeholder = FriendProfile(
+                                uid = targetUid,
+                                friendCode = digitsOnly,
+                                name = "Listener #$digitsOnly",
+                                photoUrl = "",
+                                primaryLang = "Hindi",
+                                mood = "Romantic",
+                                topArtists = "",
+                                nowPlayingId = "",
+                                nowPlayingTitle = "",
+                                nowPlayingArtist = "",
+                                nowPlayingArt = "",
+                                isPlaying = false,
+                                roomCode = "",
+                                roomName = "",
+                                lastSeenMs = 0L
+                            )
+                            mainHandler.post { onResult(listOf(placeholder), null) }
+                        }
+                    }
+                }
+            } else {
+                fetchDirectoryAndFilter(root, q, myUid, onResult)
+            }
+        }
+    }
+
+    private fun fetchDirectoryAndFilter(
+        root: Any,
+        q: String,
+        myUid: String,
+        onResult: (List<FriendProfile>, String?) -> Unit
+    ) {
+        singleListen(
+            child(root, "users"),
+            onError = { mainHandler.post { onResult(emptyList(), "Could not load users list") } }
+        ) { snap ->
+            val fresh = ArrayList<FriendProfile>()
+            snapChildren(snap)?.forEach { userNode ->
+                val uid = snapKey(userNode)
+                val uMap = snapValue(userNode) as? Map<*, *> ?: return@forEach
+                val pMap = uMap["profile"] as? Map<*, *> ?: return@forEach
+                if (uid.isNotBlank()) fresh.add(parseProfile(uid, pMap))
+            }
+            directoryCache = fresh
+            directoryCacheTs = System.currentTimeMillis()
+            val hits = filterProfiles(fresh, q, myUid)
+            mainHandler.post { onResult(hits, null) }
+        }
+    }
+
+    // ================= FRIEND ACTIONS =================
+
+    fun sendFriendRequestToProfile(ctx: Context, target: FriendProfile, onDone: (Boolean, String) -> Unit) {
+        val myUid = resolveMyUid(ctx)
         val myCode = getMyFriendCode(ctx)
-        if (code == myCode) {
+        if (target.uid == myUid || (target.friendCode.isNotBlank() && target.friendCode == myCode)) {
             onDone(false, "That is your own User ID")
+            return
+        }
+        if (friendUids.contains(target.uid)) {
+            onDone(false, "Already in your Friend Zone")
+            return
+        }
+        if (sentRequests.containsKey(target.uid)) {
+            onDone(false, "Request already pending")
             return
         }
         val root = getRootRef()
@@ -555,46 +699,45 @@ object NovaFriendZone {
             onDone(false, "Network unavailable")
             return
         }
+        val now = System.currentTimeMillis()
+        val myReqPayload = HashMap<String, Any>().apply {
+            put("uid", myUid)
+            put("code", myCode)
+            put("name", resolveMyName(ctx))
+            put("photoUrl", resolveMyPhotoUrl(ctx))
+            put("ts", now)
+        }
+        val sentPayload = HashMap<String, Any>().apply {
+            put("uid", target.uid)
+            put("code", target.friendCode)
+            put("name", target.name)
+            put("photoUrl", target.photoUrl)
+            put("ts", now)
+        }
+        // Optimistic local insert -> instant UI feedback, zero duplicate taps!
+        sentRequests[target.uid] = FriendRequestItem(target.uid, target.friendCode, target.name, target.photoUrl, now)
+        scheduleUiNotify()
         ioExec.execute {
-            singleListen(child(child(root, "codes"), code)) { snap ->
-                val targetUid = snapValue(snap)?.toString().orEmpty()
-                if (targetUid.isBlank()) {
-                    mainHandler.post { onDone(false, "No user found with ID $code") }
-                    return@singleListen
-                }
-                if (targetUid == myUid) {
-                    mainHandler.post { onDone(false, "That is your own User ID") }
-                    return@singleListen
-                }
-                if (friendUids.contains(targetUid)) {
-                    mainHandler.post { onDone(false, "Already in your Friend Zone") }
-                    return@singleListen
-                }
-                singleListen(child(child(child(root, "users"), targetUid), "profile")) { pSnap ->
-                    val pMap = snapValue(pSnap) as? Map<*, *>
-                    val targetName = pMap?.get("name")?.toString()?.takeIf { it.isNotBlank() } ?: "Listener #$code"
-                    val targetPhoto = pMap?.get("photoUrl")?.toString().orEmpty()
-                    val now = System.currentTimeMillis()
+            val usersRef = child(root, "users")
+            setVal(child(child(child(usersRef, target.uid), "incomingRequests"), myUid), myReqPayload)
+            setVal(child(child(child(usersRef, myUid), "sentRequests"), target.uid), sentPayload)
+            mainHandler.post { onDone(true, "Request sent to ${target.name}") }
+        }
+    }
 
-                    val myReqPayload = HashMap<String, Any>().apply {
-                        put("uid", myUid)
-                        put("code", myCode)
-                        put("name", resolveMyName(ctx))
-                        put("photoUrl", resolveMyPhotoUrl(ctx))
-                        put("ts", now)
-                    }
-                    val sentPayload = HashMap<String, Any>().apply {
-                        put("uid", targetUid)
-                        put("code", code)
-                        put("name", targetName)
-                        put("photoUrl", targetPhoto)
-                        put("ts", now)
-                    }
-                    val usersRef = child(root, "users")
-                    setVal(child(child(child(usersRef, targetUid), "incomingRequests"), myUid), myReqPayload)
-                    setVal(child(child(child(usersRef, myUid), "sentRequests"), targetUid), sentPayload)
-                    mainHandler.post { onDone(true, "Request sent to $targetName") }
-                }
+    fun sendFriendRequestByCode(ctx: Context, rawCode: String, onDone: (Boolean, String) -> Unit) {
+        val code = rawCode.filter { it.isDigit() }
+        if (code.length != 5) {
+            onDone(false, "Enter a valid 5-digit User ID")
+            return
+        }
+        searchUsersDirectory(ctx, code, forceRefresh = true) { hits, err ->
+            if (err != null) {
+                onDone(false, err)
+            } else {
+                val match = hits.firstOrNull { it.friendCode == code } ?: hits.firstOrNull()
+                if (match == null) onDone(false, "No user found with ID $code")
+                else sendFriendRequestToProfile(ctx, match, onDone)
             }
         }
     }
@@ -616,6 +759,8 @@ object NovaFriendZone {
     fun declineFriendRequest(ctx: Context, req: FriendRequestItem) {
         val root = getRootRef() ?: return
         val myUid = resolveMyUid(ctx)
+        incomingRequests.remove(req.uid)
+        scheduleUiNotify()
         ioExec.execute {
             val usersRef = child(root, "users")
             removeVal(child(child(child(usersRef, myUid), "incomingRequests"), req.uid))
@@ -626,6 +771,8 @@ object NovaFriendZone {
     fun cancelSentRequest(ctx: Context, req: FriendRequestItem) {
         val root = getRootRef() ?: return
         val myUid = resolveMyUid(ctx)
+        sentRequests.remove(req.uid)
+        scheduleUiNotify()
         ioExec.execute {
             val usersRef = child(root, "users")
             removeVal(child(child(child(usersRef, myUid), "sentRequests"), req.uid))
@@ -649,14 +796,11 @@ object NovaFriendZone {
         val root = getRootRef() ?: return
         val myUid = resolveMyUid(ctx)
         ioExec.execute {
-            removeVal(child(child(child(root, "users"), myUid), "roomInvites").let { child(it, inviteId) })
+            removeVal(child(child(child(child(root, "users"), myUid), "roomInvites"), inviteId))
         }
         scheduleUiNotify()
     }
 
-    /**
-     * 1-Tap Room Invite: invites friend to current active room (or creates an instant room and invites automatically!)
-     */
     fun inviteFriendToRoom(ctx: Context, friend: FriendProfile, onDone: (Boolean, String) -> Unit) {
         val existingRoom = NovaLiveHub.getActiveRoom()
         if (existingRoom != null) {
@@ -700,7 +844,7 @@ object NovaFriendZone {
         }
     }
 
-    // ================= ROOM INVITE SYSTEM NOTIFICATION (WORKS EVEN IN ONLY MUSIC MODE!) =================
+    // ================= ROOM INVITE SYSTEM NOTIFICATION =================
 
     private fun ensureInviteNotificationChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -751,7 +895,7 @@ object NovaFriendZone {
         } catch (_: Throwable) {}
     }
 
-    // ================= VVIP FRIEND ZONE OVERLAY UI (SOLID BASE + SMOKED GLASS MODALS + ZERO EMOJIS!) =================
+    // ================= VVIP FRIEND ZONE OVERLAY UI (DRAGGABLE SHEETS + SEARCH-FIRST + COPY ID!) =================
 
     fun buildFriendZoneOverlay(
         activity: Activity,
@@ -763,16 +907,18 @@ object NovaFriendZone {
     ): Pair<FrameLayout, () -> Unit> {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
+        val screenH = activity.resources.displayMetrics.heightPixels
 
         val SOLID_BG = Color.parseColor("#0B0C10")
         val SOLID_CARD = Color.parseColor("#15171E")
         val SOLID_CARD_2 = Color.parseColor("#1E212B")
-        val GLASS_TOP = Color.parseColor("#F4191D29")
-        val GLASS_BOT = Color.parseColor("#F710121A")
+        val GLASS_TOP = Color.parseColor("#F5191D29")
+        val GLASS_BOT = Color.parseColor("#F810121A")
         val GREEN = Color.parseColor("#1ED760")
+        val SKY = Color.parseColor("#7DD3FC")
+        val AMBER = Color.parseColor("#FDE047")
         val SUB = Color.parseColor("#9DA3B4")
 
-        // Fresh lightweight FzGlyph per ImageView -> ZERO bounds collision / ZERO icon clipping!
         fun glyph(kind: String, tint: Int) = FzGlyph(kind, tint)
 
         val circleOut = object : ViewOutlineProvider() {
@@ -783,21 +929,184 @@ object NovaFriendZone {
             override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(0, 0, view.width, view.height, r) }
         }
 
+        // Pure GPU scale spring (zero .alpha() offscreen FBO lag!)
         @SuppressLint("ClickableViewAccessibility")
-        fun spring(v: View, down: Float = 0.94f) {
+        fun spring(v: View, down: Float = 0.93f) {
             v.setOnTouchListener { t, ev ->
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         t.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         t.animate().cancel()
-                        t.animate().scaleX(down).scaleY(down).alpha(0.88f).setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
+                        t.animate().scaleX(down).scaleY(down).setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         t.animate().cancel()
-                        t.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(155L).setInterpolator(OvershootInterpolator(1.75f)).start()
+                        t.animate().scaleX(1f).scaleY(1f).setDuration(175L).setInterpolator(OvershootInterpolator(1.75f)).start()
                     }
                 }
                 false
+            }
+        }
+
+        fun hideKeyboard() {
+            try {
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+                val target = activity.currentFocus ?: parentFrame
+                target.clearFocus()
+                imm.hideSoftInputFromWindow(target.windowToken, 0)
+            } catch (_: Throwable) {}
+        }
+
+        // Universal 1-Tap Copy User ID Chip with crisp green checkmark swap!
+        fun makeCopyableIdChip(code: String, prefix: String = "ID • ", compact: Boolean = false): LinearLayout {
+            val cleanCode = code.trim()
+            val chipBg = GradientDrawable().apply {
+                cornerRadius = dp(if (compact) 8 else 11).toFloat()
+                setColor(SOLID_CARD_2)
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+            }
+            val tvId = TextView(activity).apply {
+                text = "$prefix${cleanCode.ifBlank { "-----" }}"
+                setTextColor(Color.parseColor("#E2E8F0"))
+                textSize = if (compact) 10.2f else 11.2f
+                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            val ivCopy = ImageView(activity).apply {
+                val sz = dp(if (compact) 11 else 13)
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginStart = dp(5) }
+                setImageDrawable(glyph("copy", GREEN))
+            }
+            var resetTask: Runnable? = null
+            return LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = chipBg
+                setPadding(dp(if (compact) 7 else 9), dp(if (compact) 3 else 5), dp(if (compact) 7 else 8), dp(if (compact) 3 else 5))
+                addView(tvId)
+                addView(ivCopy)
+                setOnClickListener {
+                    if (cleanCode.isBlank()) {
+                        Toast.makeText(activity, "ID not available yet", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("NovaMusic User ID", cleanCode))
+                    Toast.makeText(activity, "Copied ID: $cleanCode", Toast.LENGTH_SHORT).show()
+                    resetTask?.let { r -> mainHandler.removeCallbacks(r) }
+                    chipBg.setColor(Color.parseColor("#2A1ED760"))
+                    chipBg.setStroke(dp(1), GREEN)
+                    tvId.text = "Copied!"
+                    tvId.setTextColor(GREEN)
+                    ivCopy.setImageDrawable(glyph("check", GREEN))
+                    val r = Runnable {
+                        chipBg.setColor(SOLID_CARD_2)
+                        chipBg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                        tvId.text = "$prefix$cleanCode"
+                        tvId.setTextColor(Color.parseColor("#E2E8F0"))
+                        ivCopy.setImageDrawable(glyph("copy", GREEN))
+                    }
+                    resetTask = r
+                    mainHandler.postDelayed(r, 1250L)
+                }
+                spring(this, 0.91f)
+            }
+        }
+
+        // Physical Draggable Sheet Touch Binder (pull UP to expand, pull DOWN to dismiss!)
+        @SuppressLint("ClickableViewAccessibility")
+        fun attachSheetDrag(
+            dragTarget: View,
+            pillBar: View,
+            sheetView: ViewGroup,
+            expandable: Boolean,
+            minH: Int,
+            baseH: Int,
+            maxH: Int,
+            onDismiss: () -> Unit
+        ) {
+            var startRawY = 0f
+            var startH = baseH
+            var downMs = 0L
+
+            dragTarget.setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startRawY = ev.rawY
+                        startH = sheetView.height.coerceAtLeast(minH)
+                        downMs = System.currentTimeMillis()
+                        sheetView.animate().cancel()
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        pillBar.animate().scaleX(1.28f).setDuration(90L).start()
+                        (pillBar.background as? GradientDrawable)?.setColor(GREEN)
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dy = ev.rawY - startRawY
+                        if (expandable) {
+                            if (dy < 0f || startH > baseH) {
+                                val nextH = (startH - dy.toInt()).coerceIn(minH, maxH)
+                                if (startH - dy.toInt() < minH) {
+                                    sheetView.layoutParams = (sheetView.layoutParams as FrameLayout.LayoutParams).apply { height = minH }
+                                    sheetView.translationY = (minH - (startH - dy)).coerceAtLeast(0f)
+                                } else {
+                                    sheetView.translationY = 0f
+                                    sheetView.layoutParams = (sheetView.layoutParams as FrameLayout.LayoutParams).apply { height = nextH }
+                                }
+                            } else {
+                                sheetView.translationY = dy.coerceAtLeast(0f)
+                            }
+                        } else {
+                            if (dy < 0f) {
+                                sheetView.translationY = (dy * 0.14f).coerceAtLeast(-dp(18).toFloat())
+                            } else {
+                                sheetView.translationY = dy
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        pillBar.animate().scaleX(1f).setDuration(140L).start()
+                        (pillBar.background as? GradientDrawable)?.setColor(Color.parseColor("#55FFFFFF"))
+                        val totalDy = ev.rawY - startRawY
+                        val dt = (System.currentTimeMillis() - downMs).coerceAtLeast(1L)
+                        val fastDown = totalDy > dp(52) && dt < 260L
+                        val fastUp = expandable && totalDy < -dp(52) && dt < 260L
+                        val curH = sheetView.layoutParams?.height?.takeIf { it > 0 } ?: sheetView.height.coerceAtLeast(baseH)
+
+                        if (sheetView.translationY > dp(105) || (fastDown && curH <= baseH + dp(24))) {
+                            onDismiss()
+                        } else {
+                            sheetView.animate()
+                                .translationY(0f)
+                                .setDuration(200L)
+                                .setInterpolator(OvershootInterpolator(1.08f))
+                                .start()
+                            if (expandable) {
+                                val targetH = when {
+                                    fastUp -> maxH
+                                    fastDown -> baseH
+                                    curH >= (baseH + maxH) / 2 -> maxH
+                                    curH <= (minH + baseH) / 2 -> minH
+                                    else -> baseH
+                                }
+                                if (curH != targetH) {
+                                    android.animation.ValueAnimator.ofInt(curH, targetH).apply {
+                                        duration = 195L
+                                        interpolator = DecelerateInterpolator()
+                                        addUpdateListener { anim ->
+                                            val h = anim.animatedValue as Int
+                                            sheetView.layoutParams = (sheetView.layoutParams as FrameLayout.LayoutParams).apply { height = h }
+                                        }
+                                        start()
+                                    }
+                                }
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
             }
         }
 
@@ -805,6 +1114,8 @@ object NovaFriendZone {
             iv.outlineProvider = circleOut
             iv.clipToOutline = true
             if (url.startsWith("http")) {
+                iv.background = null
+                iv.setPadding(0, 0, 0, 0)
                 try {
                     Glide.with(activity)
                         .load(url)
@@ -841,7 +1152,7 @@ object NovaFriendZone {
             setPadding(dp(15), topInsetPx + dp(10), dp(15), dp(16))
         }
 
-        // ---- 1. TOP HEADER: [<- Back]   Friend Zone   [ ID • 48291  Copy ] ----
+        // ---- 1. TOP HEADER: [<- Back]   Friend Zone   [ ID • 93913  Copy ] ----
         val topBar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -858,7 +1169,7 @@ object NovaFriendZone {
                 layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
                 setImageDrawable(glyph("back", Color.WHITE))
             })
-            setOnClickListener { onClose() }
+            setOnClickListener { hideKeyboard(); onClose() }
         }
         spring(btnBack, 0.88f)
 
@@ -907,9 +1218,7 @@ object NovaFriendZone {
                 setColor(SOLID_CARD_2)
                 setStroke(dp(1), Color.parseColor("#381ED760"))
             }
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(18).toFloat()) }
-            }
+            outlineProvider = roundOut(18)
             clipToOutline = true
             addView(myIdFillSweep)
             addView(myIdFgRow)
@@ -923,14 +1232,14 @@ object NovaFriendZone {
                 myIdFillSweep.pivotX = 0f
                 myIdFillSweep.scaleX = 0f
                 myIdFillSweep.alpha = 1f
-                myIdFillSweep.animate().scaleX(1f).setDuration(230L).setInterpolator(DecelerateInterpolator()).start()
+                myIdFillSweep.animate().scaleX(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
                 tvMyIdPillText.text = "Copied!"
                 tvMyIdPillText.setTextColor(Color.parseColor("#0B0C10"))
                 ivMyIdCopyIcon.setImageDrawable(glyph("check", Color.parseColor("#0B0C10")))
                 ivMyIdCopyIcon.scaleX = 0.65f; ivMyIdCopyIcon.scaleY = 0.65f
-                ivMyIdCopyIcon.animate().scaleX(1f).scaleY(1f).setDuration(200L).setInterpolator(OvershootInterpolator(2.0f)).start()
+                ivMyIdCopyIcon.animate().scaleX(1f).scaleY(1f).setDuration(195L).setInterpolator(OvershootInterpolator(2.0f)).start()
                 val reset = Runnable {
-                    myIdFillSweep.animate().alpha(0f).scaleX(0f).setDuration(190L).start()
+                    myIdFillSweep.animate().alpha(0f).scaleX(0f).setDuration(180L).start()
                     tvMyIdPillText.text = "ID • ${getMyFriendCode(activity)}"
                     tvMyIdPillText.setTextColor(Color.WHITE)
                     ivMyIdCopyIcon.setImageDrawable(glyph("copy", GREEN))
@@ -946,7 +1255,7 @@ object NovaFriendZone {
         topBar.addView(myIdPill)
         mainCol.addView(topBar)
 
-        // ---- 2. EXACT REQUESTED ACTION BAR: [ Add Friend VVIP Icon + Unread Dot ]  [ Search Current Friends ] ----
+        // ---- 2. ACTION BAR: [ Add Friend Icon + Badge ]   [ Search Current Friends ] ----
         val actionBar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -954,7 +1263,6 @@ object NovaFriendZone {
                 topMargin = dp(14)
             }
         }
-
         val addFriendDot = View(activity).apply {
             layoutParams = FrameLayout.LayoutParams(dp(9), dp(9), Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(5); marginEnd = dp(5)
@@ -1064,10 +1372,14 @@ object NovaFriendZone {
         mainCol.addView(scroll)
         root.addView(mainCol)
 
-        // ---- 4. SMOKED-GLASS ADD FRIEND & REQUESTS SHEET ----
+        // ---- 4. DRAGGABLE SMOKED-GLASS "ADD FRIEND & REQUESTS" SHEET (SEARCH-FIRST!) ----
+        val addMinH = (screenH * 0.50f).toInt()
+        val addBaseH = (screenH * 0.78f).toInt()
+        val addMaxH = (screenH * 0.94f).toInt()
+
         val addBackdrop = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            setBackgroundColor(Color.parseColor("#99000000"))
+            setBackgroundColor(Color.parseColor("#9E000000"))
             visibility = View.GONE
             isClickable = true
             isFocusable = true
@@ -1075,41 +1387,62 @@ object NovaFriendZone {
         val addSheet = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(GLASS_TOP, GLASS_BOT)).apply {
-                val r = dp(26).toFloat()
+                val r = dp(28).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setStroke(dp(1), Color.parseColor("#36FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
             }
-            setPadding(dp(18), dp(12), dp(18), dp(22))
+            setPadding(dp(18), dp(6), dp(18), dp(20))
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                (activity.resources.displayMetrics.heightPixels * 0.78f).toInt(),
+                addBaseH,
                 Gravity.BOTTOM
             )
         }
-        addSheet.addView(View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
-            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#44FFFFFF")) }
-        })
+
+        // Generous Draggable Handle Zone (pull UP -> 94%, pull DOWN -> peek/dismiss!)
+        val addPillBar = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(46), dp(4), Gravity.CENTER)
+            background = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+        }
+        val addHandleZone = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30))
+            isClickable = true
+            isFocusable = true
+            addView(addPillBar)
+        }
+        addSheet.addView(addHandleZone)
+
+        var lastSearchHits: List<FriendProfile> = emptyList()
+        var lastSearchError: String? = null
+        var isSearchingUsers = false
+        var searchDebounceTask: Runnable? = null
 
         fun closeAddSheet() {
             if (addBackdrop.visibility != View.VISIBLE) return
-            addSheet.animate().translationY(dp(260).toFloat()).setDuration(155L).start()
-            addBackdrop.animate().alpha(0f).setDuration(160L).withEndAction {
+            hideKeyboard()
+            searchDebounceTask?.let { mainHandler.removeCallbacks(it) }
+            addSheet.animate().translationY(addSheet.height.toFloat().coerceAtLeast(dp(300).toFloat())).setDuration(170L).setInterpolator(DecelerateInterpolator()).start()
+            addBackdrop.animate().alpha(0f).setDuration(175L).withEndAction {
                 addBackdrop.visibility = View.GONE
                 addSheet.translationY = 0f
+                addSheet.layoutParams = (addSheet.layoutParams as FrameLayout.LayoutParams).apply { height = addBaseH }
             }.start()
         }
         addBackdrop.setOnClickListener { closeAddSheet() }
 
-        val addHead = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        addHead.addView(TextView(activity).apply {
+        val addHead = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        val tvAddTitle = TextView(activity).apply {
             text = "Add Friend & Requests"
             setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
+        }
         val btnCloseAdd = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SOLID_CARD_2) }
             addView(ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
@@ -1117,11 +1450,17 @@ object NovaFriendZone {
             })
             setOnClickListener { closeAddSheet() }
         }
+        spring(btnCloseAdd, 0.88f)
+        addHead.addView(tvAddTitle)
         addHead.addView(btnCloseAdd)
         addSheet.addView(addHead)
 
-        // 5-Digit ID Input Row
-        val inputRow = LinearLayout(activity).apply {
+        // Bind physical drag to BOTH handle bar AND title text so pulling anywhere at top works effortlessly!
+        attachSheetDrag(addHandleZone, addPillBar, addSheet, expandable = true, minH = addMinH, baseH = addBaseH, maxH = addMaxH) { closeAddSheet() }
+        attachSheetDrag(tvAddTitle, addPillBar, addSheet, expandable = true, minH = addMinH, baseH = addBaseH, maxH = addMaxH) { closeAddSheet() }
+
+        // SEARCH-FIRST BAR: [ Search name or 5-digit ID...   (X)  (Search Btn) ]
+        val searchAddRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
@@ -1129,59 +1468,69 @@ object NovaFriendZone {
                 setColor(SOLID_BG)
                 setStroke(dp(1), Color.parseColor("#35FFFFFF"))
             }
-            setPadding(dp(14), dp(4), dp(6), dp(4))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(14) }
+            setPadding(dp(13), dp(4), dp(6), dp(4))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(12) }
         }
-        val etAddCode = EditText(activity).apply {
+        searchAddRow.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(9) }
+            setImageDrawable(glyph("search", GREEN))
+        })
+        val etAddQuery = EditText(activity).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             background = null
-            hint = "Enter 5-digit User ID"
+            hint = "Search name or 5-digit ID..."
             setHintTextColor(Color.parseColor("#6D7485"))
             setTextColor(Color.WHITE)
-            textSize = 15f
-            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-            inputType = InputType.TYPE_CLASS_NUMBER
-            filters = arrayOf(InputFilter.LengthFilter(5))
+            textSize = 14f
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
             setSingleLine(true)
         }
-        val btnSendReq = LinearLayout(activity).apply {
+        val btnClearAddQ = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(5) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1EFFFFFF")) }
+            visibility = View.GONE
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
+                setImageDrawable(glyph("close", Color.WHITE))
+            })
+        }
+        val btnSearchUser = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(GREEN) }
-            setPadding(dp(14), dp(9), dp(14), dp(9))
+            setPadding(dp(13), dp(9), dp(13), dp(9))
             addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(6) }
-                setImageDrawable(glyph("user_plus", Color.BLACK))
+                layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(5) }
+                setImageDrawable(glyph("search", Color.BLACK))
             })
             addView(TextView(activity).apply {
-                text = "Send"
-                setTextColor(Color.BLACK); textSize = 12.5f; setTypeface(null, Typeface.BOLD)
+                text = "Search"
+                setTextColor(Color.BLACK); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
             })
-            setOnClickListener {
-                val entered = etAddCode.text.toString().trim()
-                sendFriendRequestByCode(activity, entered) { ok, msg ->
-                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                    if (ok) etAddCode.setText("")
-                }
-            }
         }
-        spring(btnSendReq, 0.92f)
-        inputRow.addView(etAddCode)
-        inputRow.addView(btnSendReq)
-        addSheet.addView(inputRow)
+        spring(btnSearchUser, 0.92f)
+        searchAddRow.addView(etAddQuery)
+        searchAddRow.addView(btnClearAddQ)
+        searchAddRow.addView(btnSearchUser)
+        addSheet.addView(searchAddRow)
 
         val reqScroll = ScrollView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(14) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) }
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
         }
-        val reqListCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        reqScroll.addView(reqListCol)
+        val reqBodyCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(22)) }
+        val searchResultsCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val requestsCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        reqBodyCol.addView(searchResultsCol)
+        reqBodyCol.addView(requestsCol)
+        reqScroll.addView(reqBodyCol)
         addSheet.addView(reqScroll)
         addBackdrop.addView(addSheet)
         root.addView(addBackdrop)
 
-        // ---- 5. VVIP FRIEND PROFILE SMOKED-GLASS SHEET ----
+        // ---- 5. DRAGGABLE SMOKED-GLASS USER PROFILE SHEET (WORKS FOR FRIENDS & SEARCHED USERS!) ----
         val profBackdrop = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             setBackgroundColor(Color.parseColor("#A6000000"))
@@ -1196,7 +1545,7 @@ object NovaFriendZone {
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
                 setStroke(dp(1), Color.parseColor("#3EFFFFFF"))
             }
-            setPadding(dp(20), dp(12), dp(20), dp(24))
+            setPadding(dp(20), dp(6), dp(20), dp(24))
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -1209,30 +1558,47 @@ object NovaFriendZone {
 
         fun closeProfileSheet() {
             if (profBackdrop.visibility != View.VISIBLE) return
-            profSheet.animate().translationY(dp(240).toFloat()).setDuration(155L).start()
-            profBackdrop.animate().alpha(0f).setDuration(160L).withEndAction {
+            profSheet.animate().translationY(profSheet.height.toFloat().coerceAtLeast(dp(260).toFloat())).setDuration(165L).setInterpolator(DecelerateInterpolator()).start()
+            profBackdrop.animate().alpha(0f).setDuration(170L).withEndAction {
                 profBackdrop.visibility = View.GONE
                 profSheet.translationY = 0f
             }.start()
         }
         profBackdrop.setOnClickListener { closeProfileSheet() }
 
-        fun openFriendProfileSheet(friend: FriendProfile) {
-            profSheet.removeAllViews()
-            // Top handle
-            profSheet.addView(View(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16) }
-                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#44FFFFFF")) }
-            })
+        lateinit var renderSearchResultsInsideAddSheet: () -> Unit
 
-            // Hero Row (Avatar + Name + 5-Digit ID + Live Status Pill)
+        fun openUserProfileSheet(user: FriendProfile) {
+            hideKeyboard()
+            profSheet.removeAllViews()
+
+            val myUid = resolveMyUid(activity)
+            val isSelf = user.uid == myUid
+            val isFriend = friendUids.contains(user.uid)
+            val incomingReq = incomingRequests[user.uid]
+            val sentReq = sentRequests[user.uid]
+
+            val profPillBar = View(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(46), dp(4), Gravity.CENTER)
+                background = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+            }
+            val profHandleZone = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)).apply { bottomMargin = dp(8) }
+                isClickable = true
+                isFocusable = true
+                addView(profPillBar)
+            }
+            profSheet.addView(profHandleZone)
+            attachSheetDrag(profHandleZone, profPillBar, profSheet, expandable = false, minH = 0, baseH = 0, maxH = 0) { closeProfileSheet() }
+
+            // Hero Row
             val heroRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val avRing = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(66), dp(66)).apply { marginEnd = dp(14) }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(SOLID_CARD)
-                    setStroke(dp(2), if (friend.isActivelyListening()) GREEN else Color.parseColor("#38FFFFFF"))
+                    setStroke(dp(2), if (user.isActivelyListening()) GREEN else Color.parseColor("#38FFFFFF"))
                 }
                 setPadding(dp(3), dp(3), dp(3), dp(3))
             }
@@ -1240,22 +1606,20 @@ object NovaFriendZone {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
-            loadAvatar(ivAv, friend.photoUrl, friend.uid)
+            loadAvatar(ivAv, user.photoUrl, user.uid)
             avRing.addView(ivAv)
 
             val metaCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            val profNameRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            }
+            val profNameRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             profNameRow.addView(TextView(activity).apply {
-                text = friend.name
+                text = user.name
                 setTextColor(Color.WHITE); textSize = 19.5f; setTypeface(null, Typeface.BOLD)
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(172)
             })
-            NovaPremiumSystem.createVerifiedBadgeDrawable(friend.planTier)?.let { vb ->
+            NovaPremiumSystem.createVerifiedBadgeDrawable(user.planTier)?.let { vb ->
                 profNameRow.addView(ImageView(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginStart = dp(6) }
                     setImageDrawable(vb)
@@ -1265,36 +1629,19 @@ object NovaFriendZone {
 
             val subChipsRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
             }
-            val idChip = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(SOLID_CARD_2) }
-                setPadding(dp(9), dp(4), dp(8), dp(4))
+            val idChip = makeCopyableIdChip(user.friendCode, prefix = "ID • ", compact = false).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
-                addView(TextView(activity).apply {
-                    text = "ID • ${friend.friendCode.ifBlank { "-----" }}"
-                    setTextColor(Color.parseColor("#E2E8F0")); textSize = 11f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-                })
-                addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(5) }
-                    setImageDrawable(glyph("copy", SUB))
-                })
-                setOnClickListener {
-                    if (friend.friendCode.isNotBlank()) {
-                        val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Friend ID", friend.friendCode))
-                        Toast.makeText(activity, "Copied ID: ${friend.friendCode}", Toast.LENGTH_SHORT).show()
-                    }
-                }
             }
             val statusTxt = when {
-                friend.roomCode.isNotBlank() && friend.isRecentlyOnline() -> "IN ROOM"
-                friend.isActivelyListening() -> "LISTENING"
-                friend.isRecentlyOnline() -> "ONLINE"
+                isSelf -> "YOU"
+                user.roomCode.isNotBlank() && user.isRecentlyOnline() -> "IN ROOM"
+                user.isActivelyListening() -> "LISTENING"
+                user.isRecentlyOnline() -> "ONLINE"
                 else -> "OFFLINE"
             }
-            val statusCol = if (friend.isActivelyListening() || (friend.roomCode.isNotBlank() && friend.isRecentlyOnline())) GREEN else SUB
+            val statusCol = if (isSelf || user.isActivelyListening() || (user.roomCode.isNotBlank() && user.isRecentlyOnline())) GREEN else SUB
             val stPill = TextView(activity).apply {
                 text = statusTxt
                 setTextColor(statusCol); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
@@ -1307,26 +1654,25 @@ object NovaFriendZone {
             subChipsRow.addView(idChip); subChipsRow.addView(stPill)
             metaCol.addView(subChipsRow)
 
-            // Show User's Active Lifetime Plan Badge + Special Tag inside their ID Profile!
-            if (friend.planTier != NovaPremiumSystem.TIER_FREE || friend.specialTag.isNotBlank()) {
+            if (user.planTier != NovaPremiumSystem.TIER_FREE || user.specialTag.isNotBlank()) {
                 val badgeRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
                 }
-                if (friend.planTier != NovaPremiumSystem.TIER_FREE) {
-                    val pCol = NovaPremiumSystem.getPlanAccentColor(friend.planTier)
+                if (user.planTier != NovaPremiumSystem.TIER_FREE) {
+                    val pCol = NovaPremiumSystem.getPlanAccentColor(user.planTier)
                     badgeRow.addView(TextView(activity).apply {
-                        text = NovaPremiumSystem.getPlanBadgeText(friend.planTier)
+                        text = NovaPremiumSystem.getPlanBadgeText(user.planTier)
                         setTextColor(Color.parseColor("#0B0C10")); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
                         background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(pCol) }
                         setPadding(dp(7), dp(3), dp(7), dp(3))
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                     })
                 }
-                if (friend.specialTag.isNotBlank()) {
-                    val tCol = NovaPremiumSystem.getPlanAccentColor(friend.planTier)
+                if (user.specialTag.isNotBlank()) {
+                    val tCol = NovaPremiumSystem.getPlanAccentColor(user.planTier)
                     badgeRow.addView(TextView(activity).apply {
-                        text = friend.specialTag
+                        text = user.specialTag
                         setTextColor(tCol); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
                         background = GradientDrawable().apply {
                             cornerRadius = dp(8).toFloat()
@@ -1348,28 +1694,29 @@ object NovaFriendZone {
                 })
                 setOnClickListener { closeProfileSheet() }
             }
+            spring(btnCloseP, 0.88f)
             heroRow.addView(avRing); heroRow.addView(metaCol); heroRow.addView(btnCloseP)
             profSheet.addView(heroRow)
 
-            // Live Now Playing Solid-Contrast Card
+            // Live Now Playing Card
             val npBox = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
                     cornerRadius = dp(18).toFloat()
                     setColor(SOLID_BG)
-                    setStroke(dp(1), Color.parseColor(if (friend.isActivelyListening()) "#451ED760" else "#1AFFFFFF"))
+                    setStroke(dp(1), Color.parseColor(if (user.isActivelyListening()) "#451ED760" else "#1AFFFFFF"))
                 }
                 setPadding(dp(12), dp(11), dp(12), dp(11))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
             }
-            if (friend.nowPlayingTitle.isNotBlank()) {
+            if (user.nowPlayingTitle.isNotBlank()) {
                 val ivArt = ImageView(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(12) }
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     outlineProvider = roundOut(10); clipToOutline = true
                 }
                 try {
-                    Glide.with(activity).load(friend.nowPlayingArt.ifBlank { R.drawable.img_music_cover_default })
+                    Glide.with(activity).load(user.nowPlayingArt.ifBlank { R.drawable.img_music_cover_default })
                         .override(120, 120).centerCrop().dontAnimate().error(R.drawable.img_music_cover_default).into(ivArt)
                 } catch (_: Throwable) { ivArt.setImageResource(R.drawable.img_music_cover_default) }
 
@@ -1380,20 +1727,20 @@ object NovaFriendZone {
                 val lblRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                 lblRow.addView(ImageView(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(5) }
-                    setImageDrawable(glyph("eq_bars", if (friend.isActivelyListening()) GREEN else SUB))
+                    setImageDrawable(glyph("eq_bars", if (user.isActivelyListening()) GREEN else SUB))
                 })
                 lblRow.addView(TextView(activity).apply {
-                    text = if (friend.isActivelyListening()) "LISTENING NOW" else "LAST PLAYED"
-                    setTextColor(if (friend.isActivelyListening()) GREEN else SUB)
+                    text = if (user.isActivelyListening()) "LISTENING NOW" else "LAST PLAYED"
+                    setTextColor(if (user.isActivelyListening()) GREEN else SUB)
                     textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
                 })
                 songCol.addView(lblRow)
                 songCol.addView(TextView(activity).apply {
-                    text = friend.nowPlayingTitle; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD)
+                    text = user.nowPlayingTitle; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD)
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0)
                 })
                 songCol.addView(TextView(activity).apply {
-                    text = friend.nowPlayingArtist.ifBlank { "NovaMusic" }; setTextColor(SUB); textSize = 11.2f
+                    text = user.nowPlayingArtist.ifBlank { "NovaMusic" }; setTextColor(SUB); textSize = 11.2f
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 })
 
@@ -1406,7 +1753,7 @@ object NovaFriendZone {
                     })
                     setOnClickListener {
                         closeProfileSheet()
-                        onPlayFriendSong(friend)
+                        onPlayFriendSong(user)
                     }
                 }
                 spring(btnPlayTheir, 0.88f)
@@ -1423,7 +1770,7 @@ object NovaFriendZone {
             }
             profSheet.addView(npBox)
 
-            // Music Vibe & Info Grid (Solid Cards)
+            // Music Vibe Tiles
             val infoRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
@@ -1443,12 +1790,12 @@ object NovaFriendZone {
                     })
                 }
             }
-            val langTile = makeInfoTile("LANGUAGE", friend.primaryLang).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) }
-            val moodTile = makeInfoTile("VIBE MOOD", friend.mood)
+            val langTile = makeInfoTile("LANGUAGE", user.primaryLang).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) }
+            val moodTile = makeInfoTile("VIBE MOOD", user.mood)
             infoRow.addView(langTile); infoRow.addView(moodTile)
             profSheet.addView(infoRow)
 
-            if (friend.topArtists.isNotBlank()) {
+            if (user.topArtists.isNotBlank()) {
                 val artTile = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     background = GradientDrawable().apply {
@@ -1458,108 +1805,457 @@ object NovaFriendZone {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
                     addView(TextView(activity).apply { text = "TOP ARTISTS"; setTextColor(SUB); textSize = 10f; setTypeface(null, Typeface.BOLD) })
                     addView(TextView(activity).apply {
-                        text = friend.topArtists; setTextColor(Color.WHITE); textSize = 12.5f; setTypeface(null, Typeface.BOLD)
+                        text = user.topArtists; setTextColor(Color.WHITE); textSize = 12.5f; setTypeface(null, Typeface.BOLD)
                         maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0)
                     })
                 }
                 profSheet.addView(artTile)
             }
 
-            // Bottom Action Buttons: [ Invite to Room ]  [ Join Room (if active) ]  [ Remove ]
+            // Smart Bottom Action Bar (Friend vs Stranger vs Request vs Self!)
             val btnRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
             }
-            val btnInvite = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-                background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(GREEN) }
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) }
-                    setImageDrawable(glyph("room_invite", Color.BLACK))
-                })
-                addView(TextView(activity).apply {
-                    text = "Invite to Room"; setTextColor(Color.BLACK); textSize = 13f; setTypeface(null, Typeface.BOLD)
-                })
-                setOnClickListener {
-                    closeProfileSheet()
-                    inviteFriendToRoom(activity, friend) { _, msg ->
-                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            spring(btnInvite, 0.94f)
-            btnRow.addView(btnInvite)
 
-            if (friend.roomCode.isNotBlank() && friend.isRecentlyOnline()) {
-                val btnJoin = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(16).toFloat(); setColor(SOLID_CARD_2); setStroke(dp(1), Color.parseColor("#441ED760"))
+            when {
+                isFriend -> {
+                    val btnInvite = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(GREEN) }
+                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                        addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) }
+                            setImageDrawable(glyph("room_invite", Color.BLACK))
+                        })
+                        addView(TextView(activity).apply { text = "Invite to Room"; setTextColor(Color.BLACK); textSize = 13f; setTypeface(null, Typeface.BOLD) })
+                        setOnClickListener {
+                            closeProfileSheet()
+                            inviteFriendToRoom(activity, user) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+                        }
                     }
-                    setPadding(dp(12), dp(12), dp(12), dp(12))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
-                    addView(TextView(activity).apply {
-                        text = "Join Room"; setTextColor(GREEN); textSize = 12.5f; setTypeface(null, Typeface.BOLD)
-                    })
-                    setOnClickListener {
-                        closeProfileSheet()
-                        onClose()
-                        onJoinRoomCode(friend.roomCode)
-                    }
-                }
-                spring(btnJoin, 0.94f)
-                btnRow.addView(btnJoin)
-            }
+                    spring(btnInvite, 0.94f)
+                    btnRow.addView(btnInvite)
 
-            val btnRem = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#2AEF4444"))
-                    setStroke(dp(1), Color.parseColor("#55EF4444"))
+                    if (user.roomCode.isNotBlank() && user.isRecentlyOnline()) {
+                        val btnJoin = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(16).toFloat(); setColor(SOLID_CARD_2); setStroke(dp(1), Color.parseColor("#441ED760"))
+                            }
+                            setPadding(dp(12), dp(12), dp(12), dp(12))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                            addView(TextView(activity).apply { text = "Join Room"; setTextColor(GREEN); textSize = 12.5f; setTypeface(null, Typeface.BOLD) })
+                            setOnClickListener { closeProfileSheet(); onClose(); onJoinRoomCode(user.roomCode) }
+                        }
+                        spring(btnJoin, 0.94f)
+                        btnRow.addView(btnJoin)
+                    }
+
+                    val btnRem = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#2AEF4444")); setStroke(dp(1), Color.parseColor("#55EF4444"))
+                        }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                            setImageDrawable(glyph("trash", Color.parseColor("#F87171")))
+                        })
+                        setOnClickListener {
+                            AlertDialog.Builder(activity)
+                                .setTitle("Remove Friend")
+                                .setMessage("Remove ${user.name} from your Friend Zone?")
+                                .setPositiveButton("Remove") { _, _ ->
+                                    removeFriend(activity, user.uid) {
+                                        closeProfileSheet()
+                                        Toast.makeText(activity, "Removed ${user.name}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        }
+                    }
+                    spring(btnRem, 0.90f)
+                    btnRow.addView(btnRem)
                 }
-                addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                    setImageDrawable(glyph("trash", Color.parseColor("#F87171")))
-                })
-                setOnClickListener {
-                    AlertDialog.Builder(activity)
-                        .setTitle("Remove Friend")
-                        .setMessage("Remove ${friend.name} from your Friend Zone?")
-                        .setPositiveButton("Remove") { _, _ ->
-                            removeFriend(activity, friend.uid) {
+                incomingReq != null -> {
+                    val btnAccept = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(GREEN) }
+                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
+                        addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) }
+                            setImageDrawable(glyph("check", Color.BLACK))
+                        })
+                        addView(TextView(activity).apply { text = "Accept Request"; setTextColor(Color.BLACK); textSize = 13f; setTypeface(null, Typeface.BOLD) })
+                        setOnClickListener {
+                            acceptFriendRequest(activity, incomingReq) { msg ->
+                                Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                                 closeProfileSheet()
-                                Toast.makeText(activity, "Removed ${friend.name}", Toast.LENGTH_SHORT).show()
                             }
                         }
-                        .setNegativeButton("Cancel", null)
-                        .show()
+                    }
+                    val btnDecline = TextView(activity).apply {
+                        text = "Decline"; setTextColor(Color.parseColor("#FCA5A5")); textSize = 12.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#2AEF4444")) }
+                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f)
+                        setOnClickListener {
+                            declineFriendRequest(activity, incomingReq)
+                            closeProfileSheet()
+                        }
+                    }
+                    spring(btnAccept, 0.94f); spring(btnDecline, 0.94f)
+                    btnRow.addView(btnAccept); btnRow.addView(btnDecline)
+                }
+                sentReq != null -> {
+                    val btnCancelSent = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#24FDE047")); setStroke(dp(1), Color.parseColor("#55FDE047"))
+                        }
+                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(7) }
+                            setImageDrawable(glyph("clock", AMBER))
+                        })
+                        addView(TextView(activity).apply { text = "Request Pending • Tap to Cancel"; setTextColor(AMBER); textSize = 12.8f; setTypeface(null, Typeface.BOLD) })
+                        setOnClickListener {
+                            cancelSentRequest(activity, sentReq)
+                            Toast.makeText(activity, "Request cancelled", Toast.LENGTH_SHORT).show()
+                            closeProfileSheet()
+                            renderSearchResultsInsideAddSheet()
+                        }
+                    }
+                    spring(btnCancelSent, 0.94f)
+                    btnRow.addView(btnCancelSent)
+                }
+                isSelf -> {
+                    val btnCopySelf = TextView(activity).apply {
+                        text = "Copy My User ID (${user.friendCode})"
+                        setTextColor(Color.BLACK); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(GREEN) }
+                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        setOnClickListener {
+                            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("NovaMusic User ID", user.friendCode))
+                            Toast.makeText(activity, "Copied your ID: ${user.friendCode}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    spring(btnCopySelf, 0.94f)
+                    btnRow.addView(btnCopySelf)
+                }
+                else -> {
+                    val btnSend = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(GREEN) }
+                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) }
+                            setImageDrawable(glyph("user_plus", Color.BLACK))
+                        })
+                        addView(TextView(activity).apply { text = "Send Friend Request"; setTextColor(Color.BLACK); textSize = 13.2f; setTypeface(null, Typeface.BOLD) })
+                        setOnClickListener {
+                            sendFriendRequestToProfile(activity, user) { _, msg ->
+                                Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                closeProfileSheet()
+                                renderSearchResultsInsideAddSheet()
+                            }
+                        }
+                    }
+                    spring(btnSend, 0.94f)
+                    btnRow.addView(btnSend)
                 }
             }
-            spring(btnRem, 0.90f)
-            btnRow.addView(btnRem)
             profSheet.addView(btnRow)
 
             profBackdrop.visibility = View.VISIBLE
             profBackdrop.alpha = 0f
             profBackdrop.animate().alpha(1f).setDuration(155L).start()
-            profSheet.translationY = dp(220).toFloat()
+            profSheet.translationY = dp(240).toFloat()
             profSheet.animate().translationY(0f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
         }
 
+        // ---- RENDER SEARCH RESULTS: [ Profile  (View Eye Icon)  (Send Request Icon) ] ----
+        renderSearchResultsInsideAddSheet = {
+            searchResultsCol.removeAllViews()
+            val q = etAddQuery.text.toString().trim()
+            if (q.isNotEmpty()) {
+                searchResultsCol.addView(TextView(activity).apply {
+                    text = if (isSearchingUsers) "SEARCHING USERS..." else "SEARCH RESULTS (${lastSearchHits.size})"
+                    setTextColor(GREEN); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+                    setPadding(0, dp(2), 0, dp(8))
+                })
+                when {
+                    isSearchingUsers -> {
+                        searchResultsCol.addView(TextView(activity).apply {
+                            text = "Looking up \"$q\"..."
+                            setTextColor(SUB); textSize = 12.2f
+                            setPadding(dp(4), dp(6), dp(4), dp(14))
+                        })
+                    }
+                    lastSearchError != null -> {
+                        searchResultsCol.addView(TextView(activity).apply {
+                            text = lastSearchError
+                            setTextColor(Color.parseColor("#FCA5A5")); textSize = 12.2f
+                            setPadding(dp(4), dp(6), dp(4), dp(14))
+                        })
+                    }
+                    lastSearchHits.isEmpty() -> {
+                        searchResultsCol.addView(TextView(activity).apply {
+                            text = "No user found matching \"$q\""
+                            setTextColor(SUB); textSize = 12.2f
+                            setPadding(dp(4), dp(6), dp(4), dp(14))
+                        })
+                    }
+                    else -> {
+                        val myUid = resolveMyUid(activity)
+                        for (u in lastSearchHits) {
+                            val isSelf = u.uid == myUid
+                            val isFriend = friendUids.contains(u.uid)
+                            val isIncoming = incomingRequests.containsKey(u.uid)
+                            val isSent = sentRequests.containsKey(u.uid)
+
+                            val row = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                background = GradientDrawable().apply {
+                                    cornerRadius = dp(16).toFloat()
+                                    setColor(SOLID_CARD)
+                                    setStroke(dp(1), Color.parseColor("#2A1ED760"))
+                                }
+                                setPadding(dp(10), dp(10), dp(9), dp(10))
+                                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                                setOnClickListener { openUserProfileSheet(u) }
+                            }
+                            spring(row, 0.97f)
+
+                            val iv = ImageView(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(11) }
+                                scaleType = ImageView.ScaleType.CENTER_CROP
+                            }
+                            loadAvatar(iv, u.photoUrl, u.uid)
+
+                            val infoCol = LinearLayout(activity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                            }
+                            val nameRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                            nameRow.addView(TextView(activity).apply {
+                                text = u.name; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD)
+                                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                            })
+                            NovaPremiumSystem.createVerifiedBadgeDrawable(u.planTier)?.let { vb ->
+                                nameRow.addView(ImageView(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginStart = dp(5) }
+                                    setImageDrawable(vb)
+                                })
+                            }
+                            infoCol.addView(nameRow)
+
+                            val chipLine = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+                            }
+                            chipLine.addView(makeCopyableIdChip(u.friendCode, prefix = "ID • ", compact = true))
+                            if (u.planTier != NovaPremiumSystem.TIER_FREE) {
+                                val pCol = NovaPremiumSystem.getPlanAccentColor(u.planTier)
+                                chipLine.addView(TextView(activity).apply {
+                                    text = NovaPremiumSystem.getPlanBadgeText(u.planTier).removePrefix("NOVA ")
+                                    setTextColor(pCol); textSize = 8.2f; setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply {
+                                        cornerRadius = dp(6).toFloat()
+                                        setColor(Color.argb(28, Color.red(pCol), Color.green(pCol), Color.blue(pCol)))
+                                    }
+                                    setPadding(dp(5), dp(2), dp(5), dp(2))
+                                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) }
+                                })
+                            }
+                            infoCol.addView(chipLine)
+
+                            // View Profile Icon (Eye)
+                            val btnViewProf = FrameLayout(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(7) }
+                                background = GradientDrawable().apply {
+                                    shape = GradientDrawable.OVAL
+                                    setColor(SOLID_CARD_2)
+                                    setStroke(dp(1), Color.parseColor("#35FFFFFF"))
+                                }
+                                addView(ImageView(activity).apply {
+                                    layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                                    setImageDrawable(glyph("eye", Color.WHITE))
+                                })
+                                setOnClickListener { openUserProfileSheet(u) }
+                            }
+                            spring(btnViewProf, 0.86f)
+
+                            row.addView(iv)
+                            row.addView(infoCol)
+                            row.addView(btnViewProf)
+
+                            // Smart Action Icon (Send Request / Pending / Accept / Invite / You)
+                            when {
+                                isSelf -> {
+                                    row.addView(TextView(activity).apply {
+                                        text = "YOU"; setTextColor(SKY); textSize = 9.8f; setTypeface(null, Typeface.BOLD)
+                                        background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#247DD3FC")) }
+                                        setPadding(dp(8), dp(5), dp(8), dp(5))
+                                    })
+                                }
+                                isFriend -> {
+                                    val btnInv = FrameLayout(activity).apply {
+                                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#247DD3FC")); setStroke(dp(1), Color.parseColor("#557DD3FC")) }
+                                        addView(ImageView(activity).apply {
+                                            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                                            setImageDrawable(glyph("room_invite", SKY))
+                                        })
+                                        setOnClickListener {
+                                            inviteFriendToRoom(activity, u) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+                                        }
+                                    }
+                                    spring(btnInv, 0.86f)
+                                    row.addView(btnInv)
+                                }
+                                isIncoming -> {
+                                    val incObj = incomingRequests[u.uid]!!
+                                    val btnAcc = FrameLayout(activity).apply {
+                                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+                                        addView(ImageView(activity).apply {
+                                            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                                            setImageDrawable(glyph("check", Color.BLACK))
+                                        })
+                                        setOnClickListener {
+                                            acceptFriendRequest(activity, incObj) { msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+                                        }
+                                    }
+                                    spring(btnAcc, 0.86f)
+                                    row.addView(btnAcc)
+                                }
+                                isSent -> {
+                                    val sObj = sentRequests[u.uid]!!
+                                    val btnPend = FrameLayout(activity).apply {
+                                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#28FDE047")); setStroke(dp(1), Color.parseColor("#66FDE047")) }
+                                        addView(ImageView(activity).apply {
+                                            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                                            setImageDrawable(glyph("clock", AMBER))
+                                        })
+                                        setOnClickListener {
+                                            cancelSentRequest(activity, sObj)
+                                            Toast.makeText(activity, "Request cancelled", Toast.LENGTH_SHORT).show()
+                                            renderSearchResultsInsideAddSheet()
+                                        }
+                                    }
+                                    spring(btnPend, 0.86f)
+                                    row.addView(btnPend)
+                                }
+                                else -> {
+                                    val btnSendReq = FrameLayout(activity).apply {
+                                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+                                        addView(ImageView(activity).apply {
+                                            layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                                            setImageDrawable(glyph("user_plus", Color.BLACK))
+                                        })
+                                        setOnClickListener {
+                                            sendFriendRequestToProfile(activity, u) { _, msg ->
+                                                Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                                renderSearchResultsInsideAddSheet()
+                                            }
+                                        }
+                                    }
+                                    spring(btnSendReq, 0.86f)
+                                    row.addView(btnSendReq)
+                                }
+                            }
+                            searchResultsCol.addView(row)
+                        }
+                    }
+                }
+                searchResultsCol.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(6); bottomMargin = dp(10) }
+                    setBackgroundColor(Color.parseColor("#18FFFFFF"))
+                })
+            }
+        }
+
+        fun runUserSearch(forceRefresh: Boolean) {
+            val q = etAddQuery.text.toString().trim()
+            if (q.isEmpty()) {
+                lastSearchHits = emptyList()
+                lastSearchError = null
+                isSearchingUsers = false
+                renderSearchResultsInsideAddSheet()
+                return
+            }
+            isSearchingUsers = true
+            lastSearchError = null
+            renderSearchResultsInsideAddSheet()
+            searchUsersDirectory(activity, q, forceRefresh = forceRefresh) { hits, err ->
+                if (etAddQuery.text.toString().trim() != q) return@searchUsersDirectory
+                isSearchingUsers = false
+                lastSearchHits = hits
+                lastSearchError = err
+                renderSearchResultsInsideAddSheet()
+            }
+        }
+
+        btnClearAddQ.setOnClickListener {
+            etAddQuery.setText("")
+            lastSearchHits = emptyList()
+            lastSearchError = null
+            isSearchingUsers = false
+            renderSearchResultsInsideAddSheet()
+        }
+        btnSearchUser.setOnClickListener {
+            hideKeyboard()
+            runUserSearch(forceRefresh = true)
+        }
+        etAddQuery.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                hideKeyboard()
+                runUserSearch(forceRefresh = true)
+                true
+            } else false
+        }
+        etAddQuery.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                btnClearAddQ.visibility = if (s.isNullOrBlank()) View.GONE else View.VISIBLE
+                searchDebounceTask?.let { mainHandler.removeCallbacks(it) }
+                val txt = s?.toString()?.trim().orEmpty()
+                if (txt.isEmpty()) {
+                    lastSearchHits = emptyList()
+                    lastSearchError = null
+                    isSearchingUsers = false
+                    renderSearchResultsInsideAddSheet()
+                    return
+                }
+                val task = Runnable { runUserSearch(forceRefresh = false) }
+                searchDebounceTask = task
+                mainHandler.postDelayed(task, 280L)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
         fun renderRequestsInsideAddSheet() {
-            reqListCol.removeAllViews()
+            requestsCol.removeAllViews()
             val inc = incomingRequests.values.sortedByDescending { it.ts }
             val sent = sentRequests.values.sortedByDescending { it.ts }
 
-            reqListCol.addView(TextView(activity).apply {
+            requestsCol.addView(TextView(activity).apply {
                 text = "INCOMING REQUESTS (${inc.size})"
                 setTextColor(SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
                 setPadding(0, dp(2), 0, dp(8))
             })
             if (inc.isEmpty()) {
-                reqListCol.addView(TextView(activity).apply {
+                requestsCol.addView(TextView(activity).apply {
                     text = "No pending requests right now"
                     setTextColor(Color.parseColor("#6D7485")); textSize = 12f
                     setPadding(0, dp(4), 0, dp(14))
@@ -1571,6 +2267,10 @@ object NovaFriendZone {
                         background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(SOLID_CARD) }
                         setPadding(dp(10), dp(9), dp(10), dp(9))
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                        setOnClickListener {
+                            val stub = friendProfiles[r.uid] ?: FriendProfile(r.uid, r.code, r.name, r.photoUrl, "Hindi", "Romantic", "", "", "", "", "", false, "", "", 0L)
+                            openUserProfileSheet(stub)
+                        }
                     }
                     val iv = ImageView(activity).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) }
@@ -1578,10 +2278,14 @@ object NovaFriendZone {
                     }
                     loadAvatar(iv, r.photoUrl, r.uid)
                     val tc = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
                     }
                     tc.addView(TextView(activity).apply { text = r.name; setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD); maxLines = 1 })
-                    tc.addView(TextView(activity).apply { text = "ID • ${r.code}"; setTextColor(SUB); textSize = 11f; setTypeface(Typeface.MONOSPACE, Typeface.NORMAL) })
+                    tc.addView(LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, dp(3), 0, 0)
+                        addView(makeCopyableIdChip(r.code, prefix = "ID • ", compact = true))
+                    })
 
                     val btnAcc = FrameLayout(activity).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(7) }
@@ -1605,12 +2309,12 @@ object NovaFriendZone {
                     }
                     spring(btnAcc, 0.88f); spring(btnDec, 0.88f)
                     row.addView(iv); row.addView(tc); row.addView(btnAcc); row.addView(btnDec)
-                    reqListCol.addView(row)
+                    requestsCol.addView(row)
                 }
             }
 
             if (sent.isNotEmpty()) {
-                reqListCol.addView(TextView(activity).apply {
+                requestsCol.addView(TextView(activity).apply {
                     text = "SENT REQUESTS (${sent.size})"
                     setTextColor(SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
                     setPadding(0, dp(10), 0, dp(8))
@@ -1621,39 +2325,59 @@ object NovaFriendZone {
                         background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(SOLID_CARD) }
                         setPadding(dp(10), dp(9), dp(10), dp(9))
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                        setOnClickListener {
+                            val stub = friendProfiles[s.uid] ?: FriendProfile(s.uid, s.code, s.name, s.photoUrl, "Hindi", "Romantic", "", "", "", "", "", false, "", "", 0L)
+                            openUserProfileSheet(stub)
+                        }
                     }
                     val tc = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
                     }
                     tc.addView(TextView(activity).apply { text = s.name; setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD) })
-                    tc.addView(TextView(activity).apply { text = "ID • ${s.code}  •  Pending"; setTextColor(SUB); textSize = 11f })
+                    tc.addView(LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(3), 0, 0)
+                        addView(makeCopyableIdChip(s.code, prefix = "ID • ", compact = true))
+                        addView(TextView(activity).apply {
+                            text = "  • Pending"
+                            setTextColor(AMBER); textSize = 10.2f
+                        })
+                    })
                     val btnCancel = TextView(activity).apply {
                         text = "Cancel"; setTextColor(Color.parseColor("#FCA5A5")); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
                         background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#24EF4444")) }
                         setPadding(dp(10), dp(6), dp(10), dp(6))
                         setOnClickListener { cancelSentRequest(activity, s) }
                     }
+                    spring(btnCancel, 0.92f)
                     row.addView(tc); row.addView(btnCancel)
-                    reqListCol.addView(row)
+                    requestsCol.addView(row)
                 }
             }
         }
 
         openAddFriendSheet = {
+            renderSearchResultsInsideAddSheet()
             renderRequestsInsideAddSheet()
+            addSheet.layoutParams = (addSheet.layoutParams as FrameLayout.LayoutParams).apply { height = addBaseH }
             addBackdrop.visibility = View.VISIBLE
             addBackdrop.alpha = 0f
             addBackdrop.animate().alpha(1f).setDuration(155L).start()
-            addSheet.translationY = dp(260).toFloat()
+            addSheet.translationY = dp(280).toFloat()
             addSheet.animate().translationY(0f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
         }
 
         fun renderMainFriendZone() {
+            if (activity.isFinishing || activity.isDestroyed) return
             tvMyIdPillText.text = "ID • ${getMyFriendCode(activity)}"
             addFriendDot.visibility = if (incomingRequests.isNotEmpty()) View.VISIBLE else View.GONE
-            if (addBackdrop.visibility == View.VISIBLE) renderRequestsInsideAddSheet()
+            if (addBackdrop.visibility == View.VISIBLE) {
+                renderRequestsInsideAddSheet()
+                if (etAddQuery.text.isNotBlank() && !isSearchingUsers) {
+                    renderSearchResultsInsideAddSheet()
+                }
+            }
 
-            // Render Incoming Room Invites Strip (Smoked Glass)
             invitesContainer.removeAllViews()
             val invList = roomInvites.values.sortedByDescending { it.ts }
             for (inv in invList) {
@@ -1711,7 +2435,6 @@ object NovaFriendZone {
                 invitesContainer.addView(card)
             }
 
-            // Filter & sort friends (Listening first -> Online -> Alphabetical)
             val q = etFriendSearch.text.toString().trim().lowercase(Locale.ENGLISH)
             val allFriends = friendUids.map { uid ->
                 friendProfiles[uid] ?: FriendProfile(uid, "", "Loading...", "", "Hindi", "Romantic", "", "", "", "", "", false, "", "", 0L)
@@ -1752,21 +2475,14 @@ object NovaFriendZone {
                 empty.addView(iconCircle)
                 empty.addView(TextView(activity).apply {
                     text = if (q.isNotEmpty()) "No matching friend found" else "No friends added yet"
-                    setTextColor(Color.WHITE)
-                    textSize = 15.5f
-                    setTypeface(null, Typeface.BOLD)
-                    gravity = Gravity.CENTER
-                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 })
                 empty.addView(TextView(activity).apply {
-                    text = if (q.isNotEmpty()) "Try another name or 5-digit User ID." else "Tap the Add Friend button above and enter a 5-digit User ID to listen together."
-                    setTextColor(SUB)
-                    textSize = 12f
-                    gravity = Gravity.CENTER
-                    textAlignment = View.TEXT_ALIGNMENT_CENTER
-                    setLineSpacing(dp(2).toFloat(), 1.15f)
-                    setPadding(dp(6), dp(6), dp(6), 0)
+                    text = if (q.isNotEmpty()) "Try another name or 5-digit User ID." else "Tap the Add Friend button above to search by name or 5-digit User ID."
+                    setTextColor(SUB); textSize = 12f; gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    setLineSpacing(dp(2).toFloat(), 1.15f); setPadding(dp(6), dp(6), dp(6), 0)
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 })
                 friendsListCol.addView(empty)
@@ -1784,7 +2500,7 @@ object NovaFriendZone {
                     }
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
-                    setOnClickListener { openFriendProfileSheet(f) }
+                    setOnClickListener { openUserProfileSheet(f) }
                 }
                 spring(row, 0.97f)
 
@@ -1811,7 +2527,7 @@ object NovaFriendZone {
                 val fNameRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
                 fNameRow.addView(TextView(activity).apply {
                     text = f.name; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(156)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(148)
                 })
                 NovaPremiumSystem.createVerifiedBadgeDrawable(f.planTier)?.let { vb ->
                     fNameRow.addView(ImageView(activity).apply {
@@ -1845,21 +2561,49 @@ object NovaFriendZone {
                         setImageDrawable(glyph("eq_bars", GREEN))
                     })
                     stRow.addView(TextView(activity).apply {
-                        text = f.nowPlayingTitle; setTextColor(GREEN); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+                        text = f.nowPlayingTitle; setTextColor(GREEN); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
                         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
                 } else if (f.roomCode.isNotBlank() && f.isRecentlyOnline()) {
                     stRow.addView(TextView(activity).apply {
-                        text = "In Room • ${f.roomName}"; setTextColor(Color.parseColor("#7DD3FC")); textSize = 11.5f
+                        text = "In Room • ${f.roomName}"; setTextColor(SKY); textSize = 11.4f
                         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
                 } else {
+                    stRow.addView(makeCopyableIdChip(f.friendCode, prefix = "ID • ", compact = true))
                     stRow.addView(TextView(activity).apply {
-                        text = if (f.isRecentlyOnline()) "Online • ID ${f.friendCode}" else "Offline • ID ${f.friendCode}"
-                        setTextColor(SUB); textSize = 11.2f; maxLines = 1
+                        text = if (f.isRecentlyOnline()) "  • Online" else "  • Offline"
+                        setTextColor(if (f.isRecentlyOnline()) GREEN else SUB); textSize = 10.6f; maxLines = 1
                     })
                 }
                 infoCol.addView(stRow)
+
+                // Quick 1-Tap Copy Friend ID button (always accessible even while friend is listening!)
+                val btnCopyQuick = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(6) }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(SOLID_CARD_2)
+                        setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                        setImageDrawable(glyph("copy", Color.parseColor("#CBD5E1")))
+                    })
+                    setOnClickListener {
+                        if (f.friendCode.isNotBlank()) {
+                            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Friend ID", f.friendCode))
+                            Toast.makeText(activity, "Copied ${f.name}'s ID: ${f.friendCode}", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(activity, "ID not loaded yet", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                spring(btnCopyQuick, 0.86f)
 
                 val btnInvQuick = FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
@@ -1880,7 +2624,7 @@ object NovaFriendZone {
                 }
                 spring(btnInvQuick, 0.86f)
 
-                row.addView(avWrap); row.addView(infoCol); row.addView(btnInvQuick)
+                row.addView(avWrap); row.addView(infoCol); row.addView(btnCopyQuick); row.addView(btnInvQuick)
                 friendsListCol.addView(row)
             }
         }
@@ -1894,6 +2638,13 @@ object NovaFriendZone {
             override fun afterTextChanged(s: Editable?) {}
         })
 
+        overlayBackHandler = {
+            when {
+                profBackdrop.visibility == View.VISIBLE -> { closeProfileSheet(); true }
+                addBackdrop.visibility == View.VISIBLE -> { closeAddSheet(); true }
+                else -> false
+            }
+        }
         uiRefreshCallback = { if (root.visibility == View.VISIBLE) renderMainFriendZone() }
         parentFrame.addView(root)
         return root to { renderMainFriendZone() }
@@ -1936,6 +2687,22 @@ object NovaFriendZone {
                 "search" -> {
                     canvas.drawCircle(10.6f, 10.6f, 6.4f, stroke)
                     canvas.drawLine(15.4f, 15.4f, 20.2f, 20.2f, stroke)
+                }
+                "eye" -> {
+                    canvas.drawPath(Path().apply {
+                        moveTo(2.4f, 12f)
+                        cubicTo(5.2f, 6.8f, 8.6f, 5.0f, 12f, 5.0f)
+                        cubicTo(15.4f, 5.0f, 18.8f, 6.8f, 21.6f, 12f)
+                        cubicTo(18.8f, 17.2f, 15.4f, 19.0f, 12f, 19.0f)
+                        cubicTo(8.6f, 19.0f, 5.2f, 17.2f, 2.4f, 12f)
+                        close()
+                    }, stroke)
+                    canvas.drawCircle(12f, 12f, 2.7f, fill)
+                }
+                "clock" -> {
+                    canvas.drawCircle(12f, 12f, 8.4f, stroke)
+                    canvas.drawLine(12f, 7.2f, 12f, 12.2f, stroke)
+                    canvas.drawLine(12f, 12.2f, 15.5f, 14.3f, stroke)
                 }
                 "user_plus" -> {
                     canvas.drawCircle(9.2f, 8.0f, 3.3f, stroke)

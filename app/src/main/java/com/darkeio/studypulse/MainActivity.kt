@@ -852,6 +852,27 @@ class MainActivity : AppCompatActivity() {
         safeRun("syncAfterAudio") { syncUiState() }
     }
 
+    private var pendingMicPermCallback: ((Boolean) -> Unit)? = null
+    private val micPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val cb = pendingMicPermCallback
+        pendingMicPermCallback = null
+        cb?.invoke(granted)
+    }
+
+    private var pendingMusicVoiceCallback: ((String) -> Unit)? = null
+    private val musicVoiceFallbackLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        val cb = pendingMusicVoiceCallback
+        pendingMusicVoiceCallback = null
+        if (!spoken.isNullOrBlank()) {
+            cb?.invoke(spoken)
+        }
+    }
+
     private fun safeRun(tag: String, block: () -> Unit) {
         try {
             block()
@@ -10447,6 +10468,29 @@ class MainActivity : AppCompatActivity() {
             },
             onOpenAdminGivePremium = {
                 openAdminPremiumManager()
+            },
+            onRequestMicPermission = { onRes ->
+                pendingMicPermCallback = onRes
+                try {
+                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                } catch (_: Throwable) {
+                    pendingMicPermCallback = null
+                    onRes(false)
+                }
+            },
+            onFallbackSystemVoiceSearch = { onSpoken ->
+                pendingMusicVoiceCallback = onSpoken
+                try {
+                    val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a song name or lyrics...")
+                    }
+                    musicVoiceFallbackLauncher.launch(recIntent)
+                } catch (_: Throwable) {
+                    pendingMusicVoiceCallback = null
+                    Toast.makeText(this, "Voice search not available on this device", Toast.LENGTH_SHORT).show()
+                }
             }
         )
         ui.build(rootFrame, fullPlayerOverlay)

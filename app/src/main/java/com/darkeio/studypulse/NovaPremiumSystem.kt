@@ -9,20 +9,22 @@ import android.content.Context
 import android.graphics.drawable.ColorDrawable
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.WindowManager
 import android.animation.ValueAnimator
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.ImageView
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
@@ -54,11 +56,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * NovaPremiumSystem v3.6 — Song-Only Lifetime Membership Engine + 3D Lifafa Gift Card & Live Claim Receipts
- * - Strictly 1-Time Lifafa Delivery per Gift ID (synchronized + local & cloud receipt dedup -> ZERO repeat bugs!)
- * - 3D Flip-Open Envelope (Lifafa stays gracefully behind, Premium Card slides smoothly up in front!)
- * - Real-time Opened & Claimed Receipts pushed back to Admin panel with timestamp & live toast
- * - Pure GPU scaleX/scaleY springs (zero offscreen .alpha() FBO lag!)
+ * NovaPremiumSystem v3.7 — Zero-Lag Song-Only Lifetime Engine + Luxury 3D Lifafa Gift Card & Live Claim Receipts
+ * - ZERO idle animators (0% background GPU/CPU load on 60Hz–144Hz displays!)
+ * - Luxury Matte-Obsidian & Foil Envelope with seamless non-overlapping flap/pocket geometry
+ * - Single-shot 750ms celebration burst on open (auto-stops immediately!)
+ * - Strictly 1-Time Lifafa Delivery per Gift ID (synchronized local + cloud receipt dedup)
+ * - Smart Cloud Sync: only notifies UI / refreshes widgets when plan or tag ACTUALLY changes!
  */
 object NovaPremiumSystem {
 
@@ -253,7 +256,6 @@ object NovaPremiumSystem {
         val p = sp(ctx)
         val prevSet = p.getStringSet("shown_gift_ids_v1", null)?.toMutableSet() ?: HashSet()
         prevSet.add(giftId.toString())
-        // Cap set to latest 30 IDs so prefs never bloat
         val trimmed = if (prevSet.size > 30) {
             prevSet.mapNotNull { it.toLongOrNull() }.sortedDescending().take(30).map { it.toString() }.toSet()
         } else prevSet
@@ -713,7 +715,7 @@ object NovaPremiumSystem {
         }
     }
 
-    // ================= STRICT 1-TIME GIFT SYNC + GUARANTEED DELIVERY + OPENED/CLAIMED RECEIPTS =================
+    // ================= STRICT 1-TIME GIFT SYNC (ZERO REDUNDANT UI REBUILDS!) =================
 
     private fun applySyncedPlanFromMap(ctx: Context, map: Map<*, *>?, onUpdated: (() -> Unit)? = null) {
         val safeMap = map ?: return
@@ -731,15 +733,16 @@ object NovaPremiumSystem {
         val giftFrom = safeMap["giftFrom"]?.toString()?.trim().orEmpty()
 
         var shouldPopLifafa = false
+        var planOrTagChanged = false
         var bitrateChanged = false
 
         synchronized(giftSyncLock) {
             val prefsObj = sp(ctx)
             val prevTier = prefsObj.getString("music_plan_tier", TIER_FREE) ?: TIER_FREE
+            val prevTag = prefsObj.getString("music_special_tag", "") ?: ""
             val prevBitrate = bitrateForTier(prevTier)
 
-            val ed = prefsObj.edit().putString("music_plan_tier", newTier)
-            if (newTag.isNotBlank()) ed.putString("music_special_tag", newTag)
+            planOrTagChanged = (newTier != prevTier) || (newTag.isNotBlank() && newTag != prevTag)
 
             val alreadyHandledOnCloud = (remoteClaimedId >= giftId && giftId > 0L) ||
                 (remoteOpenedId >= giftId && giftId > 0L) ||
@@ -750,15 +753,22 @@ object NovaPremiumSystem {
             }
 
             val alreadyShownLocal = hasGiftBeenShownLocally(ctx, giftId)
-            if (newTier != TIER_FREE && giftId > 0L && !alreadyHandledOnCloud && !alreadyShownLocal) {
-                ed.putLong("pending_gift_id", giftId)
-                ed.putString("pending_gift_tier", newTier)
-                ed.putString("pending_gift_note", giftNote)
-                ed.putString("pending_gift_from", giftFrom.ifBlank { "Mohammad Arshad" })
-                ed.putString("pending_gift_tag", newTag)
-                shouldPopLifafa = true
+            val hasNewGift = newTier != TIER_FREE && giftId > 0L && !alreadyHandledOnCloud && !alreadyShownLocal
+
+            if (planOrTagChanged || hasNewGift) {
+                val ed = prefsObj.edit()
+                if (newTier != prevTier) ed.putString("music_plan_tier", newTier)
+                if (newTag.isNotBlank() && newTag != prevTag) ed.putString("music_special_tag", newTag)
+                if (hasNewGift) {
+                    ed.putLong("pending_gift_id", giftId)
+                    ed.putString("pending_gift_tier", newTier)
+                    ed.putString("pending_gift_note", giftNote)
+                    ed.putString("pending_gift_from", giftFrom.ifBlank { "Mohammad Arshad" })
+                    ed.putString("pending_gift_tag", newTag)
+                    shouldPopLifafa = true
+                }
+                ed.apply()
             }
-            ed.apply()
 
             cachedPlanTier = if (isAdminUser() && newTier == TIER_FREE) TIER_ULTRA else newTier
             cachedMaxBitrateKbps = bitrateForTier(cachedPlanTier)
@@ -769,9 +779,12 @@ object NovaPremiumSystem {
         if (bitrateChanged) {
             try { NovaMusicEngine.clearSearchCacheForQualityChange() } catch (_: Throwable) {}
         }
-        NovaFriendZone.schedulePresencePush()
-        notifyPlanChanged()
-        if (onUpdated != null) mainHandler.post { onUpdated() }
+        // Only trigger presence push, UI refresh & widget eviction when plan or tag ACTUALLY changed! (0% lag!)
+        if (planOrTagChanged) {
+            NovaFriendZone.schedulePresencePush()
+            notifyPlanChanged()
+            if (onUpdated != null) mainHandler.post { onUpdated() }
+        }
 
         if (shouldPopLifafa) {
             mainHandler.post {
@@ -902,10 +915,84 @@ object NovaPremiumSystem {
                 giftId = pendingId,
                 isPreview = false
             )
-        }, 280L)
+        }, 260L)
     }
 
-    // ================= 3D INTERACTIVE LIFAFA (ENVELOPE) -> CARD SLIDES OUT! =================
+    // ================= LUXURY 3D LIFAFA (ZERO-LAG, SEAMLESS GEOMETRY, FOIL FINISH) =================
+
+    private data class EnvelopeTheme(
+        val foilLight: Int,
+        val foilMid: Int,
+        val bodyTop: Int,
+        val bodyBot: Int,
+        val flapTop: Int,
+        val flapBot: Int,
+        val pocketLeft: Int,
+        val pocketRight: Int,
+        val pocketFrontTop: Int,
+        val pocketFrontBot: Int,
+        val liningTop: Int,
+        val liningBot: Int
+    )
+
+    private fun resolveEnvelopeTheme(tier: String): EnvelopeTheme = when (normalizeTier(tier)) {
+        TIER_ULTRA -> EnvelopeTheme(
+            foilLight = Color.parseColor("#FEF08A"),
+            foilMid = Color.parseColor("#EAB308"),
+            bodyTop = Color.parseColor("#211A10"),
+            bodyBot = Color.parseColor("#110D08"),
+            flapTop = Color.parseColor("#271F13"),
+            flapBot = Color.parseColor("#1A140C"),
+            pocketLeft = Color.parseColor("#19140E"),
+            pocketRight = Color.parseColor("#14100B"),
+            pocketFrontTop = Color.parseColor("#221B11"),
+            pocketFrontBot = Color.parseColor("#15110B"),
+            liningTop = Color.parseColor("#332714"),
+            liningBot = Color.parseColor("#19130A")
+        )
+        TIER_PRO -> EnvelopeTheme(
+            foilLight = Color.parseColor("#A7F3D0"),
+            foilMid = Color.parseColor("#10B981"),
+            bodyTop = Color.parseColor("#121D19"),
+            bodyBot = Color.parseColor("#0A100E"),
+            flapTop = Color.parseColor("#172620"),
+            flapBot = Color.parseColor("#101A16"),
+            pocketLeft = Color.parseColor("#111B17"),
+            pocketRight = Color.parseColor("#0D1512"),
+            pocketFrontTop = Color.parseColor("#15221D"),
+            pocketFrontBot = Color.parseColor("#0E1713"),
+            liningTop = Color.parseColor("#1E332A"),
+            liningBot = Color.parseColor("#0E1914")
+        )
+        TIER_PLUS -> EnvelopeTheme(
+            foilLight = Color.parseColor("#DDD6FE"),
+            foilMid = Color.parseColor("#8B5CF6"),
+            bodyTop = Color.parseColor("#1A1626"),
+            bodyBot = Color.parseColor("#0E0C15"),
+            flapTop = Color.parseColor("#211C30"),
+            flapBot = Color.parseColor("#151220"),
+            pocketLeft = Color.parseColor("#161322"),
+            pocketRight = Color.parseColor("#110F1B"),
+            pocketFrontTop = Color.parseColor("#1C182A"),
+            pocketFrontBot = Color.parseColor("#13101D"),
+            liningTop = Color.parseColor("#2B2340"),
+            liningBot = Color.parseColor("#141021")
+        )
+        else -> EnvelopeTheme(
+            foilLight = Color.parseColor("#BAE6FD"),
+            foilMid = Color.parseColor("#38BDF8"),
+            bodyTop = Color.parseColor("#131B26"),
+            bodyBot = Color.parseColor("#0A0F16"),
+            flapTop = Color.parseColor("#192332"),
+            flapBot = Color.parseColor("#111822"),
+            pocketLeft = Color.parseColor("#121A24"),
+            pocketRight = Color.parseColor("#0E141C"),
+            pocketFrontTop = Color.parseColor("#17202D"),
+            pocketFrontBot = Color.parseColor("#101620"),
+            liningTop = Color.parseColor("#203044"),
+            liningBot = Color.parseColor("#101824")
+        )
+    }
 
     @SuppressLint("SetTextI18n")
     fun showPremiumGiftGreetingCard(
@@ -924,6 +1011,7 @@ object NovaPremiumSystem {
         }
         val tier = normalizeTier(planTier).let { if (it == TIER_FREE) TIER_PRO else it }
         val accent = getPlanAccentColor(tier)
+        val envTheme = resolveEnvelopeTheme(tier)
         val verifiedCol = getVerifiedBadgeColor(tier, isOwner = false) ?: accent
         val verifiedIcon = createVerifiedBadgeDrawable(tier, isOwner = false)
         val planSpec = ALL_MUSIC_PLANS.firstOrNull { it.id == tier } ?: ALL_MUSIC_PLANS.last()
@@ -945,33 +1033,42 @@ object NovaPremiumSystem {
 
         val root = FrameLayout(activity).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setBackgroundColor(Color.parseColor("#D605070C"))
             clipChildren = false
             clipToPadding = false
         }
 
-        val particleCanvas = GiftSparkleCanvasView(activity, accent, verifiedCol).apply {
+        // Layer A: Static Single-Draw Velvet Spotlight Backdrop (0% idle CPU/GPU cost, hides noisy underlying screen!)
+        val spotlightBg = LuxurySpotlightBackdropView(activity, envTheme.foilMid, envTheme.foilLight).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
-        root.addView(particleCanvas)
+        root.addView(spotlightBg)
 
-        val btnDismissLater = TextView(activity).apply {
+        // Layer B: One-Shot 750ms Celebration Burst View (idle until opened, stops completely after 750ms!)
+        val burstView = OneShotCelebrationBurstView(activity, envTheme.foilLight, accent, verifiedCol).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            visibility = View.GONE
+        }
+        root.addView(burstView)
+
+        // Top-right crisp close button
+        val btnClose = TextView(activity).apply {
             text = "✕"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#2BFFFFFF"))
-                setStroke(dp(1), Color.parseColor("#35FFFFFF"))
+                setColor(Color.parseColor("#24FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#33FFFFFF"))
             }
             layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(40); marginEnd = dp(18)
             }
             setOnClickListener { dlg.dismiss() }
         }
-        applySpring(btnDismissLater, 0.88f)
-        root.addView(btnDismissLater)
+        applySpring(btnClose, 0.88f)
+        root.addView(btnClose)
 
+        // Centered Stage for Envelope + Emerging Card
         val stage = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             clipChildren = false
@@ -979,9 +1076,38 @@ object NovaPremiumSystem {
         }
         root.addView(stage)
 
-        val envW = minOf(screenW - dp(44), dp(312))
-        val envH = (envW * 0.64f).toInt()
-        val envCornerPx = dp(16).toFloat()
+        val envW = minOf(screenW - dp(40), dp(320))
+        val envH = (envW * 0.65f).toInt()
+        val envCornerPx = dp(20).toFloat()
+        val envOutline = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, envCornerPx)
+            }
+        }
+
+        // Top Header above closed envelope (fades cleanly once opened!)
+        val closedTopHeader = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ).apply {
+                bottomMargin = (envH / 2) + dp(54)
+            }
+        }
+        closedTopHeader.addView(TextView(activity).apply {
+            text = "A SPECIAL GIFT ARRIVED"
+            setTextColor(envTheme.foilLight)
+            textSize = 10.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.22f; gravity = Gravity.CENTER
+        })
+        closedTopHeader.addView(TextView(activity).apply {
+            text = planSpec.name
+            setTextColor(Color.WHITE)
+            textSize = 23f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, 0)
+        })
 
         val envGroup = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(envW, envH, Gravity.CENTER)
@@ -989,101 +1115,108 @@ object NovaPremiumSystem {
             clipToPadding = false
         }
 
-        // Layer 0: Envelope Back Velvet Interior
+        // Layer 0: Envelope Back Interior (hardware rounded outline — zero clipPath!)
         val envBack = View(activity).apply {
             layoutParams = FrameLayout.LayoutParams(envW, envH)
             elevation = dp(1).toFloat()
+            outlineProvider = envOutline
+            clipToOutline = true
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.parseColor(planSpec.bgStartHex),
-                    Color.parseColor("#0B0D14")
-                )
+                intArrayOf(envTheme.bodyTop, envTheme.bodyBot)
             ).apply {
                 cornerRadius = envCornerPx
-                setStroke(dp(1), Color.argb(175, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                setStroke(dp(1), Color.argb(95, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
             }
         }
         envGroup.addView(envBack)
 
-        // Layer 1: Top Flap (3D rotationX flip open!)
-        val envTopFlap = EnvelopeFlapView(
+        // Subtle Metallic Card Top Edge Peeking Inside (gives realistic "card inside envelope" depth!)
+        val peekCardSlip = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(envW - dp(26), envH - dp(22), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(8)
+            }
+            elevation = dp(3).toFloat()
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#202636"), Color.parseColor("#141824"))
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.argb(120, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
+            }
+        }
+        envGroup.addView(peekCardSlip)
+
+        // Layer 1: Front Pocket (hardware rounded outline, seamless trapezoidal fold BELOW seal!)
+        val envFrontPocket = LuxuryEnvelopePocketView(
             ctx = activity,
-            outerStart = Color.parseColor(planSpec.bgStartHex),
-            outerEnd = Color.parseColor(planSpec.bgEndHex),
-            innerLining = Color.parseColor("#111521"),
-            accent = accent,
+            theme = envTheme,
+            fromLabel = "FROM ${fromName.uppercase(Locale.ENGLISH).take(24)}",
+            cornerPx = envCornerPx
+        ).apply {
+            layoutParams = FrameLayout.LayoutParams(envW, envH)
+            outlineProvider = envOutline
+            clipToOutline = true
+            elevation = dp(8).toFloat()
+        }
+        envGroup.addView(envFrontPocket)
+
+        // Layer 2: Seamless Rounded-V Top Flap with Soft Cast Shadow + Exact Corner Match!
+        val envTopFlap = LuxuryEnvelopeFlapView(
+            ctx = activity,
+            theme = envTheme,
             cornerPx = envCornerPx
         ).apply {
             layoutParams = FrameLayout.LayoutParams(envW, envH)
             pivotX = envW / 2f
             pivotY = 0f
-            cameraDistance = 14000f * d
-            elevation = dp(12).toFloat()
+            cameraDistance = 12000f * d
+            elevation = dp(11).toFloat()
         }
+        envGroup.addView(envTopFlap)
 
-        // Layer 2: Front V-Pocket
-        val envFrontPocket = EnvelopePocketView(
-            ctx = activity,
-            leftCol = Color.parseColor(planSpec.bgStartHex),
-            rightCol = Color.parseColor(planSpec.bgEndHex),
-            bottomCol = Color.parseColor("#121622"),
-            accent = accent,
-            fromLabel = "FOR YOU  •  FROM ${fromName.uppercase(Locale.ENGLISH).take(22)}",
-            cornerPx = envCornerPx
-        ).apply {
-            layoutParams = FrameLayout.LayoutParams(envW, envH)
-            elevation = dp(9).toFloat()
-        }
-
-        // Layer 3: Glowing Metallic Wax Seal Button
-        val sealSize = dp(62)
+        // Layer 3: Refined Metallic Medallion Wax Seal seated cleanly at the smooth flap tip!
+        val sealOuter = dp(64)
         val waxSeal = FrameLayout(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(sealSize, sealSize, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = (envH * 0.54f).toInt() - sealSize / 2
+            layoutParams = FrameLayout.LayoutParams(sealOuter, sealOuter, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = (envH * 0.54f).toInt() - sealOuter / 2
             }
-            elevation = dp(14).toFloat()
-            background = GradientDrawable().apply {
+            elevation = dp(13).toFloat()
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#262B3A"), Color.parseColor("#11141C"))
+            ).apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#151923"))
-                setStroke(dp(2), accent)
+                setStroke(dp(2), envTheme.foilLight)
             }
+            addView(View(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(1), Color.argb(85, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
+                }
+            })
             if (verifiedIcon != null) {
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER)
+                    layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
                     setImageDrawable(verifiedIcon)
                 })
             }
         }
-
-        envGroup.addView(envFrontPocket)
-        envGroup.addView(envTopFlap)
         envGroup.addView(waxSeal)
 
-        val sealPulse = ValueAnimator.ofFloat(1.0f, 1.09f).apply {
-            duration = 820L
-            repeatMode = ValueAnimator.REVERSE
-            repeatCount = ValueAnimator.INFINITE
-            addUpdateListener { anim ->
-                val s = anim.animatedValue as Float
-                waxSeal.scaleX = s
-                waxSeal.scaleY = s
-            }
-        }
-
+        // Minimal Frosted Prompt Pill below Envelope
         val tvTapHint = TextView(activity).apply {
-            text = "Tap the seal to open your gift"
-            setTextColor(accent)
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.04f
-            gravity = Gravity.CENTER
+            text = "Tap seal to open"
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 12.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.05f; gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(Color.argb(38, Color.red(accent), Color.green(accent), Color.blue(accent)))
-                setStroke(dp(1), Color.argb(95, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#1CFFFFFF"))
+                setStroke(dp(1), Color.argb(80, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
             }
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setPadding(dp(20), dp(9), dp(20), dp(9))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1093,51 +1226,44 @@ object NovaPremiumSystem {
             }
         }
 
-        // ---- THE GIFT GREETING CARD (slides UP out of the open Lifafa!) ----
-        val cardW = minOf(screenW - dp(38), dp(328))
+        // ---- LUXURY EMERGING GIFT CARD (glides smoothly UP above open Lifafa!) ----
+        val cardW = minOf(screenW - dp(36), dp(330))
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(
-                    Color.parseColor(planSpec.bgStartHex),
-                    Color.parseColor("#131620"),
-                    Color.parseColor(planSpec.bgEndHex)
-                )
+                intArrayOf(envTheme.bodyTop, Color.parseColor("#12151F"), envTheme.bodyBot)
             ).apply {
                 cornerRadius = dp(26).toFloat()
-                setStroke(dp(2), accent)
+                setStroke(dp(1), Color.argb(145, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
             }
-            elevation = dp(6).toFloat()
+            elevation = dp(5).toFloat()
             visibility = View.INVISIBLE
-            setPadding(dp(20), dp(20), dp(20), dp(18))
+            setPadding(dp(20), dp(18), dp(20), dp(18))
             layoutParams = FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         }
 
-        val ribbon = TextView(activity).apply {
-            text = "SPECIAL PREMIUM GIFT"
-            setTextColor(Color.parseColor("#0B0C10"))
-            textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.16f
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(accent, verifiedCol)).apply {
-                cornerRadius = dp(13).toFloat()
-            }
-            setPadding(dp(13), dp(5), dp(13), dp(5))
-        }
-        card.addView(ribbon)
+        // Subtle metallic accent bar at top of card
+        card.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(3)).apply { bottomMargin = dp(12) }
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(envTheme.foilMid, envTheme.foilLight, envTheme.foilMid)
+            ).apply { cornerRadius = dp(2).toFloat() }
+        })
 
+        // Verified Crest Halo
         val sealRing = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(72), dp(72)).apply {
-                topMargin = dp(14); bottomMargin = dp(10)
-            }
+            layoutParams = LinearLayout.LayoutParams(dp(68), dp(68)).apply { bottomMargin = dp(10) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(38, Color.red(verifiedCol), Color.green(verifiedCol), Color.blue(verifiedCol)))
-                setStroke(dp(2), verifiedCol)
+                setColor(Color.argb(32, Color.red(verifiedCol), Color.green(verifiedCol), Color.blue(verifiedCol)))
+                setStroke(dp(1), Color.argb(145, Color.red(verifiedCol), Color.green(verifiedCol), Color.blue(verifiedCol)))
             }
             if (verifiedIcon != null) {
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER)
+                    layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER)
                     setImageDrawable(verifiedIcon)
                 })
             }
@@ -1145,52 +1271,53 @@ object NovaPremiumSystem {
         card.addView(sealRing)
 
         card.addView(TextView(activity).apply {
-            text = "You've Been Gifted"
-            setTextColor(Color.parseColor("#CBD5E1")); textSize = 12.5f; gravity = Gravity.CENTER
+            text = "SPECIAL PREMIUM GIFT"
+            setTextColor(envTheme.foilLight); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.18f; gravity = Gravity.CENTER
         })
         card.addView(TextView(activity).apply {
             text = "${planSpec.name} • Lifetime"
             setTextColor(Color.WHITE); textSize = 22.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            setPadding(0, dp(2), 0, dp(2))
+            setPadding(0, dp(3), 0, dp(2))
         })
         if (specialTag.isNotBlank()) {
             card.addView(TextView(activity).apply {
                 text = specialTag
-                setTextColor(accent); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+                setTextColor(envTheme.foilLight); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
                 background = GradientDrawable().apply {
                     cornerRadius = dp(8).toFloat()
-                    setColor(Color.argb(30, Color.red(accent), Color.green(accent), Color.blue(accent)))
-                    setStroke(dp(1), Color.argb(95, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                    setColor(Color.argb(26, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
+                    setStroke(dp(1), Color.argb(75, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
                 }
                 setPadding(dp(9), dp(3), dp(9), dp(3))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
             })
         }
 
+        // Personal Note Frosted Card
         val noteText = personalNote.ifBlank {
-            "Welcome to ${planSpec.name}! Enjoy crystal-clear audio, exclusive perks, and your new Verified Badge — gifted with love."
+            "Welcome to ${planSpec.name}! Enjoy crystal-clear audio, exclusive perks, and your Verified Badge — gifted with love."
         }
         val noteBox = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(Color.parseColor("#880B0E16"))
-                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                setColor(Color.parseColor("#8C090C14"))
+                setStroke(dp(1), Color.parseColor("#20FFFFFF"))
             }
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(15), dp(12), dp(15), dp(12))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(13); bottomMargin = dp(12)
+                topMargin = dp(14); bottomMargin = dp(12)
             }
         }
         noteBox.addView(TextView(activity).apply {
             text = "PERSONAL NOTE"
-            setTextColor(accent); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
+            setTextColor(envTheme.foilLight); textSize = 9f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
         })
         noteBox.addView(TextView(activity).apply {
             text = "\u201C$noteText\u201D"
-            setTextColor(Color.parseColor("#F8FAFC")); textSize = 13.4f; setTypeface(null, Typeface.ITALIC)
+            setTextColor(Color.parseColor("#F1F5F9")); textSize = 13.4f; setTypeface(null, Typeface.ITALIC)
             setLineSpacing(dp(3).toFloat(), 1.15f)
-            setPadding(0, dp(6), 0, dp(6))
+            setPadding(0, dp(6), 0, dp(7))
         })
         noteBox.addView(TextView(activity).apply {
             text = "— $fromName"
@@ -1199,23 +1326,24 @@ object NovaPremiumSystem {
         })
         card.addView(noteBox)
 
+        // Compact 3-Perk Strip
         val perksRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(15) }
         }
         val dlChip = if (planSpec.weeklyDownloads == Int.MAX_VALUE) "Unlimited DL" else "${planSpec.weeklyDownloads} DL / wk"
-        for ((idx, chipTxt) in listOf(planSpec.audioLabel.substringBefore(" ("), dlChip, "Verified Badge").withIndex()) {
+        for ((idx, chipTxt) in listOf(planSpec.audioLabel.substringBefore(" ("), dlChip, "Verified").withIndex()) {
             perksRow.addView(TextView(activity).apply {
                 text = chipTxt
-                setTextColor(Color.WHITE); textSize = 9.8f; setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E2E8F0")); textSize = 10f; setTypeface(null, Typeface.BOLD)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(9).toFloat()
-                    setColor(Color.parseColor("#1DFFFFFF"))
-                    setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                    setColor(Color.parseColor("#18FFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#24FFFFFF"))
                 }
-                setPadding(dp(8), dp(4), dp(8), dp(4))
+                setPadding(dp(9), dp(5), dp(9), dp(5))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    if (idx < 2) marginEnd = dp(5)
+                    if (idx < 2) marginEnd = dp(6)
                 }
             })
         }
@@ -1224,10 +1352,11 @@ object NovaPremiumSystem {
         val btnClaim = TextView(activity).apply {
             text = if (isPreview) "Close Preview" else "Claim & Enjoy"
             setTextColor(Color.parseColor("#0B0C10")); textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(accent, Color.WHITE)).apply {
-                cornerRadius = dp(17).toFloat()
-            }
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(envTheme.foilLight, Color.WHITE)
+            ).apply { cornerRadius = dp(16).toFloat() }
+            setPadding(dp(16), dp(13), dp(16), dp(13))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -1235,26 +1364,30 @@ object NovaPremiumSystem {
                     markGiftClaimedOnCloud(activity, giftId, tier)
                     Toast.makeText(activity, "Gift claimed! Enjoy ${planSpec.name}", Toast.LENGTH_SHORT).show()
                 }
-                card.animate().scaleX(0.90f).scaleY(0.90f).translationY(-dp(28).toFloat()).setDuration(190L).withEndAction {
+                card.animate().scaleX(0.92f).scaleY(0.92f).translationY(-dp(24).toFloat()).setDuration(175L).withEndAction {
                     dlg.dismiss()
                 }.start()
-                envGroup.animate().translationY(dp(260).toFloat()).scaleX(0.84f).scaleY(0.84f).setDuration(190L).start()
+                envGroup.animate().translationY(dp(240).toFloat()).scaleX(0.84f).scaleY(0.84f).setDuration(175L).start()
             }
         }
         applySpring(btnClaim, 0.94f)
         card.addView(btnClaim)
 
+        stage.addView(closedTopHeader)
         stage.addView(envGroup)
         stage.addView(card)
         stage.addView(tvTapHint)
 
+        // ---- SILKY 0-LAG OPENING CHOREOGRAPHY ----
         var hasOpened = false
         val openLifafaAction = {
             if (!hasOpened) {
                 hasOpened = true
-                sealPulse.cancel()
                 waxSeal.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                tvTapHint.animate().scaleX(0.8f).scaleY(0.8f).alpha(0f).setDuration(150L).withEndAction {
+                closedTopHeader.animate().translationY(-dp(18).toFloat()).alpha(0f).setDuration(180L).withEndAction {
+                    closedTopHeader.visibility = View.GONE
+                }.start()
+                tvTapHint.animate().scaleX(0.85f).scaleY(0.85f).alpha(0f).setDuration(140L).withEndAction {
                     tvTapHint.visibility = View.GONE
                 }.start()
 
@@ -1262,17 +1395,17 @@ object NovaPremiumSystem {
                     markGiftOpenedOnCloud(activity, giftId, tier)
                 }
 
-                // Step 1: Pop Wax Seal off!
-                waxSeal.animate().scaleX(1.30f).scaleY(1.30f).setDuration(120L).withEndAction {
-                    waxSeal.animate().scaleX(0f).scaleY(0f).setDuration(120L).withEndAction {
+                // 1. Pop seal cleanly
+                waxSeal.animate().scaleX(1.22f).scaleY(1.22f).setDuration(105L).withEndAction {
+                    waxSeal.animate().scaleX(0f).scaleY(0f).setDuration(110L).withEndAction {
                         waxSeal.visibility = View.GONE
                     }.start()
                 }.start()
 
-                // Step 2: 3D Flip Top Flap upward; swap to inner lining behind card right at -90°!
+                // 2. Smooth 3D Top Flap Open -> drops behind card at -90°
                 var swappedLining = false
                 ValueAnimator.ofFloat(0f, -178f).apply {
-                    duration = 460L
+                    duration = 420L
                     interpolator = DecelerateInterpolator()
                     addUpdateListener { anim ->
                         val deg = anim.animatedValue as Float
@@ -1286,23 +1419,28 @@ object NovaPremiumSystem {
                     start()
                 }
 
-                // Step 3: Card slides UP out of the open Lifafa while Lifafa glides behind it!
-                val envDropY = (screenH * 0.25f).coerceIn(dp(145).toFloat(), dp(215).toFloat())
-                val cardFinalY = -(screenH * 0.045f).coerceIn(dp(16).toFloat(), dp(42).toFloat())
+                // 3. Card slides UP cleanly out of the open Lifafa while Lifafa settles gracefully behind it!
+                val envDropY = (screenH * 0.255f).coerceIn(dp(150).toFloat(), dp(220).toFloat())
+                val cardFinalY = -(screenH * 0.042f).coerceIn(dp(16).toFloat(), dp(40).toFloat())
 
                 mainHandler.postDelayed({
                     if (activity.isFinishing || activity.isDestroyed) return@postDelayed
-                    card.scaleX = 0.56f
-                    card.scaleY = 0.48f
-                    card.translationY = dp(10).toFloat()
-                    card.elevation = dp(6).toFloat()
+                    peekCardSlip.visibility = View.GONE
+                    card.scaleX = 0.58f
+                    card.scaleY = 0.50f
+                    card.translationY = dp(12).toFloat()
+                    card.elevation = dp(5).toFloat()
                     card.visibility = View.VISIBLE
+
+                    // Fire 1-shot 750ms sparkle burst!
+                    burstView.visibility = View.VISIBLE
+                    burstView.playOnce()
 
                     envGroup.animate()
                         .translationY(envDropY)
-                        .scaleX(0.90f)
-                        .scaleY(0.90f)
-                        .setDuration(560L)
+                        .scaleX(0.88f)
+                        .scaleY(0.88f)
+                        .setDuration(520L)
                         .setInterpolator(DecelerateInterpolator())
                         .start()
 
@@ -1310,22 +1448,21 @@ object NovaPremiumSystem {
                         .scaleX(1f)
                         .scaleY(1f)
                         .translationY(cardFinalY)
-                        .setDuration(600L)
-                        .setInterpolator(OvershootInterpolator(1.12f))
+                        .setDuration(540L)
+                        .setInterpolator(OvershootInterpolator(1.08f))
                         .start()
 
                     mainHandler.postDelayed({
                         card.elevation = dp(16).toFloat()
-                        sealRing.scaleX = 0.45f
-                        sealRing.scaleY = 0.45f
-                        sealRing.rotation = -26f
+                        sealRing.scaleX = 0.55f
+                        sealRing.scaleY = 0.55f
                         sealRing.animate()
-                            .scaleX(1f).scaleY(1f).rotation(0f)
-                            .setDuration(420L)
-                            .setInterpolator(OvershootInterpolator(1.8f))
+                            .scaleX(1f).scaleY(1f)
+                            .setDuration(360L)
+                            .setInterpolator(OvershootInterpolator(1.6f))
                             .start()
-                    }, 340L)
-                }, 220L)
+                    }, 290L)
+                }, 200L)
             }
         }
 
@@ -1337,164 +1474,114 @@ object NovaPremiumSystem {
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            setDimAmount(0.55f)
+            setDimAmount(0.45f)
         }
         dlg.show()
 
-        envGroup.scaleX = 0.72f
-        envGroup.scaleY = 0.72f
-        envGroup.translationY = dp(80).toFloat()
+        // Single crisp entrance pop (ZERO infinite idle animators!)
+        envGroup.scaleX = 0.78f
+        envGroup.scaleY = 0.78f
+        envGroup.translationY = dp(64).toFloat()
         envGroup.animate()
             .scaleX(1f).scaleY(1f).translationY(0f)
-            .setDuration(380L)
-            .setInterpolator(OvershootInterpolator(1.22f))
-            .withEndAction { sealPulse.start() }
+            .setDuration(340L)
+            .setInterpolator(OvershootInterpolator(1.16f))
             .start()
     }
 
-    private class EnvelopeFlapView(
+    /**
+     * Static Single-Draw Velvet Spotlight Backdrop — draws ONCE, 0% per-frame CPU/GPU cost!
+     */
+    private class LuxurySpotlightBackdropView(
         ctx: Context,
-        private val outerStart: Int,
-        private val outerEnd: Int,
-        private val innerLining: Int,
-        private val accent: Int,
-        private val cornerPx: Float
+        private val accentMid: Int,
+        private val accentLight: Int
     ) : View(ctx) {
-        private var opened = false
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3.2f
-            color = accent
-        }
-        private val flapPath = Path()
-        private val rimPath = Path()
-
-        fun setOpenedLining(isOpen: Boolean) {
-            opened = isOpen
-            invalidate()
-        }
+        private val bgPaint = Paint().apply { color = Color.parseColor("#F306080E") }
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private var lastW = 0
+        private var lastH = 0
 
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val tipY = h * 0.56f
-            flapPath.reset()
-            flapPath.moveTo(cornerPx * 0.55f, 0f)
-            flapPath.lineTo(w - cornerPx * 0.55f, 0f)
-            flapPath.lineTo(w / 2f, tipY)
-            flapPath.close()
-
-            if (opened) {
-                fillPaint.shader = null
-                fillPaint.color = innerLining
-                rimPaint.color = Color.argb(115, Color.red(accent), Color.green(accent), Color.blue(accent))
-            } else {
-                fillPaint.shader = LinearGradient(0f, 0f, w, tipY, outerStart, outerEnd, Shader.TileMode.CLAMP)
-                rimPaint.color = accent
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+            if (width != lastW || height != lastH) {
+                lastW = width; lastH = height
+                glowPaint.shader = RadialGradient(
+                    w / 2f, h * 0.46f, maxOf(w, h) * 0.52f,
+                    intArrayOf(
+                        Color.argb(62, Color.red(accentMid), Color.green(accentMid), Color.blue(accentMid)),
+                        Color.argb(18, Color.red(accentLight), Color.green(accentLight), Color.blue(accentLight)),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.48f, 1f),
+                    Shader.TileMode.CLAMP
+                )
             }
-            canvas.drawPath(flapPath, fillPaint)
+            canvas.drawRect(0f, 0f, w, h, glowPaint)
 
-            rimPath.reset()
-            rimPath.moveTo(0f, cornerPx * 0.25f)
-            rimPath.lineTo(w / 2f, tipY)
-            rimPath.lineTo(w, cornerPx * 0.25f)
-            canvas.drawPath(rimPath, rimPaint)
+            // 8 subtle static ambient bokeh stars (drawn once, zero animation lag!)
+            val pts = arrayOf(
+                floatArrayOf(0.14f, 0.22f, 3.6f, 90f),
+                floatArrayOf(0.84f, 0.19f, 4.4f, 110f),
+                floatArrayOf(0.22f, 0.78f, 3.8f, 80f),
+                floatArrayOf(0.82f, 0.74f, 4.2f, 95f),
+                floatArrayOf(0.10f, 0.50f, 2.8f, 70f),
+                floatArrayOf(0.90f, 0.46f, 3.0f, 75f),
+                floatArrayOf(0.32f, 0.15f, 2.6f, 65f),
+                floatArrayOf(0.70f, 0.85f, 3.2f, 70f)
+            )
+            for (pt in pts) {
+                dotPaint.color = Color.argb(pt[3].toInt(), Color.red(accentLight), Color.green(accentLight), Color.blue(accentLight))
+                canvas.drawCircle(pt[0] * w, pt[1] * h, pt[2], dotPaint)
+            }
         }
     }
 
-    private class EnvelopePocketView(
-        ctx: Context,
-        private val leftCol: Int,
-        private val rightCol: Int,
-        private val bottomCol: Int,
-        private val accent: Int,
-        private val fromLabel: String,
-        private val cornerPx: Float
-    ) : View(ctx) {
-        private val sidePaintL = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = leftCol }
-        private val sidePaintR = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = rightCol }
-        private val bottomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = bottomCol }
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 2.6f
-            color = Color.argb(150, Color.red(accent), Color.green(accent), Color.blue(accent))
-        }
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 3.2f; color = accent
-        }
-        private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(215, 241, 245, 249)
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            letterSpacing = 0.14f
-        }
-        private val pathL = Path()
-        private val pathR = Path()
-        private val pathB = Path()
-        private val rect = RectF()
-        private val clip = Path()
-
-        override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            rect.set(0f, 0f, w, h)
-            clip.reset()
-            clip.addRoundRect(rect, cornerPx, cornerPx, Path.Direction.CW)
-
-            canvas.save()
-            canvas.clipPath(clip)
-
-            pathL.reset()
-            pathL.moveTo(0f, 0f); pathL.lineTo(w * 0.50f, h * 0.54f); pathL.lineTo(0f, h); pathL.close()
-            canvas.drawPath(pathL, sidePaintL)
-
-            pathR.reset()
-            pathR.moveTo(w, 0f); pathR.lineTo(w * 0.50f, h * 0.54f); pathR.lineTo(w, h); pathR.close()
-            canvas.drawPath(pathR, sidePaintR)
-
-            pathB.reset()
-            pathB.moveTo(0f, h); pathB.lineTo(w * 0.50f, h * 0.48f); pathB.lineTo(w, h); pathB.close()
-            canvas.drawPath(pathB, bottomPaint)
-
-            canvas.drawLine(0f, h, w * 0.50f, h * 0.48f, strokePaint)
-            canvas.drawLine(w, h, w * 0.50f, h * 0.48f, strokePaint)
-
-            labelPaint.textSize = (w * 0.031f).coerceIn(18f, 28f)
-            canvas.drawText(fromLabel, w / 2f, h - (h * 0.11f), labelPaint)
-            canvas.restore()
-
-            rect.set(1.6f, 1.6f, w - 1.6f, h - 1.6f)
-            canvas.drawRoundRect(rect, cornerPx, cornerPx, borderPaint)
-        }
-    }
-
-    private class GiftSparkleCanvasView(
+    /**
+     * One-Shot 750ms Celebration Burst — plays ONCE when envelope opens, then stops & hides completely!
+     */
+    private class OneShotCelebrationBurstView(
         ctx: Context,
         private val c1: Int,
-        private val c2: Int
+        private val c2: Int,
+        private val c3: Int
     ) : View(ctx) {
-        private data class Spark(val xFrac: Float, val yStart: Float, val speed: Float, val radius: Float, val col: Int, val phase: Float)
-        private val sparks = ArrayList<Spark>(30)
+        private data class Particle(val angle: Double, val dist: Float, val size: Float, val col: Int)
+        private val particles = ArrayList<Particle>(22)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private var t = 0f
+        private var progress = 0f
         private var anim: ValueAnimator? = null
 
         init {
-            val palette = intArrayOf(c1, c2, Color.WHITE, Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
-            val rnd = java.util.Random(42L)
-            for (i in 0 until 30) {
-                sparks.add(Spark(rnd.nextFloat(), rnd.nextFloat(), 0.16f + rnd.nextFloat() * 0.34f, 3.2f + rnd.nextFloat() * 5.0f, palette[i % palette.size], rnd.nextFloat() * 6.28f))
+            val cols = intArrayOf(c1, c2, c3, Color.WHITE)
+            val rnd = java.util.Random(77L)
+            for (i in 0 until 22) {
+                val deg = -165.0 + (i * (150.0 / 21.0)) + (rnd.nextDouble() * 10.0 - 5.0)
+                particles.add(
+                    Particle(
+                        angle = Math.toRadians(deg),
+                        dist = 0.24f + rnd.nextFloat() * 0.24f,
+                        size = 4.5f + rnd.nextFloat() * 5.0f,
+                        col = cols[i % cols.size]
+                    )
+                )
             }
         }
 
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
+        fun playOnce() {
             anim?.cancel()
-            anim = ValueAnimator.ofFloat(0f, 100f).apply {
-                duration = 90_000L; repeatCount = ValueAnimator.INFINITE; interpolator = LinearInterpolator()
-                addUpdateListener { t = it.animatedValue as Float; invalidate() }
+            progress = 0f
+            anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 760L
+                interpolator = DecelerateInterpolator(1.6f)
+                addUpdateListener {
+                    progress = it.animatedValue as Float
+                    invalidate()
+                }
                 start()
             }
         }
@@ -1504,19 +1591,182 @@ object NovaPremiumSystem {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat(); val h = height.toFloat()
+            if (progress <= 0f || progress >= 1f) return
+            val w = width.toFloat()
+            val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            for (sp in sparks) {
-                val yNorm = (sp.yStart + t * sp.speed) % 1.15f - 0.08f
-                val drift = kotlin.math.sin((t * 4.5f + sp.phase).toDouble()).toFloat() * 24f
-                val twinkle = 0.42f + 0.58f * kotlin.math.abs(kotlin.math.sin((t * 6.0f + sp.phase).toDouble()).toFloat())
-                paint.color = Color.argb((twinkle * 210).toInt().coerceIn(30, 225), Color.red(sp.col), Color.green(sp.col), Color.blue(sp.col))
-                canvas.drawCircle(sp.xFrac * w + drift, yNorm * h, sp.radius * (0.75f + 0.35f * twinkle), paint)
+            val cx = w / 2f
+            val cy = h * 0.48f
+            val maxR = minOf(w, h)
+            val alphaFrac = (1f - progress).coerceIn(0f, 1f)
+            for (p in particles) {
+                val r = p.dist * maxR * progress
+                val px = cx + (kotlin.math.cos(p.angle) * r).toFloat()
+                val py = cy + (kotlin.math.sin(p.angle) * r).toFloat() + (progress * progress * 65f)
+                paint.color = Color.argb((alphaFrac * 225).toInt(), Color.red(p.col), Color.green(p.col), Color.blue(p.col))
+                canvas.drawCircle(px, py, p.size * (0.55f + 0.45f * alphaFrac), paint)
             }
         }
     }
 
-    // ================= LIVE FIREBASE SYNC + ADMIN RECEIPT WATCHER =================
+    /**
+     * Seamless Luxury Top Flap — exact corner alignment + smooth quadratic rounded V-tip + soft drop shadow!
+     */
+    private class LuxuryEnvelopeFlapView(
+        ctx: Context,
+        private val theme: EnvelopeTheme,
+        private val cornerPx: Float
+    ) : View(ctx) {
+        private var opened = false
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 10f
+            color = Color.parseColor("#55000000")
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val flapPath = Path()
+        private val rimPath = Path()
+        private var lastW = 0
+        private var lastH = 0
+
+        fun setOpenedLining(isOpen: Boolean) {
+            opened = isOpen
+            lastW = 0 // rebuild shader for lining
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val tipY = h * 0.55f
+            val rTip = w * 0.085f
+
+            if (width != lastW || height != lastH) {
+                lastW = width; lastH = height
+                flapPath.reset()
+                flapPath.moveTo(0f, cornerPx)
+                flapPath.quadTo(0f, 0f, cornerPx, 0f)
+                flapPath.lineTo(w - cornerPx, 0f)
+                flapPath.quadTo(w, 0f, w, cornerPx)
+                flapPath.lineTo(w, cornerPx * 0.55f)
+                flapPath.lineTo(w / 2f + rTip, tipY - rTip * 0.58f)
+                flapPath.quadTo(w / 2f, tipY + rTip * 0.16f, w / 2f - rTip, tipY - rTip * 0.58f)
+                flapPath.lineTo(0f, cornerPx * 0.55f)
+                flapPath.close()
+
+                rimPath.reset()
+                rimPath.moveTo(1.5f, cornerPx * 0.55f)
+                rimPath.lineTo(w / 2f - rTip, tipY - rTip * 0.58f)
+                rimPath.quadTo(w / 2f, tipY + rTip * 0.16f, w / 2f + rTip, tipY - rTip * 0.58f)
+                rimPath.lineTo(w - 1.5f, cornerPx * 0.55f)
+
+                if (opened) {
+                    fillPaint.shader = LinearGradient(0f, 0f, 0f, tipY, theme.liningTop, theme.liningBot, Shader.TileMode.CLAMP)
+                    rimPaint.color = Color.argb(90, Color.red(theme.foilLight), Color.green(theme.foilLight), Color.blue(theme.foilLight))
+                } else {
+                    fillPaint.shader = LinearGradient(0f, 0f, w * 0.3f, tipY, theme.flapTop, theme.flapBot, Shader.TileMode.CLAMP)
+                    rimPaint.color = Color.argb(140, Color.red(theme.foilLight), Color.green(theme.foilLight), Color.blue(theme.foilLight))
+                }
+            }
+
+            if (!opened) {
+                canvas.save()
+                canvas.translate(0f, 5f)
+                canvas.drawPath(rimPath, shadowPaint)
+                canvas.restore()
+            }
+            canvas.drawPath(flapPath, fillPaint)
+            canvas.drawPath(rimPath, rimPaint)
+        }
+    }
+
+    /**
+     * Seamless Luxury Envelope Front Pocket — Smooth trapezoidal lower fold BELOW the seal (ZERO crossing lines!)
+     */
+    private class LuxuryEnvelopePocketView(
+        ctx: Context,
+        private val theme: EnvelopeTheme,
+        private val fromLabel: String,
+        private val cornerPx: Float
+    ) : View(ctx) {
+        private val sidePaintL = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = theme.pocketLeft }
+        private val sidePaintR = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = theme.pocketRight }
+        private val bottomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val creasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+            color = Color.argb(48, Color.red(theme.foilLight), Color.green(theme.foilLight), Color.blue(theme.foilLight))
+        }
+        private val outerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.4f
+            color = Color.argb(115, Color.red(theme.foilLight), Color.green(theme.foilLight), Color.blue(theme.foilLight))
+        }
+        private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(195, Color.red(theme.foilLight), Color.green(theme.foilLight), Color.blue(theme.foilLight))
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            letterSpacing = 0.16f
+        }
+        private val pathL = Path()
+        private val pathR = Path()
+        private val pathB = Path()
+        private val rimRect = RectF()
+        private var lastW = 0
+        private var lastH = 0
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            if (width != lastW || height != lastH) {
+                lastW = width; lastH = height
+                // Side folds meet neatly behind the lower fold
+                pathL.reset()
+                pathL.moveTo(0f, 0f)
+                pathL.lineTo(w * 0.44f, h * 0.62f)
+                pathL.lineTo(0f, h)
+                pathL.close()
+
+                pathR.reset()
+                pathR.moveTo(w, 0f)
+                pathR.lineTo(w * 0.56f, h * 0.62f)
+                pathR.lineTo(w, h)
+                pathR.close()
+
+                // Luxury curved trapezoidal bottom fold (crest at 0.62h -> NEVER collides with top flap!)
+                pathB.reset()
+                pathB.moveTo(0f, h)
+                pathB.lineTo(w * 0.36f, h * 0.62f)
+                pathB.quadTo(w * 0.50f, h * 0.59f, w * 0.64f, h * 0.62f)
+                pathB.lineTo(w, h)
+                pathB.close()
+
+                bottomPaint.shader = LinearGradient(0f, h * 0.59f, 0f, h, theme.pocketFrontTop, theme.pocketFrontBot, Shader.TileMode.CLAMP)
+                rimRect.set(1.2f, 1.2f, w - 1.2f, h - 1.2f)
+                labelPaint.textSize = (w * 0.030f).coerceIn(18f, 26f)
+            }
+
+            canvas.drawPath(pathL, sidePaintL)
+            canvas.drawPath(pathR, sidePaintR)
+            canvas.drawPath(pathB, bottomPaint)
+            canvas.drawPath(pathB, creasePaint)
+            canvas.drawText(fromLabel, w / 2f, h - (h * 0.115f), labelPaint)
+            canvas.drawRoundRect(rimRect, cornerPx, cornerPx, outerRimPaint)
+        }
+    }
+
+    // ================= LIVE FIREBASE SYNC (ZERO REDUNDANT WORK!) =================
 
     fun startAdminReceiptWatcher(ctx: Context) {
         if (!isAdminUser() || adminReceiptListenerAttached) return
@@ -1558,37 +1808,34 @@ object NovaPremiumSystem {
     fun syncFromCloud(ctx: Context, onUpdated: (() -> Unit)? = null) {
         val app = ctx.applicationContext
         hydrateLocalIfNeeded(app)
-        ioExec.execute {
-            val root = getPremiumRootRef() ?: run {
-                if (onUpdated != null) mainHandler.post { onUpdated() }
-                return@execute
-            }
-            val uid = NovaFriendZone.resolveMyUid(app)
-            val code = NovaFriendZone.getMyFriendCode(app)
 
-            if (uid != attachedUid) {
-                attachedUid = uid
-                liveListen(child(child(root, "by_uid"), uid)) { snap ->
+        val uidNow = NovaFriendZone.resolveMyUid(app)
+        val codeNow = NovaFriendZone.getMyFriendCode(app)
+
+        // Fast zero-allocation path when listeners are already attached for this user!
+        if (uidNow == attachedUid && (codeNow.length != 5 || codeNow == attachedCode)) {
+            val act = activeActivityRef?.get()
+            if (act != null && !act.isFinishing && !act.isDestroyed && sp(app).getLong("pending_gift_id", 0L) > 0L) {
+                checkAndShowPendingGiftCard(act)
+            }
+            return
+        }
+
+        ioExec.execute {
+            val root = getPremiumRootRef() ?: return@execute
+            if (uidNow != attachedUid) {
+                attachedUid = uidNow
+                liveListen(child(child(root, "by_uid"), uidNow)) { snap ->
                     val map = snapValue(snap) as? Map<*, *>
                     if (map != null) applySyncedPlanFromMap(app, map, onUpdated)
                 }
             }
-            if (code.length == 5 && code != attachedCode) {
-                attachedCode = code
-                liveListen(child(child(root, "by_code"), code)) { snap ->
+            if (codeNow.length == 5 && codeNow != attachedCode) {
+                attachedCode = codeNow
+                liveListen(child(child(root, "by_code"), codeNow)) { snap ->
                     val map = snapValue(snap) as? Map<*, *>
                     if (map != null) applySyncedPlanFromMap(app, map, onUpdated)
                 }
-            }
-            if (isAdminUser()) {
-                startAdminReceiptWatcher(app)
-            }
-            mainHandler.post {
-                val act = activeActivityRef?.get()
-                if (act != null && !act.isFinishing && !act.isDestroyed) {
-                    checkAndShowPendingGiftCard(act)
-                }
-                onUpdated?.invoke()
             }
         }
     }
@@ -1609,6 +1856,7 @@ object NovaPremiumSystem {
             onDone(false, "Admin permission required")
             return
         }
+        startAdminReceiptWatcher(ctx)
         val cleanTier = normalizeTier(planTier)
         val cleanCode = targetCode.filter { it.isDigit() }
         val cleanTag = customSpecialTag.trim().uppercase(Locale.ENGLISH).take(22)
@@ -2347,6 +2595,7 @@ object NovaPremiumSystem {
         }
 
         fun reloadUsers() {
+            startAdminReceiptWatcher(activity)
             fetchAllUsersForAdmin { list ->
                 allUsersCache = list
                 renderUserDirectory()
@@ -2356,7 +2605,6 @@ object NovaPremiumSystem {
         adminReceiptRefreshCallback = {
             if (overlay.visibility == View.VISIBLE) reloadUsers()
         }
-        startAdminReceiptWatcher(activity)
 
         btnGrant.setOnClickListener {
             val typed = etSearchUser.text.toString().trim()

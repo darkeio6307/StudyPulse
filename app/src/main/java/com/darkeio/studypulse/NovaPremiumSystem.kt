@@ -1131,18 +1131,17 @@ object NovaPremiumSystem {
         }
         envGroup.addView(envBack)
 
-        // Subtle Metallic Card Top Edge Peeking Inside (gives realistic "card inside envelope" depth!)
+        // Tucked Card Edge hidden neatly inside lower pocket (never pokes behind closed V-flap!)
         val peekCardSlip = View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(envW - dp(26), envH - dp(22), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = dp(8)
+            layoutParams = FrameLayout.LayoutParams(envW - dp(44), (envH * 0.46f).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(10)
             }
             elevation = dp(3).toFloat()
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#202636"), Color.parseColor("#141824"))
+                intArrayOf(envTheme.bodyTop, envTheme.bodyBot)
             ).apply {
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.argb(120, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
+                cornerRadius = dp(12).toFloat()
             }
         }
         envGroup.addView(peekCardSlip)
@@ -1175,34 +1174,17 @@ object NovaPremiumSystem {
         }
         envGroup.addView(envTopFlap)
 
-        // Layer 3: Refined Metallic Medallion Wax Seal seated cleanly at the smooth flap tip!
-        val sealOuter = dp(64)
+        // Layer 3: Royal Embossed Metallic Wax Seal with Sculpted Crown + Sparkle Crest!
+        val sealOuter = dp(68)
         val waxSeal = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(sealOuter, sealOuter, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = (envH * 0.54f).toInt() - sealOuter / 2
+                topMargin = (envH * 0.545f).toInt() - sealOuter / 2
             }
             elevation = dp(13).toFloat()
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#262B3A"), Color.parseColor("#11141C"))
-            ).apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(2), envTheme.foilLight)
-            }
-            addView(View(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.TRANSPARENT)
-                    setStroke(dp(1), Color.argb(85, Color.red(envTheme.foilLight), Color.green(envTheme.foilLight), Color.blue(envTheme.foilLight)))
-                }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                setImageDrawable(LuxuryWaxCrestDrawable(envTheme.foilLight, envTheme.foilMid, envTheme.bodyBot))
             })
-            if (verifiedIcon != null) {
-                addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
-                    setImageDrawable(verifiedIcon)
-                })
-            }
         }
         envGroup.addView(waxSeal)
 
@@ -1487,6 +1469,112 @@ object NovaPremiumSystem {
             .setDuration(340L)
             .setInterpolator(OvershootInterpolator(1.16f))
             .start()
+    }
+
+
+    /**
+     * Royal Sculpted Metallic Wax Seal Crest — Concentric foil medallion + precision Royal Crown + 4-point Sparkle!
+     */
+    private class LuxuryWaxCrestDrawable(
+        private val foilLight: Int,
+        private val foilMid: Int,
+        private val deepInk: Int
+    ) : Drawable() {
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#66000000")
+        }
+        private val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val innerWellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.85f
+            color = Color.argb(175, Color.red(foilLight), Color.green(foilLight), Color.blue(foilLight))
+        }
+        private val crownPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val gemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.WHITE
+        }
+        private val crownPath = Path()
+        private val starPath = Path()
+        private var lastSize = -1f
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val s = minOf(b.width(), b.height()).toFloat()
+            if (s != lastSize) {
+                lastSize = s
+                outerRingPaint.shader = LinearGradient(
+                    2f, 2f, 22f, 22f,
+                    intArrayOf(foilLight, foilMid, Color.argb(255, Color.red(foilMid) / 2, Color.green(foilMid) / 2, Color.blue(foilMid) / 2)),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                innerWellPaint.shader = RadialGradient(
+                    10.2f, 9.4f, 11f,
+                    intArrayOf(Color.parseColor("#262D3E"), deepInk),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                crownPaint.shader = LinearGradient(
+                    6f, 7f, 18f, 18f,
+                    intArrayOf(Color.WHITE, foilLight, foilMid),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+
+            canvas.save()
+            canvas.translate(b.left + (b.width() - s) / 2f, b.top + (b.height() - s) / 2f)
+            canvas.scale(s / 24f, s / 24f)
+
+            canvas.drawCircle(12f, 12.8f, 10.6f, shadowPaint)
+            canvas.drawCircle(12f, 12f, 10.5f, outerRingPaint)
+            canvas.drawCircle(12f, 12f, 9.1f, innerWellPaint)
+            canvas.drawCircle(12f, 12f, 8.25f, strokePaint)
+
+            crownPath.reset()
+            crownPath.moveTo(6.8f, 15.6f)
+            crownPath.lineTo(6.1f, 9.6f)
+            crownPath.lineTo(9.3f, 12.1f)
+            crownPath.lineTo(12.0f, 7.6f)
+            crownPath.lineTo(14.7f, 12.1f)
+            crownPath.lineTo(17.9f, 9.6f)
+            crownPath.lineTo(17.2f, 15.6f)
+            crownPath.close()
+            canvas.drawPath(crownPath, crownPaint)
+
+            canvas.drawRoundRect(RectF(7.0f, 16.4f, 17.0f, 17.6f), 0.6f, 0.6f, crownPaint)
+
+            canvas.drawCircle(12.0f, 6.8f, 0.72f, gemPaint)
+            canvas.drawCircle(6.0f, 9.0f, 0.58f, gemPaint)
+            canvas.drawCircle(18.0f, 9.0f, 0.58f, gemPaint)
+
+            starPath.reset()
+            starPath.moveTo(12.0f, 11.4f)
+            starPath.lineTo(12.55f, 13.0f)
+            starPath.lineTo(14.0f, 13.5f)
+            starPath.lineTo(12.55f, 14.0f)
+            starPath.lineTo(12.0f, 15.1f)
+            starPath.lineTo(11.45f, 14.0f)
+            starPath.lineTo(10.0f, 13.5f)
+            starPath.lineTo(11.45f, 13.0f)
+            starPath.close()
+            canvas.drawPath(starPath, gemPaint)
+
+            canvas.restore()
+        }
+
+        override fun setAlpha(alpha: Int) {
+            outerRingPaint.alpha = alpha; innerWellPaint.alpha = alpha; crownPaint.alpha = alpha; strokePaint.alpha = alpha
+        }
+        override fun setColorFilter(cf: ColorFilter?) {
+            outerRingPaint.colorFilter = cf; crownPaint.colorFilter = cf
+        }
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     /**

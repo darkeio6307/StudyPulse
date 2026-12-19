@@ -6121,6 +6121,74 @@ class NovaSpotifyMusicUi(
             setOnClickListener { openNowPlaying() }
         }
 
+        // Smooth Left / Right Swipe-to-Dismiss on Spotify Mini-Player (preserves all button taps!)
+        var miniSwipeDownX = 0f
+        var miniSwipeDownY = 0f
+        var miniSwipeDownMs = 0L
+        var miniSwiping = false
+        val miniTouchSlop = android.view.ViewConfiguration.get(activity).scaledTouchSlop
+        miniBar.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    miniSwipeDownX = ev.rawX
+                    miniSwipeDownY = ev.rawY
+                    miniSwipeDownMs = System.currentTimeMillis()
+                    miniSwiping = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - miniSwipeDownX
+                    val dy = ev.rawY - miniSwipeDownY
+                    if (!miniSwiping && kotlin.math.abs(dx) > miniTouchSlop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.15f) {
+                        miniSwiping = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (miniSwiping) {
+                        v.translationX = dx
+                        val w = v.width.coerceAtLeast(1).toFloat()
+                        v.alpha = (1f - (kotlin.math.abs(dx) / (w * 0.85f))).coerceIn(0.16f, 1f)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dx = ev.rawX - miniSwipeDownX
+                    val dt = (System.currentTimeMillis() - miniSwipeDownMs).coerceAtLeast(1L)
+                    if (miniSwiping) {
+                        miniSwiping = false
+                        val w = v.width.coerceAtLeast(dp(240)).toFloat()
+                        val shouldDismiss = kotlin.math.abs(dx) > w * 0.28f || (kotlin.math.abs(dx) > dp(48) && dt < 230L)
+                        if (shouldDismiss) {
+                            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            val targetX = if (dx >= 0f) (w + dp(36)) else -(w + dp(36))
+                            v.animate()
+                                .translationX(targetX)
+                                .alpha(0f)
+                                .setDuration(175L)
+                                .setInterpolator(DecelerateInterpolator())
+                                .withEndAction {
+                                    v.visibility = View.GONE
+                                    v.translationX = 0f
+                                    v.alpha = 1f
+                                    NovaMusicEngine.stopAndRelease(activity)
+                                }
+                                .start()
+                        } else {
+                            v.animate()
+                                .translationX(0f)
+                                .alpha(1f)
+                                .setDuration(200L)
+                                .setInterpolator(OvershootInterpolator(1.2f))
+                                .start()
+                        }
+                    } else if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                        openNowPlaying()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(7), dp(8), dp(7))
@@ -6202,6 +6270,8 @@ class NovaSpotifyMusicUi(
             mainHandler.removeCallbacks(progressTicker)
             return
         }
+        miniBar.translationX = 0f
+        miniBar.alpha = 1f
         miniBar.visibility = View.VISIBLE
         val loading = NovaMusicEngine.isLoading
         tvMiniTitle.text = track.title

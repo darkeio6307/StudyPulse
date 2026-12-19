@@ -258,31 +258,8 @@ object NovaLiveHub {
     }
 
     fun attachDirectoryListeners() {
-        if (directoryAttached) return
-        directoryAttached = true
-        ioExec.execute {
-            try {
-                val root = getRoomsRootRef() ?: run { directoryAttached = false; return@execute }
-                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
-                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                        try {
-                            val children = args[0].javaClass.getMethod("getChildren").invoke(args[0]) as? Iterable<*>
-                            val list = mutableListOf<LiveRoom>()
-                            children?.forEach { ch -> parseRoomSnapshot(ch)?.let { list.add(it) } }
-                            publicRooms = list.sortedByDescending { it.updatedAt }
-                            notifyStatusAndUi()
-                        } catch (_: Throwable) {}
-                    }
-                    null
-                })
-                root.javaClass.getMethod("addValueEventListener", listenerCls).invoke(root, proxy)
-                directoryRefObj = root
-                directoryListenerObj = proxy
-            } catch (_: Throwable) {
-                directoryAttached = false
-            }
-        }
+        // Zero-waste Firebase policy: Public room directory is removed, so NEVER open idle root listeners!
+        // Firebase connects ONLY to the specific room code when creating/joining a room, and detaches on leave.
     }
 
     private fun detachActiveRoomListener() {
@@ -433,7 +410,6 @@ object NovaLiveHub {
                 ref?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(ref, payload)
             } catch (_: Throwable) {}
             attachActiveRoomListener(ctx, code)
-            attachDirectoryListeners()
         }
     }
 

@@ -2111,8 +2111,8 @@ object NovaMusicEngine {
 
     private fun stripLyricsPunctuation(raw: String): String {
         return raw
-            .replace(Regex("""[…•|"'“”‘’()\[\]{}?!.,।:;—–\-_/\*#@~`^+=]+"""), " ")
-            .replace(Regex("\s+"), " ")
+            .replace(Regex("""[…•|"'“”‘’()\[\]{}?!.,।:;—–\-_/\\*#@~`^+=]+"""), " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
     }
 
@@ -2498,10 +2498,10 @@ Input: "हम तेरे बिन अब रह नहीं सकते" -
         }
 
         val mirrors = getBaseApiMirrors(appCtx)
-        val hasDevanagari = strippedForCount.any { it in 'ऀ'..'ॿ' }
+        val hasDevanagari = strippedForCount.any { it in '\u0900'..'\u097F' }
         val romanQuery = if (hasDevanagari) transliterateDevanagariToLatin(strippedForCount) else strippedForCount
         val primaryQuery = romanQuery.ifBlank { strippedForCount }
-        val wordCount = primaryQuery.split(Regex("\s+")).count { it.isNotBlank() }
+        val wordCount = primaryQuery.split(Regex("\\s+")).count { it.isNotBlank() }
         val shouldRunAiLyrics = wordCount >= 5
 
         // LANE 1: Instant JioSaavn Direct Search (zero waiting for AI!)

@@ -2033,8 +2033,70 @@ class MainActivity : AppCompatActivity() {
                 (v.getChildAt(0) as? ViewGroup)?.let { inner ->
                     inner.clipToPadding = false
                 }
+                attachElasticOverscroll(v)
             }
             optimizeHorizontalChildren(v)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachElasticOverscroll(sv: ScrollView) {
+        val maxPull = dp(62).toFloat()
+        var tracking = false
+        var lastY = 0f
+        var pullY = 0f
+        sv.setOnTouchListener { _, ev ->
+            val child = sv.getChildAt(0) ?: return@setOnTouchListener false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    tracking = true
+                    lastY = ev.rawY
+                    if (child.translationY != 0f) {
+                        child.animate().cancel()
+                        pullY = child.translationY
+                    } else {
+                        pullY = 0f
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!tracking) {
+                        tracking = true
+                        lastY = ev.rawY
+                        pullY = child.translationY
+                        return@setOnTouchListener false
+                    }
+                    val dy = ev.rawY - lastY
+                    lastY = ev.rawY
+                    val atTop = !sv.canScrollVertically(-1)
+                    val atBottom = !sv.canScrollVertically(1)
+                    val pullTop = (atTop && dy > 0f) || pullY > 0f
+                    val pullBot = (atBottom && dy < 0f) || pullY < 0f
+                    if (pullTop || pullBot) {
+                        val next = pullY + dy * 0.42f
+                        if ((pullTop && next >= 0f) || (pullBot && next <= 0f)) {
+                            pullY = next.coerceIn(-maxPull * 2.2f, maxPull * 2.2f)
+                            val damped = (kotlin.math.atan((pullY / maxPull).toDouble()).toFloat() * (2f / Math.PI.toFloat())) * maxPull
+                            child.translationY = damped
+                        } else {
+                            pullY = 0f
+                            child.translationY = 0f
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    tracking = false
+                    pullY = 0f
+                    if (child.translationY != 0f) {
+                        child.animate().cancel()
+                        child.animate()
+                            .translationY(0f)
+                            .setDuration(285L)
+                            .setInterpolator(OvershootInterpolator(1.35f))
+                            .start()
+                    }
+                }
+            }
+            false
         }
     }
 
@@ -2053,23 +2115,18 @@ class MainActivity : AppCompatActivity() {
 
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun applyTactileSpring(target: View, scaleDown: Float = 0.96f) {
+    private fun applyTactileSpring(target: View, scaleDown: Float = 0.95f) {
         target.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     v.animate().cancel()
-                    v.animate().scaleX(scaleDown).scaleY(scaleDown).setDuration(55L)
+                    v.animate().scaleX(scaleDown).scaleY(scaleDown).setDuration(72L)
                         .setInterpolator(DecelerateInterpolator()).start()
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.animate().cancel()
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(115L)
-                        .setInterpolator(DecelerateInterpolator()).start()
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    v.animate().cancel()
-                    v.scaleX = 1f
-                    v.scaleY = 1f
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(195L)
+                        .setInterpolator(OvershootInterpolator(1.9f)).start()
                 }
             }
             false

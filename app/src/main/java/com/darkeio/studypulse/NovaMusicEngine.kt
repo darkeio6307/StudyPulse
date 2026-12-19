@@ -69,6 +69,22 @@ data class NovaSmartSearchResult(
     val resolverSource: String = "saavn"
 )
 
+data class NovaAiLyricsConfig(
+    val apiKey: String = "",
+    val model: String = "openai/gpt-oss-120b",
+    val baseUrl: String = "https://api.groq.com/openai/v1",
+    val enabled: Boolean = true
+)
+
+data class NovaAiLyricsResult(
+    val tracks: List<NovaTrack>,
+    val resolvedByAi: Boolean = false,
+    val matchedSongLabel: String = "",
+    val modelUsed: String = "",
+    val fromCache: Boolean = false,
+    val statusNote: String = ""
+)
+
 /**
  * NovaMusicEngine v5.1 — Spotify & YouTube Music Style Smart Autoplay Engine:
  * - Zero repeats: tracks both IDs AND normalized song titles (prevents remix/re-upload loops)
@@ -82,6 +98,7 @@ object NovaMusicEngine {
     private const val MIN_UP_NEXT_BUFFER = 4
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val aiExecutor = Executors.newSingleThreadExecutor()
     private val playbackExecutor = Executors.newSingleThreadExecutor()
     private val radioExecutor = Executors.newSingleThreadExecutor()
     private val downloadExecutor = Executors.newSingleThreadExecutor()
@@ -120,10 +137,43 @@ object NovaMusicEngine {
     private val mirrorCooldownUntil = ConcurrentHashMap<String, Long>()
     @Volatile private var lrclibCooldownUntil: Long = 0L
     @Volatile private var itunesCooldownUntil: Long = 0L
-    @Volatile
-    private var globalCloudApiUrl: String = ""
-    @Volatile
-    private var globalApiListenerAttached: Boolean = false
+    @Volatile private var aiRateLimitUntilMs: Long = 0L
+    @Volatile private var globalCloudApiUrl: String = ""
+    @Volatile private var globalApiListenerAttached: Boolean = false
+    @Volatile private var globalAiConfig: NovaAiLyricsConfig = NovaAiLyricsConfig()
+    @Volatile private var globalAiListenerAttached: Boolean = false
+
+    const val SEARCH_FILTER_OFF = "OFF"
+    const val SEARCH_FILTER_BALANCED = "BALANCED"
+    const val SEARCH_FILTER_STRICT = "STRICT"
+
+    private data class TrackQualityMeta(
+        val playCount: Long,
+        val label: String,
+        val language: String,
+        val year: String
+    )
+    private val trackQualityMetaMap = ConcurrentHashMap<String, TrackQualityMeta>()
+
+    private data class AiResolvedSong(
+        val song: String,
+        val artist: String,
+        val movie: String,
+        val alts: List<Pair<String, String>>,
+        val modelUsed: String,
+        val tsMs: Long
+    )
+    private val aiLyricsMemCache = LinkedHashMap<String, AiResolvedSong>(40, 0.75f, true)
+    private val aiCacheLock = Any()
+
+    val DEFAULT_GROQ_AI_MODELS = listOf(
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "qwen/qwen3-32b",
+        "meta-llama/llama-4-scout-17b-16e-instruct"
+    )
     private data class CachedSearchEntry(val tsMs: Long, val tracks: List<NovaTrack>)
     private val searchCache = LinkedHashMap<String, CachedSearchEntry>(24, 0.75f, true)
     private val searchCacheLock = Any()
@@ -1382,6 +1432,7 @@ object NovaMusicEngine {
         if (cachedGlobal.startsWith("http") && globalCloudApiUrl.isBlank()) {
             globalCloudApiUrl = cachedGlobal.trimEnd('/')
         }
+        syncGlobalAiLyricsConfigFromCloud(app)
         if (globalApiListenerAttached) return
         globalApiListenerAttached = true
         executor.execute {
@@ -1446,6 +1497,238 @@ object NovaMusicEngine {
                 mainHandler.post { onDone(true, msg) }
             } catch (t: Throwable) {
                 mainHandler.post { onDone(false, "Cloud sync failed: ${t.message}") }
+            }
+        }
+    }
+
+    // ================= CLEAN SEARCH QUALITY FILTER (OFF / BALANCED / STRICT) =================
+
+    fun getSearchQualityFilter(context: Context): String {
+        val sp = context.applicationContext.getSharedPreferences("novapulse_music_filter_v1", Context.MODE_PRIVATE)
+        val raw = sp.getString("search_quality_filter", SEARCH_FILTER_BALANCED) ?: SEARCH_FILTER_BALANCED
+        return when (raw.uppercase(Locale.ENGLISH)) {
+            SEARCH_FILTER_OFF -> SEARCH_FILTER_OFF
+            SEARCH_FILTER_STRICT -> SEARCH_FILTER_STRICT
+            else -> SEARCH_FILTER_BALANCED
+        }
+    }
+
+    fun setSearchQualityFilter(context: Context, mode: String) {
+        val clean = when (mode.uppercase(Locale.ENGLISH)) {
+            SEARCH_FILTER_OFF -> SEARCH_FILTER_OFF
+            SEARCH_FILTER_STRICT -> SEARCH_FILTER_STRICT
+            else -> SEARCH_FILTER_BALANCED
+        }
+        context.applicationContext.getSharedPreferences("novapulse_music_filter_v1", Context.MODE_PRIVATE)
+            .edit().putString("search_quality_filter", clean).apply()
+    }
+
+    fun getSearchQualityFilterLabel(mode: String): String = when (mode.uppercase(Locale.ENGLISH)) {
+        SEARCH_FILTER_OFF -> "Off"
+        SEARCH_FILTER_STRICT -> "Strict"
+        else -> "Balanced"
+    }
+
+    // ================= ADMIN-CONFIGURED AI LYRICS ENGINE (CLOUD SYNCED, ZERO HARDCODED KEY) =================
+
+    fun getActiveAiLyricsConfig(context: Context): NovaAiLyricsConfig {
+        val cur = globalAiConfig
+        if (cur.apiKey.isNotBlank()) return cur
+        val sp = context.applicationContext.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE)
+        val k = sp.getString("ai_api_key", "")?.trim().orEmpty()
+        val m = sp.getString("ai_model", "openai/gpt-oss-120b")?.trim().orEmpty().ifBlank { "openai/gpt-oss-120b" }
+        val u = sp.getString("ai_base_url", "https://api.groq.com/openai/v1")?.trim().orEmpty().ifBlank { "https://api.groq.com/openai/v1" }
+        val en = sp.getBoolean("ai_enabled", true)
+        val loaded = NovaAiLyricsConfig(apiKey = k, model = m, baseUrl = u.trimEnd('/'), enabled = en)
+        if (k.isNotBlank()) globalAiConfig = loaded
+        return loaded
+    }
+
+    fun syncGlobalAiLyricsConfigFromCloud(context: Context) {
+        val app = context.applicationContext
+        val sp = app.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE)
+        val cachedKey = sp.getString("ai_api_key", "")?.trim().orEmpty()
+        val cachedModel = sp.getString("ai_model", "openai/gpt-oss-120b")?.trim().orEmpty().ifBlank { "openai/gpt-oss-120b" }
+        val cachedUrl = sp.getString("ai_base_url", "https://api.groq.com/openai/v1")?.trim().orEmpty().ifBlank { "https://api.groq.com/openai/v1" }
+        val cachedEn = sp.getBoolean("ai_enabled", true)
+        if (globalAiConfig.apiKey.isBlank() && cachedKey.isNotBlank()) {
+            globalAiConfig = NovaAiLyricsConfig(cachedKey, cachedModel, cachedUrl.trimEnd('/'), cachedEn)
+        }
+        if (globalAiListenerAttached) return
+        globalAiListenerAttached = true
+        aiExecutor.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase")
+                    .getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java)
+                    .invoke(db, "novapulse_global_config")
+                val childRef = ref.javaClass.getMethod("child", String::class.java)
+                    .invoke(ref, "ai_lyrics_config")
+                val cls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = java.lang.reflect.Proxy.newProxyInstance(cls.classLoader, arrayOf(cls)) { _, m, args ->
+                    if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val snap = args[0]
+                            val map = snap?.javaClass?.getMethod("getValue")?.invoke(snap) as? Map<*, *>
+                            if (map != null) {
+                                val k = map["api_key"]?.toString()?.trim().orEmpty()
+                                val mod = map["model"]?.toString()?.trim().orEmpty().ifBlank { "openai/gpt-oss-120b" }
+                                val burl = map["base_url"]?.toString()?.trim().orEmpty().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/')
+                                val en = (map["enabled"] as? Boolean) ?: true
+                                globalAiConfig = NovaAiLyricsConfig(k, mod, burl, en)
+                                sp.edit()
+                                    .putString("ai_api_key", k)
+                                    .putString("ai_model", mod)
+                                    .putString("ai_base_url", burl)
+                                    .putBoolean("ai_enabled", en)
+                                    .apply()
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    null
+                }
+                childRef.javaClass.getMethod("addValueEventListener", cls).invoke(childRef, proxy)
+            } catch (_: Throwable) {
+                globalAiListenerAttached = false
+            }
+        }
+    }
+
+    fun publishGlobalAiLyricsConfig(
+        context: Context,
+        apiKey: String,
+        model: String,
+        baseUrl: String,
+        enabled: Boolean,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val app = context.applicationContext
+        val cleanKey = apiKey.trim()
+        val cleanModel = model.trim().ifBlank { "openai/gpt-oss-120b" }
+        val cleanUrl = baseUrl.trim().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/')
+        if (!cleanUrl.startsWith("http")) {
+            onDone(false, "Base URL must start with https://")
+            return
+        }
+        aiExecutor.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase")
+                    .getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java)
+                    .invoke(db, "novapulse_global_config")
+                val childRef = ref.javaClass.getMethod("child", String::class.java)
+                    .invoke(ref, "ai_lyrics_config")
+                val payload = hashMapOf<String, Any>(
+                    "api_key" to cleanKey,
+                    "model" to cleanModel,
+                    "base_url" to cleanUrl,
+                    "enabled" to enabled,
+                    "updated_at" to System.currentTimeMillis()
+                )
+                childRef.javaClass.getMethod("setValue", Any::class.java).invoke(childRef, payload)
+                globalAiConfig = NovaAiLyricsConfig(cleanKey, cleanModel, cleanUrl, enabled)
+                aiRateLimitUntilMs = 0L
+                app.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE).edit()
+                    .putString("ai_api_key", cleanKey)
+                    .putString("ai_model", cleanModel)
+                    .putString("ai_base_url", cleanUrl)
+                    .putBoolean("ai_enabled", enabled)
+                    .apply()
+                val msg = if (!enabled) "AI Lyrics Engine disabled globally."
+                else if (cleanKey.isBlank()) "AI API key cleared globally."
+                else "AI Lyrics live globally ($cleanModel)!"
+                mainHandler.post { onDone(true, msg) }
+            } catch (t: Throwable) {
+                mainHandler.post { onDone(false, "Cloud sync failed: ${t.message}") }
+            }
+        }
+    }
+
+    fun fetchAvailableAiModels(
+        apiKey: String,
+        baseUrl: String,
+        onResult: (List<String>, String?) -> Unit
+    ) {
+        val cleanKey = apiKey.trim()
+        val cleanBase = baseUrl.trim().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/')
+        if (cleanKey.isBlank()) {
+            onResult(DEFAULT_GROQ_AI_MODELS, "Paste API key first to load live models")
+            return
+        }
+        aiExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL("$cleanBase/models").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5000
+                    readTimeout = 6000
+                    setRequestProperty("Authorization", "Bearer $cleanKey")
+                    setRequestProperty("User-Agent", "NovaPulse/14.0 (Android)")
+                }
+                val code = conn.responseCode
+                val body = if (code in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                }
+                if (code !in 200..299) {
+                    mainHandler.post { onResult(DEFAULT_GROQ_AI_MODELS, "HTTP $code: Could not load models") }
+                    return@execute
+                }
+                val data = JSONObject(body).optJSONArray("data")
+                val blocked = listOf("whisper", "tts", "guard", "safeguard", "embed", "moderation", "playai", "orpheus", "distil-whisper")
+                val found = LinkedHashSet<String>()
+                if (data != null) {
+                    for (i in 0 until data.length()) {
+                        val o = data.optJSONObject(i) ?: continue
+                        val id = o.optString("id", "").trim()
+                        if (id.isBlank()) continue
+                        val low = id.lowercase(Locale.ENGLISH)
+                        if (blocked.any { low.contains(it) }) continue
+                        found.add(id)
+                    }
+                }
+                val sorted = found.sortedWith(
+                    compareBy<String>(
+                        { !it.contains("gpt-oss", ignoreCase = true) },
+                        { !it.contains("llama-3.3", ignoreCase = true) },
+                        { !it.contains("qwen", ignoreCase = true) },
+                        { it.lowercase(Locale.ENGLISH) }
+                    )
+                )
+                val finalModels = if (sorted.isNotEmpty()) sorted else DEFAULT_GROQ_AI_MODELS
+                mainHandler.post { onResult(finalModels, null) }
+            } catch (t: Throwable) {
+                mainHandler.post { onResult(DEFAULT_GROQ_AI_MODELS, "Error: ${t.message}") }
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
+    fun testAiLyricsConfig(
+        apiKey: String,
+        model: String,
+        baseUrl: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            onResult(false, "API key is empty")
+            return
+        }
+        val cleanModel = model.trim().ifBlank { "openai/gpt-oss-120b" }
+        val cleanUrl = baseUrl.trim().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/')
+        aiExecutor.execute {
+            val testCfg = NovaAiLyricsConfig(cleanKey, cleanModel, cleanUrl, true)
+            val (res, err) = callAiLyricsModelSync(testCfg, "दिल मेरा देखो, ना मेरी हैसियत पूछो")
+            mainHandler.post {
+                if (res != null) {
+                    val tag = listOf(res.song, res.artist, res.movie).filter { it.isNotBlank() }.joinToString(" • ")
+                    onResult(true, "Verified! Matched: $tag (${res.modelUsed})")
+                } else {
+                    onResult(false, err ?: "AI could not match test lyrics")
+                }
             }
         }
     }
@@ -1795,6 +2078,550 @@ object NovaMusicEngine {
             mainHandler.post {
                 onResult(NovaSmartSearchResult(tracks = directHits, resolvedFromLyrics = false, resolverSource = "saavn"))
             }
+        }
+    }
+
+    // ================= ANTI-GHAZAL OFFICIAL SONG RANKER + AI LYRICS SPLIT SEARCH ENGINE =================
+
+    private val OFFICIAL_MUSIC_LABELS = listOf(
+        "t-series", "tseries", "sony music", "zee music", "yrf", "yash raj", "saregama",
+        "tips", "universal music", "warner music", "desi melodies", "times music",
+        "speed records", "dharma", "eros", "venus", "shemaroo", "junglee music",
+        "vyrl", "panorama", "coke studio", "white hill", "play dmf", "dmf",
+        "aditya music", "think music", "lahari", "anand audio", "hombale",
+        "republic records", "interscope", "atlantic records", "columbia records",
+        "rca records", "island records", "virgin music", "azadi records", "gully gang",
+        "kalamkaar", "mass appeal", "geet mp3", "jass records", "humble music", "t-series apna punjab"
+    )
+
+    private val GHAZAL_COVER_JUNK_WORDS = listOf(
+        "ghazal", "gajal", "shayari", "shayri", "nazm", "mushaira", "qawwali",
+        "bhajan", "aarti", "chalisa", "katha", "pravachan", "nagpuri", "bhojpuri dj",
+        "dj remix", "dj mix", "cover", "unplugged", "karaoke", "instrumental",
+        "8d audio", "8d ", "slowed", "reverb", "sped up", "lofi", "lo-fi",
+        "ringtone", "whatsapp status", "status", "tribute", "mashup", "non stop",
+        "female version", "sad version", "reprise", "acoustic version", "remix",
+        "parody", "funny", "comedy", "dialogue", "podcast", "recitation", "poetry"
+    )
+
+    private val REGIONAL_SPAM_TAGS = listOf(
+        "nagpuri", "khortha", "santhali", "chhattisgarhi", "haryanvi dj", "bhojpuri dj",
+        "marwadi dj", "rajasthani dj", "garhwali", "kumaoni", "maithili", "odia dj"
+    )
+
+    private fun stripLyricsPunctuation(raw: String): String {
+        return raw
+            .replace(Regex("""[…•|"'“”‘’()\[\]{}?!.,।:;—–\-_/\*#@~`^+=]+"""), " ")
+            .replace(Regex("\s+"), " ")
+            .trim()
+    }
+
+    private fun normalizeLyricCacheKey(raw: String): String {
+        return stripLyricsPunctuation(raw)
+            .lowercase(Locale.ENGLISH)
+            .take(150)
+    }
+
+    private fun isGhazalOrCoverJunk(textLower: String, allowJunkFromQuery: Boolean): Boolean {
+        if (allowJunkFromQuery) return false
+        return GHAZAL_COVER_JUNK_WORDS.any { textLower.contains(it) }
+    }
+
+    private fun isOfficialLabel(labelRaw: String): Boolean {
+        if (labelRaw.isBlank()) return false
+        val low = labelRaw.lowercase(Locale.ENGLISH)
+        return OFFICIAL_MUSIC_LABELS.any { low.contains(it) }
+    }
+
+    fun rankAndFilterTracksForQuality(
+        context: Context,
+        tracks: List<NovaTrack>,
+        rawQuery: String,
+        targetSong: String = "",
+        targetArtist: String = "",
+        forceStrictOfficial: Boolean = false
+    ): List<NovaTrack> {
+        if (tracks.isEmpty()) return emptyList()
+        val mode = if (forceStrictOfficial) SEARCH_FILTER_STRICT else getSearchQualityFilter(context)
+        if (mode == SEARCH_FILTER_OFF && targetSong.isBlank() && targetArtist.isBlank()) {
+            return tracks
+        }
+
+        val qLow = stripLyricsPunctuation(rawQuery).lowercase(Locale.ENGLISH)
+        val userWantsVariant = listOf(
+            "ghazal", "gajal", "cover", "remix", "lofi", "lo-fi", "slowed", "reverb",
+            "unplugged", "karaoke", "instrumental", "bhajan", "aarti", "nagpuri", "dj", "mashup", "qawwali"
+        ).any { qLow.contains(it) }
+
+        val targetSongNorm = normalizeTitleKey(targetSong.ifBlank { rawQuery })
+        val targetArtistTokens = targetArtist
+            .lowercase(Locale.ENGLISH)
+            .split(Regex("[,&/|]+"))
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+
+        data class ScoredTrack(
+            val track: NovaTrack,
+            val score: Double,
+            val isJunk: Boolean,
+            val isOfficialOrPopular: Boolean
+        )
+
+        val scored = tracks.mapIndexed { idx, t ->
+            val meta = trackQualityMetaMap[t.id]
+            val titleLow = t.title.lowercase(Locale.ENGLISH)
+            val artistLow = t.artist.lowercase(Locale.ENGLISH)
+            val combinedLow = "$titleLow $artistLow ${meta?.label?.lowercase(Locale.ENGLISH).orEmpty()}"
+            val titleNorm = normalizeTitleKey(t.title)
+
+            val junkHit = isGhazalOrCoverJunk(combinedLow, userWantsVariant) ||
+                (!userWantsVariant && REGIONAL_SPAM_TAGS.any { combinedLow.contains(it) })
+            val officialLbl = isOfficialLabel(meta?.label.orEmpty())
+            val plays = meta?.playCount ?: 0L
+
+            var score = (tracks.size - idx) * 0.45
+
+            // 1. Target Song Title Match
+            if (targetSongNorm.isNotEmpty() && titleNorm.isNotEmpty()) {
+                when {
+                    titleNorm == targetSongNorm -> score += 62.0
+                    titleNorm.startsWith(targetSongNorm) || targetSongNorm.startsWith(titleNorm) -> score += 42.0
+                    titleNorm.contains(targetSongNorm) || targetSongNorm.contains(titleNorm) -> score += 26.0
+                }
+            }
+
+            // 2. Target Artist Match (CRUSHES covers & random ghazals!)
+            var artistMatched = false
+            if (targetArtistTokens.isNotEmpty()) {
+                for (at in targetArtistTokens) {
+                    if (artistLow.contains(at)) {
+                        score += 95.0
+                        artistMatched = true
+                        break
+                    }
+                    val firstWord = at.substringBefore(" ").trim()
+                    if (firstWord.length >= 4 && artistLow.contains(firstWord)) {
+                        score += 48.0
+                        artistMatched = true
+                    }
+                }
+                if (!artistMatched) score -= 28.0
+            }
+
+            // 3. Official Studio Label + Real Play-Count Popularity
+            if (officialLbl) score += 44.0
+            if (plays > 0L) {
+                score += kotlin.math.ln((plays + 1L).toDouble()) * 5.6
+                if (plays >= 1_000_000L) score += 26.0
+                else if (plays >= 100_000L) score += 14.0
+                else if (plays < 15_000L && !officialLbl && !artistMatched) score -= 24.0
+            }
+
+            // 4. Hard Anti-Ghazal / Anti-Cover / Anti-Spam Penalty
+            if (junkHit) score -= 88.0
+
+            val officialOrPopular = officialLbl || plays >= 50_000L || artistMatched || (plays == 0L && !junkHit)
+            ScoredTrack(t, score, junkHit, officialOrPopular)
+        }
+
+        val sorted = scored.sortedByDescending { it.score }
+
+        val filtered = when (mode) {
+            SEARCH_FILTER_STRICT -> {
+                val strictSet = sorted.filter { !it.isJunk && it.isOfficialOrPopular }
+                strictSet.ifEmpty { sorted.filter { !it.isJunk } }.ifEmpty { sorted }
+            }
+            SEARCH_FILTER_BALANCED -> {
+                val cleanSet = sorted.filter { !it.isJunk }
+                cleanSet.ifEmpty { sorted }
+            }
+            else -> sorted
+        }
+        return filtered.map { it.track }
+    }
+
+    private fun readPersistedAiLyricsCache(appCtx: Context, cacheKey: String): AiResolvedSong? {
+        synchronized(aiCacheLock) {
+            aiLyricsMemCache[cacheKey]?.let { hit ->
+                if (System.currentTimeMillis() - hit.tsMs < 30L * 24L * 3_600_000L) return hit
+            }
+        }
+        return try {
+            val sp = appCtx.getSharedPreferences("novapulse_ai_lyrics_cache_v1", Context.MODE_PRIVATE)
+            val raw = sp.getString("entries_json", null) ?: return null
+            val root = JSONObject(raw)
+            val o = root.optJSONObject(cacheKey) ?: return null
+            val ts = o.optLong("ts", 0L)
+            if (System.currentTimeMillis() - ts > 30L * 24L * 3_600_000L) return null
+            val song = o.optString("song", "").trim()
+            if (song.isBlank()) return null
+            val artist = o.optString("artist", "").trim()
+            val movie = o.optString("movie", "").trim()
+            val modelUsed = o.optString("model", "ai").trim()
+            val alts = mutableListOf<Pair<String, String>>()
+            val aArr = o.optJSONArray("alts")
+            if (aArr != null) {
+                for (i in 0 until aArr.length()) {
+                    val ao = aArr.optJSONObject(i) ?: continue
+                    val s = ao.optString("song", "").trim()
+                    val a = ao.optString("artist", "").trim()
+                    if (s.isNotBlank()) alts.add(s to a)
+                }
+            }
+            val parsed = AiResolvedSong(song, artist, movie, alts, modelUsed, ts)
+            synchronized(aiCacheLock) { aiLyricsMemCache[cacheKey] = parsed }
+            parsed
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun savePersistedAiLyricsCache(appCtx: Context, cacheKey: String, entry: AiResolvedSong) {
+        synchronized(aiCacheLock) {
+            aiLyricsMemCache[cacheKey] = entry
+            if (aiLyricsMemCache.size > 48) {
+                val oldest = aiLyricsMemCache.keys.firstOrNull()
+                if (oldest != null) aiLyricsMemCache.remove(oldest)
+            }
+        }
+        try {
+            val sp = appCtx.getSharedPreferences("novapulse_ai_lyrics_cache_v1", Context.MODE_PRIVATE)
+            val root = try { JSONObject(sp.getString("entries_json", "{}") ?: "{}") } catch (_: Throwable) { JSONObject() }
+            val o = JSONObject().apply {
+                put("song", entry.song)
+                put("artist", entry.artist)
+                put("movie", entry.movie)
+                put("model", entry.modelUsed)
+                put("ts", entry.tsMs)
+                val aArr = JSONArray()
+                for ((s, a) in entry.alts.take(2)) {
+                    aArr.put(JSONObject().put("song", s).put("artist", a))
+                }
+                put("alts", aArr)
+            }
+            root.put(cacheKey, o)
+            if (root.length() > 110) {
+                val keys = root.keys().asSequence().toList()
+                    .sortedBy { root.optJSONObject(it)?.optLong("ts", 0L) ?: 0L }
+                    .take(root.length() - 90)
+                for (k in keys) root.remove(k)
+            }
+            sp.edit().putString("entries_json", root.toString()).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun extractFirstJsonObject(raw: String): JSONObject? {
+        val clean = raw.trim()
+        val start = clean.indexOf('{')
+        val end = clean.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return try {
+            JSONObject(clean.substring(start, end + 1))
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun callSingleChatCompletionSync(
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        lyricInput: String
+    ): Triple<AiResolvedSong?, Int, String?> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = "${baseUrl.trimEnd('/')}/chat/completions"
+            val sysPrompt = """You are an expert Indian (Bollywood, Hindi, Punjabi, Indie) and Global song lyrics identifier.
+Given lyrics in Devanagari Hindi, Hinglish, Urdu, Punjabi, or English, identify the EXACT ORIGINAL OFFICIAL film or studio song.
+STRICT RULES:
+1. NEVER return random ghazals, shayari, poetry recitations, bhajans, local covers, tributes, or unknown singers when the lyrics belong to a famous Bollywood/Hindi/pop/indie song.
+2. Always give the ORIGINAL official playback singer (e.g. Arijit Singh, Alka Yagnik, Jasleen Royal, Kavita Seth, KK, Atif Aslam, Shreya Ghoshal, Vishal Mishra) and movie/album name.
+3. Return ONLY valid compact JSON with no extra text:
+{"found":true,"song":"Exact Official Song Title","artist":"Primary Official Singer","movie":"Movie or Album Name","alts":[{"song":"Optional 2nd match","artist":"Singer"}]}
+If not recognizable song lyrics, return {"found":false}.
+Examples:
+Input: "दिल मेरा देखो, ना मेरी हैसियत पूछो" -> {"found":true,"song":"Khairiyat","artist":"Arijit Singh","movie":"Chhichhore","alts":[]}
+Input: "हम तेरे बिन अब रह नहीं सकते" -> {"found":true,"song":"Tum Hi Ho","artist":"Arijit Singh","movie":"Aashiqui 2","alts":[]}"""
+
+            val payload = JSONObject().apply {
+                put("model", model)
+                put("temperature", 0.0)
+                if (model.contains("gpt-oss", ignoreCase = true)) {
+                    put("reasoning_effort", "low")
+                    put("max_completion_tokens", 280)
+                } else {
+                    put("max_tokens", 140)
+                }
+                put("messages", JSONArray().apply {
+                    put(JSONObject().put("role", "system").put("content", sysPrompt))
+                    put(JSONObject().put("role", "user").put("content", "Identify exact official song for these lyrics: $lyricInput"))
+                })
+            }
+
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5500
+                readTimeout = 8500
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("User-Agent", "NovaPulse/14.0 (Android)")
+            }
+            conn.outputStream.use { os ->
+                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            val code = conn.responseCode
+            val body = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            }
+
+            if (code == 429) {
+                val retrySec = conn.getHeaderField("Retry-After")?.toLongOrNull()?.coerceIn(15L, 180L) ?: 45L
+                return Triple(null, 429, "Rate limit hit (${retrySec}s cooldown)")
+            }
+            if (code !in 200..299) {
+                val errMsg = try {
+                    JSONObject(body).optJSONObject("error")?.optString("message", "").orEmpty()
+                } catch (_: Throwable) { "" }
+                return Triple(null, code, "HTTP $code ${errMsg.take(80)}".trim())
+            }
+
+            val msgObj = JSONObject(body)
+                .optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+            val content = msgObj?.optString("content", "").orEmpty()
+            val parsedJson = extractFirstJsonObject(content)
+                ?: extractFirstJsonObject(msgObj?.optString("reasoning", "").orEmpty())
+                ?: return Triple(null, 200, "Could not parse AI JSON")
+
+            if (!parsedJson.optBoolean("found", true)) {
+                return Triple(null, 200, "No song recognized")
+            }
+            val song = parsedJson.optString("song", "").trim()
+            val artist = parsedJson.optString("artist", "").trim()
+            val movie = parsedJson.optString("movie", "").trim()
+            if (song.isBlank()) return Triple(null, 200, "Empty song title")
+
+            val userAskedGhazal = lyricInput.lowercase(Locale.ENGLISH).let { it.contains("ghazal") || it.contains("gajal") }
+            val badAiHit = !userAskedGhazal && listOf("ghazal", "gajal", "shayari", "poetry", "mushaira").any {
+                song.lowercase(Locale.ENGLISH).contains(it) || artist.lowercase(Locale.ENGLISH).contains(it)
+            }
+            if (badAiHit) return Triple(null, 200, "Rejected non-song ghazal output")
+
+            val alts = mutableListOf<Pair<String, String>>()
+            val aArr = parsedJson.optJSONArray("alts")
+            if (aArr != null) {
+                for (i in 0 until minOf(aArr.length(), 2)) {
+                    val ao = aArr.optJSONObject(i) ?: continue
+                    val s = ao.optString("song", "").trim()
+                    val a = ao.optString("artist", "").trim()
+                    if (s.isNotBlank() && !s.equals(song, true)) alts.add(s to a)
+                }
+            }
+            Triple(AiResolvedSong(song, artist, movie, alts, model, System.currentTimeMillis()), 200, null)
+        } catch (t: Throwable) {
+            Triple(null, -1, t.message ?: "Network error")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun callAiLyricsModelSync(
+        cfg: NovaAiLyricsConfig,
+        lyricInput: String
+    ): Pair<AiResolvedSong?, String?> {
+        if (!cfg.enabled || cfg.apiKey.isBlank()) return null to "AI not configured"
+        val now = System.currentTimeMillis()
+        if (now < aiRateLimitUntilMs) return null to "AI cooling down to protect rate limit"
+
+        val tryModels = linkedSetOf(cfg.model.ifBlank { "openai/gpt-oss-120b" })
+        // Lightweight rate-limit fallback models on Groq (only tried if primary hits 429 or model error!)
+        if (cfg.baseUrl.contains("groq.com", ignoreCase = true)) {
+            tryModels.add("openai/gpt-oss-20b")
+            tryModels.add("llama-3.1-8b-instant")
+        }
+
+        var lastErr: String? = null
+        var attempts = 0
+        for (m in tryModels) {
+            if (attempts >= 2) break
+            attempts++
+            val (res, code, err) = callSingleChatCompletionSync(cfg.apiKey, cfg.baseUrl, m, lyricInput)
+            if (res != null) return res to null
+            lastErr = err
+            if (code == 429) {
+                // Only set global cooldown if fallback also rate-limited
+                if (attempts >= 2) {
+                    aiRateLimitUntilMs = System.currentTimeMillis() + 45_000L
+                }
+                continue
+            }
+            if (code == 401 || code == 403) {
+                aiRateLimitUntilMs = System.currentTimeMillis() + 120_000L
+                break
+            }
+            if (code == 200) {
+                // Model responded cleanly (just not a song) -> don't waste another call!
+                break
+            }
+        }
+        return null to lastErr
+    }
+
+    /**
+     * Flagship Split Two-Section Search Engine (0% Lag):
+     * 1) Top Section: Instant JioSaavn Direct Results (cleaned & ranked with Clean Search Filter!)
+     * 2) Bottom Section (ONLY when 5+ words): Separate AI Lyrics Match section powered by Admin-configured
+     *    Groq/GPT-OSS model with 30-day persistent cache, rate-limit shield, and strict Anti-Ghazal official song ranker!
+     */
+    fun searchSongsSplitDirectAndAi(
+        context: Context,
+        rawQuery: String,
+        fromVoice: Boolean = false,
+        onDirectReady: (List<NovaTrack>) -> Unit,
+        onAiLyricsReady: (NovaAiLyricsResult) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        val cleanedRaw = cleanVoiceMusicQuery(rawQuery)
+        val strippedForCount = stripLyricsPunctuation(cleanedRaw)
+        if (strippedForCount.isBlank()) {
+            mainHandler.post {
+                onDirectReady(emptyList())
+                onAiLyricsReady(NovaAiLyricsResult(emptyList()))
+            }
+            return
+        }
+
+        val mirrors = getBaseApiMirrors(appCtx)
+        val hasDevanagari = strippedForCount.any { it in 'ऀ'..'ॿ' }
+        val romanQuery = if (hasDevanagari) transliterateDevanagariToLatin(strippedForCount) else strippedForCount
+        val primaryQuery = romanQuery.ifBlank { strippedForCount }
+        val wordCount = primaryQuery.split(Regex("\s+")).count { it.isNotBlank() }
+        val shouldRunAiLyrics = wordCount >= 5
+
+        // LANE 1: Instant JioSaavn Direct Search (zero waiting for AI!)
+        executor.execute {
+            var directRaw = searchOnlineSync(mirrors, primaryQuery, 18, 1)
+            if (directRaw.isEmpty() && hasDevanagari && strippedForCount != primaryQuery) {
+                directRaw = searchOnlineSync(mirrors, strippedForCount, 18, 1)
+            }
+            val directFiltered = rankAndFilterTracksForQuality(
+                context = appCtx,
+                tracks = directRaw,
+                rawQuery = primaryQuery,
+                forceStrictOfficial = false
+            )
+            mainHandler.post { onDirectReady(directFiltered) }
+        }
+
+        if (!shouldRunAiLyrics) {
+            mainHandler.post { onAiLyricsReady(NovaAiLyricsResult(emptyList())) }
+            return
+        }
+
+        // LANE 2: Dedicated Background AI Lyrics Resolver (NEVER blocked by local cover titles!)
+        aiExecutor.execute {
+            val cacheKey = normalizeLyricCacheKey(cleanedRaw)
+            val cached = readPersistedAiLyricsCache(appCtx, cacheKey)
+            val cfg = getActiveAiLyricsConfig(appCtx)
+
+            var resolved: AiResolvedSong? = cached
+            var fromCache = (cached != null)
+            var usedAiEngine = (cached != null)
+            var statusNote = ""
+
+            if (resolved == null && cfg.enabled && cfg.apiKey.isNotBlank()) {
+                val (aiHit, err) = callAiLyricsModelSync(cfg, cleanedRaw)
+                if (aiHit != null) {
+                    resolved = aiHit
+                    usedAiEngine = true
+                    savePersistedAiLyricsCache(appCtx, cacheKey, aiHit)
+                } else {
+                    statusNote = err.orEmpty()
+                }
+            }
+
+            // Free backup only if AI is not configured or rate-limited
+            if (resolved == null) {
+                val lrcHit = resolveSongFromLrclibSync(primaryQuery)
+                    ?: (if (hasDevanagari) resolveSongFromLrclibSync(strippedForCount) else null)
+                    ?: resolveSongFromItunesIndiaSync(primaryQuery)
+                if (lrcHit != null) {
+                    resolved = AiResolvedSong(lrcHit.first, lrcHit.second, "", emptyList(), "lyrics-fallback", System.currentTimeMillis())
+                }
+            }
+
+            if (resolved == null) {
+                mainHandler.post {
+                    onAiLyricsReady(NovaAiLyricsResult(emptyList(), resolvedByAi = false, statusNote = statusNote))
+                }
+                return@execute
+            }
+
+            val songName = resolved.song
+            val primaryArtist = extractPrimaryArtist(resolved.artist)
+            val movieName = resolved.movie
+
+            // Fetch official studio version from JioSaavn with strict Anti-Ghazal Official Ranking!
+            val pool = LinkedHashMap<String, NovaTrack>()
+            val queriesToTry = LinkedHashSet<String>().apply {
+                if (primaryArtist.isNotBlank()) add("$songName $primaryArtist".trim())
+                if (movieName.isNotBlank()) add("$songName $movieName".trim())
+                add(songName)
+            }
+            for (qLookup in queriesToTry) {
+                val hits = searchOnlineSync(mirrors, qLookup, 14, 1)
+                for (t in hits) if (!pool.containsKey(t.id)) pool[t.id] = t
+                if (pool.size >= 10) break
+            }
+
+            val rankedPrimary = rankAndFilterTracksForQuality(
+                context = appCtx,
+                tracks = pool.values.toList(),
+                rawQuery = "$songName $primaryArtist",
+                targetSong = songName,
+                targetArtist = primaryArtist,
+                forceStrictOfficial = true
+            )
+
+            val finalAiTracks = LinkedHashMap<String, NovaTrack>()
+            for (t in rankedPrimary.take(4)) finalAiTracks[t.id] = t
+
+            // Optional 2nd AI suggestion if model offered an alternate match
+            for ((altSong, altArtist) in resolved.alts.take(1)) {
+                val altHits = searchOnlineSync(mirrors, "$altSong ${extractPrimaryArtist(altArtist)}".trim(), 6, 1)
+                val bestAlt = rankAndFilterTracksForQuality(
+                    context = appCtx,
+                    tracks = altHits,
+                    rawQuery = "$altSong $altArtist",
+                    targetSong = altSong,
+                    targetArtist = extractPrimaryArtist(altArtist),
+                    forceStrictOfficial = true
+                ).firstOrNull()
+                if (bestAlt != null && !finalAiTracks.containsKey(bestAlt.id)) {
+                    finalAiTracks[bestAlt.id] = bestAlt
+                }
+            }
+
+            val label = buildString {
+                append(songName)
+                if (primaryArtist.isNotBlank()) append(" • ").append(primaryArtist)
+                else if (movieName.isNotBlank()) append(" • ").append(movieName)
+            }
+            val resultObj = NovaAiLyricsResult(
+                tracks = finalAiTracks.values.toList(),
+                resolvedByAi = usedAiEngine,
+                matchedSongLabel = label,
+                modelUsed = resolved.modelUsed,
+                fromCache = fromCache,
+                statusNote = statusNote
+            )
+            mainHandler.post { onAiLyricsReady(resultObj) }
         }
     }
 
@@ -2577,6 +3404,12 @@ object NovaMusicEngine {
                 val streamUrl = extractFastAudioStreamUrl(obj.optJSONArray("downloadUrl")) ?: continue
                 val artUrl = extractBestMediaUrl(obj.optJSONArray("image"))
                 val durSec = obj.optLong("duration", 0L)
+                val playCnt = obj.optString("playCount", "").replace(Regex("[^0-9]"), "").toLongOrNull()
+                    ?: obj.optLong("playCount", 0L)
+                val lblStr = decodeHtml(obj.optString("label", obj.optString("copyright", "")))
+                val langStr = obj.optString("language", "").trim()
+                val yearStr = obj.optString("year", "").trim()
+                trackQualityMetaMap[id] = TrackQualityMeta(playCnt, lblStr, langStr, yearStr)
 
                 // Zero duplicate song titles in search results or suggestions!
                 val normTitle = normalizeTitleKey(title)

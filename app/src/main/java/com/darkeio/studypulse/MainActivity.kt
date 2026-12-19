@@ -249,11 +249,28 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var isScanningDevicePdfs = false
 
-    // Home Tab Flagship Exam Date-Sheet Card (Zero Test clutter; Admin +Add only)
+    // Home Tab Flagship Exam Date-Sheet Card (Zero Test clutter; Admin +Add + 3-Dots Archive Menu)
+    private data class ArchivedExamSchedule(
+        val id: String,
+        val name: String,
+        val savedAt: Long,
+        val items: List<ExamSheetItem>
+    )
     private var homeExamSheetContainer: LinearLayout? = null
     private var examDoneExpanded = false
     private var tvHomeExamCountBadge: TextView? = null
     private var btnHomeAddExam: TextView? = null
+    private var tvHomeExamScheduleTitle: TextView? = null
+    private var tvHomeExamScheduleSub: TextView? = null
+    private var examMetaCloudListenerAttached = false
+    private var launchedAsExternalRelay = false
+
+    // Settings Quick-Control Switch Refs (Synced live across Music App & Main App!)
+    private var swSettingsOnlyMusicRef: SwitchCompat? = null
+    private var swSettingsMedicalRef: SwitchCompat? = null
+    private var swSettingsAutoBootRef: SwitchCompat? = null
+    private var swSettingsKeepAwakeRef: SwitchCompat? = null
+    private var syncingSettingsSwitches = false
 
     // Cloud Hub: Google Login, Bell Notification Inbox, Admin Control Center & Help Section
     private var loginOverlay: FrameLayout? = null
@@ -483,8 +500,21 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Throwable) {}
     }
 
+    private fun syncSettingsQuickSwitches() {
+        syncingSettingsSwitches = true
+        try {
+            swSettingsOnlyMusicRef?.isChecked = isOnlyMusicModeEnabled()
+            swSettingsMedicalRef?.isChecked = isMedicalMode()
+            swSettingsAutoBootRef?.isChecked = prefs.autoStartOnBoot
+            swSettingsKeepAwakeRef?.isChecked = prefs.keepScreenAwake
+        } finally {
+            syncingSettingsSwitches = false
+        }
+    }
+
     private fun setOnlyMusicModeEnabled(enabled: Boolean) {
         onlyMusicPrefs().edit().putBoolean("only_music_enabled", enabled).apply()
+        syncSettingsQuickSwitches()
         if (enabled) {
             silenceAllNonMusicServicesAndAlarms()
             mainHandler.removeCallbacks(musicSeekTicker)
@@ -948,8 +978,145 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
+    private fun isExternalRelayWidgetAction(actionTag: String?): Boolean {
+        return actionTag == WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH ||
+            actionTag == WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE ||
+            actionTag == WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS ||
+            actionTag == WidgetRefreshHelper.ACTION_OPEN_CLOCK ||
+            actionTag == WidgetRefreshHelper.ACTION_OPEN_PHONE_WEATHER
+    }
+
+    /**
+     * Zero-Freeze External Widget Relay:
+     * Launches Google Search / Voice / Lens / Clock / Phone Weather immediately WITHOUT inflating
+     * NovaPulse's UI or competing for focus on Android 14/15 HiOS!
+     */
+    private fun tryHandleExternalWidgetRelay(incoming: Intent?, isColdLaunch: Boolean): Boolean {
+        val actionTag = incoming?.getStringExtra(WidgetRefreshHelper.EXTRA_WIDGET_ACTION) ?: return false
+        if (!isExternalRelayWidgetAction(actionTag)) return false
+        incoming.removeExtra(WidgetRefreshHelper.EXTRA_WIDGET_ACTION)
+        launchedAsExternalRelay = isColdLaunch
+
+        val launchedDirectly = when (actionTag) {
+            WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH -> launchGoogleExternalDirect("search")
+            WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE -> launchGoogleExternalDirect("voice")
+            WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS -> launchGoogleExternalDirect("lens")
+            WidgetRefreshHelper.ACTION_OPEN_CLOCK -> { openSystemClockApp(); true }
+            WidgetRefreshHelper.ACTION_OPEN_PHONE_WEATHER -> { openSystemWeatherApp(); true }
+            else -> false
+        }
+
+        if (launchedDirectly) {
+            if (isColdLaunch) {
+                try {
+                    finish()
+                    @Suppress("DEPRECATION")
+                    overridePendingTransition(0, 0)
+                } catch (_: Throwable) {}
+            } else {
+                try {
+                    moveTaskToBack(true)
+                } catch (_: Throwable) {}
+            }
+            return true
+        }
+        return isColdLaunch
+    }
+
+    private fun launchGoogleExternalDirect(mode: String): Boolean {
+        val gPkg = "com.google.android.googlequicksearchbox"
+        val extFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        return try {
+            when (mode) {
+                "voice" -> {
+                    val voiceCandidates = listOf(
+                        Intent(Intent.ACTION_MAIN).apply {
+                            component = ComponentName(gPkg, "$gPkg.VoiceSearchActivity")
+                            addFlags(extFlags)
+                        },
+                        Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                            setPackage(gPkg)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                            addFlags(extFlags)
+                        },
+                        Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                            addFlags(extFlags)
+                        },
+                        Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                            setPackage(gPkg)
+                            addFlags(extFlags)
+                        },
+                        Intent(Intent.ACTION_ASSIST).apply {
+                            setPackage(gPkg)
+                            addFlags(extFlags)
+                        }
+                    )
+                    for (cand in voiceCandidates) {
+                        if (tryStartExportedExternalIntent(cand)) return true
+                    }
+                    try {
+                        val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search Google...")
+                        }
+                        voiceSearchFallbackLauncher.launch(recIntent)
+                        return false
+                    } catch (_: Throwable) {}
+                    val gApp = packageManager.getLaunchIntentForPackage(gPkg)?.apply { addFlags(extFlags) }
+                    if (gApp != null) startActivity(gApp)
+                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")).apply { addFlags(extFlags) })
+                    true
+                }
+                "lens" -> {
+                    val lensCandidates = listOfNotNull(
+                        packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply { addFlags(extFlags) },
+                        Intent(Intent.ACTION_MAIN).apply {
+                            component = ComponentName(gPkg, "com.google.android.apps.search.lens.LensExportedActivity")
+                            addFlags(extFlags)
+                        },
+                        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply { setPackage(gPkg); addFlags(extFlags) },
+                        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply { addFlags(extFlags) },
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/")).apply { setPackage("com.android.chrome"); addFlags(extFlags) }
+                    )
+                    for (cand in lensCandidates) {
+                        if (tryStartExportedExternalIntent(cand)) return true
+                    }
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/upload")).apply { addFlags(extFlags) })
+                    true
+                }
+                else -> {
+                    val searchCandidates = listOfNotNull(
+                        Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
+                            setPackage(gPkg)
+                            addFlags(extFlags)
+                        },
+                        Intent(android.app.SearchManager.INTENT_ACTION_GLOBAL_SEARCH).apply {
+                            setPackage(gPkg)
+                            addFlags(extFlags)
+                        },
+                        packageManager.getLaunchIntentForPackage(gPkg)?.apply { addFlags(extFlags) }
+                    )
+                    for (cand in searchCandidates) {
+                        if (tryStartExportedExternalIntent(cand)) return true
+                    }
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")).apply { addFlags(extFlags) })
+                    true
+                }
+            }
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")).apply { addFlags(extFlags) })
+            } catch (_: Throwable) {}
+            true
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Short-circuit BEFORE setContentView() for Google/Clock/Weather widget clicks (ZERO dual-open or hang!)
+        if (tryHandleExternalWidgetRelay(intent, isColdLaunch = true)) return
+
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
 
         try {
@@ -1081,6 +1248,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (tryHandleExternalWidgetRelay(intent, isColdLaunch = false)) return
         if (uiInitialized) {
             safeRun("newIntent") { handleWidgetLaunchIntent(intent) }
         }
@@ -1700,6 +1868,32 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawPath(base, strokePaint)
                     canvas.drawLine(20.2f, 9.8f, 20.2f, 15.6f, strokePaint)
                 }
+                "copy" -> {
+                    canvas.drawRoundRect(RectF(8.8f, 8.8f, 19.2f, 19.2f), 2.2f, 2.2f, strokePaint)
+                    val backSq = Path().apply {
+                        moveTo(15.2f, 8.2f); lineTo(15.2f, 5.4f); lineTo(5.4f, 5.4f); lineTo(5.4f, 15.2f); lineTo(8.2f, 15.2f)
+                    }
+                    canvas.drawPath(backSq, strokePaint)
+                }
+                "check" -> {
+                    val ck = Path().apply {
+                        moveTo(5.4f, 12.6f); lineTo(9.8f, 17.0f); lineTo(18.8f, 7.6f)
+                    }
+                    canvas.drawPath(ck, strokePaint)
+                }
+                "more_dots" -> {
+                    canvas.drawCircle(12f, 5.8f, 1.8f, fillPaint)
+                    canvas.drawCircle(12f, 12f, 1.8f, fillPaint)
+                    canvas.drawCircle(12f, 18.2f, 1.8f, fillPaint)
+                }
+                "archive" -> {
+                    canvas.drawRoundRect(RectF(3.8f, 4.5f, 20.2f, 8.8f), 1.6f, 1.6f, strokePaint)
+                    val box = Path().apply {
+                        moveTo(5.4f, 8.8f); lineTo(5.4f, 19.2f); lineTo(18.6f, 19.2f); lineTo(18.6f, 8.8f)
+                    }
+                    canvas.drawPath(box, strokePaint)
+                    canvas.drawLine(9.5f, 13.4f, 14.5f, 13.4f, strokePaint)
+                }
             }
             canvas.restore()
         }
@@ -1723,6 +1917,88 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
             setImageDrawable(VectorGlyphDrawable(kind, color, stroke))
         }
+    }
+
+    /**
+     * Animated ID Copy Pill (NO "#" symbol!) — Exact GPU horizontal fill-sweep + bouncing checkmark animation!
+     */
+    private fun makeAnimatedIdCopyPill(memberIdCode: String, compact: Boolean = false): FrameLayout {
+        val pastelSky = Color.parseColor("#BAE6FD")
+        val darkInk = Color.parseColor("#090D16")
+        val cornerDp = if (compact) 11 else 12
+
+        val tvLabel = TextView(this).apply {
+            text = "ID • $memberIdCode"
+            setTextColor(Color.WHITE)
+            textSize = if (compact) 10.6f else 11.6f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+        }
+        val ivIcon = ImageView(this).apply {
+            val sz = dp(if (compact) 12 else 13)
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginStart = dp(6) }
+            setImageDrawable(VectorGlyphDrawable("copy", pastelSky, 2.0f))
+        }
+        val fillSweep = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(0, 0)
+            setBackgroundColor(pastelSky)
+            pivotX = 0f
+            scaleX = 0f
+            alpha = 0f
+        }
+        val fgRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            setPadding(dp(if (compact) 9 else 11), dp(if (compact) 4 else 6), dp(if (compact) 9 else 10), dp(if (compact) 4 else 6))
+            addView(tvLabel)
+            addView(ivIcon)
+        }
+        var resetTask: Runnable? = null
+        val pill = object : FrameLayout(this) {
+            override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                super.onLayout(changed, left, top, right, bottom)
+                fillSweep.layout(0, 0, right - left, bottom - top)
+            }
+        }.apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(cornerDp).toFloat()
+                setColor(Color.parseColor("#1DFFFFFF"))
+                setStroke(dp(1), Color.parseColor("#44BAE6FD"))
+            }
+            clipViewRounded(this, cornerDp)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(fillSweep)
+            addView(fgRow)
+            setOnClickListener { v ->
+                if (v.width > 0) v.minimumWidth = v.width
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("NovaPulse ID", memberIdCode))
+                resetTask?.let { mainHandler.removeCallbacks(it) }
+                fillSweep.animate().cancel()
+                fillSweep.pivotX = 0f
+                fillSweep.scaleX = 0f
+                fillSweep.alpha = 1f
+                fillSweep.animate().scaleX(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
+                tvLabel.text = "Copied!"
+                tvLabel.setTextColor(darkInk)
+                ivIcon.setImageDrawable(VectorGlyphDrawable("check", darkInk, 2.4f))
+                ivIcon.scaleX = 0.6f; ivIcon.scaleY = 0.6f
+                ivIcon.animate().scaleX(1f).scaleY(1f).setDuration(190L).setInterpolator(OvershootInterpolator(2.1f)).start()
+                val reset = Runnable {
+                    fillSweep.animate().alpha(0f).scaleX(0f).setDuration(180L).start()
+                    tvLabel.text = "ID • $memberIdCode"
+                    tvLabel.setTextColor(Color.WHITE)
+                    ivIcon.setImageDrawable(VectorGlyphDrawable("copy", pastelSky, 2.0f))
+                }
+                resetTask = reset
+                mainHandler.postDelayed(reset, 1500L)
+            }
+        }
+        applyTactileSpring(pill, 0.93f)
+        return pill
     }
 
     private fun makeCircleVectorBtn(kind: String, iconColor: Int, onClick: () -> Unit): FrameLayout {
@@ -2370,6 +2646,34 @@ class MainActivity : AppCompatActivity() {
                 setStroke(dp(1), Color.parseColor("#55BAE6FD"))
             }
             pill.setTextColor(Color.parseColor("#E0F2FE"))
+            val col = pill.parent as? LinearLayout
+            if (col != null && col.findViewWithTag<View>("countdown_top_dots_row") == null) {
+                val pIdx = col.indexOfChild(pill)
+                col.removeView(pill)
+                val pillRow = LinearLayout(this).apply {
+                    tag = "countdown_top_dots_row"
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                val btnHeroDots = FrameLayout(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(8) }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#1BFFFFFF"))
+                        setStroke(dp(1), Color.parseColor("#2CFFFFFF"))
+                    }
+                    addView(ImageView(this@MainActivity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                        setImageDrawable(VectorGlyphDrawable("more_dots", Color.parseColor("#E0F2FE"), 2.0f))
+                    })
+                    setOnClickListener { showExamScheduleOptionsSheet() }
+                }
+                applyTactileSpring(btnHeroDots, 0.88f)
+                pillRow.addView(pill)
+                pillRow.addView(btnHeroDots)
+                col.addView(pillRow, pIdx.coerceAtLeast(0))
+            }
         }
         tvHomeExamTitle.setTextColor(Color.WHITE)
         tvHomeExamDate.setTextColor(Color.parseColor("#A5B0C5"))
@@ -5020,8 +5324,8 @@ class MainActivity : AppCompatActivity() {
                         dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, newH)
                         sheet.layoutParams = sheet.layoutParams?.apply { height = newH }
                     } else if (dy < 0f) {
-                        // Gentle elastic rubber-band resistance on fixed wrap-content sheets
-                        sheet.translationY = (dy * 0.18f).coerceAtLeast(-dp(22).toFloat())
+                        // Smooth elastic rubber-band inside top headroom (never clips rounded corners!)
+                        sheet.translationY = (dy * 0.14f).coerceAtLeast(-dp(18).toFloat())
                     } else {
                         sheet.translationY = dy
                     }
@@ -5238,9 +5542,15 @@ class MainActivity : AppCompatActivity() {
                 val tvNum = TextView(this).apply {
                     text = "00"; setTextColor(Color.WHITE); textSize = 27f; setTypeface(null, Typeface.BOLD)
                     includeFontPadding = false
+                    gravity = Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
                 val tvLbl = TextView(this).apply {
                     text = lbl; setTextColor(pastelAccent); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+                    gravity = Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     setPadding(0, dp(4), 0, 0)
                 }
                 box.addView(tvNum); box.addView(tvLbl)
@@ -5332,7 +5642,15 @@ class MainActivity : AppCompatActivity() {
         dlg.setOnDismissListener {
             tickerRunnable?.let { mainHandler.removeCallbacks(it) }
         }
-        dlg.setContentView(sheet)
+        // Transparent top headroom wrapper so pulling sheet upward NEVER cuts off top rounded corners!
+        val dialogWrapper = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setPadding(0, dp(34), 0, 0)
+            clipChildren = false
+            clipToPadding = false
+            addView(sheet)
+        }
+        dlg.setContentView(dialogWrapper)
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
@@ -5341,6 +5659,560 @@ class MainActivity : AppCompatActivity() {
         }
         dlg.show()
 
+        sheet.translationY = dp(240).toFloat()
+        sheet.alpha = 0f
+        sheet.animate().translationY(0f).alpha(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    // ================= EXAM SCHEDULE NAME + PAST SCHEDULES (EXAM ARCHIVE) + CLOUD SYNC =================
+
+    private fun examMetaPrefs() = getSharedPreferences("novapulse_exam_archive_v1", Context.MODE_PRIVATE)
+
+    private fun getActiveExamScheduleName(): String {
+        return examMetaPrefs().getString("active_schedule_name", "1st Pre-Board Exam")?.trim()
+            ?.takeIf { it.isNotBlank() } ?: "1st Pre-Board Exam"
+    }
+
+    private fun setActiveExamScheduleNameLocal(name: String) {
+        val clean = name.trim().ifBlank { "1st Pre-Board Exam" }
+        examMetaPrefs().edit().putString("active_schedule_name", clean).apply()
+    }
+
+    private fun loadArchivedExamSchedules(): MutableList<ArchivedExamSchedule> {
+        val raw = examMetaPrefs().getString("archived_schedules_json", "[]") ?: "[]"
+        val out = mutableListOf<ArchivedExamSchedule>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "arch_$i")
+                val nm = o.optString("name", "Past Exam Schedule")
+                val savedAt = o.optLong("savedAt", 0L)
+                val itemsArr = o.optJSONArray("items")
+                val items = mutableListOf<ExamSheetItem>()
+                if (itemsArr != null) {
+                    for (j in 0 until itemsArr.length()) {
+                        val io = itemsArr.optJSONObject(j) ?: continue
+                        val sub = io.optString("subject", "")
+                        if (sub.isBlank()) continue
+                        items.add(
+                            ExamSheetItem(
+                                id = io.optInt("id", j + 1),
+                                subject = sub,
+                                dateMillis = io.optLong("dateMillis", 0L),
+                                timeText = io.optString("timeText", ""),
+                                note = io.optString("note", ""),
+                                remindBeforeMinutes = 60
+                            )
+                        )
+                    }
+                }
+                if (items.isNotEmpty()) out.add(ArchivedExamSchedule(id, nm, savedAt, items.sortedBy { it.dateMillis }))
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun saveArchivedExamSchedulesLocal(list: List<ArchivedExamSchedule>) {
+        val arr = JSONArray()
+        for (sc in list.take(20)) {
+            val itemsArr = JSONArray()
+            for (it in sc.items) {
+                itemsArr.put(
+                    JSONObject().apply {
+                        put("id", it.id)
+                        put("subject", it.subject)
+                        put("dateMillis", it.dateMillis)
+                        put("timeText", it.timeText)
+                        put("note", it.note)
+                    }
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("id", sc.id)
+                    put("name", sc.name)
+                    put("savedAt", sc.savedAt)
+                    put("items", itemsArr)
+                }
+            )
+        }
+        examMetaPrefs().edit().putString("archived_schedules_json", arr.toString()).apply()
+    }
+
+    private fun pushExamMetaToCloudAsync() {
+        val activeName = getActiveExamScheduleName()
+        val archJson = examMetaPrefs().getString("archived_schedules_json", "[]") ?: "[]"
+        bgUiExecutor.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_exam_meta")
+                val payload = hashMapOf<String, Any>(
+                    "activeScheduleName" to activeName,
+                    "archivedSchedulesJson" to archJson,
+                    "updatedAt" to System.currentTimeMillis()
+                )
+                ref.javaClass.getMethod("setValue", Any::class.java).invoke(ref, payload)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun attachExamMetaCloudSyncIfNeeded() {
+        if (examMetaCloudListenerAttached) return
+        examMetaCloudListenerAttached = true
+        bgUiExecutor.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_exam_meta")
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    listenerCls.classLoader,
+                    arrayOf(listenerCls)
+                ) { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val map = args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *>
+                            if (map != null) {
+                                val remoteName = map["activeScheduleName"]?.toString()?.trim().orEmpty()
+                                val remoteArch = map["archivedSchedulesJson"]?.toString()?.trim().orEmpty()
+                                val ed = examMetaPrefs().edit()
+                                if (remoteName.isNotBlank()) ed.putString("active_schedule_name", remoteName)
+                                if (remoteArch.startsWith("[")) ed.putString("archived_schedules_json", remoteArch)
+                                ed.apply()
+                                runOnUiThread {
+                                    if (uiInitialized && !isFinishing && !isDestroyed) {
+                                        renderHomeExamSheetList(force = true)
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    null
+                }
+                ref.javaClass.getMethod("addValueEventListener", listenerCls).invoke(ref, proxy)
+            } catch (_: Throwable) {
+                examMetaCloudListenerAttached = false
+            }
+        }
+    }
+
+    private fun archiveScheduleSnapshot(
+        scheduleName: String,
+        items: List<ExamSheetItem>,
+        clearCurrentActive: Boolean,
+        nextActiveName: String? = null
+    ) {
+        if (items.isEmpty()) return
+        val sig = items.sortedBy { it.dateMillis }.joinToString("|") { "${it.subject}:${it.dateMillis}" }
+        val existing = loadArchivedExamSchedules()
+        val alreadyExists = existing.any { arch ->
+            arch.items.sortedBy { it.dateMillis }.joinToString("|") { "${it.subject}:${it.dateMillis}" } == sig
+        }
+        if (!alreadyExists) {
+            existing.add(
+                0,
+                ArchivedExamSchedule(
+                    id = "arch_${System.currentTimeMillis()}",
+                    name = scheduleName.trim().ifBlank { "Past Exam Schedule" },
+                    savedAt = System.currentTimeMillis(),
+                    items = items.sortedBy { it.dateMillis }
+                )
+            )
+            saveArchivedExamSchedulesLocal(existing)
+        }
+        if (clearCurrentActive) {
+            for (it in items) {
+                try { ExamReminderManager.cancelExamReminder(this, it.id) } catch (_: Throwable) {}
+                if (NovaCloudHub.isCurrentUserAdmin()) {
+                    try { NovaCloudHub.removeGlobalExamDate(it) { _, _ -> } } catch (_: Throwable) {}
+                }
+            }
+            prefs.saveExamSheetList(emptyList())
+        }
+        if (!nextActiveName.isNullOrBlank()) {
+            setActiveExamScheduleNameLocal(nextActiveName)
+        }
+        if (NovaCloudHub.isCurrentUserAdmin()) {
+            pushExamMetaToCloudAsync()
+        }
+        renderHomeExamSheetList(force = true)
+    }
+
+    private fun showRenameActiveScheduleDialog(onSaved: (() -> Unit)? = null) {
+        val et = EditText(this).apply {
+            hint = "e.g. 1st Pre-Board Exam, 2nd Pre-Board, UP Board Final"
+            setText(getActiveExamScheduleName())
+            setSingleLine(true)
+        }
+        val wrap = LinearLayout(this).apply {
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+            addView(et)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Exam Schedule Name")
+            .setView(wrap)
+            .setPositiveButton("Save") { _, _ ->
+                val v = et.text.toString().trim()
+                if (v.isNotBlank()) {
+                    setActiveExamScheduleNameLocal(v)
+                    if (NovaCloudHub.isCurrentUserAdmin()) pushExamMetaToCloudAsync()
+                    renderHomeExamSheetList(force = true)
+                    onSaved?.invoke()
+                    Toast.makeText(this, "Schedule set to \"$v\"", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showArchiveAndStartNewDialog(onDone: (() -> Unit)? = null) {
+        val cloudItems = NovaCloudHub.getGlobalDateSheet()
+        val currentItems = (if (cloudItems.isNotEmpty()) cloudItems else prefs.getExamSheetList()).sortedBy { it.dateMillis }
+        val curName = getActiveExamScheduleName()
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val etArchiveTitle = EditText(this).apply {
+            hint = "Save current schedule as (e.g. 1st Pre-Board Exam)"
+            setText(curName)
+            setSingleLine(true)
+        }
+        val etNextTitle = EditText(this).apply {
+            hint = "Next active schedule name (e.g. 2nd Pre-Board Exam)"
+            setSingleLine(true)
+        }
+        val cbClear = CheckBox(this).apply {
+            text = "Clear current active papers to start fresh"
+            isChecked = true
+        }
+        box.addView(TextView(this).apply { text = "Archive Current (${currentItems.size} papers) As:"; textSize = 11.5f; setTypeface(null, Typeface.BOLD) })
+        box.addView(etArchiveTitle)
+        box.addView(TextView(this).apply { text = "New Active Schedule Name (optional):"; textSize = 11.5f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(10), 0, 0) })
+        box.addView(etNextTitle)
+        box.addView(cbClear)
+
+        AlertDialog.Builder(this)
+            .setTitle("Archive to Past Schedules")
+            .setView(box)
+            .setPositiveButton("Archive Now") { _, _ ->
+                if (currentItems.isEmpty()) {
+                    val nxt = etNextTitle.text.toString().trim()
+                    if (nxt.isNotBlank()) {
+                        setActiveExamScheduleNameLocal(nxt)
+                        if (NovaCloudHub.isCurrentUserAdmin()) pushExamMetaToCloudAsync()
+                        renderHomeExamSheetList(force = true)
+                    }
+                    Toast.makeText(this, "No active papers to archive", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val archName = etArchiveTitle.text.toString().trim().ifBlank { curName }
+                val nextName = etNextTitle.text.toString().trim().ifBlank { null }
+                archiveScheduleSnapshot(archName, currentItems, clearCurrentActive = cbClear.isChecked, nextActiveName = nextName)
+                onDone?.invoke()
+                Toast.makeText(this, "Saved \"$archName\" to Past Schedules!", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /**
+     * Three-Dots (⋮) Frosted Glass Bottom Sheet Menu for Exam Schedule & Board Countdown Cards!
+     */
+    @SuppressLint("SetTextI18n")
+    private fun showExamScheduleOptionsSheet() {
+        val dlg = Dialog(this)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val isAdmin = NovaCloudHub.isCurrentUserAdmin()
+        val archivedCount = loadArchivedExamSchedules().size
+        val activeName = getActiveExamScheduleName()
+        val subCol = Color.parseColor("#8B95AC")
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FC161D2D"), Color.parseColor("#FE0B0E17"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#44BAE6FD"))
+            }
+            setPadding(dp(18), dp(10), dp(18), dp(22))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        sheet.addView(createDraggableSheetHandle(sheet, dlg, expandable = false))
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        val hCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        hCol.addView(TextView(this).apply { text = "Schedule Options"; setTextColor(Color.WHITE); textSize = 18f; setTypeface(null, Typeface.BOLD) })
+        hCol.addView(TextView(this).apply { text = "Active: $activeName"; setTextColor(Color.parseColor("#BAE6FD")); textSize = 11f })
+        val btnX = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF")) }
+            addView(ImageView(this@MainActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                setImageDrawable(VectorGlyphDrawable("close", Color.WHITE, 2.2f))
+            })
+            setOnClickListener { dlg.dismiss() }
+        }
+        head.addView(hCol); head.addView(btnX)
+        sheet.addView(head)
+
+        fun addOptionRow(title: String, subtitle: String, iconKind: String, accentHex: String, badge: String = "", onTap: () -> Unit) {
+            val acc = Color.parseColor(accentHex)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = makeBentoGlassBg(18, "#24FFFFFF", "#12FFFFFF")
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                setOnClickListener { dlg.dismiss(); onTap() }
+            }
+            applyTactileSpring(row, 0.96f)
+            val ic = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(11) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(Color.argb(36, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                    setImageDrawable(VectorGlyphDrawable(iconKind, acc, 2.0f))
+                })
+            }
+            val tc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) } }
+            tc.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD) })
+            tc.addView(TextView(this).apply { text = subtitle; setTextColor(subCol); textSize = 10.5f })
+            row.addView(ic); row.addView(tc)
+            if (badge.isNotBlank()) {
+                row.addView(TextView(this).apply {
+                    text = badge; setTextColor(acc); textSize = 10f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.argb(34, Color.red(acc), Color.green(acc), Color.blue(acc))) }
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                })
+            }
+            row.addView(makeVectorIcon("chevron_right", 14, Color.parseColor("#64748B"), 2.1f))
+            sheet.addView(row)
+        }
+
+        addOptionRow(
+            title = "Past Schedules (Exam Archive)",
+            subtitle = "View saved previous date-sheets (1st Pre-Board, etc.)",
+            iconKind = "archive",
+            accentHex = "#BAE6FD",
+            badge = if (archivedCount > 0) "$archivedCount Saved" else "Auto"
+        ) { showPastExamSchedulesSheet() }
+
+        addOptionRow(
+            title = "Edit Board Target Countdown",
+            subtitle = "Update main exam name, date & daily goal",
+            iconKind = "clock",
+            accentHex = "#A7F3D0"
+        ) { showExamAndGoalConfigDialog() }
+
+        if (isAdmin) {
+            addOptionRow(
+                title = "Rename Active Schedule",
+                subtitle = "Current: $activeName",
+                iconKind = "sparkle",
+                accentHex = "#DDD6FE"
+            ) { showRenameActiveScheduleDialog() }
+
+            addOptionRow(
+                title = "Archive Current & Start New",
+                subtitle = "Save this schedule to Past Schedules & add next exam",
+                iconKind = "plus",
+                accentHex = "#FDE68A"
+            ) { showArchiveAndStartNewDialog() }
+        }
+
+        val dialogWrapper = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setPadding(0, dp(34), 0, 0)
+            clipChildren = false; clipToPadding = false
+            addView(sheet)
+        }
+        dlg.setContentView(dialogWrapper)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.68f)
+        }
+        dlg.show()
+        sheet.translationY = dp(220).toFloat()
+        sheet.alpha = 0f
+        sheet.animate().translationY(0f).alpha(1f).setDuration(210L).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /**
+     * Past Schedules (Exam Archive) Bottom Sheet — View all completed & archived exam date-sheets!
+     */
+    @SuppressLint("SetTextI18n")
+    private fun showPastExamSchedulesSheet() {
+        val dlg = Dialog(this)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val isAdmin = NovaCloudHub.isCurrentUserAdmin()
+        val subCol = Color.parseColor("#8B95AC")
+        val sheetH = (resources.displayMetrics.heightPixels * 0.78f).toInt()
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FC161D2D"), Color.parseColor("#FE0B0E17"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#44BAE6FD"))
+            }
+            setPadding(dp(18), dp(10), dp(18), dp(18))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sheetH)
+        }
+        sheet.addView(createDraggableSheetHandle(sheet, dlg, expandable = true, normalHeightPx = sheetH))
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        val hCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        hCol.addView(TextView(this).apply { text = "Past Schedules"; setTextColor(Color.WHITE); textSize = 19.5f; setTypeface(null, Typeface.BOLD) })
+        hCol.addView(TextView(this).apply { text = "Completed exam date-sheets saved automatically"; setTextColor(Color.parseColor("#BAE6FD")); textSize = 11f })
+        val btnX = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF")) }
+            addView(ImageView(this@MainActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                setImageDrawable(VectorGlyphDrawable("close", Color.WHITE, 2.2f))
+            })
+            setOnClickListener { dlg.dismiss() }
+        }
+        head.addView(hCol); head.addView(btnX)
+        sheet.addView(head)
+
+        val sc = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        sc.addView(listCol)
+        sheet.addView(sc)
+
+        val dateFmt = SimpleDateFormat("d MMM yyyy • h:mm a", Locale.ENGLISH)
+        val savedFmt = SimpleDateFormat("MMM yyyy", Locale.ENGLISH)
+
+        fun renderArchives() {
+            listCol.removeAllViews()
+            val archives = loadArchivedExamSchedules()
+            if (archives.isEmpty()) {
+                val emptyBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    background = makeBentoGlassBg(20, "#24FFFFFF", "#10FFFFFF")
+                    setPadding(dp(20), dp(28), dp(20), dp(28))
+                }
+                emptyBox.addView(TextView(this).apply {
+                    text = "No Past Schedules Yet"
+                    setTextColor(Color.WHITE); textSize = 15f; setTypeface(null, Typeface.BOLD)
+                })
+                emptyBox.addView(TextView(this).apply {
+                    text = "Once all papers of \"${getActiveExamScheduleName()}\" are finished (or archived by Admin), the full schedule automatically saves right here!"
+                    setTextColor(subCol); textSize = 12f; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
+                })
+                listCol.addView(emptyBox)
+                return
+            }
+
+            for (arch in archives) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeBentoGlassBg(20, "#30BAE6FD", "#14BAE6FD")
+                    setPadding(dp(14), dp(13), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+                }
+                val aHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val aCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                aCol.addView(TextView(this).apply { text = arch.name; setTextColor(Color.WHITE); textSize = 15f; setTypeface(null, Typeface.BOLD) })
+                aCol.addView(TextView(this).apply {
+                    val mTag = if (arch.savedAt > 0L) savedFmt.format(Date(arch.savedAt)) else "Archived"
+                    text = "${arch.items.size} Papers  •  Saved $mTag"
+                    setTextColor(Color.parseColor("#A7F3D0")); textSize = 10.8f
+                })
+                aHead.addView(aCol)
+                if (isAdmin) {
+                    val btnDel = TextView(this).apply {
+                        text = "Delete"; setTextColor(Color.parseColor("#FDA4AF")); textSize = 10.5f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#24FDA4AF")) }
+                        setPadding(dp(9), dp(5), dp(9), dp(5))
+                        setOnClickListener {
+                            val updated = loadArchivedExamSchedules().filterNot { it.id == arch.id }
+                            saveArchivedExamSchedulesLocal(updated)
+                            pushExamMetaToCloudAsync()
+                            renderArchives()
+                        }
+                    }
+                    aHead.addView(btnDel)
+                }
+                card.addView(aHead)
+
+                card.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(10); bottomMargin = dp(8) }
+                    setBackgroundColor(Color.parseColor("#16FFFFFF"))
+                })
+                for (p in arch.items) {
+                    val pRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(2), dp(5), dp(2), dp(5))
+                    }
+                    val (accCol, _, _) = resolveSubjectPastelPalette(p.subject)
+                    pRow.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(3), dp(22)).apply { marginEnd = dp(9) }
+                        background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(accCol) }
+                    })
+                    val pCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                    pCol.addView(TextView(this).apply { text = p.subject; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD) })
+                    pCol.addView(TextView(this).apply { text = dateFmt.format(Date(p.dateMillis)); setTextColor(subCol); textSize = 10.2f })
+                    pRow.addView(pCol)
+                    pRow.addView(TextView(this).apply {
+                        text = "Done ✓"; setTextColor(Color.parseColor("#A7F3D0")); textSize = 9.8f; setTypeface(null, Typeface.BOLD)
+                    })
+                    card.addView(pRow)
+                }
+                listCol.addView(card)
+            }
+        }
+        renderArchives()
+
+        if (isAdmin) {
+            val btnArchNow = TextView(this).apply {
+                text = "+ Archive Current Schedule Now"
+                setTextColor(Color.parseColor("#090D16")); textSize = 12.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#BAE6FD"))
+                ).apply { cornerRadius = dp(15).toFloat() }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                setOnClickListener {
+                    showArchiveAndStartNewDialog { renderArchives() }
+                }
+            }
+            applyTactileSpring(btnArchNow, 0.95f)
+            sheet.addView(btnArchNow)
+        }
+
+        dlg.setContentView(sheet)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, sheetH)
+            setDimAmount(0.70f)
+        }
+        dlg.show()
         sheet.translationY = dp(240).toFloat()
         sheet.alpha = 0f
         sheet.animate().translationY(0f).alpha(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
@@ -5388,17 +6260,25 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
-        titleCol.addView(TextView(this).apply {
-            text = "Exam Schedule"
+        val tvSchTitle = TextView(this).apply {
+            text = getActiveExamScheduleName()
             setTextColor(Color.WHITE)
-            textSize = 15.8f
+            textSize = 15.6f
             setTypeface(null, Typeface.BOLD)
-        })
-        titleCol.addView(TextView(this).apply {
-            text = "Tap any subject pill for live timer"
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val tvSchSub = TextView(this).apply {
+            text = "Exam Schedule • Tap pill for live timer"
             setTextColor(Color.parseColor("#8B95AC"))
-            textSize = 10.3f
-        })
+            textSize = 10.2f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        tvHomeExamScheduleTitle = tvSchTitle
+        tvHomeExamScheduleSub = tvSchSub
+        titleCol.addView(tvSchTitle)
+        titleCol.addView(tvSchSub)
 
         val countBadge = TextView(this).apply {
             text = "0 Left"
@@ -5436,9 +6316,25 @@ class MainActivity : AppCompatActivity() {
         applyTactileSpring(btnAdd, 0.92f)
         btnHomeAddExam = btnAdd
 
+        val btnExamMoreDots = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(6) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1DFFFFFF"))
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+            }
+            addView(ImageView(this@MainActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                setImageDrawable(VectorGlyphDrawable("more_dots", Color.WHITE, 2.0f))
+            })
+            setOnClickListener { showExamScheduleOptionsSheet() }
+        }
+        applyTactileSpring(btnExamMoreDots, 0.88f)
+
         topRow.addView(titleCol)
         topRow.addView(countBadge)
         topRow.addView(btnAdd)
+        topRow.addView(btnExamMoreDots)
         card.addView(topRow)
 
         card.addView(View(this).apply {
@@ -5464,6 +6360,7 @@ class MainActivity : AppCompatActivity() {
         newsSlotRefreshers.add(homeNewsRefresh)
         homeInner.addView(homeNewsView, safeIdx)
         homeInner.addView(card, (safeIdx + 1).coerceIn(0, homeInner.childCount))
+        attachExamMetaCloudSyncIfNeeded()
         renderHomeExamSheetList(force = true)
     }
 
@@ -5478,7 +6375,29 @@ class MainActivity : AppCompatActivity() {
         val upcomingItems = rawItems.filter { it.dateMillis > now }
         val doneItems = rawItems.filter { it.dateMillis <= now }
 
+        val activeSchedName = getActiveExamScheduleName()
+        tvHomeExamScheduleTitle?.text = activeSchedName
+        val archivedTotal = loadArchivedExamSchedules().size
+        tvHomeExamScheduleSub?.text = if (archivedTotal > 0) {
+            "Exam Schedule • $archivedTotal past saved (⋮)"
+        } else {
+            "Exam Schedule • Tap pill for live timer"
+        }
         tvHomeExamCountBadge?.text = if (rawItems.isEmpty()) "0 Papers" else "${upcomingItems.size} Left"
+
+        // Auto-Archive finished schedule snapshot once all papers in it are completed!
+        if (rawItems.isNotEmpty() && upcomingItems.isEmpty()) {
+            val doneSig = rawItems.joinToString("|") { "${it.subject}:${it.dateMillis}" }
+            val existingArch = loadArchivedExamSchedules()
+            val savedBefore = existingArch.any { a ->
+                a.items.sortedBy { it.dateMillis }.joinToString("|") { "${it.subject}:${it.dateMillis}" } == doneSig
+            }
+            if (!savedBefore) {
+                existingArch.add(0, ArchivedExamSchedule("arch_${System.currentTimeMillis()}", activeSchedName, now, rawItems))
+                saveArchivedExamSchedulesLocal(existingArch)
+                if (isAdminNow) pushExamMetaToCloudAsync()
+            }
+        }
 
         val minuteBucket = now / 60_000L
         val sig = "$isAdminNow|$examDoneExpanded|$minuteBucket|" + rawItems.joinToString(";") { "${it.id}:${it.subject}:${it.dateMillis}" }
@@ -6286,51 +7205,39 @@ class MainActivity : AppCompatActivity() {
         profTop.addView(profTextCol)
         profileCard.addView(profTop)
 
-        // Clickable Member ID + Email Bar (Box 1 ends cleanly right after ID!)
+        // Clickable Member ID + Email Bar (NO "#" + Animated Fill-Sweep & Checkmark Copy Pill!)
         val idStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(13).toFloat()
-                setColor(Color.parseColor("#18FFFFFF"))
-                setStroke(dp(1), Color.parseColor("#26BAE6FD"))
+                setColor(Color.parseColor("#16FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#24BAE6FD"))
             }
-            setPadding(dp(10), dp(7), dp(9), dp(7))
+            setPadding(dp(10), dp(7), dp(8), dp(7))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(11) }
-            setOnClickListener {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("NovaPulse ID", memberIdCode))
-                Toast.makeText(this@MainActivity, "Copied ID #$memberIdCode!", Toast.LENGTH_SHORT).show()
-            }
         }
-        applyTactileSpring(idStrip, 0.96f)
         val idCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
         }
-        idCol.addView(TextView(this).apply {
-            text = "ID  #$memberIdCode"
-            setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.04f
-        })
         if (userEmail.isNotBlank()) {
             idCol.addView(TextView(this).apply {
                 text = userEmail
-                setTextColor(Color.parseColor("#9DA8BF")); textSize = 9.6f
+                setTextColor(Color.parseColor("#CBD5E1")); textSize = 10f
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+        } else {
+            idCol.addView(TextView(this).apply {
+                text = "NovaPulse Member"
+                setTextColor(Color.parseColor("#9DA8BF")); textSize = 10f
             })
         }
         idStrip.addView(idCol)
-        idStrip.addView(TextView(this).apply {
-            text = "COPY"
-            setTextColor(Color.parseColor("#090D16")); textSize = 8.8f; setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#BAE6FD"))
-            }
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-        })
+        idStrip.addView(makeAnimatedIdCopyPill(memberIdCode, compact = true))
         profileCard.addView(idStrip)
 
         // Bio Tagline cleanly removed from Sidebar (kept hidden for safe binding)
@@ -6936,6 +7843,95 @@ class MainActivity : AppCompatActivity() {
                     setOnClickListener { openAdminPremiumManager() }
                 }
                 adminScrollCol.addView(btnPremMgr, 0)
+
+                // Inject Admin Exam Schedule Name & Past-Schedules Archive Manager right below Give Premium!
+                val examAdminCard = LinearLayout(this).apply {
+                    tag = "admin_exam_schedule_mgr_card"
+                    orientation = LinearLayout.VERTICAL
+                    background = makeBentoGlassBg(20, "#44BAE6FD", "#16BAE6FD")
+                    setPadding(dp(14), dp(13), dp(14), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(12) }
+                }
+                examAdminCard.addView(TextView(this).apply {
+                    text = "EXAM SCHEDULE & ARCHIVE MANAGER"
+                    setTextColor(Color.parseColor("#BAE6FD"))
+                    textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.11f
+                })
+                examAdminCard.addView(TextView(this).apply {
+                    text = "Set active exam name (e.g. 1st Pre-Board, 2nd Pre-Board, Board Final) & archive old schedules."
+                    setTextColor(Color.parseColor("#9DA8BF"))
+                    textSize = 10.8f; setPadding(0, dp(3), 0, dp(9))
+                })
+                val etAdminExamName = EditText(this).apply {
+                    hint = "Active Schedule Name (e.g. 1st Pre-Board Exam)"
+                    setText(getActiveExamScheduleName())
+                    setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#64748B")); textSize = 12.8f
+                    setSingleLine(true)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#18FFFFFF")); setStroke(dp(1), Color.parseColor("#35BAE6FD"))
+                    }
+                    setPadding(dp(13), dp(10), dp(13), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                }
+                examAdminCard.addView(etAdminExamName)
+
+                val admRow1 = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                }
+                val btnSaveExamName = TextView(this).apply {
+                    text = "Save Exam Name"; setTextColor(Color.parseColor("#090D16")); textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#BAE6FD")) }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(7) }
+                    setOnClickListener {
+                        val nm = etAdminExamName.text.toString().trim()
+                        if (nm.isNotBlank()) {
+                            setActiveExamScheduleNameLocal(nm)
+                            pushExamMetaToCloudAsync()
+                            renderHomeExamSheetList(force = true)
+                            Toast.makeText(this@MainActivity, "Active schedule synced: $nm", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                val btnAdmAddPaper = TextView(this).apply {
+                    text = "+ Add Paper"; setTextColor(Color.WHITE); textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#35FFFFFF")) }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
+                    setOnClickListener { showAddExamSheetDialog() }
+                }
+                applyTactileSpring(btnSaveExamName, 0.94f); applyTactileSpring(btnAdmAddPaper, 0.94f)
+                admRow1.addView(btnSaveExamName); admRow1.addView(btnAdmAddPaper)
+                examAdminCard.addView(admRow1)
+
+                val admRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val btnAdmArchive = TextView(this).apply {
+                    text = "Archive & Start New"; setTextColor(Color.parseColor("#FDE68A")); textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#24FDE68A")); setStroke(dp(1), Color.parseColor("#48FDE68A")) }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(7) }
+                    setOnClickListener {
+                        showArchiveAndStartNewDialog {
+                            etAdminExamName.setText(getActiveExamScheduleName())
+                        }
+                    }
+                }
+                val btnAdmViewOld = TextView(this).apply {
+                    text = "Past Schedules"; setTextColor(Color.parseColor("#A7F3D0")); textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#22A7F3D0")); setStroke(dp(1), Color.parseColor("#44A7F3D0")) }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
+                    setOnClickListener { showPastExamSchedulesSheet() }
+                }
+                applyTactileSpring(btnAdmArchive, 0.94f); applyTactileSpring(btnAdmViewOld, 0.94f)
+                admRow2.addView(btnAdmArchive); admRow2.addView(btnAdmViewOld)
+                examAdminCard.addView(admRow2)
+
+                adminScrollCol.addView(examAdminCard, 1)
             }
         } catch (_: Throwable) {
         }
@@ -10397,17 +11393,15 @@ class MainActivity : AppCompatActivity() {
         }
         tvSettingsAccountSummary = tvAccSummary
         accInfoCol.addView(tvAccSummary)
-        accInfoCol.addView(TextView(this).apply {
-            text = "ID #$memberIdCode  •  Tap avatar to change"
-            setTextColor(Color.parseColor(pastelSky))
-            textSize = 10.2f
-            setPadding(0, dp(3), 0, 0)
-            setOnClickListener {
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("NovaPulse ID", memberIdCode))
-                Toast.makeText(this@MainActivity, "Copied ID #$memberIdCode!", Toast.LENGTH_SHORT).show()
+        val accIdRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
             }
-        })
+        }
+        accIdRow.addView(makeAnimatedIdCopyPill(memberIdCode, compact = true))
+        accInfoCol.addView(accIdRow)
 
         val tvRole = TextView(this).apply {
             text = "MEMBER"
@@ -10465,11 +11459,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Toggle A: Sirf Music App Chalao (Only Music Mode — Prominence Preserved!)
+        // Toggle A: Sirf Music App Chalao (Only Music Mode — Live-Synced with NovaMusic!)
         val swOnlyMusic = SwitchCompat(this).apply {
             isChecked = isOnlyMusicModeEnabled()
-            setOnCheckedChangeListener { _, checked -> setOnlyMusicModeEnabled(checked) }
+            setOnCheckedChangeListener { _, checked ->
+                if (syncingSettingsSwitches) return@setOnCheckedChangeListener
+                setOnlyMusicModeEnabled(checked)
+            }
         }
+        swSettingsOnlyMusicRef = swOnlyMusic
         togglesCard.addView(
             makeToggleSubRow(
                 title = "Sirf Music App Chalao",
@@ -10481,13 +11479,15 @@ class MainActivity : AppCompatActivity() {
         )
         togglesCard.addView(makeHairline())
 
-        // Toggle B: Medical / B.Sc. Mode Switch (Clean Toggle right where it belongs!)
+        // Toggle B: Medical / B.Sc. Mode Switch
         val swMedicalMode = SwitchCompat(this).apply {
             isChecked = isMedicalMode()
             setOnCheckedChangeListener { _, checked ->
+                if (syncingSettingsSwitches) return@setOnCheckedChangeListener
                 applyAppMode(if (checked) PrefsManager.MODE_MEDICAL else PrefsManager.MODE_BOARD)
             }
         }
+        swSettingsMedicalRef = swMedicalMode
         togglesCard.addView(
             makeToggleSubRow(
                 title = "Medical / B.Sc. Study Mode",
@@ -10499,14 +11499,23 @@ class MainActivity : AppCompatActivity() {
         )
         togglesCard.addView(makeHairline())
 
-        // Toggle C: Auto-Restart Pill After Reboot (Uses bound switchAutoBoot!)
+        // Toggle C: Auto-Restart Pill After Reboot (Fresh compact SwitchCompat matching all 4 toggles identically!)
+        val swAutoBootClean = SwitchCompat(this).apply {
+            isChecked = prefs.autoStartOnBoot
+            setOnCheckedChangeListener { _, checked ->
+                if (syncingSettingsSwitches) return@setOnCheckedChangeListener
+                prefs.autoStartOnBoot = checked
+                switchAutoBoot.isChecked = checked
+            }
+        }
+        swSettingsAutoBootRef = swAutoBootClean
         togglesCard.addView(
             makeToggleSubRow(
                 title = "Auto-Restart Floating Pill",
                 subtitle = "Keep floating pill alive automatically after phone reboot",
                 iconKind = "floating_pill",
                 accentHex = pastelSky,
-                switchView = switchAutoBoot
+                switchView = swAutoBootClean
             )
         )
         togglesCard.addView(makeHairline())
@@ -10515,11 +11524,13 @@ class MainActivity : AppCompatActivity() {
         val swQuickAwake = SwitchCompat(this).apply {
             isChecked = prefs.keepScreenAwake
             setOnCheckedChangeListener { _, checked ->
+                if (syncingSettingsSwitches) return@setOnCheckedChangeListener
                 prefs.keepScreenAwake = checked
                 switchKeepAwake.isChecked = checked
                 notifyOverlayRefresh()
             }
         }
+        swSettingsKeepAwakeRef = swQuickAwake
         togglesCard.addView(
             makeToggleSubRow(
                 title = "Keep Screen Always ON",
@@ -12995,109 +14006,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openGoogleAction(mode: String) {
-        val gPkg = "com.google.android.googlequicksearchbox"
-        try {
-            when (mode) {
-                "voice" -> {
-                    val voiceCandidates = listOf(
-                        Intent(Intent.ACTION_MAIN).apply {
-                            component = ComponentName(gPkg, "$gPkg.VoiceSearchActivity")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                        },
-                        Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
-                            setPackage(gPkg)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(Intent.ACTION_VOICE_COMMAND).apply {
-                            setPackage(gPkg)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(Intent.ACTION_VOICE_COMMAND).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(Intent.ACTION_ASSIST).apply {
-                            setPackage(gPkg)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                    for (cand in voiceCandidates) {
-                        if (tryStartExportedExternalIntent(cand)) {
-                            finishRelaySafely()
-                            return
-                        }
-                    }
-                    // Guaranteed Native Android Speech Recognizer -> auto-searches Google with spoken words!
-                    try {
-                        val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search Google...")
-                        }
-                        voiceSearchFallbackLauncher.launch(recIntent)
-                        return
-                    } catch (_: Throwable) {
-                    }
-                    val gApp = packageManager.getLaunchIntentForPackage(gPkg)
-                    if (gApp != null) startActivity(gApp)
-                    else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
-                    finishRelaySafely()
-                }
-                "lens" -> {
-                    val lensCandidates = listOfNotNull(
-                        packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(Intent.ACTION_MAIN).apply {
-                            component = ComponentName(gPkg, "com.google.android.apps.search.lens.LensExportedActivity")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
-                            setPackage(gPkg)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(Intent.ACTION_MAIN).apply {
-                            component = ComponentName(gPkg, "com.google.android.apps.lens.MainActivity")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        },
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/")).apply {
-                            setPackage("com.android.chrome")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                    for (cand in lensCandidates) {
-                        if (tryStartExportedExternalIntent(cand)) {
-                            finishRelaySafely()
-                            return
-                        }
-                    }
-                    // Guaranteed Web Google Lens fallback (never dead-ends!)
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/upload")).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })
-                    finishRelaySafely()
-                }
-                else -> {
-                    val searchCand = Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
-                        setPackage(gPkg)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    }
-                    if (!tryStartExportedExternalIntent(searchCand)) {
-                        val gApp = packageManager.getLaunchIntentForPackage(gPkg)
-                        if (gApp != null) startActivity(gApp)
-                        else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
-                    }
-                    finishRelaySafely()
-                }
-            }
-        } catch (_: Exception) {
-            Toast.makeText(this, "Could not launch Google", Toast.LENGTH_SHORT).show()
+        val done = launchGoogleExternalDirect(mode)
+        if (done) {
+            try { moveTaskToBack(true) } catch (_: Throwable) {}
         }
     }
 
@@ -14267,6 +15178,7 @@ class MainActivity : AppCompatActivity() {
             updatePermissionBadge("battery", hasBattery)
             switchAutoBoot.isChecked = prefs.autoStartOnBoot
         }
+        syncSettingsQuickSwitches()
 
         if (etManualCity.text.isNullOrEmpty() && prefs.manualCity.isNotEmpty()) etManualCity.setText(prefs.manualCity)
         if (etDevName.text.isNullOrEmpty()) {

@@ -6309,6 +6309,211 @@ class MainActivity : AppCompatActivity() {
                 examAdminCard.addView(admRow2)
 
                 adminScrollCol.addView(examAdminCard, 1)
+
+                // Inject Admin AI Lyrics Engine Config Card (Groq / GPT-OSS, All Models Picker, Zero Key Exposure!)
+                val aiCfgInit = NovaMusicEngine.getActiveAiLyricsConfig(this)
+                val aiAdminCard = LinearLayout(this).apply {
+                    tag = "admin_ai_lyrics_cfg_card"
+                    orientation = LinearLayout.VERTICAL
+                    background = makeBentoGlassBg(20, "#55C084FC", "#18A855F7")
+                    setPadding(dp(14), dp(13), dp(14), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(12) }
+                }
+                val aiHeadRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val aiTitleCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                aiTitleCol.addView(TextView(this).apply {
+                    text = "AI LYRICS SEARCH ENGINE"
+                    setTextColor(Color.parseColor("#E9D5FF")); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+                })
+                val tvAiAdminStatus = TextView(this).apply {
+                    text = if (aiCfgInit.apiKey.isNotBlank() && aiCfgInit.enabled) {
+                        "LIVE • ${aiCfgInit.model}"
+                    } else if (!aiCfgInit.enabled) {
+                        "DISABLED GLOBALLY"
+                    } else {
+                        "NOT CONFIGURED — Tap Save to push"
+                    }
+                    setTextColor(if (aiCfgInit.apiKey.isNotBlank() && aiCfgInit.enabled) Color.parseColor("#4ADE80") else Color.parseColor("#FDE68A"))
+                    textSize = 11.2f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(2), 0, 0)
+                }
+                aiTitleCol.addView(tvAiAdminStatus)
+                val swAiEnabled = SwitchCompat(this).apply {
+                    isChecked = aiCfgInit.enabled
+                }
+                aiHeadRow.addView(aiTitleCol)
+                aiHeadRow.addView(swAiEnabled)
+                aiAdminCard.addView(aiHeadRow)
+
+                val keyRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(9); bottomMargin = dp(7)
+                    }
+                }
+                var keyVisible = false
+                val etAdminAiKey = EditText(this).apply {
+                    hint = "Paste Groq / OpenAI API Key (gsk_...)"
+                    setHintTextColor(Color.parseColor("#7D8597"))
+                    setText(aiCfgInit.apiKey)
+                    setTextColor(Color.WHITE); textSize = 12.5f; setSingleLine(true)
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#18000000")); setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                    }
+                    setPadding(dp(11), dp(9), dp(11), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                }
+                val btnToggleKey = TextView(this).apply {
+                    text = "Show"; setTextColor(Color.parseColor("#E9D5FF")); textSize = 11f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#24FFFFFF")) }
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    setOnClickListener {
+                        keyVisible = !keyVisible
+                        etAdminAiKey.inputType = if (keyVisible) {
+                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        } else {
+                            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        }
+                        etAdminAiKey.setSelection(etAdminAiKey.text.length)
+                        text = if (keyVisible) "Hide" else "Show"
+                    }
+                }
+                keyRow.addView(etAdminAiKey); keyRow.addView(btnToggleKey)
+                aiAdminCard.addView(keyRow)
+
+                val etAdminAiBaseUrl = EditText(this).apply {
+                    hint = "Base URL (https://api.groq.com/openai/v1)"
+                    setHintTextColor(Color.parseColor("#7D8597"))
+                    setText(aiCfgInit.baseUrl)
+                    setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.8f; setSingleLine(true)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#18000000")); setStroke(dp(1), Color.parseColor("#28FFFFFF"))
+                    }
+                    setPadding(dp(11), dp(8), dp(11), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                }
+                aiAdminCard.addView(etAdminAiBaseUrl)
+
+                var selectedAiModel = aiCfgInit.model.ifBlank { "openai/gpt-oss-120b" }
+                val modelRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                }
+                val tvSelectedModel = TextView(this).apply {
+                    text = "Model: $selectedAiModel"
+                    setTextColor(Color.WHITE); textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#221ED760")); setStroke(dp(1), Color.parseColor("#441ED760")) }
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                }
+                val btnPickAllModels = TextView(this).apply {
+                    text = "All Models ▾"; setTextColor(Color.parseColor("#0B0C10")); textSize = 11.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#C084FC")) }
+                    setPadding(dp(11), dp(9), dp(11), dp(9))
+                    setOnClickListener {
+                        val kNow = etAdminAiKey.text.toString().trim()
+                        val uNow = etAdminAiBaseUrl.text.toString().trim()
+                        tvAiAdminStatus.text = "Fetching all available models..."
+                        NovaMusicEngine.fetchAvailableAiModels(kNow, uNow) { models, err ->
+                            if (err != null) {
+                                tvAiAdminStatus.text = "Showing built-in models ($err)"
+                            } else {
+                                tvAiAdminStatus.text = "Loaded ${models.size} live models!"
+                            }
+                            val arr = models.toTypedArray()
+                            val checkedIdx = models.indexOf(selectedAiModel).coerceAtLeast(0)
+                            AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Select AI Model (${models.size} available)")
+                                .setSingleChoiceItems(arr, checkedIdx) { dlg, which ->
+                                    selectedAiModel = models[which]
+                                    tvSelectedModel.text = "Model: $selectedAiModel"
+                                    dlg.dismiss()
+                                }
+                                .setNeutralButton("Custom Model") { _, _ ->
+                                    val etCustom = EditText(this@MainActivity).apply {
+                                        hint = "e.g. openai/gpt-oss-120b"
+                                        setText(selectedAiModel)
+                                        setSingleLine(true)
+                                    }
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Enter Custom Model ID")
+                                        .setView(etCustom)
+                                        .setPositiveButton("Use") { _, _ ->
+                                            val cm = etCustom.text.toString().trim()
+                                            if (cm.isNotBlank()) {
+                                                selectedAiModel = cm
+                                                tvSelectedModel.text = "Model: $selectedAiModel"
+                                            }
+                                        }
+                                        .setNegativeButton("Cancel", null)
+                                        .show()
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        }
+                    }
+                }
+                applyTactileSpring(btnPickAllModels, 0.94f)
+                modelRow.addView(tvSelectedModel); modelRow.addView(btnPickAllModels)
+                aiAdminCard.addView(modelRow)
+
+                val aiBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val btnTestAi = TextView(this).apply {
+                    text = "Test (Khairiyat)"; setTextColor(Color.parseColor("#E9D5FF")); textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#26A855F7")); setStroke(dp(1), Color.parseColor("#55C084FC")) }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f).apply { marginEnd = dp(7) }
+                    setOnClickListener {
+                        tvAiAdminStatus.text = "Testing AI on Khairiyat lyrics..."
+                        NovaMusicEngine.testAiLyricsConfig(
+                            etAdminAiKey.text.toString(),
+                            selectedAiModel,
+                            etAdminAiBaseUrl.text.toString()
+                        ) { ok, msg ->
+                            tvAiAdminStatus.text = msg
+                            tvAiAdminStatus.setTextColor(Color.parseColor(if (ok) "#4ADE80" else "#FCA5A5"))
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                val btnPushAi = TextView(this).apply {
+                    text = "Save & Push Live"; setTextColor(Color.parseColor("#0B0C10")); textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#C084FC"), Color.parseColor("#34D399"))
+                    ).apply { cornerRadius = dp(13).toFloat() }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f)
+                    setOnClickListener {
+                        tvAiAdminStatus.text = "Pushing AI config to Firebase..."
+                        NovaMusicEngine.publishGlobalAiLyricsConfig(
+                            context = this@MainActivity,
+                            apiKey = etAdminAiKey.text.toString(),
+                            model = selectedAiModel,
+                            baseUrl = etAdminAiBaseUrl.text.toString(),
+                            enabled = swAiEnabled.isChecked
+                        ) { ok, msg ->
+                            tvAiAdminStatus.text = msg
+                            tvAiAdminStatus.setTextColor(Color.parseColor(if (ok) "#4ADE80" else "#FCA5A5"))
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                applyTactileSpring(btnTestAi, 0.94f); applyTactileSpring(btnPushAi, 0.94f)
+                aiBtnRow.addView(btnTestAi); aiBtnRow.addView(btnPushAi)
+                aiAdminCard.addView(aiBtnRow)
+
+                adminScrollCol.addView(aiAdminCard, 2)
             }
         } catch (_: Throwable) {
         }
@@ -10976,9 +11181,32 @@ class MainActivity : AppCompatActivity() {
             textSize = 12f
             setPadding(0, dp(8), 0, 0)
         }
+        val btnOpenAiCfg = TextView(this).apply {
+            val aiNow = NovaMusicEngine.getActiveAiLyricsConfig(this@MainActivity)
+            text = if (aiNow.apiKey.isNotBlank() && aiNow.enabled) {
+                "✦ AI Lyrics Engine: ${aiNow.model}  (Tap to Edit)"
+            } else {
+                "✦ Configure AI Lyrics Engine (Groq / GPT-OSS)"
+            }
+            setTextColor(Color.parseColor("#E9D5FF"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#2A7C3AED"))
+                setStroke(dp(1), Color.parseColor("#66C084FC"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            }
+            setOnClickListener { showAdminAiLyricsDialog() }
+        }
         layout.addView(info)
         layout.addView(etUrl)
         layout.addView(tvTestStatus)
+        layout.addView(btnOpenAiCfg)
 
         val dlg = AlertDialog.Builder(this)
             .setTitle("Global Music API (Admin)")
@@ -11015,6 +11243,113 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dlg.show()
+    }
+
+    private fun showAdminAiLyricsDialog() {
+        if (!NovaCloudHub.isCurrentUserAdmin()) {
+            Toast.makeText(this, "Admin access required", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cur = NovaMusicEngine.getActiveAiLyricsConfig(this)
+        var pickedModel = cur.model.ifBlank { "openai/gpt-oss-120b" }
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val tvNote = TextView(this).apply {
+            text = "Stored securely in Firebase (never in APK). Syncs globally to all users for 5+ word AI Lyrics Search."
+            textSize = 11.8f
+        }
+        val swOn = SwitchCompat(this).apply {
+            text = "Enable AI Lyrics Search Globally"
+            isChecked = cur.enabled
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val etKey = EditText(this).apply {
+            hint = "Groq / OpenAI API Key (gsk_...)"
+            setText(cur.apiKey)
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val etBase = EditText(this).apply {
+            hint = "https://api.groq.com/openai/v1"
+            setText(cur.baseUrl)
+            setSingleLine(true)
+        }
+        val tvModelNow = TextView(this).apply {
+            text = "Selected Model: $pickedModel"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val tvStatus = TextView(this).apply {
+            text = if (cur.apiKey.isNotBlank()) "Status: Ready ($pickedModel)" else "Status: API key not set"
+            textSize = 11.8f
+            setPadding(0, dp(6), 0, dp(4))
+        }
+        val btnModels = TextView(this).apply {
+            text = "Load & Pick From All Available Models ▾"
+            setTextColor(Color.parseColor("#0B0C10"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#C084FC")) }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            setOnClickListener {
+                tvStatus.text = "Fetching live models..."
+                NovaMusicEngine.fetchAvailableAiModels(etKey.text.toString(), etBase.text.toString()) { models, err ->
+                    tvStatus.text = if (err == null) "Loaded ${models.size} live models!" else "Built-in models ($err)"
+                    val arr = models.toTypedArray()
+                    val idx = models.indexOf(pickedModel).coerceAtLeast(0)
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Choose AI Model (${models.size})")
+                        .setSingleChoiceItems(arr, idx) { d2, w ->
+                            pickedModel = models[w]
+                            tvModelNow.text = "Selected Model: $pickedModel"
+                            d2.dismiss()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+        }
+        col.addView(tvNote); col.addView(swOn); col.addView(etKey); col.addView(etBase)
+        col.addView(tvModelNow); col.addView(btnModels); col.addView(tvStatus)
+
+        val d = AlertDialog.Builder(this)
+            .setTitle("AI Lyrics Engine (Admin)")
+            .setView(col)
+            .setPositiveButton("Save & Push Live", null)
+            .setNeutralButton("Test (Khairiyat)", null)
+            .setNegativeButton("Close", null)
+            .create()
+
+        d.setOnShowListener {
+            d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                tvStatus.text = "Testing AI on Khairiyat lyrics..."
+                NovaMusicEngine.testAiLyricsConfig(etKey.text.toString(), pickedModel, etBase.text.toString()) { _, msg ->
+                    tvStatus.text = msg
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+            d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                tvStatus.text = "Pushing to Firebase..."
+                NovaMusicEngine.publishGlobalAiLyricsConfig(
+                    this,
+                    etKey.text.toString(),
+                    pickedModel,
+                    etBase.text.toString(),
+                    swOn.isChecked
+                ) { ok, msg ->
+                    tvStatus.text = msg
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    if (ok) d.dismiss()
+                }
+            }
+        }
+        d.show()
     }
 
     // ================= LEGACY STUDY LISTENERS (KEPT SAFE FOR XML) =================

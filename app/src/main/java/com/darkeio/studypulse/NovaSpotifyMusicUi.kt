@@ -202,7 +202,8 @@ class NovaSpotifyMusicUi(
     private lateinit var miniPlaySpinner: NovaSpiralLoaderView
     private lateinit var miniProgressFill: View
     private lateinit var miniProgressTrack: FrameLayout
-    private data class NavTabHolder(val indicator: View, val icon: ImageView, val label: TextView)
+    private data class NavTabHolder(val slot: View, val indicator: View, val icon: ImageView, val label: TextView)
+    private var spBottomBarLinear: LinearLayout? = null
     private val navTabs = LinkedHashMap<Int, NavTabHolder>()
 
     // Anchored Glassmorphism 3-Dots Popup Layer
@@ -264,8 +265,9 @@ class NovaSpotifyMusicUi(
     private data class SpRowHolder(
         val trackId: String,
         val titleTv: TextView,
-        val eqDot: View,
-        val rowBg: GradientDrawable
+        val eqBars: NovaMotionEngine.LiveEqBarsView,
+        val rowBg: GradientDrawable,
+        val rowView: View
     )
 
     private val homeRowHolders = LinkedHashMap<String, SpRowHolder>()
@@ -2017,8 +2019,10 @@ class NovaSpotifyMusicUi(
                 textSize = 15f
                 setPadding(dp(10), dp(6), dp(6), dp(6))
                 setOnClickListener {
-                    NovaSpotifyTasteEngine.removeSearchHistoryAt(activity, idx)
-                    renderSearchHistory()
+                    NovaMotionEngine.snapDelete(activity, row, SP_GREEN) {
+                        NovaSpotifyTasteEngine.removeSearchHistoryAt(activity, idx)
+                        renderSearchHistory()
+                    }
                 }
             }
             row.addView(tCol)
@@ -3242,7 +3246,15 @@ class NovaSpotifyMusicUi(
                     textSize = 14f
                     setPadding(dp(12), dp(8), dp(6), dp(8))
                     setOnClickListener {
-                        NovaSpotifyTasteEngine.removeTrackFromOwnerPlaylist(activity, e.id)
+                        NovaMotionEngine.snapDelete(activity, row, Color.parseColor("#F87171")) {
+                            NovaSpotifyTasteEngine.removeTrackFromOwnerPlaylist(activity, e.id)
+                            NovaMotionEngine.showGlassToast(
+                                activity = activity,
+                                message = "Removed from Owner Playlist",
+                                accentColor = SP_GREEN,
+                                bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 148 else 96
+                            )
+                        }
                     }
                 })
             }
@@ -4668,9 +4680,9 @@ class NovaSpotifyMusicUi(
                 }
             }
             val titleRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            val eqDot = ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(5) }
-                setImageDrawable(glyph("eq_bars", SP_GREEN))
+            val eqBars = NovaMotionEngine.LiveEqBarsView(activity, SP_GREEN).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(13), dp(12)).apply { marginEnd = dp(6) }
+                isPlayingLive = isNow && NovaMusicEngine.isPlaying
                 visibility = if (isNow) View.VISIBLE else View.GONE
             }
             val tvTitle = TextView(activity).apply {
@@ -4682,7 +4694,7 @@ class NovaSpotifyMusicUi(
                 ellipsize = TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            titleRow.addView(eqDot)
+            titleRow.addView(eqBars)
             titleRow.addView(tvTitle)
 
             val lang = NovaSpotifyTasteEngine.detectLanguage(track.title, track.artist)
@@ -4708,9 +4720,15 @@ class NovaSpotifyMusicUi(
                     layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
                     setImageDrawable(glyph("plus", Color.parseColor("#E4E4E7")))
                 })
-                setOnClickListener {
+                setOnClickListener { anchorBtn ->
                     val pos = NovaSpotifyTasteEngine.addToQueue(track)
-                    Toast.makeText(activity, "Added to Queue (#$pos): ${track.title}", Toast.LENGTH_SHORT).show()
+                    NovaMotionEngine.flyDotToTarget(anchorBtn, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+                    NovaMotionEngine.showGlassToast(
+                        activity = activity,
+                        message = "Queued #$pos • ${track.title}",
+                        accentColor = SP_GREEN,
+                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 148 else 96
+                    )
                 }
             }
             applySmoothSpring(btnAddQ, 0.86f)
@@ -4735,17 +4753,29 @@ class NovaSpotifyMusicUi(
             row.addView(tCol)
             row.addView(btnAddQ)
             row.addView(btnMore)
+            NovaMotionEngine.attachSwipeToQueue(row) {
+                val pos = NovaSpotifyTasteEngine.addToQueue(track)
+                NovaMotionEngine.flyDotToTarget(iv, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+                NovaMotionEngine.showGlassToast(
+                    activity = activity,
+                    message = "Queued #$pos • ${track.title}",
+                    accentColor = SP_GREEN,
+                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 148 else 96
+                )
+            }
             container.addView(row)
 
-            holderMap[track.id] = SpRowHolder(track.id, tvTitle, eqDot, rowBg)
+            holderMap[track.id] = SpRowHolder(track.id, tvTitle, eqBars, rowBg, row)
         }
     }
 
     private fun patchRowsInPlace(map: LinkedHashMap<String, SpRowHolder>, activeId: String?) {
+        val engPlaying = NovaMusicEngine.isPlaying
         for ((id, h) in map) {
             val active = id == activeId
             h.titleTv.setTextColor(if (active) SP_GREEN else Color.WHITE)
-            h.eqDot.visibility = if (active) View.VISIBLE else View.GONE
+            h.eqBars.visibility = if (active) View.VISIBLE else View.GONE
+            h.eqBars.isPlayingLive = active && engPlaying
             h.rowBg.setColor(if (active) Color.parseColor("#1D1ED760") else Color.parseColor("#12141B"))
             h.rowBg.setStroke(dp(1), Color.parseColor(if (active) "#441ED760" else "#12FFFFFF"))
         }
@@ -5089,9 +5119,26 @@ class NovaSpotifyMusicUi(
         }
         if (!insidePlaylistId.isNullOrBlank()) {
             addMenuAction("trash", "Remove from Playlist", Color.parseColor("#F87171")) {
-                NovaSpotifyTasteEngine.removeTrackFromUserPlaylist(activity, insidePlaylistId, track.id)
-                renderLibraryContent()
-                Toast.makeText(activity, "Removed from playlist", Toast.LENGTH_SHORT).show()
+                val targetRow = libRowHolders[track.id]?.rowView
+                val doRemove = {
+                    NovaSpotifyTasteEngine.removeTrackFromUserPlaylist(activity, insidePlaylistId, track.id)
+                    renderLibraryContent()
+                    NovaMotionEngine.showGlassToast(
+                        activity = activity,
+                        message = "Removed from playlist",
+                        accentColor = Color.parseColor("#F87171"),
+                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 148 else 96,
+                        undoLabel = "Undo"
+                    ) {
+                        NovaSpotifyTasteEngine.addTrackToUserPlaylist(activity, insidePlaylistId, track)
+                        renderLibraryContent()
+                    }
+                }
+                if (targetRow != null && targetRow.isAttachedToWindow) {
+                    NovaMotionEngine.snapDelete(activity, targetRow, Color.parseColor("#F87171")) { doRemove() }
+                } else {
+                    doRemove()
+                }
             }
         }
         if (track.artist.isNotBlank() && !track.artist.equals("Local Audio", true)) {
@@ -5343,7 +5390,18 @@ class NovaSpotifyMusicUi(
                     NovaSpotifyTasteEngine.moveDownInManualQueue(idx)
                 }
                 val btnDel = makeQueueIconBtn("trash", Color.parseColor("#F87171")) {
-                    NovaSpotifyTasteEngine.removeFromManualQueue(idx)
+                    NovaMotionEngine.snapDelete(activity, row, Color.parseColor("#F87171")) {
+                        NovaSpotifyTasteEngine.removeFromManualQueue(idx)
+                        NovaMotionEngine.showGlassToast(
+                            activity = activity,
+                            message = "Removed from Queue",
+                            accentColor = SP_GREEN,
+                            bottomClearanceDp = 36,
+                            undoLabel = "Undo"
+                        ) {
+                            NovaSpotifyTasteEngine.playNextInQueue(t)
+                        }
+                    }
                 }
 
                 row.addView(iv); row.addView(col); row.addView(btnUp); row.addView(btnDown); row.addView(btnDel)
@@ -5549,10 +5607,19 @@ class NovaSpotifyMusicUi(
                 val liked = prefs.toggleLikedTrack(t)
                 NovaSpotifyTasteEngine.recordExplicitLike(activity, t, liked)
                 ivNpHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else Color.WHITE))
-                ivNpHeart.animate().scaleX(1.24f).scaleY(1.24f).setDuration(110L).withEndAction {
-                    ivNpHeart.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
-                }.start()
-                Toast.makeText(activity, if (liked) "Saved to Liked Songs" else "Removed from Liked", Toast.LENGTH_SHORT).show()
+                if (liked) {
+                    NovaMotionEngine.burstSparks(ivNpHeart, SP_GREEN)
+                } else {
+                    ivNpHeart.animate().scaleX(0.84f).scaleY(0.84f).setDuration(90L).withEndAction {
+                        ivNpHeart.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                    }.start()
+                }
+                NovaMotionEngine.showGlassToast(
+                    activity = activity,
+                    message = if (liked) "Saved to Liked Songs" else "Removed from Liked",
+                    accentColor = SP_GREEN,
+                    bottomClearanceDp = 34
+                )
             }
         }
         titleRow.addView(titleCol); titleRow.addView(ivNpHeart)
@@ -5886,7 +5953,7 @@ class NovaSpotifyMusicUi(
         tvNpTitle.text = track.title
         tvNpArtist.text = if (loading) "Buffering HD stream..." else track.artist
         tvNpContextSub.text = NovaSpotifyTasteEngine.getTasteBadgeText(activity)
-        ivNpPlayPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        NovaMotionEngine.morphPlayPause(ivNpPlayPause, if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         ivNpPlayPause.visibility = if (loading) View.GONE else View.VISIBLE
         npPlayLoadingSpinner.visibility = if (loading) View.VISIBLE else View.GONE
         if (loading) {
@@ -6216,7 +6283,13 @@ class NovaSpotifyMusicUi(
                 val liked = prefs.toggleLikedTrack(t)
                 NovaSpotifyTasteEngine.recordExplicitLike(activity, t, liked)
                 btnMiniHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else SP_SUB))
-                Toast.makeText(activity, if (liked) "Saved to Liked Songs" else "Removed from Liked", Toast.LENGTH_SHORT).show()
+                if (liked) NovaMotionEngine.burstSparks(btnMiniHeart, SP_GREEN)
+                NovaMotionEngine.showGlassToast(
+                    activity = activity,
+                    message = if (liked) "Saved to Liked Songs" else "Removed from Liked",
+                    accentColor = SP_GREEN,
+                    bottomClearanceDp = 148
+                )
             }
         }
         val miniPlayBox = FrameLayout(activity).apply {
@@ -6278,7 +6351,7 @@ class NovaSpotifyMusicUi(
         tvMiniArtist.text = if (loading) "Loading stream..." else track.artist
         val liked = prefs.isTrackLiked(track.id)
         btnMiniHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else SP_SUB))
-        btnMiniPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        NovaMotionEngine.morphPlayPause(btnMiniPlay, if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         btnMiniPlay.visibility = if (loading) View.GONE else View.VISIBLE
         miniPlaySpinner.visibility = if (loading) View.VISIBLE else View.GONE
         loadTrackThumb(ivMiniCover, track, 100)
@@ -6378,9 +6451,10 @@ class NovaSpotifyMusicUi(
             slot.addView(indicator)
             slot.addView(iv)
             slot.addView(tv)
-            navTabs[idx] = NavTabHolder(indicator, iv, tv)
+            navTabs[idx] = NavTabHolder(slot, indicator, iv, tv)
             bar.addView(slot)
         }
+        spBottomBarLinear = bar
         outer.addView(bar)
         return outer
     }
@@ -6418,19 +6492,21 @@ class NovaSpotifyMusicUi(
 
         val glyphIdle = mapOf(0 to "home", 1 to "search", 2 to "library", 99 to "rooms")
         val glyphActive = mapOf(0 to "home_filled", 1 to "search_filled", 2 to "library_filled", 99 to "rooms_filled")
+        var activeNavSlot: View? = null
         for ((idx, h) in navTabs) {
             val active = (idx == target) || ((target == 3 || target == 4) && idx == 0) || (target == 5 && idx == 1)
             val key = if (active) (glyphActive[idx] ?: "home_filled") else (glyphIdle[idx] ?: "home")
             h.icon.setImageDrawable(glyph(key, if (active) Color.WHITE else SP_SUB))
             h.label.setTextColor(if (active) Color.WHITE else SP_SUB)
             h.label.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-            h.indicator.animate().cancel()
-            h.indicator.animate()
-                .alpha(if (active) 1f else 0f)
-                .scaleX(if (active) 1f else 0.2f)
-                .setDuration(150L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
+            h.indicator.alpha = 0f
+            if (active) activeNavSlot = h.slot
+        }
+        val barRef = spBottomBarLinear
+        if (barRef != null && activeNavSlot != null) {
+            NovaMotionEngine.ensureLiquidNavPill(barRef, SP_GREEN, pillWidthDp = 24, pillHeightDp = 3, topMarginDp = 4)?.let { pill ->
+                NovaMotionEngine.slideLiquidPill(pill, activeNavSlot!!, barRef)
+            }
         }
         when (target) {
             0 -> refreshHomeShelvesIfNeeded()
@@ -6886,6 +6962,17 @@ class NovaSpotifyMusicUi(
             color = Color.argb(52, Color.red(tint), Color.green(tint), Color.blue(tint))
             style = Paint.Style.FILL
         }
+        private val tmpPath = Path()
+        private val tmpRect = RectF()
+        private inline fun path(build: Path.() -> Unit): Path {
+            tmpPath.reset()
+            tmpPath.build()
+            return tmpPath
+        }
+        private fun rect(l: Float, t: Float, r: Float, b: Float): RectF {
+            tmpRect.set(l, t, r, b)
+            return tmpRect
+        }
 
         override fun draw(canvas: Canvas) {
             val b = bounds
@@ -6901,29 +6988,29 @@ class NovaSpotifyMusicUi(
                 }
                 "back" -> {
                     canvas.drawLine(18.5f, 12f, 6.2f, 12f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(11.4f, 6.8f); lineTo(6.0f, 12f); lineTo(11.4f, 17.2f) }, stroke)
+                    canvas.drawPath(path { moveTo(11.4f, 6.8f); lineTo(6.0f, 12f); lineTo(11.4f, 17.2f) }, stroke)
                 }
                 "chevron_down" -> {
-                    canvas.drawPath(Path().apply { moveTo(5.8f, 9.2f); lineTo(12f, 15.6f); lineTo(18.2f, 9.2f) }, stroke)
+                    canvas.drawPath(path { moveTo(5.8f, 9.2f); lineTo(12f, 15.6f); lineTo(18.2f, 9.2f) }, stroke)
                 }
                 "chevron_right" -> {
-                    canvas.drawPath(Path().apply { moveTo(9.2f, 6.2f); lineTo(15.2f, 12f); lineTo(9.2f, 17.8f) }, stroke)
+                    canvas.drawPath(path { moveTo(9.2f, 6.2f); lineTo(15.2f, 12f); lineTo(9.2f, 17.8f) }, stroke)
                 }
                 "close" -> {
                     canvas.drawLine(6.4f, 6.4f, 17.6f, 17.6f, stroke)
                     canvas.drawLine(17.6f, 6.4f, 6.4f, 17.6f, stroke)
                 }
                 "check" -> {
-                    canvas.drawPath(Path().apply { moveTo(5.2f, 12.6f); lineTo(9.8f, 17.2f); lineTo(18.8f, 7.6f) }, boldStroke)
+                    canvas.drawPath(path { moveTo(5.2f, 12.6f); lineTo(9.8f, 17.2f); lineTo(18.8f, 7.6f) }, boldStroke)
                 }
                 "copy" -> {
-                    canvas.drawRoundRect(RectF(8.6f, 8.6f, 19.2f, 19.2f), 2.2f, 2.2f, stroke)
-                    canvas.drawPath(Path().apply {
+                    canvas.drawRoundRect(rect(8.6f, 8.6f, 19.2f, 19.2f), 2.2f, 2.2f, stroke)
+                    canvas.drawPath(path {
                         moveTo(15.2f, 8.2f); lineTo(15.2f, 5.4f); lineTo(5.4f, 5.4f); lineTo(5.4f, 15.2f); lineTo(8.2f, 15.2f)
                     }, stroke)
                 }
                 "pencil" -> {
-                    canvas.drawPath(Path().apply {
+                    canvas.drawPath(path {
                         moveTo(4.2f, 19.8f); lineTo(5.2f, 15.4f); lineTo(15.8f, 4.8f)
                         lineTo(19.2f, 8.2f); lineTo(8.6f, 18.8f); close()
                     }, stroke)
@@ -6945,7 +7032,7 @@ class NovaSpotifyMusicUi(
                 }
                 "artist" -> {
                     canvas.drawCircle(12f, 8.2f, 3.8f, stroke)
-                    canvas.drawPath(Path().apply {
+                    canvas.drawPath(path {
                         moveTo(4.6f, 19.6f); cubicTo(4.6f, 15.6f, 7.9f, 13.8f, 12f, 13.8f)
                         cubicTo(16.1f, 13.8f, 19.4f, 15.6f, 19.4f, 19.6f)
                     }, stroke)
@@ -6956,16 +7043,16 @@ class NovaSpotifyMusicUi(
                 }
                 "friends" -> {
                     canvas.drawCircle(9.2f, 8.4f, 3.4f, stroke)
-                    canvas.drawPath(Path().apply {
+                    canvas.drawPath(path {
                         moveTo(3.2f, 19.0f); cubicTo(3.2f, 15.6f, 5.9f, 13.8f, 9.2f, 13.8f); cubicTo(12.5f, 13.8f, 15.2f, 15.6f, 15.2f, 19.0f)
                     }, stroke)
                     canvas.drawCircle(16.6f, 9.4f, 2.6f, stroke)
-                    canvas.drawPath(Path().apply {
+                    canvas.drawPath(path {
                         moveTo(16.2f, 14.0f); cubicTo(18.6f, 14.2f, 20.6f, 15.8f, 20.8f, 18.8f)
                     }, stroke)
                 }
                 "home" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(3.8f, 10.6f); lineTo(12f, 3.8f); lineTo(20.2f, 10.6f)
                         lineTo(20.2f, 19.6f); lineTo(14.5f, 19.6f); lineTo(14.5f, 14.4f)
                         lineTo(9.5f, 14.4f); lineTo(9.5f, 19.6f); lineTo(3.8f, 19.6f); close()
@@ -6973,7 +7060,7 @@ class NovaSpotifyMusicUi(
                     canvas.drawPath(p, stroke)
                 }
                 "home_filled" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(3.5f, 10.4f); lineTo(12f, 3.4f); lineTo(20.5f, 10.4f)
                         lineTo(20.5f, 19.8f); lineTo(14.6f, 19.8f); lineTo(14.6f, 14.2f)
                         lineTo(9.4f, 14.2f); lineTo(9.4f, 19.8f); lineTo(3.5f, 19.8f); close()
@@ -6995,37 +7082,37 @@ class NovaSpotifyMusicUi(
                     canvas.drawLine(15.2f, 5.2f, 19.6f, 19.4f, stroke)
                 }
                 "library_filled" -> {
-                    canvas.drawRoundRect(RectF(3.6f, 4.2f, 6.4f, 19.8f), 1.3f, 1.3f, fill)
-                    canvas.drawRoundRect(RectF(9.0f, 4.2f, 11.8f, 19.8f), 1.3f, 1.3f, fill)
-                    val slant = Path().apply {
+                    canvas.drawRoundRect(rect(3.6f, 4.2f, 6.4f, 19.8f), 1.3f, 1.3f, fill)
+                    canvas.drawRoundRect(rect(9.0f, 4.2f, 11.8f, 19.8f), 1.3f, 1.3f, fill)
+                    val slant = path {
                         moveTo(14.2f, 5.0f); lineTo(16.8f, 4.3f); lineTo(20.6f, 19.1f); lineTo(18.0f, 19.8f); close()
                     }
                     canvas.drawPath(slant, fill)
                 }
                 "rooms" -> {
                     canvas.drawCircle(12f, 12f, 2.2f, fill)
-                    canvas.drawArc(RectF(7.2f, 7.2f, 16.8f, 16.8f), -46f, 92f, false, stroke)
-                    canvas.drawArc(RectF(7.2f, 7.2f, 16.8f, 16.8f), 134f, 92f, false, stroke)
-                    canvas.drawArc(RectF(3.6f, 3.6f, 20.4f, 20.4f), -46f, 92f, false, stroke)
-                    canvas.drawArc(RectF(3.6f, 3.6f, 20.4f, 20.4f), 134f, 92f, false, stroke)
+                    canvas.drawArc(rect(7.2f, 7.2f, 16.8f, 16.8f), -46f, 92f, false, stroke)
+                    canvas.drawArc(rect(7.2f, 7.2f, 16.8f, 16.8f), 134f, 92f, false, stroke)
+                    canvas.drawArc(rect(3.6f, 3.6f, 20.4f, 20.4f), -46f, 92f, false, stroke)
+                    canvas.drawArc(rect(3.6f, 3.6f, 20.4f, 20.4f), 134f, 92f, false, stroke)
                 }
                 "rooms_filled" -> {
                     canvas.drawCircle(12f, 12f, 3.0f, fill)
-                    canvas.drawArc(RectF(7.0f, 7.0f, 17.0f, 17.0f), -46f, 92f, false, boldStroke)
-                    canvas.drawArc(RectF(7.0f, 7.0f, 17.0f, 17.0f), 134f, 92f, false, boldStroke)
-                    canvas.drawArc(RectF(3.4f, 3.4f, 20.6f, 20.6f), -46f, 92f, false, boldStroke)
-                    canvas.drawArc(RectF(3.4f, 3.4f, 20.6f, 20.6f), 134f, 92f, false, boldStroke)
+                    canvas.drawArc(rect(7.0f, 7.0f, 17.0f, 17.0f), -46f, 92f, false, boldStroke)
+                    canvas.drawArc(rect(7.0f, 7.0f, 17.0f, 17.0f), 134f, 92f, false, boldStroke)
+                    canvas.drawArc(rect(3.4f, 3.4f, 20.6f, 20.6f), -46f, 92f, false, boldStroke)
+                    canvas.drawArc(rect(3.4f, 3.4f, 20.6f, 20.6f), 134f, 92f, false, boldStroke)
                 }
                 "crown" -> {
-                    val cPath = Path().apply {
+                    val cPath = path {
                         moveTo(3.8f, 17.8f); lineTo(3.0f, 8.2f); lineTo(8.4f, 12.0f)
                         lineTo(12f, 5.4f); lineTo(15.6f, 12.0f); lineTo(21.0f, 8.2f); lineTo(20.2f, 17.8f); close()
                     }
                     canvas.drawPath(cPath, fill)
-                    canvas.drawRoundRect(RectF(4.2f, 19.2f, 19.8f, 20.8f), 0.8f, 0.8f, fill)
+                    canvas.drawRoundRect(rect(4.2f, 19.2f, 19.8f, 20.8f), 0.8f, 0.8f, fill)
                 }
                 "heart", "heart_outline" -> {
-                    val p = Path().apply {
+                    val p = path {
                         moveTo(12f, 20.0f)
                         cubicTo(4.8f, 14.8f, 2.8f, 10.6f, 2.8f, 7.8f)
                         cubicTo(2.8f, 4.9f, 5.3f, 3.1f, 8.0f, 3.1f)
@@ -7040,21 +7127,21 @@ class NovaSpotifyMusicUi(
                     canvas.drawLine(4f, 6.5f, 16.5f, 6.5f, stroke)
                     canvas.drawLine(4f, 11.5f, 14.0f, 11.5f, stroke)
                     canvas.drawLine(4f, 16.5f, 10.8f, 16.5f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(14.8f, 13.0f); lineTo(20.6f, 16.5f); lineTo(14.8f, 20.0f); close() }, fill)
+                    canvas.drawPath(path { moveTo(14.8f, 13.0f); lineTo(20.6f, 16.5f); lineTo(14.8f, 20.0f); close() }, fill)
                 }
                 "play_next" -> {
-                    canvas.drawPath(Path().apply { moveTo(4.8f, 5.8f); lineTo(14.4f, 12f); lineTo(4.8f, 18.2f); close() }, fill)
-                    canvas.drawRoundRect(RectF(17.0f, 6.0f, 19.2f, 18.0f), 1.1f, 1.1f, fill)
+                    canvas.drawPath(path { moveTo(4.8f, 5.8f); lineTo(14.4f, 12f); lineTo(4.8f, 18.2f); close() }, fill)
+                    canvas.drawRoundRect(rect(17.0f, 6.0f, 19.2f, 18.0f), 1.1f, 1.1f, fill)
                 }
                 "download" -> {
                     canvas.drawLine(12f, 4.0f, 12f, 14.8f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(7.6f, 10.8f); lineTo(12f, 15.4f); lineTo(16.4f, 10.8f) }, stroke)
-                    canvas.drawPath(Path().apply { moveTo(4.8f, 17.4f); lineTo(4.8f, 19.6f); lineTo(19.2f, 19.6f); lineTo(19.2f, 17.4f) }, stroke)
+                    canvas.drawPath(path { moveTo(7.6f, 10.8f); lineTo(12f, 15.4f); lineTo(16.4f, 10.8f) }, stroke)
+                    canvas.drawPath(path { moveTo(4.8f, 17.4f); lineTo(4.8f, 19.6f); lineTo(19.2f, 19.6f); lineTo(19.2f, 17.4f) }, stroke)
                 }
                 "headphones" -> {
-                    canvas.drawArc(RectF(4.4f, 4.8f, 19.6f, 19.6f), 180f, 180f, false, stroke)
-                    canvas.drawRoundRect(RectF(3.8f, 12.2f, 7.8f, 19.2f), 2.0f, 2.0f, fill)
-                    canvas.drawRoundRect(RectF(16.2f, 12.2f, 20.2f, 19.2f), 2.0f, 2.0f, fill)
+                    canvas.drawArc(rect(4.4f, 4.8f, 19.6f, 19.6f), 180f, 180f, false, stroke)
+                    canvas.drawRoundRect(rect(3.8f, 12.2f, 7.8f, 19.2f), 2.0f, 2.0f, fill)
+                    canvas.drawRoundRect(rect(16.2f, 12.2f, 20.2f, 19.2f), 2.0f, 2.0f, fill)
                 }
                 "sliders" -> {
                     canvas.drawLine(4f, 7f, 20f, 7f, stroke)
@@ -7065,12 +7152,12 @@ class NovaSpotifyMusicUi(
                     canvas.drawCircle(10.6f, 17f, 2.2f, fill)
                 }
                 "eq_bars" -> {
-                    canvas.drawRoundRect(RectF(3.6f, 11f, 7.2f, 20.4f), 1.5f, 1.5f, fill)
-                    canvas.drawRoundRect(RectF(10.2f, 4.4f, 13.8f, 20.4f), 1.5f, 1.5f, fill)
-                    canvas.drawRoundRect(RectF(16.8f, 8.6f, 20.4f, 20.4f), 1.5f, 1.5f, fill)
+                    canvas.drawRoundRect(rect(3.6f, 11f, 7.2f, 20.4f), 1.5f, 1.5f, fill)
+                    canvas.drawRoundRect(rect(10.2f, 4.4f, 13.8f, 20.4f), 1.5f, 1.5f, fill)
+                    canvas.drawRoundRect(rect(16.8f, 8.6f, 20.4f, 20.4f), 1.5f, 1.5f, fill)
                 }
                 "music_only" -> {
-                    canvas.drawPath(Path().apply { moveTo(9.5f, 16.4f); lineTo(9.5f, 6.4f); lineTo(18.2f, 4.6f); lineTo(18.2f, 14.4f) }, stroke)
+                    canvas.drawPath(path { moveTo(9.5f, 16.4f); lineTo(9.5f, 6.4f); lineTo(18.2f, 4.6f); lineTo(18.2f, 14.4f) }, stroke)
                     canvas.drawCircle(7.4f, 16.4f, 2.3f, fill)
                     canvas.drawCircle(16.1f, 14.6f, 2.3f, fill)
                 }
@@ -7089,24 +7176,24 @@ class NovaSpotifyMusicUi(
                     canvas.drawLine(6.3f, 6.3f, 17.7f, 17.7f, stroke)
                 }
                 "up" -> {
-                    canvas.drawPath(Path().apply { moveTo(6.8f, 14.2f); lineTo(12f, 8.8f); lineTo(17.2f, 14.2f) }, stroke)
+                    canvas.drawPath(path { moveTo(6.8f, 14.2f); lineTo(12f, 8.8f); lineTo(17.2f, 14.2f) }, stroke)
                 }
                 "down" -> {
-                    canvas.drawPath(Path().apply { moveTo(6.8f, 9.8f); lineTo(12f, 15.2f); lineTo(17.2f, 9.8f) }, stroke)
+                    canvas.drawPath(path { moveTo(6.8f, 9.8f); lineTo(12f, 15.2f); lineTo(17.2f, 9.8f) }, stroke)
                 }
                 "trash" -> {
                     canvas.drawLine(5.4f, 6.6f, 18.6f, 6.6f, stroke)
                     canvas.drawLine(9.5f, 4.0f, 14.5f, 4.0f, stroke)
-                    canvas.drawRoundRect(RectF(7.0f, 6.6f, 17.0f, 19.6f), 1.8f, 1.8f, stroke)
+                    canvas.drawRoundRect(rect(7.0f, 6.6f, 17.0f, 19.6f), 1.8f, 1.8f, stroke)
                 }
                 "shuffle" -> {
-                    canvas.drawPath(Path().apply { moveTo(4f, 7f); lineTo(9.2f, 7f); lineTo(14.8f, 17f); lineTo(20f, 17f) }, stroke)
-                    canvas.drawPath(Path().apply { moveTo(4f, 17f); lineTo(9.2f, 17f); lineTo(14.8f, 7f); lineTo(20f, 7f) }, stroke)
-                    canvas.drawPath(Path().apply { moveTo(17.5f, 4.8f); lineTo(20.2f, 7f); lineTo(17.5f, 9.2f) }, stroke)
-                    canvas.drawPath(Path().apply { moveTo(17.5f, 14.8f); lineTo(20.2f, 17f); lineTo(17.5f, 19.2f) }, stroke)
+                    canvas.drawPath(path { moveTo(4f, 7f); lineTo(9.2f, 7f); lineTo(14.8f, 17f); lineTo(20f, 17f) }, stroke)
+                    canvas.drawPath(path { moveTo(4f, 17f); lineTo(9.2f, 17f); lineTo(14.8f, 7f); lineTo(20f, 7f) }, stroke)
+                    canvas.drawPath(path { moveTo(17.5f, 4.8f); lineTo(20.2f, 7f); lineTo(17.5f, 9.2f) }, stroke)
+                    canvas.drawPath(path { moveTo(17.5f, 14.8f); lineTo(20.2f, 17f); lineTo(17.5f, 19.2f) }, stroke)
                 }
                 "repeat" -> {
-                    canvas.drawPath(Path().apply {
+                    canvas.drawPath(path {
                         moveTo(17f, 4.8f); lineTo(20.2f, 7.8f); lineTo(17f, 10.8f)
                         moveTo(4f, 12f); lineTo(4f, 7.8f); lineTo(19.6f, 7.8f)
                         moveTo(7f, 19.2f); lineTo(3.8f, 16.2f); lineTo(7f, 13.2f)

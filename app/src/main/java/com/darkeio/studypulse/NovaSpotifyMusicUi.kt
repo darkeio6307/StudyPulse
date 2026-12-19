@@ -60,6 +60,8 @@ import androidx.appcompat.widget.SwitchCompat
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -284,10 +286,129 @@ class NovaSpotifyMusicUi(
     private var hasMoreSearch = true
     private var hasLoadedInitialFeed = false
 
-    // Diff signatures for 0% lag (never rebuild unchanged sections!)
+    // Diff signatures & Ultra-Fast Caches for 0% lag!
     private var lastOwnerSig = ""
     private var lastQuickSig = ""
     private var lastJumpSig = ""
+    private val artFileExistsCache = HashMap<String, Boolean>()
+    private var lastPatchedActiveId: String? = null
+    private var lastPatchedPlaying: Boolean = false
+    private var tasteThrottleRunnable: Runnable? = null
+
+    private fun musicFeedCachePrefs() =
+        activity.applicationContext.getSharedPreferences("novapulse_music_feed_cache_v1", Context.MODE_PRIVATE)
+
+    private fun computeFeedCacheKey(): String {
+        val lp = NovaSpotifyTasteEngine.getLanguageProfile(activity)
+        val mood = NovaSpotifyTasteEngine.getManualMoodOverride()
+        val sec = NovaSpotifyTasteEngine.getSecondaryLanguages(activity).sorted().joinToString(",")
+        return "${lp.primaryLanguage}|$sec|$mood"
+    }
+
+    private fun loadCachedFeedTracksIfFresh(): List<NovaTrack>? {
+        val spc = musicFeedCachePrefs()
+        val savedAt = spc.getLong("feed_ts", 0L)
+        if ((System.currentTimeMillis() - savedAt) > 30L * 60_000L) return null
+        if (spc.getString("feed_key", "") != computeFeedCacheKey()) return null
+        val raw = spc.getString("feed_json", null) ?: return null
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<NovaTrack>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val title = o.optString("title")
+                val url = o.optString("streamUrl")
+                if (id.isBlank() || title.isBlank()) continue
+                out.add(
+                    NovaTrack(
+                        id = id,
+                        title = title,
+                        artist = o.optString("artist", ""),
+                        streamUrl = url,
+                        artworkUrl = o.optString("artworkUrl", "").takeIf { it.isNotBlank() },
+                        isLocal = o.optBoolean("isLocal", false),
+                        durationMs = o.optLong("durationMs", 0L)
+                    )
+                )
+            }
+            out.takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) { null }
+    }
+
+    private fun saveCachedFeedTracks(tracks: List<NovaTrack>) {
+        if (tracks.isEmpty()) return
+        try {
+            val arr = JSONArray()
+            for (t in tracks.take(26)) {
+                arr.put(JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("artist", t.artist)
+                    put("streamUrl", t.streamUrl)
+                    put("artworkUrl", t.artworkUrl ?: "")
+                    put("isLocal", t.isLocal)
+                    put("durationMs", t.durationMs)
+                })
+            }
+            musicFeedCachePrefs().edit()
+                .putString("feed_key", computeFeedCacheKey())
+                .putLong("feed_ts", System.currentTimeMillis())
+                .putString("feed_json", arr.toString())
+                .apply()
+        } catch (_: Throwable) {}
+    }
+
+    private fun loadCachedAlbumsIfFresh(queryKey: String): List<NovaAlbum>? {
+        val spc = musicFeedCachePrefs()
+        val savedAt = spc.getLong("albums_ts", 0L)
+        if ((System.currentTimeMillis() - savedAt) > 6L * 3_600_000L) return null
+        if (spc.getString("albums_key", "") != queryKey) return null
+        val raw = spc.getString("albums_json", null) ?: return null
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<NovaAlbum>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val title = o.optString("title")
+                if (id.isBlank() || title.isBlank()) continue
+                out.add(
+                    NovaAlbum(
+                        id = id,
+                        title = title,
+                        artist = o.optString("artist", ""),
+                        year = o.optString("year", ""),
+                        artworkUrl = o.optString("artworkUrl", "").takeIf { it.isNotBlank() },
+                        songCount = o.optInt("songCount", 0)
+                    )
+                )
+            }
+            out.takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) { null }
+    }
+
+    private fun saveCachedAlbums(queryKey: String, albums: List<NovaAlbum>) {
+        if (albums.isEmpty()) return
+        try {
+            val arr = JSONArray()
+            for (a in albums.take(10)) {
+                arr.put(JSONObject().apply {
+                    put("id", a.id)
+                    put("title", a.title)
+                    put("artist", a.artist)
+                    put("year", a.year)
+                    put("artworkUrl", a.artworkUrl ?: "")
+                    put("songCount", a.songCount)
+                })
+            }
+            musicFeedCachePrefs().edit()
+                .putString("albums_key", queryKey)
+                .putLong("albums_ts", System.currentTimeMillis())
+                .putString("albums_json", arr.toString())
+                .apply()
+        } catch (_: Throwable) {}
+    }
 
     // Fresh lightweight SpGlyph per ImageView -> ZERO shared Drawable bounds clipping!
     private fun glyph(kind: String, tint: Int): SpGlyph = SpGlyph(kind, tint)
@@ -323,7 +444,6 @@ class NovaSpotifyMusicUi(
             glyph(k, SP_GREEN)
         }
         sharedRoundedOutline(6); sharedRoundedOutline(8); sharedRoundedOutline(10); sharedRoundedOutline(14)
-        onPreWarmRooms()
     }
 
     private val circleOutline = object : ViewOutlineProvider() {
@@ -369,14 +489,20 @@ class NovaSpotifyMusicUi(
 
     private val tasteListener: () -> Unit = {
         if (::rootOverlay.isInitialized) {
-            if (rootOverlay.visibility == View.VISIBLE) {
-                refreshHomeShelvesIfNeeded()
-                if (subPage == 2 && (libChip == "QUEUE" || libChip == "OWNER")) renderLibraryContent()
-                if (subPage == 3) renderOwnerPlaylistDetail()
-                if (subPage == 4) renderProfileTastePage()
+            tasteThrottleRunnable?.let { mainHandler.removeCallbacks(it) }
+            val r = Runnable {
+                if (activity.isFinishing || activity.isDestroyed) return@Runnable
+                if (rootOverlay.visibility == View.VISIBLE) {
+                    if (subPage == 0) refreshHomeShelvesIfNeeded(force = false)
+                    else if (subPage == 2 && (libActiveCardKey == "QUEUE" || libActiveCardKey == "OWNER")) renderLibraryContent()
+                    else if (subPage == 3) renderOwnerPlaylistDetail()
+                    else if (subPage == 4) renderProfileTastePage()
+                }
+                if (queueBackdrop.visibility == View.VISIBLE) renderEditableQueueSheetList()
+                if (npVisible) syncNowPlayingMetaAndQueue()
             }
-            if (queueBackdrop.visibility == View.VISIBLE) renderEditableQueueSheetList()
-            if (npVisible) syncNowPlayingMetaAndQueue()
+            tasteThrottleRunnable = r
+            mainHandler.postDelayed(r, 240L)
         }
     }
 
@@ -409,10 +535,16 @@ class NovaSpotifyMusicUi(
         mainHandler.post {
             if (!::rootOverlay.isInitialized) return@post
             updateMiniPlayer(track, playing)
-            patchRowsInPlace(homeRowHolders, track?.id)
-            patchRowsInPlace(searchRowHolders, track?.id)
-            patchRowsInPlace(libRowHolders, track?.id)
-            patchRowsInPlace(albumRowHolders, track?.id)
+            val prevId = lastPatchedActiveId
+            val newId = track?.id
+            if (prevId != newId || lastPatchedPlaying != playing) {
+                lastPatchedActiveId = newId
+                lastPatchedPlaying = playing
+                patchRowsDelta(homeRowHolders, prevId, newId, playing)
+                patchRowsDelta(searchRowHolders, prevId, newId, playing)
+                patchRowsDelta(libRowHolders, prevId, newId, playing)
+                patchRowsDelta(albumRowHolders, prevId, newId, playing)
+            }
             if (npVisible) updateNowPlayingAll(track, playing)
             if (queueBackdrop.visibility == View.VISIBLE) renderEditableQueueSheetList()
         }
@@ -552,12 +684,12 @@ class NovaSpotifyMusicUi(
         syncBackButtonsForOnlyMusicMode()
         friendBadgeDot.visibility = if (NovaFriendZone.getPendingBadgeCount() > 0) View.VISIBLE else View.GONE
         switchSubPage(initialSubPage)
-        refreshHomeShelvesIfNeeded(force = true)
+        refreshHomeShelvesIfNeeded(force = false)
         updateMiniPlayer(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
         if (!hasLoadedInitialFeed) {
             hasLoadedInitialFeed = true
             preWarmMusicCaches()
-            loadFreshHomeFeed(reset = true)
+            loadFreshHomeFeed(reset = true, bypassCache = false)
         }
         NovaPremiumSystem.checkAndShowPendingGiftCard(activity)
         // Real Spotify-Style 2-Step Onboarding (Languages + Favourite Artists) — one-time for new users!
@@ -866,7 +998,7 @@ class NovaSpotifyMusicUi(
                     }
                     homeChip = key
                     styleHomeChips()
-                    if (key == "VIBE") loadVibeMixIntoFeed() else loadFreshHomeFeed(reset = true)
+                    if (key == "VIBE") loadVibeMixIntoFeed() else loadFreshHomeFeed(reset = true, bypassCache = true)
                 }
             }
             homeChipButtons[key] = tv
@@ -1470,8 +1602,24 @@ class NovaSpotifyMusicUi(
         }
     }
 
-    private fun loadFreshHomeFeed(reset: Boolean) {
+    private fun loadFreshHomeFeed(reset: Boolean, bypassCache: Boolean = false) {
         if (isFetchingFeed) return
+        if (reset && !bypassCache) {
+            val cached = loadCachedFeedTracksIfFresh()
+            if (cached != null) {
+                feedTracks.clear()
+                homeFeedList.removeAllViews()
+                homeRowHolders.clear()
+                feedBatchIdx = 1
+                renderTrendingVibeShelfFrom(cached)
+                loadHomeFeaturedAlbumsIfNeeded()
+                val rowsToAdd = if (cached.size > 6) cached.drop(6) else cached
+                feedTracks.addAll(rowsToAdd)
+                appendSpotifyRows(homeFeedList, rowsToAdd, homeRowHolders, cached, fromSearch = false)
+                tvFeedLoader.text = "Load more songs..."
+                return
+            }
+        }
         isFetchingFeed = true
         if (reset) {
             feedTracks.clear()
@@ -1487,6 +1635,7 @@ class NovaSpotifyMusicUi(
             isFetchingFeed = false
             if (batch.isNotEmpty()) {
                 if (reset) {
+                    saveCachedFeedTracks(batch)
                     renderTrendingVibeShelfFrom(batch)
                     loadHomeFeaturedAlbumsIfNeeded()
                 }
@@ -1513,6 +1662,15 @@ class NovaSpotifyMusicUi(
             "Telugu" -> "telugu hit albums"
             else -> "bollywood hit movie albums arijit pritam"
         }
+        if (!force) {
+            val cachedAlb = loadCachedAlbumsIfFresh(q)
+            if (cachedAlb != null) {
+                homeAlbumsRow.removeAllViews()
+                homeAlbumsSection.visibility = View.VISIBLE
+                for (alb in cachedAlb) homeAlbumsRow.addView(buildStackedAlbumCard(alb, cardWidthDp = 144))
+                return
+            }
+        }
         NovaMusicEngine.searchOnlineAlbums(activity, q, 1) { albums ->
             val shown = albums.filter { !it.artworkUrl.isNullOrBlank() }.distinctBy { it.id }.take(8)
             homeAlbumsRow.removeAllViews()
@@ -1520,6 +1678,7 @@ class NovaSpotifyMusicUi(
                 homeAlbumsSection.visibility = View.GONE
                 return@searchOnlineAlbums
             }
+            saveCachedAlbums(q, shown)
             homeAlbumsSection.visibility = View.VISIBLE
             for (alb in shown) {
                 homeAlbumsRow.addView(buildStackedAlbumCard(alb, cardWidthDp = 144))
@@ -2934,7 +3093,7 @@ class NovaSpotifyMusicUi(
             val artSize = dp(152)
             val coverHolder = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(artSize, artSize).apply { bottomMargin = dp(14) }
-                elevation = dp(10).toFloat()
+                elevation = 0f
             }
             clipRounded(coverHolder, 18)
             if (uniqueCovers.size >= 4) {
@@ -3252,7 +3411,7 @@ class NovaSpotifyMusicUi(
                                 activity = activity,
                                 message = "Removed from Owner Playlist",
                                 accentColor = SP_GREEN,
-                                bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 148 else 96
+                                bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 158 else 96
                             )
                         }
                     }
@@ -3483,7 +3642,7 @@ class NovaSpotifyMusicUi(
                         if (v.isNotBlank()) {
                             NovaSpotifyTasteEngine.boostCustomArtist(activity, v)
                             NovaFriendZone.schedulePresencePush()
-                            loadFreshHomeFeed(reset = true)
+                            loadFreshHomeFeed(reset = true, bypassCache = true)
                             openManageArtistsSheet()
                             renderProfileTastePage()
                             Toast.makeText(activity, "Added $v", Toast.LENGTH_SHORT).show()
@@ -4098,7 +4257,7 @@ class NovaSpotifyMusicUi(
             openSmokedSelectorSheet("Primary Language", opts, lp.primaryLanguage) { chosen ->
                 NovaSpotifyTasteEngine.setPrimaryLanguage(activity, chosen)
                 NovaFriendZone.schedulePresencePush()
-                loadFreshHomeFeed(reset = true)
+                loadFreshHomeFeed(reset = true, bypassCache = true)
                 renderProfileTastePage()
             }
         }
@@ -4138,7 +4297,7 @@ class NovaSpotifyMusicUi(
             openSmokedSelectorSheet("Mood Vibe", opts, manualMood) { chosen ->
                 NovaSpotifyTasteEngine.setManualMoodOverride(activity, chosen)
                 NovaFriendZone.schedulePresencePush()
-                loadFreshHomeFeed(reset = true)
+                loadFreshHomeFeed(reset = true, bypassCache = true)
                 renderProfileTastePage()
             }
         }
@@ -4184,7 +4343,7 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 NovaSpotifyTasteEngine.resetTasteProfile(activity)
-                loadFreshHomeFeed(reset = true)
+                loadFreshHomeFeed(reset = true, bypassCache = true)
                 renderProfileTastePage()
                 Toast.makeText(activity, "Music taste reset", Toast.LENGTH_SHORT).show()
             }
@@ -4322,7 +4481,7 @@ class NovaSpotifyMusicUi(
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f)
                 setOnClickListener {
                     closeSmokedSelectorSheet()
-                    loadFreshHomeFeed(reset = true)
+                    loadFreshHomeFeed(reset = true, bypassCache = true)
                     renderProfileTastePage()
                 }
             }
@@ -4608,7 +4767,7 @@ class NovaSpotifyMusicUi(
                     }
                     NovaFriendZone.schedulePresencePush()
                     refreshHomeShelvesIfNeeded(force = true)
-                    loadFreshHomeFeed(reset = true)
+                    loadFreshHomeFeed(reset = true, bypassCache = true)
                     dlg.dismiss()
                     Toast.makeText(activity, "Your personal NovaMusic mix is ready!", Toast.LENGTH_SHORT).show()
                 }
@@ -4632,6 +4791,34 @@ class NovaSpotifyMusicUi(
     // ================= ZERO-LAG SPOTIFY TRACK ROWS + ANIMATED GLASS 3-DOTS POPUP =================
 
     private fun appendSpotifyRows(
+        container: LinearLayout,
+        tracks: List<NovaTrack>,
+        holderMap: LinkedHashMap<String, SpRowHolder>,
+        contextQueue: List<NovaTrack>,
+        fromSearch: Boolean,
+        insidePlaylistId: String? = null
+    ) {
+        if (tracks.isEmpty()) return
+        // Frame-budget chunking: inflate first 8 rows immediately, stream rest in 6-row slices (0% frame drops!)
+        val firstSlice = if (tracks.size > 8) tracks.subList(0, 8) else tracks
+        appendSpotifyRowsImmediate(container, firstSlice, holderMap, contextQueue, fromSearch, insidePlaylistId)
+        if (tracks.size > 8) {
+            val rest = tracks.subList(8, tracks.size).toList()
+            var offset = 0
+            val chunkRunner = object : Runnable {
+                override fun run() {
+                    if (activity.isFinishing || activity.isDestroyed || offset >= rest.size) return
+                    val end = minOf(offset + 6, rest.size)
+                    appendSpotifyRowsImmediate(container, rest.subList(offset, end), holderMap, contextQueue, fromSearch, insidePlaylistId)
+                    offset = end
+                    if (offset < rest.size) mainHandler.post(this)
+                }
+            }
+            mainHandler.post(chunkRunner)
+        }
+    }
+
+    private fun appendSpotifyRowsImmediate(
         container: LinearLayout,
         tracks: List<NovaTrack>,
         holderMap: LinkedHashMap<String, SpRowHolder>,
@@ -4720,14 +4907,14 @@ class NovaSpotifyMusicUi(
                     layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
                     setImageDrawable(glyph("plus", Color.parseColor("#E4E4E7")))
                 })
-                setOnClickListener { anchorBtn ->
+                setOnClickListener {
                     val pos = NovaSpotifyTasteEngine.addToQueue(track)
-                    NovaMotionEngine.flyDotToTarget(anchorBtn, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+                    NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
                     NovaMotionEngine.showGlassToast(
                         activity = activity,
                         message = "Queued #$pos • ${track.title}",
                         accentColor = SP_GREEN,
-                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 148 else 96
+                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 158 else 96
                     )
                 }
             }
@@ -4755,12 +4942,12 @@ class NovaSpotifyMusicUi(
             row.addView(btnMore)
             NovaMotionEngine.attachSwipeToQueue(row) {
                 val pos = NovaSpotifyTasteEngine.addToQueue(track)
-                NovaMotionEngine.flyDotToTarget(iv, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+                NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
                 NovaMotionEngine.showGlassToast(
                     activity = activity,
                     message = "Queued #$pos • ${track.title}",
                     accentColor = SP_GREEN,
-                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 148 else 96
+                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 158 else 96
                 )
             }
             container.addView(row)
@@ -4769,15 +4956,29 @@ class NovaSpotifyMusicUi(
         }
     }
 
-    private fun patchRowsInPlace(map: LinkedHashMap<String, SpRowHolder>, activeId: String?) {
-        val engPlaying = NovaMusicEngine.isPlaying
-        for ((id, h) in map) {
-            val active = id == activeId
-            h.titleTv.setTextColor(if (active) SP_GREEN else Color.WHITE)
-            h.eqBars.visibility = if (active) View.VISIBLE else View.GONE
-            h.eqBars.isPlayingLive = active && engPlaying
-            h.rowBg.setColor(if (active) Color.parseColor("#1D1ED760") else Color.parseColor("#12141B"))
-            h.rowBg.setStroke(dp(1), Color.parseColor(if (active) "#441ED760" else "#12FFFFFF"))
+    private fun patchRowsDelta(
+        map: LinkedHashMap<String, SpRowHolder>,
+        prevId: String?,
+        activeId: String?,
+        engPlaying: Boolean
+    ) {
+        if (prevId != null && prevId != activeId) {
+            map[prevId]?.let { h ->
+                h.titleTv.setTextColor(Color.WHITE)
+                h.eqBars.visibility = View.GONE
+                h.eqBars.isPlayingLive = false
+                h.rowBg.setColor(Color.parseColor("#12141B"))
+                h.rowBg.setStroke(dp(1), Color.parseColor("#12FFFFFF"))
+            }
+        }
+        if (activeId != null) {
+            map[activeId]?.let { h ->
+                h.titleTv.setTextColor(SP_GREEN)
+                h.eqBars.visibility = View.VISIBLE
+                h.eqBars.isPlayingLive = engPlaying
+                h.rowBg.setColor(Color.parseColor("#1D1ED760"))
+                h.rowBg.setStroke(dp(1), Color.parseColor("#441ED760"))
+            }
         }
     }
 
@@ -5127,7 +5328,7 @@ class NovaSpotifyMusicUi(
                         activity = activity,
                         message = "Removed from playlist",
                         accentColor = Color.parseColor("#F87171"),
-                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 148 else 96,
+                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 158 else 96,
                         undoLabel = "Undo"
                     ) {
                         NovaSpotifyTasteEngine.addTrackToUserPlaylist(activity, insidePlaylistId, track)
@@ -6288,7 +6489,7 @@ class NovaSpotifyMusicUi(
                     activity = activity,
                     message = if (liked) "Saved to Liked Songs" else "Removed from Liked",
                     accentColor = SP_GREEN,
-                    bottomClearanceDp = 148
+                    bottomClearanceDp = 158
                 )
             }
         }
@@ -6528,7 +6729,10 @@ class NovaSpotifyMusicUi(
 
     private fun resolveArt(track: NovaTrack): Any? {
         val cached = NovaMusicEngine.getCachedArtPath(activity, track)
-        if (!cached.isNullOrBlank() && File(cached).exists()) return File(cached)
+        if (!cached.isNullOrBlank()) {
+            val exists = artFileExistsCache.getOrPut(cached) { File(cached).exists() }
+            if (exists) return File(cached)
+        }
         NovaSpotifyTasteEngine.resolveSavedLocalArtFile(activity, track)?.let { return it }
         if (!track.artworkUrl.isNullOrBlank()) return track.artworkUrl
         if (track.isLocal) return null // Signal loadTrackThumb to extract/fetch this downloaded song's own photo!
@@ -6590,150 +6794,10 @@ class NovaSpotifyMusicUi(
     // ================= SILKY 2-WAY FINGER-GLIDE WAVE-PRESS + EDGE AUTO-SCROLL (0% SCROLL INTERFERENCE!) =================
 
     private inner class TactileWaveScrollView(ctx: Context) : ScrollView(ctx) {
-        private val tmpLoc = IntArray(2)
-        private val svLoc = IntArray(2)
-        private var activeWaveRow: View? = null
-        private var lastHapticMs: Long = 0L
-        private var touchDownY: Float = 0f
-        private var lastRawX: Float = 0f
-        private var lastRawY: Float = 0f
-        private var edgeScrollDir: Int = 0 // -1 = scroll up, +1 = scroll down, 0 = none
-        private var isPointerDown: Boolean = false
-
-        private val edgeScrollRunner = object : Runnable {
-            override fun run() {
-                if (!isPointerDown || edgeScrollDir == 0) return
-                val step = dp(6) * edgeScrollDir
-                val canMove = if (edgeScrollDir > 0) canScrollVertically(1) else canScrollVertically(-1)
-                if (canMove) {
-                    scrollBy(0, step)
-                    updateWaveUnderFinger(lastRawX, lastRawY)
-                    postDelayed(this, 16L)
-                } else {
-                    edgeScrollDir = 0
-                }
-            }
-        }
-
-        private fun findWaveRowUnder(group: ViewGroup, rawX: Float, rawY: Float): View? {
-            val count = group.childCount
-            for (i in 0 until count) {
-                val child = group.getChildAt(i)
-                if (child.visibility != View.VISIBLE) continue
-                if (child.tag === NOVA_WAVE_ROW_TAG) {
-                    child.getLocationOnScreen(tmpLoc)
-                    val l = tmpLoc[0]
-                    val t = tmpLoc[1]
-                    if (rawX >= l && rawX <= l + child.width && rawY >= t && rawY <= t + child.height) {
-                        return child
-                    }
-                } else if (child is ViewGroup) {
-                    val found = findWaveRowUnder(child, rawX, rawY)
-                    if (found != null) return found
-                }
-            }
-            return null
-        }
-
-        private fun pressRowInward(v: View) {
-            v.animate().cancel()
-            v.animate()
-                .scaleX(0.952f)
-                .scaleY(0.952f)
-                .alpha(0.85f)
-                .setDuration(68L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
-            val now = System.currentTimeMillis()
-            if (now - lastHapticMs >= 42L) {
-                lastHapticMs = now
-                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            }
-        }
-
-        private fun releaseRowOutward(v: View) {
-            v.animate().cancel()
-            v.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .alpha(1f)
-                .setDuration(170L)
-                .setInterpolator(OvershootInterpolator(1.75f))
-                .start()
-        }
-
-        private fun updateWaveUnderFinger(rawX: Float, rawY: Float) {
-            val hit = findWaveRowUnder(this, rawX, rawY)
-            if (hit !== activeWaveRow) {
-                activeWaveRow?.let { releaseRowOutward(it) }
-                activeWaveRow = hit
-                hit?.let { pressRowInward(it) }
-            }
-        }
-
-        private fun stopEdgeAutoScroll() {
-            edgeScrollDir = 0
-            removeCallbacks(edgeScrollRunner)
-        }
-
-        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            // IMPORTANT: Let ScrollView process movement FIRST so child positions are updated cleanly for BOTH up & down glides!
-            val handled = super.dispatchTouchEvent(ev)
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    isPointerDown = true
-                    touchDownY = ev.rawY
-                    lastRawX = ev.rawX
-                    lastRawY = ev.rawY
-                    stopEdgeAutoScroll()
-                    updateWaveUnderFinger(ev.rawX, ev.rawY)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    lastRawX = ev.rawX
-                    lastRawY = ev.rawY
-                    updateWaveUnderFinger(ev.rawX, ev.rawY)
-
-                    // Subtle Edge Auto-Scroll when finger glides near top or bottom boundary (stops automatically at ends!)
-                    if (kotlin.math.abs(ev.rawY - touchDownY) > dp(24)) {
-                        getLocationOnScreen(svLoc)
-                        val relY = ev.rawY - svLoc[1]
-                        val topZone = dp(64)
-                        val botZone = height - dp(126)
-                        val nextDir = when {
-                            relY < topZone && canScrollVertically(-1) -> -1
-                            relY > botZone && canScrollVertically(1) -> 1
-                            else -> 0
-                        }
-                        if (nextDir != edgeScrollDir) {
-                            stopEdgeAutoScroll()
-                            if (nextDir != 0) {
-                                edgeScrollDir = nextDir
-                                postDelayed(edgeScrollRunner, 120L)
-                            }
-                        }
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    isPointerDown = false
-                    stopEdgeAutoScroll()
-                    activeWaveRow?.let { releaseRowOutward(it) }
-                    activeWaveRow = null
-                }
-            }
-            return handled
-        }
-
-        override fun onDetachedFromWindow() {
-            isPointerDown = false
-            stopEdgeAutoScroll()
-            activeWaveRow?.let {
-                it.animate().cancel()
-                it.scaleX = 1f
-                it.scaleY = 1f
-                it.alpha = 1f
-            }
-            activeWaveRow = null
-            super.onDetachedFromWindow()
+        init {
+            isSmoothScrollingEnabled = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalFadingEdgeEnabled = false
         }
     }
 

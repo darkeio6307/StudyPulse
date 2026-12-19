@@ -853,6 +853,7 @@ class NovaSpotifyMusicUi(
             return true
         }
         if (friendZoneOverlay?.visibility == View.VISIBLE) {
+            if (NovaFriendZone.handleBackPress()) return true
             closeFriendZone()
             return true
         }

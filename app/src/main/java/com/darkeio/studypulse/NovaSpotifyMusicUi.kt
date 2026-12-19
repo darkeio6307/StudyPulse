@@ -4953,7 +4953,9 @@ class NovaSpotifyMusicUi(
                         activity = activity,
                         message = "Queued #$pos • ${track.title}",
                         accentColor = SP_GREEN,
-                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 158 else 96
+                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 158 else 96,
+                        undoLabel = "View",
+                        onUndo = { showEditableQueueSheet() }
                     )
                 }
             }
@@ -4983,7 +4985,9 @@ class NovaSpotifyMusicUi(
                     activity = activity,
                     message = "Queued #$pos • ${track.title}",
                     accentColor = SP_GREEN,
-                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 158 else 96
+                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 158 else 96,
+                    undoLabel = "View",
+                    onUndo = { showEditableQueueSheet() }
                 )
             }
             container.addView(row)

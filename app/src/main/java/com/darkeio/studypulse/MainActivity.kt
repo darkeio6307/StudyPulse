@@ -1681,6 +1681,25 @@ class MainActivity : AppCompatActivity() {
                     // Crisp inner wave line inside lower card
                     canvas.drawLine(8.2f, 16.4f, 15.8f, 16.4f, dimStroke)
                 }
+                "grad_cap" -> {
+                    // Clean Minimal Graduation Cap Icon for Class 12 / Study Mode chip
+                    val diamond = Path().apply {
+                        moveTo(12f, 4.5f)
+                        lineTo(21f, 9.2f)
+                        lineTo(12f, 13.9f)
+                        lineTo(3f, 9.2f)
+                        close()
+                    }
+                    canvas.drawPath(diamond, strokePaint)
+                    val base = Path().apply {
+                        moveTo(6.6f, 11.4f)
+                        lineTo(6.6f, 16.2f)
+                        cubicTo(8.4f, 18.2f, 15.6f, 18.2f, 17.4f, 16.2f)
+                        lineTo(17.4f, 11.4f)
+                    }
+                    canvas.drawPath(base, strokePaint)
+                    canvas.drawLine(20.2f, 9.8f, 20.2f, 15.6f, strokePaint)
+                }
             }
             canvas.restore()
         }
@@ -2356,24 +2375,30 @@ class MainActivity : AppCompatActivity() {
         tvHomeExamDate.setTextColor(Color.parseColor("#A5B0C5"))
         tvHomeDaysLeft.setTextColor(pastelSky)
 
-        // 2. BENTO ROW 1 — LEFT: LIVE WEATHER GLASS TILE (Soft Pastel Sky-Peach Sheen)
+        // 2A. SLEEK PILL-ROUNDED LIVE WEATHER CAPSULE (Zero boxy square card!)
         findViewById<View>(R.id.cardHomeWeather)?.let { card ->
-            card.background = makeBentoGlassBg(22, "#35BAE6FD", "#1DBAE6FD")
+            card.background = makeBentoGlassBg(24, "#3ABAE6FD", "#1EBAE6FD")
             card.elevation = dp(4).toFloat()
-            applyTactileSpring(card, 0.95f)
+            applyTactileSpring(card, 0.96f)
         }
         tvHomeCity.background = GradientDrawable().apply {
-            cornerRadius = dp(10).toFloat()
+            cornerRadius = dp(16).toFloat()
             setColor(Color.parseColor("#24BAE6FD"))
-            setStroke(dp(1), Color.parseColor("#4DBAE6FD"))
+            setStroke(dp(1), Color.parseColor("#52BAE6FD"))
         }
         tvHomeCity.setTextColor(Color.parseColor("#E0F2FE"))
 
-        // 2. BENTO ROW 1 — RIGHT: TODAY'S STUDY FOCUS GLASS TILE (Soft Pastel Mint Sheen)
+        // 2B. SLEEK HORIZONTAL STUDY FOCUS TRACKER STRIP (Soft Mint Accent)
         findViewById<View>(R.id.cardHomePdf)?.let { card ->
-            card.background = makeBentoGlassBg(22, "#35A7F3D0", "#1AA7F3D0")
+            card.background = makeBentoGlassBg(20, "#34A7F3D0", "#18A7F3D0")
             card.elevation = dp(4).toFloat()
-            applyTactileSpring(card, 0.95f)
+            ((card as? LinearLayout)?.getChildAt(0) as? LinearLayout)?.getChildAt(0)?.let { dot ->
+                dot.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#A7F3D0"))
+                }
+            }
+            applyTactileSpring(card, 0.96f)
         }
         findViewById<TextView>(R.id.btnHomeOpenPdf)?.let { btn ->
             btn.background = GradientDrawable().apply {
@@ -5293,9 +5318,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val dayNumFmt = SimpleDateFormat("dd", Locale.ENGLISH)
-        val monFmt = SimpleDateFormat("MMM", Locale.ENGLISH)
-        val timeFmt = SimpleDateFormat("EEE • h:mm a", Locale.ENGLISH)
+        val dateLineFmt = SimpleDateFormat("d MMM • h:mm a", Locale.ENGLISH)
 
         fun bindExamPillInteractions(view: View, item: ExamSheetItem) {
             applyTactileSpring(view, 0.96f)
@@ -5320,7 +5343,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 1. SOFT PASTEL INTERACTIVE EXAM PILLS (Upcoming & Live!)
+        // 1. ULTRA-CLEAN SLIM PASTEL EXAM PILLS (No bulky square date box — crisp accent bar + inline date + countdown pill!)
         upcomingItems.forEachIndexed { idx, item ->
             val diffMs = item.dateMillis - now
             val isLiveWindow = diffMs in 1L..(24L * 3_600_000L)
@@ -5342,56 +5365,42 @@ class MainActivity : AppCompatActivity() {
                     GradientDrawable.Orientation.LEFT_RIGHT,
                     if (isLiveWindow) {
                         intArrayOf(
-                            Color.argb(58, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)),
-                            Color.parseColor("#E6141926")
+                            Color.argb(50, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)),
+                            Color.parseColor("#E8131825")
                         )
                     } else {
                         intArrayOf(
-                            Color.argb(24, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)),
-                            Color.parseColor("#E0131722")
+                            Color.argb(20, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)),
+                            Color.parseColor("#E0121621")
                         )
                     }
                 ).apply {
-                    cornerRadius = dp(18).toFloat()
+                    cornerRadius = dp(16).toFloat()
                     setStroke(
                         dp(1),
-                        Color.argb(if (isLiveWindow) 135 else 65, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol))
+                        Color.argb(if (isLiveWindow) 130 else 58, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol))
                     )
                 }
-                setPadding(dp(10), dp(10), dp(11), dp(10))
+                setPadding(dp(11), dp(10), dp(10), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (idx < upcomingItems.lastIndex) bottomMargin = dp(8)
+                    if (idx < upcomingItems.lastIndex) bottomMargin = dp(7)
                 }
             }
             bindExamPillInteractions(pillCard, item)
 
-            // Left: Soft Pastel Mini Calendar Squircle (Day + Month)
-            val dateObj = Date(item.dateMillis)
-            val dateSquircle = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(46)).apply { marginEnd = dp(11) }
+            // Left: Slim Rounded Vertical Pastel Indicator Bar (clean, zero bulky date square!)
+            val accentBar = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(4), dp(28)).apply { marginEnd = dp(11) }
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(13).toFloat()
-                    setColor(if (isLiveWindow) accentCol else softFillCol)
-                    if (!isLiveWindow) setStroke(dp(1), Color.argb(90, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+                    cornerRadius = dp(4).toFloat()
+                    setColor(accentCol)
                 }
             }
-            dateSquircle.addView(TextView(this).apply {
-                text = dayNumFmt.format(dateObj)
-                setTextColor(if (isLiveWindow) Color.parseColor("#090D16") else accentCol)
-                textSize = 16.5f; setTypeface(null, Typeface.BOLD); includeFontPadding = false
-            })
-            dateSquircle.addView(TextView(this).apply {
-                text = monFmt.format(dateObj).uppercase(Locale.ENGLISH)
-                setTextColor(if (isLiveWindow) Color.parseColor("#1E293B") else Color.parseColor("#CBD5E1"))
-                textSize = 8.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
-            })
 
-            // Middle: Subject + Crisp Shift Time
+            // Middle: Crisp Subject Name + Clean Inline Date & Time
             val midCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
@@ -5399,34 +5408,39 @@ class MainActivity : AppCompatActivity() {
             midCol.addView(TextView(this).apply {
                 text = item.subject
                 setTextColor(Color.WHITE)
-                textSize = if (isLiveWindow) 15f else 14f
+                textSize = if (isLiveWindow) 14.8f else 13.8f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
             midCol.addView(TextView(this).apply {
-                text = timeFmt.format(dateObj)
+                text = dateLineFmt.format(Date(item.dateMillis))
                 setTextColor(if (isLiveWindow) accentCol else Color.parseColor("#8B95AC"))
-                textSize = 10.8f
+                textSize = 10.6f
                 setPadding(0, dp(2), 0, 0)
             })
 
-            // Right: Soft Pastel Countdown Pill + Subtle Tap Arrow
+            // Right: Sleek Rounded Countdown Pill + Subtle Tap Arrow
             val badgeTv = TextView(this).apply {
                 text = badgeText
                 textSize = 10.2f
                 setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
                 setTextColor(if (isLiveWindow) Color.parseColor("#090D16") else accentCol)
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dp(14).toFloat()
                     setColor(if (isLiveWindow) accentCol else softFillCol)
                 }
-                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+            }
+            val tapChev = makeVectorIcon("chevron_right", 13, Color.parseColor("#64748B"), 2.1f).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginStart = dp(5)
             }
 
-            pillCard.addView(dateSquircle)
+            pillCard.addView(accentBar)
             pillCard.addView(midCol)
             pillCard.addView(badgeTv)
+            pillCard.addView(tapChev)
             container.addView(pillCard)
         }
 
@@ -5492,7 +5506,7 @@ class MainActivity : AppCompatActivity() {
                         setTypeface(null, Typeface.BOLD)
                     })
                     dCol.addView(TextView(this).apply {
-                        text = timeFmt.format(Date(doneItem.dateMillis))
+                        text = dateLineFmt.format(Date(doneItem.dateMillis))
                         setTextColor(Color.parseColor("#8B95AC"))
                         textSize = 10.2f
                     })
@@ -5793,11 +5807,24 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        val btnSwitchMode = makeSettingsPillBtn("Switch Board / Medical") {
-            val next = if (isMedicalMode()) PrefsManager.MODE_BOARD else PrefsManager.MODE_MEDICAL
-            applyAppMode(next)
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
+        val btnSwitchMode = TextView(this).apply {
+            text = if (isMedicalMode()) "Switch to Class 12 Board" else "Switch to Medical / B.Sc."
+            setTextColor(Color.parseColor("#DDD6FE"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#26DDD6FE"))
+                setStroke(dp(1), Color.parseColor("#55DDD6FE"))
+            }
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                val next = if (isMedicalMode()) PrefsManager.MODE_BOARD else PrefsManager.MODE_MEDICAL
+                applyAppMode(next)
+                text = if (isMedicalMode()) "Switch to Class 12 Board" else "Switch to Medical / B.Sc."
+            }
         }
         val btnExamCfg = makeSettingsPillBtn("Edit Exam & Goal") {
             showExamAndGoalConfigDialog()
@@ -5952,7 +5979,7 @@ class MainActivity : AppCompatActivity() {
         brandRow.addView(btnCloseSide)
         content.addView(brandRow)
 
-        // 2. FLAGSHIP DIGITAL IDENTITY PASS (Profile + Verified Badge + Real Member ID + Email + Plan + Metrics!)
+        // 2A. BOX 1 — CLEAN IDENTITY PASS (Avatar + Name + Handle + Plan + Icon Mode Badge + ID Bar -> CLEAN BOX CUT!)
         val sidePlan = NovaPremiumSystem.getMusicPlan(this)
         val sideIsOwner = NovaCloudHub.isCurrentUserAdmin()
         val sideVerDrawable = NovaPremiumSystem.createVerifiedBadgeDrawable(sidePlan, isOwner = sideIsOwner)
@@ -5971,7 +5998,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             background = HeroCountdownGlassBgDrawable(dp(22).toFloat())
             elevation = dp(6).toFloat()
-            setPadding(dp(14), dp(14), dp(14), dp(13))
+            setPadding(dp(13), dp(13), dp(13), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -5983,7 +6010,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val avatarRing = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(11) }
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.parseColor("#BAE6FD"), Color.parseColor("#DDD6FE"))
@@ -6004,77 +6031,92 @@ class MainActivity : AppCompatActivity() {
         (tvSideDevName.parent as? ViewGroup)?.removeView(tvSideDevName)
         tvSideDevName.apply {
             setTextColor(Color.WHITE)
-            textSize = 16f
+            textSize = 15.8f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val sideNameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         sideNameRow.addView(tvSideDevName)
         if (sideVerDrawable != null) {
             sideNameRow.addView(ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(5) }
+                layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginStart = dp(5) }
                 setImageDrawable(sideVerDrawable)
             })
         }
 
+        // Compact Line 2: @Handle + ULTRA + Sleek Feather-Light [🎓 Class 12] Icon Chip (Zero heavy pill!)
         (tvSideDevHandle.parent as? ViewGroup)?.removeView(tvSideDevHandle)
         tvSideDevHandle.apply {
             setTextColor(Color.parseColor("#BAE6FD"))
-            textSize = 11.2f
+            textSize = 10.8f
             maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val handlePlanRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
         }
         handlePlanRow.addView(tvSideDevHandle)
         handlePlanRow.addView(TextView(this).apply {
             text = planLabel
             setTextColor(planCol)
-            textSize = 8.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+            textSize = 8.4f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.07f
             background = GradientDrawable().apply {
                 cornerRadius = dp(6).toFloat()
                 setColor(Color.argb(38, Color.red(planCol), Color.green(planCol), Color.blue(planCol)))
             }
-            setPadding(dp(6), dp(2), dp(6), dp(2))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) }
+            setPadding(dp(5), dp(2), dp(5), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(5) }
         })
 
-        // Clean Soft-Pastel Mode Pill (replaces harsh yellow-blue gradient!)
-        (tvSideModeBadge.parent as? ViewGroup)?.removeView(tvSideModeBadge)
-        tvSideModeBadge.apply {
-            setTextColor(Color.parseColor("#DDD6FE"))
-            textSize = 9.5f
-            setTypeface(null, Typeface.BOLD)
+        // Feather-Light Inline Class 12 / Medical Chip with crisp Graduation-Cap Vector Icon!
+        val modeChipWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(8).toFloat()
-                setColor(Color.parseColor("#24DDD6FE"))
+                setColor(Color.parseColor("#22DDD6FE"))
+                setStroke(dp(1), Color.parseColor("#44DDD6FE"))
             }
-            setPadding(dp(7), dp(2), dp(7), dp(2))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(5) }
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(5)
+            }
         }
+        modeChipWrap.addView(makeVectorIcon("grad_cap", 11, Color.parseColor("#DDD6FE"), 2.0f).apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4)
+        })
+        (tvSideModeBadge.parent as? ViewGroup)?.removeView(tvSideModeBadge)
+        tvSideModeBadge.apply {
+            text = if (isMedicalMode()) "Medical" else "Class 12"
+            setTextColor(Color.parseColor("#DDD6FE"))
+            textSize = 8.6f
+            setTypeface(null, Typeface.BOLD)
+            background = null
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        modeChipWrap.addView(tvSideModeBadge)
+        handlePlanRow.addView(modeChipWrap)
 
         profTextCol.addView(sideNameRow)
         profTextCol.addView(handlePlanRow)
-        profTextCol.addView(tvSideModeBadge)
         profTop.addView(avatarRing)
         profTop.addView(profTextCol)
         profileCard.addView(profTop)
 
-        // Dedicated Clickable Member ID + Email Identity Bar (1-Tap Copy ID!)
+        // Clickable Member ID + Email Bar (Box 1 ends cleanly right after ID!)
         val idStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(13).toFloat()
                 setColor(Color.parseColor("#18FFFFFF"))
-                setStroke(dp(1), Color.parseColor("#24BAE6FD"))
+                setStroke(dp(1), Color.parseColor("#26BAE6FD"))
             }
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(10), dp(7), dp(9), dp(7))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -6092,49 +6134,43 @@ class MainActivity : AppCompatActivity() {
         }
         idCol.addView(TextView(this).apply {
             text = "ID  #$memberIdCode"
-            setTextColor(Color.WHITE); textSize = 11.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.04f
+            setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.04f
         })
         if (userEmail.isNotBlank()) {
             idCol.addView(TextView(this).apply {
                 text = userEmail
-                setTextColor(Color.parseColor("#9DA8BF")); textSize = 9.8f
+                setTextColor(Color.parseColor("#9DA8BF")); textSize = 9.6f
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             })
         }
         idStrip.addView(idCol)
         idStrip.addView(TextView(this).apply {
             text = "COPY"
-            setTextColor(Color.parseColor("#090D16")); textSize = 9f; setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#090D16")); textSize = 8.8f; setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#BAE6FD"))
+                cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#BAE6FD"))
             }
             setPadding(dp(8), dp(4), dp(8), dp(4))
         })
         profileCard.addView(idStrip)
 
+        // Bio Tagline cleanly removed from Sidebar (kept hidden for safe binding)
         (tvSideDevBio.parent as? ViewGroup)?.removeView(tvSideDevBio)
-        tvSideDevBio.apply {
-            setTextColor(Color.parseColor("#9DA8BF"))
-            textSize = 10.6f
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(2), dp(8), dp(2), 0)
-        }
-        profileCard.addView(tvSideDevBio)
+        tvSideDevBio.visibility = View.GONE
 
-        // Unified 3-Column Hairline Metrics Bar (NO 3 clunky mini-boxes!)
-        val statsDock = LinearLayout(this).apply {
+        content.addView(profileCard)
+
+        // 2B. BOX 2 — SEPARATE SLIM ROUNDED PILL ("GOL PATLA") STATS CAPSULE (Clean Box Cut below ID!)
+        val statsPillBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(13).toFloat()
-                setColor(Color.parseColor("#12FFFFFF"))
-            }
-            setPadding(dp(4), dp(8), dp(4), dp(8))
+            background = makeBentoGlassBg(26, "#32BAE6FD", "#16BAE6FD")
+            elevation = dp(4).toFloat()
+            setPadding(dp(8), dp(9), dp(8), dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(9) }
         }
         fun makeStatCell(label: String, valueColor: String): Pair<LinearLayout, TextView> {
             val cell = LinearLayout(this).apply {
@@ -6143,16 +6179,20 @@ class MainActivity : AppCompatActivity() {
             }
             val tvVal = TextView(this).apply {
                 text = "0"; setTextColor(Color.parseColor(valueColor)); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             val tvLbl = TextView(this).apply {
-                text = label; setTextColor(Color.parseColor("#8B95AC")); textSize = 9.2f
+                text = label; setTextColor(Color.parseColor("#9DA8BF")); textSize = 9.2f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             cell.addView(tvVal); cell.addView(tvLbl)
             return cell to tvVal
         }
         fun makeVDiv() = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(1), dp(22))
-            setBackgroundColor(Color.parseColor("#20FFFFFF"))
+            setBackgroundColor(Color.parseColor("#24FFFFFF"))
         }
         val (stDaysBox, stDaysVal) = makeStatCell("Exam Days", "#FDE68A")
         val (stLikedBox, stLikedVal) = makeStatCell("Liked", "#FBCFE8")
@@ -6160,11 +6200,10 @@ class MainActivity : AppCompatActivity() {
         tvSideStatDays = stDaysVal
         tvSideStatLiked = stLikedVal
         tvSideStatLocal = stLocalVal
-        statsDock.addView(stDaysBox); statsDock.addView(makeVDiv())
-        statsDock.addView(stLikedBox); statsDock.addView(makeVDiv())
-        statsDock.addView(stLocalBox)
-        profileCard.addView(statsDock)
-        content.addView(profileCard)
+        statsPillBox.addView(stDaysBox); statsPillBox.addView(makeVDiv())
+        statsPillBox.addView(stLikedBox); statsPillBox.addView(makeVDiv())
+        statsPillBox.addView(stLocalBox)
+        content.addView(statsPillBox)
 
         // 3. Soft Pastel Quick Focus Presets Bar (Exam • Night • Chill)
         content.addView(TextView(this).apply {
@@ -6273,23 +6312,9 @@ class MainActivity : AppCompatActivity() {
             content.addView(groupCard)
         }
 
-        // Re-attach btnSideSwitchMode cleanly as a compact soft-lavender mode switch button
+        // Switch Mode button moved to Settings (removed from Sidebar for ultra-clean layout!)
         (btnSideSwitchMode.parent as? ViewGroup)?.removeView(btnSideSwitchMode)
-        btnSideSwitchMode.apply {
-            setTextColor(Color.parseColor("#DDD6FE"))
-            textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#20DDD6FE"))
-                setStroke(dp(1), Color.parseColor("#44DDD6FE"))
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10)
-            }
-        }
-        applyTactileSpring(btnSideSwitchMode, 0.96f)
-        content.addView(btnSideSwitchMode)
+        btnSideSwitchMode.visibility = View.GONE
 
         addGroupedSection(
             "WORKSPACE",
@@ -13814,7 +13839,7 @@ class MainActivity : AppCompatActivity() {
         tvSideDevName.text = resolvedFullName
         tvSideDevHandle.text = prefs.devHandle
         tvSideDevBio.text = prefs.devBio
-        tvSideModeBadge.text = if (isMedicalMode()) "Medical / B.Sc. Mode" else "Board Mode (Class 12)"
+        tvSideModeBadge.text = if (isMedicalMode()) "Medical" else "Class 12"
         btnSideSwitchMode.text = if (isMedicalMode()) "Switch to Board (Class 12) Mode" else "Switch to Medical / B.Sc. Mode"
         tvFooterWatermark.text = "NovaPulse v${NovaCloudHub.getInstalledVersionName(this)} • Crafted by @Dark_eio (Mohammad Arshad)"
 

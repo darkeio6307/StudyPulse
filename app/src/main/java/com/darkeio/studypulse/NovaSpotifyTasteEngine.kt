@@ -131,7 +131,18 @@ object NovaSpotifyTasteEngine {
 
     @Volatile private var cachedPrimaryLang = "Hindi"
     @Volatile private var cachedSecondaryLang = ""
+    @Volatile private var cachedSecondaryLangs: List<String> = emptyList()
     @Volatile private var cachedSecondaryPct = 0
+
+    val CURATED_ONBOARDING_ARTISTS: Map<String, List<String>> = linkedMapOf(
+        "Hindi" to listOf("Arijit Singh", "Pritam", "Anuv Jain", "Shreya Ghoshal", "Vishal Mishra", "Jubin Nautiyal", "Aditya Rikhari", "Darshan Raval", "Atif Aslam", "KK"),
+        "Punjabi" to listOf("Diljit Dosanjh", "Karan Aujla", "AP Dhillon", "Shubh", "Sidhu Moose Wala", "Talwiinder", "Guru Randhawa", "Harrdy Sandhu"),
+        "English" to listOf("The Weeknd", "Taylor Swift", "Billie Eilish", "Ed Sheeran", "Arctic Monkeys", "Coldplay", "Dua Lipa", "Justin Bieber"),
+        "Urdu" to listOf("Atif Aslam", "Ali Sethi", "Hasan Raheem", "Kaifi Khalil", "Bayaan", "Nusrat Fateh Ali Khan"),
+        "Bhojpuri" to listOf("Pawan Singh", "Khesari Lal Yadav", "Shilpi Raj", "Neelkamal Singh"),
+        "Tamil" to listOf("Anirudh Ravichander", "A.R. Rahman", "Yuvan Shankar Raja", "Sid Sriram"),
+        "Telugu" to listOf("Devi Sri Prasad", "Thaman S", "Sid Sriram", "Anirudh Ravichander")
+    )
     @Volatile private var cachedLangChosen = false
     @Volatile private var cachedManualMood = ""
     @Volatile private var cachedQualifiedListens = 0
@@ -427,7 +438,19 @@ object NovaSpotifyTasteEngine {
         cachedLangChosen = p.getBoolean("lang_chosen", false)
         cachedPrimaryLang = p.getString("lang_primary", "Hindi")?.takeIf { it.isNotBlank() } ?: "Hindi"
         cachedSecondaryLang = p.getString("lang_secondary", "") ?: ""
-        cachedSecondaryPct = p.getInt("lang_secondary_pct", 0).coerceIn(0, 40)
+        val rawSecList = (p.getString("lang_secondaries_csv", "") ?: "")
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.equals(cachedPrimaryLang, true) && it in SUPPORTED_LANGUAGES }
+            .distinct()
+        cachedSecondaryLangs = if (rawSecList.isNotEmpty()) {
+            rawSecList
+        } else if (cachedSecondaryLang.isNotBlank() && !cachedSecondaryLang.equals(cachedPrimaryLang, true)) {
+            listOf(cachedSecondaryLang)
+        } else {
+            emptyList()
+        }
+        cachedSecondaryPct = p.getInt("lang_secondary_pct", 0).coerceIn(0, 45)
         cachedManualMood = p.getString("manual_mood_override", "") ?: ""
         cachedQualifiedListens = p.getInt("qualified_listens", 0)
 
@@ -470,7 +493,7 @@ object NovaSpotifyTasteEngine {
         val lcSnap = HashMap(langCountsMem)
         val smSnap = synchronized(sessionMoodsMem) { sessionMoodsMem.joinToString(",") }
         val qSnap = cachedQualifiedListens; val plSnap = cachedPrimaryLang
-        val slSnap = cachedSecondaryLang; val spSnap = cachedSecondaryPct
+        val slSnap = cachedSecondaryLang; val slListSnap = cachedSecondaryLangs.joinToString(","); val spSnap = cachedSecondaryPct
         val lcFlag = cachedLangChosen; val mmSnap = cachedManualMood
 
         ioExec.execute {
@@ -494,6 +517,7 @@ object NovaSpotifyTasteEngine {
                     .putInt("qualified_listens", qSnap)
                     .putString("lang_primary", plSnap)
                     .putString("lang_secondary", slSnap)
+                    .putString("lang_secondaries_csv", slListSnap)
                     .putInt("lang_secondary_pct", spSnap)
                     .putBoolean("lang_chosen", lcFlag)
                     .putString("manual_mood_override", mmSnap)
@@ -604,25 +628,102 @@ object NovaSpotifyTasteEngine {
         }
     }
 
-    fun setPrimaryLanguage(ctx: Context, language: String) {
-        cachedLangChosen = true
-        cachedPrimaryLang = language
-        if (cachedSecondaryLang.equals(language, ignoreCase = true)) {
-            cachedSecondaryLang = ""
-            cachedSecondaryPct = 0
+    fun getSecondaryLanguages(ctx: Context): List<String> {
+        if (!initialized) init(ctx)
+        return cachedSecondaryLangs.filter { !it.equals(cachedPrimaryLang, ignoreCase = true) }
+    }
+
+    fun setSecondaryLanguages(ctx: Context, languages: List<String>) {
+        if (!initialized) init(ctx)
+        val clean = languages
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it in SUPPORTED_LANGUAGES && !it.equals(cachedPrimaryLang, ignoreCase = true) }
+            .distinct()
+        cachedSecondaryLangs = clean
+        cachedSecondaryLang = clean.firstOrNull().orEmpty()
+        cachedSecondaryPct = when {
+            clean.isEmpty() -> 0
+            cachedSecondaryPct in 10..45 -> cachedSecondaryPct
+            clean.size == 1 -> 20
+            clean.size == 2 -> 32
+            else -> 40
         }
         persistTasteAsync(ctx)
         smartPool.clear()
         notifyUiChanged()
     }
 
-    fun setSecondaryLanguageManual(ctx: Context, language: String, pct: Int = 5) {
+    fun toggleSecondaryLanguage(ctx: Context, language: String) {
+        if (!initialized) init(ctx)
+        if (language.isBlank() || language.equals(cachedPrimaryLang, ignoreCase = true)) return
+        val cur = getSecondaryLanguages(ctx).toMutableList()
+        if (cur.any { it.equals(language, ignoreCase = true) }) {
+            cur.removeAll { it.equals(language, ignoreCase = true) }
+        } else {
+            cur.add(language)
+        }
+        setSecondaryLanguages(ctx, cur)
+    }
+
+    /**
+     * Auto-Priority Engine across Primary + Multiple Secondary Languages:
+     * Combines base primary priority with real-time user listen counts so the Taste Engine
+     * automatically decides how much share each language gets (always sums to 100%).
+     */
+    fun getLanguagePriorityShares(ctx: Context): LinkedHashMap<String, Int> {
+        if (!initialized) init(ctx)
+        val out = LinkedHashMap<String, Int>()
+        val prim = cachedPrimaryLang
+        val secs = getSecondaryLanguages(ctx)
+        if (secs.isEmpty()) {
+            out[prim] = 100
+            return out
+        }
+        val rawWeights = LinkedHashMap<String, Double>()
+        val primListens = (langCountsMem[prim] ?: 0).toDouble()
+        rawWeights[prim] = 6.0 + primListens * 1.45
+        for (s in secs) {
+            val sc = (langCountsMem[s] ?: 0).toDouble()
+            rawWeights[s] = 2.0 + sc * 1.15
+        }
+        val totalW = rawWeights.values.sum().coerceAtLeast(1.0)
+        var allocated = 0
+        val keys = rawWeights.keys.toList()
+        for ((idx, lang) in keys.withIndex()) {
+            if (idx == keys.lastIndex) {
+                out[lang] = (100 - allocated).coerceAtLeast(5)
+            } else {
+                var pct = ((rawWeights[lang]!! / totalW) * 100.0).toInt()
+                if (lang == prim) pct = pct.coerceIn(45, 85) else pct = pct.coerceIn(8, 35)
+                out[lang] = pct
+                allocated += pct
+            }
+        }
+        return out
+    }
+
+    fun setPrimaryLanguage(ctx: Context, language: String) {
+        cachedLangChosen = true
+        cachedPrimaryLang = language
+        cachedSecondaryLangs = cachedSecondaryLangs.filterNot { it.equals(language, ignoreCase = true) }
+        if (cachedSecondaryLang.equals(language, ignoreCase = true)) {
+            cachedSecondaryLang = cachedSecondaryLangs.firstOrNull().orEmpty()
+            if (cachedSecondaryLang.isBlank()) cachedSecondaryPct = 0
+        }
+        persistTasteAsync(ctx)
+        smartPool.clear()
+        notifyUiChanged()
+    }
+
+    fun setSecondaryLanguageManual(ctx: Context, language: String, pct: Int = 15) {
         if (language.isBlank() || language.equals(cachedPrimaryLang, ignoreCase = true)) {
             clearSecondaryLanguage(ctx)
             return
         }
-        cachedSecondaryLang = language
-        cachedSecondaryPct = pct.coerceIn(5, 40)
+        val merged = (listOf(language) + cachedSecondaryLangs).distinct().filterNot { it.equals(cachedPrimaryLang, true) }
+        cachedSecondaryLangs = merged
+        cachedSecondaryLang = merged.firstOrNull().orEmpty()
+        cachedSecondaryPct = pct.coerceIn(10, 45)
         persistTasteAsync(ctx)
         smartPool.clear()
         notifyUiChanged()
@@ -630,13 +731,14 @@ object NovaSpotifyTasteEngine {
 
     fun adjustSecondaryLanguagePct(ctx: Context, delta: Int) {
         if (cachedSecondaryLang.isBlank()) return
-        cachedSecondaryPct = (cachedSecondaryPct + delta).coerceIn(5, 40)
+        cachedSecondaryPct = (cachedSecondaryPct + delta).coerceIn(5, 45)
         persistTasteAsync(ctx)
         notifyUiChanged()
     }
 
     fun clearSecondaryLanguage(ctx: Context) {
         cachedSecondaryLang = ""
+        cachedSecondaryLangs = emptyList()
         cachedSecondaryPct = 0
         persistTasteAsync(ctx)
         smartPool.clear()
@@ -678,7 +780,7 @@ object NovaSpotifyTasteEngine {
         if (lang == "UNKNOWN") return false
         val lp = getLanguageProfile(ctx)
         if (lang.equals(lp.primaryLanguage, ignoreCase = true)) return true
-        if (lp.secondaryLanguage.isNotBlank() && lang.equals(lp.secondaryLanguage, ignoreCase = true)) return true
+        if (getSecondaryLanguages(ctx).any { it.equals(lang, ignoreCase = true) }) return true
         return false
     }
 
@@ -816,11 +918,11 @@ object NovaSpotifyTasteEngine {
     }
 
     fun getTasteBadgeText(ctx: Context): String {
-        val lp = getLanguageProfile(ctx)
-        val langStr = if (lp.secondaryLanguage.isNotBlank()) {
-            "${lp.primaryLanguage} ${lp.primaryPct}% • ${lp.secondaryLanguage} ${lp.secondaryPct}%"
+        val shares = getLanguagePriorityShares(ctx)
+        val langStr = if (shares.size > 1) {
+            shares.entries.take(3).joinToString(" • ") { "${it.key} ${it.value}%" }
         } else {
-            "${lp.primaryLanguage} 100%"
+            "${cachedPrimaryLang} 100%"
         }
         val moodStr = moodLabel(getActiveMoodCode(ctx))
         return if (isColdStartUser(ctx)) "Owner Vibe • $langStr" else "$moodStr • $langStr"
@@ -916,8 +1018,18 @@ object NovaSpotifyTasteEngine {
         onResult: (List<NovaTrack>) -> Unit
     ) {
         val lp = getLanguageProfile(ctx)
-        val pickSecondary = lp.secondaryLanguage.isNotBlank() && ((batchIndex * 37 + 13) % 100) < lp.secondaryPct
-        val targetLang = if (pickSecondary) lp.secondaryLanguage else lp.primaryLanguage
+        val shares = getLanguagePriorityShares(ctx)
+        val bucket = (batchIndex * 37 + 13) % 100
+        var accPct = 0
+        var targetLang = lp.primaryLanguage
+        for ((langKey, sharePct) in shares) {
+            accPct += sharePct
+            if (bucket < accPct) {
+                targetLang = langKey
+                break
+            }
+        }
+        val allowedSec = getSecondaryLanguages(ctx)
         val query = pickVerifiedStudioQuery(ctx, targetLang, batchIndex)
         val page = ((batchIndex / 4) % 3) + 1
 
@@ -927,7 +1039,7 @@ object NovaSpotifyTasteEngine {
             if (dl == "UNKNOWN") return true // Query itself was a verified studio query for targetLang!
             if (dl.equals(targetLang, ignoreCase = true)) return true
             if (dl.equals(lp.primaryLanguage, ignoreCase = true)) return true
-            if (lp.secondaryLanguage.isNotBlank() && dl.equals(lp.secondaryLanguage, ignoreCase = true)) return true
+            if (allowedSec.any { it.equals(dl, ignoreCase = true) }) return true
             return false
         }
 

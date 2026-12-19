@@ -54,7 +54,11 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * NovaPremiumSystem v3.5 — Song-Only Lifetime Membership Engine + 3D Lifafa Gift Card & Live Claim Receipts
+ * NovaPremiumSystem v3.6 — Song-Only Lifetime Membership Engine + 3D Lifafa Gift Card & Live Claim Receipts
+ * - Strictly 1-Time Lifafa Delivery per Gift ID (synchronized + local & cloud receipt dedup -> ZERO repeat bugs!)
+ * - 3D Flip-Open Envelope (Lifafa stays gracefully behind, Premium Card slides smoothly up in front!)
+ * - Real-time Opened & Claimed Receipts pushed back to Admin panel with timestamp & live toast
+ * - Pure GPU scaleX/scaleY springs (zero offscreen .alpha() FBO lag!)
  */
 object NovaPremiumSystem {
 
@@ -200,6 +204,7 @@ object NovaPremiumSystem {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExec = Executors.newSingleThreadExecutor()
+    private val giftSyncLock = Any()
 
     @Volatile private var cachedPlanTier: String = TIER_FREE
     @Volatile private var cachedSpecialTag: String = ""
@@ -211,6 +216,9 @@ object NovaPremiumSystem {
     @Volatile private var adminReceiptsInitialLoaded: Boolean = false
     private val knownOpenedReceiptIds = ConcurrentHashMap.newKeySet<Long>()
     private val knownClaimedReceiptIds = ConcurrentHashMap.newKeySet<Long>()
+    private val inMemoryShownGiftIds = ConcurrentHashMap.newKeySet<Long>()
+    private val sentOpenedReceiptIds = ConcurrentHashMap.newKeySet<Long>()
+    private val sentClaimedReceiptIds = ConcurrentHashMap.newKeySet<Long>()
     private var adminReceiptRefreshCallback: (() -> Unit)? = null
 
     private var activeActivityRef: WeakReference<Activity>? = null
@@ -229,6 +237,33 @@ object NovaPremiumSystem {
 
     private fun sp(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun hasGiftBeenShownLocally(ctx: Context, giftId: Long): Boolean {
+        if (giftId <= 0L) return true
+        if (inMemoryShownGiftIds.contains(giftId)) return true
+        val p = sp(ctx)
+        if (p.getLong("seen_gift_id", 0L) >= giftId) return true
+        val shownSet = p.getStringSet("shown_gift_ids_v1", null)
+        return shownSet?.contains(giftId.toString()) == true
+    }
+
+    private fun recordGiftShownLocally(ctx: Context, giftId: Long) {
+        if (giftId <= 0L) return
+        inMemoryShownGiftIds.add(giftId)
+        val p = sp(ctx)
+        val prevSet = p.getStringSet("shown_gift_ids_v1", null)?.toMutableSet() ?: HashSet()
+        prevSet.add(giftId.toString())
+        // Cap set to latest 30 IDs so prefs never bloat
+        val trimmed = if (prevSet.size > 30) {
+            prevSet.mapNotNull { it.toLongOrNull() }.sortedDescending().take(30).map { it.toString() }.toSet()
+        } else prevSet
+        val prevSeen = p.getLong("seen_gift_id", 0L)
+        p.edit()
+            .putLong("seen_gift_id", maxOf(prevSeen, giftId))
+            .putStringSet("shown_gift_ids_v1", trimmed)
+            .remove("pending_gift_id")
+            .apply()
+    }
 
     fun addPlanListener(listener: () -> Unit) {
         planChangeListeners.add(listener)
@@ -270,7 +305,7 @@ object NovaPremiumSystem {
         else -> TIER_FREE
     }
 
-    fun tierRank(tier: String): Int = when (normalizeTier(tier)) {
+    fun tierRank(tier: String?): Int = when (normalizeTier(tier)) {
         TIER_LITE -> 1
         TIER_PLUS -> 2
         TIER_PRO -> 3
@@ -289,7 +324,7 @@ object NovaPremiumSystem {
     fun getEffectiveTier(ctx: Context): String = getMusicPlan(ctx)
     fun isLifetimeVip(ctx: Context): Boolean = getMusicPlan(ctx) == TIER_ULTRA
 
-    fun getPlanDisplayName(tier: String): String = when (normalizeTier(tier)) {
+    fun getPlanDisplayName(tier: String?): String = when (normalizeTier(tier)) {
         TIER_LITE -> "Nova Lite"
         TIER_PLUS -> "Nova Plus"
         TIER_PRO -> "Nova Pro"
@@ -297,7 +332,7 @@ object NovaPremiumSystem {
         else -> "Free"
     }
 
-    fun getPlanBadgeText(tier: String): String = when (normalizeTier(tier)) {
+    fun getPlanBadgeText(tier: String?): String = when (normalizeTier(tier)) {
         TIER_LITE -> "NOVA LITE"
         TIER_PLUS -> "NOVA PLUS"
         TIER_PRO -> "NOVA PRO"
@@ -305,7 +340,7 @@ object NovaPremiumSystem {
         else -> "FREE"
     }
 
-    fun getPlanAccentColor(tier: String): Int = when (normalizeTier(tier)) {
+    fun getPlanAccentColor(tier: String?): Int = when (normalizeTier(tier)) {
         TIER_LITE -> Color.parseColor("#38BDF8")
         TIER_PLUS -> Color.parseColor("#A78BFA")
         TIER_PRO -> Color.parseColor("#1ED760")
@@ -313,7 +348,7 @@ object NovaPremiumSystem {
         else -> Color.parseColor("#94A3B8")
     }
 
-    fun getVerifiedBadgeKind(tier: String, isOwner: Boolean = false): String? {
+    fun getVerifiedBadgeKind(tier: String?, isOwner: Boolean = false): String? {
         if (isOwner) return "red"
         return when (normalizeTier(tier)) {
             TIER_ULTRA -> "red"
@@ -323,14 +358,14 @@ object NovaPremiumSystem {
         }
     }
 
-    fun getVerifiedBadgeColor(tier: String, isOwner: Boolean = false): Int? = when (getVerifiedBadgeKind(tier, isOwner)) {
+    fun getVerifiedBadgeColor(tier: String?, isOwner: Boolean = false): Int? = when (getVerifiedBadgeKind(tier, isOwner)) {
         "red" -> Color.parseColor("#FF2E4C")
         "gold" -> Color.parseColor("#F59E0B")
         "blue" -> Color.parseColor("#1D9BF0")
         else -> null
     }
 
-    fun createVerifiedBadgeDrawable(tier: String, isOwner: Boolean = false): Drawable? {
+    fun createVerifiedBadgeDrawable(tier: String?, isOwner: Boolean = false): Drawable? {
         val kind = getVerifiedBadgeKind(tier, isOwner) ?: return null
         return VerifiedSealDrawable(kind)
     }
@@ -390,7 +425,7 @@ object NovaPremiumSystem {
 
     fun getTierDisplayLabel(ctx: Context): String = getPlanDisplayName(getMusicPlan(ctx))
 
-    fun bitrateForTier(tier: String): Int = when (normalizeTier(tier)) {
+    fun bitrateForTier(tier: String?): Int = when (normalizeTier(tier)) {
         TIER_LITE -> 160
         TIER_PLUS, TIER_PRO, TIER_ULTRA -> 320
         else -> 96
@@ -414,7 +449,7 @@ object NovaPremiumSystem {
         else -> "SD 96k"
     }
 
-    fun getWeeklyDownloadLimit(tier: String): Int = when (normalizeTier(tier)) {
+    fun getWeeklyDownloadLimit(tier: String?): Int = when (normalizeTier(tier)) {
         TIER_LITE -> 5
         TIER_PLUS -> 15
         TIER_PRO -> 35
@@ -678,7 +713,7 @@ object NovaPremiumSystem {
         }
     }
 
-    // ================= GIFT SYNC + GUARANTEED DELIVERY + OPENED/CLAIMED RECEIPTS =================
+    // ================= STRICT 1-TIME GIFT SYNC + GUARANTEED DELIVERY + OPENED/CLAIMED RECEIPTS =================
 
     private fun applySyncedPlanFromMap(ctx: Context, map: Map<*, *>?, onUpdated: (() -> Unit)? = null) {
         val safeMap = map ?: return
@@ -689,37 +724,49 @@ object NovaPremiumSystem {
         val giftId = (safeMap["giftId"] as? Number)?.toLong()
             ?: (safeMap["grantedAt"] as? Number)?.toLong()
             ?: 0L
+        val remoteOpenedId = (safeMap["giftOpenedId"] as? Number)?.toLong() ?: 0L
         val remoteClaimedId = (safeMap["giftClaimedId"] as? Number)?.toLong() ?: 0L
+        val remoteStatus = safeMap["giftStatus"]?.toString()?.lowercase(Locale.ENGLISH).orEmpty()
         val giftNote = safeMap["giftNote"]?.toString()?.trim().orEmpty()
         val giftFrom = safeMap["giftFrom"]?.toString()?.trim().orEmpty()
-        val prevTier = sp(ctx).getString("music_plan_tier", TIER_FREE) ?: TIER_FREE
-        val prevBitrate = bitrateForTier(prevTier)
 
-        val prefsObj = sp(ctx)
-        val ed = prefsObj.edit().putString("music_plan_tier", newTier)
-        if (newTag.isNotBlank()) ed.putString("music_special_tag", newTag)
-
-        val lastSeenGiftId = prefsObj.getLong("seen_gift_id", 0L)
-        val effectiveSeen = maxOf(lastSeenGiftId, remoteClaimedId)
-        if (remoteClaimedId > lastSeenGiftId) {
-            ed.putLong("seen_gift_id", remoteClaimedId)
-        }
         var shouldPopLifafa = false
-        if (newTier != TIER_FREE && giftId > 0L && giftId > effectiveSeen) {
-            ed.putLong("pending_gift_id", giftId)
-            ed.putString("pending_gift_tier", newTier)
-            ed.putString("pending_gift_note", giftNote)
-            ed.putString("pending_gift_from", giftFrom.ifBlank { "Mohammad Arshad" })
-            ed.putString("pending_gift_tag", newTag)
-            shouldPopLifafa = true
+        var bitrateChanged = false
+
+        synchronized(giftSyncLock) {
+            val prefsObj = sp(ctx)
+            val prevTier = prefsObj.getString("music_plan_tier", TIER_FREE) ?: TIER_FREE
+            val prevBitrate = bitrateForTier(prevTier)
+
+            val ed = prefsObj.edit().putString("music_plan_tier", newTier)
+            if (newTag.isNotBlank()) ed.putString("music_special_tag", newTag)
+
+            val alreadyHandledOnCloud = (remoteClaimedId >= giftId && giftId > 0L) ||
+                (remoteOpenedId >= giftId && giftId > 0L) ||
+                remoteStatus == "claimed" || remoteStatus == "opened"
+
+            if (alreadyHandledOnCloud && giftId > 0L) {
+                recordGiftShownLocally(ctx, giftId)
+            }
+
+            val alreadyShownLocal = hasGiftBeenShownLocally(ctx, giftId)
+            if (newTier != TIER_FREE && giftId > 0L && !alreadyHandledOnCloud && !alreadyShownLocal) {
+                ed.putLong("pending_gift_id", giftId)
+                ed.putString("pending_gift_tier", newTier)
+                ed.putString("pending_gift_note", giftNote)
+                ed.putString("pending_gift_from", giftFrom.ifBlank { "Mohammad Arshad" })
+                ed.putString("pending_gift_tag", newTag)
+                shouldPopLifafa = true
+            }
+            ed.apply()
+
+            cachedPlanTier = if (isAdminUser() && newTier == TIER_FREE) TIER_ULTRA else newTier
+            cachedMaxBitrateKbps = bitrateForTier(cachedPlanTier)
+            if (newTag.isNotBlank()) cachedSpecialTag = newTag
+            bitrateChanged = (cachedMaxBitrateKbps != prevBitrate)
         }
-        ed.apply()
 
-        cachedPlanTier = if (isAdminUser() && newTier == TIER_FREE) TIER_ULTRA else newTier
-        cachedMaxBitrateKbps = bitrateForTier(cachedPlanTier)
-        if (newTag.isNotBlank()) cachedSpecialTag = newTag
-
-        if (cachedMaxBitrateKbps != prevBitrate) {
+        if (bitrateChanged) {
             try { NovaMusicEngine.clearSearchCacheForQualityChange() } catch (_: Throwable) {}
         }
         NovaFriendZone.schedulePresencePush()
@@ -738,6 +785,7 @@ object NovaPremiumSystem {
 
     private fun markGiftOpenedOnCloud(ctx: Context, giftId: Long, planTier: String) {
         if (giftId <= 0L) return
+        if (!sentOpenedReceiptIds.add(giftId)) return
         val app = ctx.applicationContext
         ioExec.execute {
             val root = getPremiumRootRef() ?: return@execute
@@ -745,8 +793,6 @@ object NovaPremiumSystem {
             val code = NovaFriendZone.getMyFriendCode(app)
             val name = try { WidgetRefreshHelper.resolveFullUserName(app, PrefsManager(app)) } catch (_: Throwable) { "Listener" }
             val now = System.currentTimeMillis()
-            val curLocalSeen = sp(app).getLong("seen_gift_id", 0L)
-            if (curLocalSeen >= giftId) return@execute
 
             val byUidRef = child(child(root, "by_uid"), uid)
             val byCodeRef = child(child(root, "by_code"), code)
@@ -771,16 +817,10 @@ object NovaPremiumSystem {
 
     private fun markGiftClaimedOnCloud(ctx: Context, giftId: Long, planTier: String) {
         val app = ctx.applicationContext
-        val p = sp(app)
-        if (giftId > 0L) {
-            p.edit()
-                .putLong("seen_gift_id", maxOf(p.getLong("seen_gift_id", 0L), giftId))
-                .remove("pending_gift_id")
-                .apply()
-        } else {
-            p.edit().remove("pending_gift_id").apply()
-        }
+        recordGiftShownLocally(app, giftId)
         if (giftId <= 0L) return
+        if (!sentClaimedReceiptIds.add(giftId)) return
+        sentOpenedReceiptIds.add(giftId)
 
         ioExec.execute {
             val root = getPremiumRootRef() ?: return@execute
@@ -817,25 +857,36 @@ object NovaPremiumSystem {
     fun checkAndShowPendingGiftCard(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
         activeActivityRef = WeakReference(activity)
-        val p = sp(activity)
-        val pendingId = p.getLong("pending_gift_id", 0L)
-        val seenId = p.getLong("seen_gift_id", 0L)
-        if (pendingId <= 0L || pendingId <= seenId) return
-        if (giftCardCurrentlyShowing && currentlyShowingGiftId == pendingId) return
-        if (giftCardCurrentlyShowing) return
 
-        val tier = normalizeTier(p.getString("pending_gift_tier", getMusicPlan(activity)))
-        if (tier == TIER_FREE) {
-            p.edit().putLong("seen_gift_id", pendingId).remove("pending_gift_id").apply()
-            return
+        val pendingId: Long
+        val tier: String
+        val note: String
+        val from: String
+        val tag: String
+
+        synchronized(giftSyncLock) {
+            if (giftCardCurrentlyShowing) return
+            val p = sp(activity)
+            pendingId = p.getLong("pending_gift_id", 0L)
+            if (pendingId <= 0L || hasGiftBeenShownLocally(activity, pendingId)) {
+                if (pendingId > 0L) p.edit().remove("pending_gift_id").apply()
+                return
+            }
+            tier = normalizeTier(p.getString("pending_gift_tier", getMusicPlan(activity)))
+            if (tier == TIER_FREE) {
+                recordGiftShownLocally(activity, pendingId)
+                return
+            }
+            note = p.getString("pending_gift_note", "")?.trim().orEmpty()
+            from = p.getString("pending_gift_from", "Mohammad Arshad")?.trim().orEmpty().ifBlank { "Mohammad Arshad" }
+            tag = p.getString("pending_gift_tag", "")?.trim().orEmpty()
+
+            // Immediately consume & lock this giftId so it can NEVER appear a second time!
+            recordGiftShownLocally(activity, pendingId)
+            giftCardCurrentlyShowing = true
+            currentlyShowingGiftId = pendingId
         }
-        val note = p.getString("pending_gift_note", "")?.trim().orEmpty()
-        val from = p.getString("pending_gift_from", "Mohammad Arshad")?.trim().orEmpty().ifBlank { "Mohammad Arshad" }
-        val tag = p.getString("pending_gift_tag", "")?.trim().orEmpty()
 
-        // Mark showing guard ONLY; keep pending_gift_id in prefs until user clicks "Claim & Enjoy"!
-        giftCardCurrentlyShowing = true
-        currentlyShowingGiftId = pendingId
         mainHandler.postDelayed({
             if (activity.isFinishing || activity.isDestroyed) {
                 giftCardCurrentlyShowing = false
@@ -851,7 +902,7 @@ object NovaPremiumSystem {
                 giftId = pendingId,
                 isPreview = false
             )
-        }, 300L)
+        }, 280L)
     }
 
     // ================= 3D INTERACTIVE LIFAFA (ENVELOPE) -> CARD SLIDES OUT! =================
@@ -899,13 +950,11 @@ object NovaPremiumSystem {
             clipToPadding = false
         }
 
-        // Animated Sparkles Canvas
         val particleCanvas = GiftSparkleCanvasView(activity, accent, verifiedCol).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
         root.addView(particleCanvas)
 
-        // Subtle top-right close icon (temporary close without marking claimed!)
         val btnDismissLater = TextView(activity).apply {
             text = "✕"
             setTextColor(Color.parseColor("#CBD5E1"))
@@ -923,7 +972,6 @@ object NovaPremiumSystem {
         applySpring(btnDismissLater, 0.88f)
         root.addView(btnDismissLater)
 
-        // Stage centered for both Envelope & Emerging Card ("Piche lifafa, uper card!")
         val stage = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             clipChildren = false
@@ -935,14 +983,13 @@ object NovaPremiumSystem {
         val envH = (envW * 0.64f).toInt()
         val envCornerPx = dp(16).toFloat()
 
-        // Envelope Wrapper (drops down gracefully when opened so it frames the card from behind!)
         val envGroup = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(envW, envH, Gravity.CENTER)
             clipChildren = false
             clipToPadding = false
         }
 
-        // Layer 0: Envelope Back Velvet Interior (behind the rising card!)
+        // Layer 0: Envelope Back Velvet Interior
         val envBack = View(activity).apply {
             layoutParams = FrameLayout.LayoutParams(envW, envH)
             elevation = dp(1).toFloat()
@@ -959,7 +1006,7 @@ object NovaPremiumSystem {
         }
         envGroup.addView(envBack)
 
-        // Layer 1 (starts at elevation 12dp closed -> drops to 2dp behind card when flipped open!)
+        // Layer 1: Top Flap (3D rotationX flip open!)
         val envTopFlap = EnvelopeFlapView(
             ctx = activity,
             outerStart = Color.parseColor(planSpec.bgStartHex),
@@ -975,7 +1022,7 @@ object NovaPremiumSystem {
             elevation = dp(12).toFloat()
         }
 
-        // Layer 2: Front V-Pocket (elevation 9dp -> sits in front of card as card rises out!)
+        // Layer 2: Front V-Pocket
         val envFrontPocket = EnvelopePocketView(
             ctx = activity,
             leftCol = Color.parseColor(planSpec.bgStartHex),
@@ -989,7 +1036,7 @@ object NovaPremiumSystem {
             elevation = dp(9).toFloat()
         }
 
-        // Layer 3: Glowing Metallic Wax Seal Button at Flap Tip
+        // Layer 3: Glowing Metallic Wax Seal Button
         val sealSize = dp(62)
         val waxSeal = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(sealSize, sealSize, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
@@ -1013,7 +1060,6 @@ object NovaPremiumSystem {
         envGroup.addView(envTopFlap)
         envGroup.addView(waxSeal)
 
-        // Subtle Breathing Pulse on Wax Seal inviting tap
         val sealPulse = ValueAnimator.ofFloat(1.0f, 1.09f).apply {
             duration = 820L
             repeatMode = ValueAnimator.REVERSE
@@ -1025,7 +1071,6 @@ object NovaPremiumSystem {
             }
         }
 
-        // Hint Label below Sealed Envelope
         val tvTapHint = TextView(activity).apply {
             text = "Tap the seal to open your gift"
             setTextColor(accent)
@@ -1064,7 +1109,7 @@ object NovaPremiumSystem {
                 cornerRadius = dp(26).toFloat()
                 setStroke(dp(2), accent)
             }
-            elevation = dp(6).toFloat() // Starts behind envFrontPocket (9dp) so it slides out from inside!
+            elevation = dp(6).toFloat()
             visibility = View.INVISIBLE
             setPadding(dp(20), dp(20), dp(20), dp(18))
             layoutParams = FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
@@ -1199,12 +1244,10 @@ object NovaPremiumSystem {
         applySpring(btnClaim, 0.94f)
         card.addView(btnClaim)
 
-        // Add to stage in Z-friendly order!
         stage.addView(envGroup)
         stage.addView(card)
         stage.addView(tvTapHint)
 
-        // ---- TRIGGER OPENING CHOREOGRAPHY ON ENVELOPE OR SEAL TAP ----
         var hasOpened = false
         val openLifafaAction = {
             if (!hasOpened) {
@@ -1243,7 +1286,7 @@ object NovaPremiumSystem {
                     start()
                 }
 
-                // Step 3: Card slides UP out of the open Lifafa while Lifafa glides gracefully behind it!
+                // Step 3: Card slides UP out of the open Lifafa while Lifafa glides behind it!
                 val envDropY = (screenH * 0.25f).coerceIn(dp(145).toFloat(), dp(215).toFloat())
                 val cardFinalY = -(screenH * 0.045f).coerceIn(dp(16).toFloat(), dp(42).toFloat())
 
@@ -1255,7 +1298,6 @@ object NovaPremiumSystem {
                     card.elevation = dp(6).toFloat()
                     card.visibility = View.VISIBLE
 
-                    // Envelope settles gently behind/under the card ("piche lifafa, uper card")
                     envGroup.animate()
                         .translationY(envDropY)
                         .scaleX(0.90f)
@@ -1264,7 +1306,6 @@ object NovaPremiumSystem {
                         .setInterpolator(DecelerateInterpolator())
                         .start()
 
-                    // Card pulls out of the pocket and springs upward into full view
                     card.animate()
                         .scaleX(1f)
                         .scaleY(1f)
@@ -1273,7 +1314,6 @@ object NovaPremiumSystem {
                         .setInterpolator(OvershootInterpolator(1.12f))
                         .start()
 
-                    // Once card clears the envelope mouth, lift it cleanly in front of the pocket!
                     mainHandler.postDelayed({
                         card.elevation = dp(16).toFloat()
                         sealRing.scaleX = 0.45f
@@ -1301,7 +1341,6 @@ object NovaPremiumSystem {
         }
         dlg.show()
 
-        // Sealed Lifafa Smooth Entrance
         envGroup.scaleX = 0.72f
         envGroup.scaleY = 0.72f
         envGroup.translationY = dp(80).toFloat()
@@ -1494,7 +1533,7 @@ object NovaPremiumSystem {
                 val status = map["status"]?.toString()?.lowercase(Locale.ENGLISH).orEmpty()
                 val recName = map["recipientName"]?.toString()?.takeIf { it.isNotBlank() } ?: "User"
                 val recCode = map["friendCode"]?.toString().orEmpty()
-                val planName = getPlanDisplayName(map["plan"]?.toString())
+                val planName = getPlanDisplayName(map["plan"]?.toString().orEmpty())
                 if (status == "claimed") {
                     if (knownClaimedReceiptIds.add(gId) && !firstBatch) {
                         newAlertMsg = "$recName ($recCode) ne $planName gift dekh kar CLAIM kar liya!"
@@ -1544,7 +1583,6 @@ object NovaPremiumSystem {
             if (isAdminUser()) {
                 startAdminReceiptWatcher(app)
             }
-            // Also check pending immediately on resume/login
             mainHandler.post {
                 val act = activeActivityRef?.get()
                 if (act != null && !act.isFinishing && !act.isDestroyed) {
@@ -1680,7 +1718,6 @@ object NovaPremiumSystem {
                         }
                     }
 
-                    // Merge live Gift Delivery / Opened / Claimed receipt state from novapulse_music_premium_v2/by_uid!
                     singleListen(child(root, "by_uid"), onError = {
                         val sorted = userMap.values.sortedWith(compareByDescending<AdminUserItem> { tierRank(it.currentPlan) }.thenBy { it.name.lowercase(Locale.ENGLISH) })
                         mainHandler.post { onResult(sorted) }
@@ -2252,7 +2289,6 @@ object NovaPremiumSystem {
                     text = u.name; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 })
 
-                // Tappable Copy User ID Chip right inside Admin Directory!
                 val chipLine = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, 0) }
                 val tvIdChip = TextView(activity).apply {
                     text = "ID • ${u.friendCode.ifBlank { "-----" }}  [Copy]"
@@ -2283,7 +2319,6 @@ object NovaPremiumSystem {
                 topLine.addView(tCol); topLine.addView(badge)
                 row.addView(topLine)
 
-                // Live Gift Receipt Status Pill (SENT / OPENED / CLAIMED ✓ Timestamp!)
                 if (u.giftId > 0L && u.currentPlan != TIER_FREE) {
                     val (statusLabel, stCol) = when {
                         u.giftClaimedId >= u.giftId -> {
@@ -2318,7 +2353,6 @@ object NovaPremiumSystem {
             }
         }
 
-        // Attach live refresh so Admin sees CLAIMED flip instantly while panel is open!
         adminReceiptRefreshCallback = {
             if (overlay.visibility == View.VISIBLE) reloadUsers()
         }

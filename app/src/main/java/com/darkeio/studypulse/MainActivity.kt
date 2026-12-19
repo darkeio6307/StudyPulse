@@ -251,6 +251,7 @@ class MainActivity : AppCompatActivity() {
 
     // Home Tab Flagship Exam Date-Sheet Card (Zero Test clutter; Admin +Add only)
     private var homeExamSheetContainer: LinearLayout? = null
+    private var examDoneExpanded = false
     private var tvHomeExamCountBadge: TextView? = null
     private var btnHomeAddExam: TextView? = null
 
@@ -1667,6 +1668,19 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawLine(8.5f, 12.2f, 15.5f, 12.2f, strokePaint)
                     canvas.drawLine(8.5f, 15.9f, 12.8f, 15.9f, strokePaint)
                 }
+                "floating_pill" -> {
+                    // Brand-New Dynamic-Island Floating Pill Overlay Vector Icon (ZERO app logo!)
+                    // Clean floating capsule perched at top
+                    canvas.drawRoundRect(RectF(4.2f, 4.0f, 19.8f, 10.2f), 3.1f, 3.1f, fillPaint)
+                    // Subtle minimal screen frame floating cleanly beneath the pill
+                    val dimStroke = Paint(strokePaint).apply {
+                        alpha = 185
+                        strokeWidth = 1.85f
+                    }
+                    canvas.drawRoundRect(RectF(4.8f, 12.6f, 19.2f, 20.2f), 2.6f, 2.6f, dimStroke)
+                    // Crisp inner wave line inside lower card
+                    canvas.drawLine(8.2f, 16.4f, 15.8f, 16.4f, dimStroke)
+                }
             }
             canvas.restore()
         }
@@ -2077,166 +2091,343 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Brand-New SOLID Minimalist App Icon Drawable (ZERO neon glow! Clean Royal-Sky squircle + bold white N + Nova orb)
+     */
+    private class SolidNovaLogoDrawable : Drawable() {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E0F2FE")
+            style = Paint.Style.FILL
+        }
+        private val rect = RectF()
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            rect.set(bounds)
+            if (bounds.width() > 0 && bounds.height() > 0) {
+                bgPaint.shader = LinearGradient(
+                    bounds.left.toFloat(), bounds.top.toFloat(),
+                    bounds.right.toFloat(), bounds.bottom.toFloat(),
+                    Color.parseColor("#0EA5E9"), Color.parseColor("#0369A1"),
+                    Shader.TileMode.CLAMP
+                )
+            }
+        }
+
+        override fun draw(canvas: Canvas) {
+            val w = rect.width()
+            val h = rect.height()
+            if (w <= 0f || h <= 0f) return
+            val rad = minOf(w, h) * 0.28f
+            canvas.drawRoundRect(rect, rad, rad, bgPaint)
+
+            val padL = rect.left + w * 0.295f
+            val padR = rect.left + w * 0.705f
+            val padT = rect.top + h * 0.275f
+            val padB = rect.top + h * 0.725f
+            strokePaint.strokeWidth = minOf(w, h) * 0.115f
+
+            // Bold crisp white geometric "N"
+            canvas.drawLine(padL, padB, padL, padT, strokePaint)
+            canvas.drawLine(padL, padT, padR, padB, strokePaint)
+            canvas.drawLine(padR, padB, padR, padT + h * 0.175f, strokePaint)
+            // Floating solid ice-white Nova dot at top-right
+            canvas.drawCircle(padR, padT, minOf(w, h) * 0.068f, dotPaint)
+        }
+
+        override fun setAlpha(alpha: Int) { bgPaint.alpha = alpha; strokePaint.alpha = alpha; dotPaint.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { bgPaint.colorFilter = cf }
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /**
+     * Architectural Obsidian-Sapphire Glass Hero Background (Subtle ambient radial glow + crisp top glass rim + micro dot grid)
+     */
+    /**
+     * Soft Pastel-Glass Obsidian Hero Card (Airy Light-Sky + Soft Lavender Ambient Sheen + Specular Rim)
+     */
+    private class HeroCountdownGlassBgDrawable(private val cornerPx: Float) : Drawable() {
+        private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glowSkyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glowLavPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#14E0F2FE")
+            style = Paint.Style.FILL
+        }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.6f
+        }
+        private val rect = RectF()
+        private val rimRect = RectF()
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            if (bounds.width() <= 0 || bounds.height() <= 0) return
+            rect.set(bounds)
+            rimRect.set(bounds.left + 1.3f, bounds.top + 1.3f, bounds.right - 1.3f, bounds.bottom - 1.3f)
+            basePaint.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(Color.parseColor("#FF151C2D"), Color.parseColor("#FF101522"), Color.parseColor("#FF161A2B")),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            // Soft Pastel Ice-Sky bloom behind the right Countdown Ring
+            glowSkyPaint.shader = android.graphics.RadialGradient(
+                rect.right - rect.width() * 0.18f,
+                rect.centerY() - rect.height() * 0.08f,
+                rect.width() * 0.46f,
+                intArrayOf(Color.parseColor("#44BAE6FD"), Color.parseColor("#1A7DD3FC"), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            // Soft Pastel Lavender mist at bottom-left for depth
+            glowLavPaint.shader = android.graphics.RadialGradient(
+                rect.left + rect.width() * 0.16f,
+                rect.bottom,
+                rect.width() * 0.42f,
+                intArrayOf(Color.parseColor("#2ADDD6FE"), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            rimPaint.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(Color.parseColor("#55E0F2FE"), Color.parseColor("#35DDD6FE"), Color.parseColor("#18FFFFFF")),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (rect.width() <= 0f || rect.height() <= 0f) return
+            val clipPath = Path().apply { addRoundRect(rect, cornerPx, cornerPx, Path.Direction.CW) }
+            canvas.save()
+            canvas.clipPath(clipPath)
+            canvas.drawRect(rect, basePaint)
+            canvas.drawRect(rect, glowSkyPaint)
+            canvas.drawRect(rect, glowLavPaint)
+            val step = (rect.width() / 18f).coerceAtLeast(22f)
+            var x = rect.left + step * 0.7f
+            while (x < rect.right * 0.68f) {
+                var y = rect.top + step * 0.7f
+                while (y < rect.bottom - step * 0.4f) {
+                    canvas.drawCircle(x, y, 1.9f, dotPaint)
+                    y += step
+                }
+                x += step
+            }
+            canvas.restore()
+            canvas.drawRoundRect(rimRect, cornerPx, cornerPx, rimPaint)
+        }
+
+        override fun setAlpha(alpha: Int) { basePaint.alpha = alpha; glowSkyPaint.alpha = alpha; glowLavPaint.alpha = alpha; rimPaint.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) {}
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /**
+     * Soft Pastel Frosted Glass Bento Background (Top pearl specular sheen + optional gentle pastel tint!)
+     */
+    private fun makeBentoGlassBg(
+        cornerDp: Int = 22,
+        accentBorderHex: String? = null,
+        topTintHex: String = "#18FFFFFF"
+    ): LayerDrawable {
+        val r = dp(cornerDp).toFloat()
+        val fill = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#ED161B27"), Color.parseColor("#F510141E"))
+        ).apply {
+            cornerRadius = r
+            setStroke(dp(1), Color.parseColor(accentBorderHex ?: "#28FFFFFF"))
+        }
+        val topSheen = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor(topTintHex), Color.TRANSPARENT)
+        ).apply {
+            cornerRadius = r
+        }
+        return LayerDrawable(arrayOf(fill, topSheen))
+    }
+
     private fun renderLightSkyCountdownRing(daysLeft: Int, progressPct: Int): Bitmap {
-        val size = 240
+        val size = 260
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val cx = size / 2f
         val cy = size / 2f
-        val r = size * 0.41f
+        val r = size * 0.40f
         val rect = RectF(cx - r, cy - r, cx + r, cy + r)
 
-        // Crisp white frosted inner medallion
-        c.drawCircle(cx, cy, r - 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F8FAFC")
+        // Airy pastel ice-sky halo behind ring
+        c.drawCircle(cx, cy, r + 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.RadialGradient(
+                cx, cy, r + 16f,
+                intArrayOf(Color.parseColor("#38BAE6FD"), Color.TRANSPARENT),
+                floatArrayOf(0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        })
+        // Frosted inner medallion
+        c.drawCircle(cx, cy, r - 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EB0D1322")
             style = Paint.Style.FILL
         })
-        // Soft light-sky track ring
+        // Soft pastel recessed track ring
         c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#BAE6FD")
+            color = Color.parseColor("#2ABAE6FD")
             style = Paint.Style.STROKE
-            strokeWidth = 16f
+            strokeWidth = 17f
         })
-        // Vivid Sky-Blue progress arc
-        val sweep = ((progressPct.coerceIn(6, 100) / 100f) * 360f)
+        // Soft Light-Pastel Ice-Sky -> Lavender -> Mint progress arc
+        val sweep = ((progressPct.coerceIn(8, 100) / 100f) * 360f)
         c.drawArc(rect, -90f, sweep, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 16f
+            strokeWidth = 17f
             strokeCap = Paint.Cap.ROUND
             shader = LinearGradient(
                 0f, 0f, size.toFloat(), size.toFloat(),
-                Color.parseColor("#0284C7"), Color.parseColor("#38BDF8"), Shader.TileMode.CLAMP
+                intArrayOf(Color.parseColor("#BAE6FD"), Color.parseColor("#DDD6FE"), Color.parseColor("#A7F3D0")),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
             )
         })
-        // Bold dark high-contrast Days number
         val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#090D16")
-            textSize = if (daysLeft >= 100) 56f else 66f
+            color = Color.WHITE
+            textSize = if (daysLeft >= 100) 60f else 74f
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        c.drawText(daysLeft.toString(), cx, cy + 14f, numPaint)
+        c.drawText(daysLeft.toString(), cx, cy + 16f, numPaint)
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0284C7")
+            color = Color.parseColor("#BAE6FD")
             textSize = 20f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            letterSpacing = 0.10f
+            letterSpacing = 0.14f
             textAlign = Paint.Align.CENTER
         }
-        c.drawText("DAYS", cx, cy + 44f, subPaint)
+        c.drawText("DAYS", cx, cy + 48f, subPaint)
         return bmp
     }
 
-    private fun applyFlushHomeCards() {
-        val skyBlue = Color.parseColor("#38BDF8")
-        val matteBlack = Color.parseColor("#12141B")
-        val subtleRim = Color.parseColor("#1BFFFFFF")
-
-        // 1. LIGHT-SKY AIRY EXAM COUNTDOWN HERO CARD (Stands out crisply on Pure Black OLED theme!)
-        findViewById<View>(R.id.cardHomeCountdown)?.let { card ->
-            card.background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(
-                    Color.parseColor("#F0F9FF"),
-                    Color.parseColor("#D8F0FE"),
-                    Color.parseColor("#BAE6FD")
-                )
-            ).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), Color.parseColor("#FFFFFF"))
+    private fun styleOverlayPillIcon(running: Boolean) {
+        findViewById<ImageView>(R.id.ivHomeOverlayIcon)?.let { iv ->
+            iv.clearColorFilter()
+            val accent = if (running) Color.parseColor("#A7F3D0") else Color.parseColor("#BAE6FD")
+            val bgFill = if (running) Color.parseColor("#24A7F3D0") else Color.parseColor("#20BAE6FD")
+            val rimCol = if (running) Color.parseColor("#66A7F3D0") else Color.parseColor("#4DBAE6FD")
+            iv.background = GradientDrawable().apply {
+                cornerRadius = dp(13).toFloat()
+                setColor(bgFill)
+                setStroke(dp(1), rimCol)
             }
-            card.elevation = dp(6).toFloat()
+            iv.setPadding(dp(9), dp(9), dp(9), dp(9))
+            iv.setImageDrawable(VectorGlyphDrawable("floating_pill", accent, 2.0f))
+        }
+    }
+
+    private fun applyFlushHomeCards() {
+        val pastelSky = Color.parseColor("#BAE6FD")
+
+        // 1. FLAGSHIP SOFT PASTEL-GLASS HERO COUNTDOWN CARD
+        findViewById<View>(R.id.cardHomeCountdown)?.let { card ->
+            card.background = HeroCountdownGlassBgDrawable(dp(26).toFloat())
+            card.elevation = dp(8).toFloat()
             applyTactileSpring(card, 0.96f)
         }
         findViewById<TextView>(R.id.tvCountdownTagPill)?.let { pill ->
             pill.background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor("#CCFFFFFF"))
+                setColor(Color.parseColor("#24BAE6FD"))
+                setStroke(dp(1), Color.parseColor("#55BAE6FD"))
             }
-            pill.setTextColor(Color.parseColor("#0369A1"))
+            pill.setTextColor(Color.parseColor("#E0F2FE"))
         }
-        tvHomeExamTitle.setTextColor(Color.parseColor("#090D16"))
-        tvHomeExamDate.setTextColor(Color.parseColor("#334155"))
-        tvHomeDaysLeft.setTextColor(Color.parseColor("#0284C7"))
+        tvHomeExamTitle.setTextColor(Color.WHITE)
+        tvHomeExamDate.setTextColor(Color.parseColor("#A5B0C5"))
+        tvHomeDaysLeft.setTextColor(pastelSky)
 
-        // 2. SLEEK PURE MATTE-BLACK WEATHER CAPSULE (Clean Sky-Blue accents, sits right below Countdown!)
+        // 2. BENTO ROW 1 — LEFT: LIVE WEATHER GLASS TILE (Soft Pastel Sky-Peach Sheen)
         findViewById<View>(R.id.cardHomeWeather)?.let { card ->
-            card.background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(matteBlack)
-                setStroke(dp(1), subtleRim)
-            }
-            card.elevation = dp(2).toFloat()
-            applyTactileSpring(card, 0.96f)
+            card.background = makeBentoGlassBg(22, "#35BAE6FD", "#1DBAE6FD")
+            card.elevation = dp(4).toFloat()
+            applyTactileSpring(card, 0.95f)
         }
         tvHomeCity.background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
-            setColor(Color.parseColor("#1F38BDF8"))
-            setStroke(dp(1), Color.parseColor("#4038BDF8"))
+            cornerRadius = dp(10).toFloat()
+            setColor(Color.parseColor("#24BAE6FD"))
+            setStroke(dp(1), Color.parseColor("#4DBAE6FD"))
         }
-        tvHomeCity.setTextColor(Color.parseColor("#7DD3FC"))
+        tvHomeCity.setTextColor(Color.parseColor("#E0F2FE"))
 
-        // 3. COMPACT 1-LINE FLOATING OVERLAY STRIP (Matte Black + Sky-Blue Pill)
-        findViewById<View>(R.id.cardHomeOverlayStrip)?.let { strip ->
-            strip.background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(matteBlack)
-                setStroke(dp(1), subtleRim)
-            }
-        }
-
-        // 4. CLEAN 2-COLUMN STUDY QUICK TILES (Fresh custom vector icons inside circular Sky-Blue badges!)
-        val tileConfigs = listOf(
-            Triple(R.id.tileQuickNotes, "notes_clean", Color.parseColor("#38BDF8")),
-            Triple(R.id.tileQuickPdf, "pdf_doc", Color.parseColor("#7DD3FC"))
-        )
-        for ((tileId, glyphKind, tintCol) in tileConfigs) {
-            (findViewById<View>(tileId) as? LinearLayout)?.let { tile ->
-                tile.background = GradientDrawable().apply {
-                    cornerRadius = dp(18).toFloat()
-                    setColor(matteBlack)
-                    setStroke(dp(1), subtleRim)
-                }
-                (tile.getChildAt(0) as? ImageView)?.let { iv ->
-                    iv.clearColorFilter()
-                    iv.layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-                    iv.setPadding(dp(8), dp(8), dp(8), dp(8))
-                    iv.background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor("#1D38BDF8"))
-                    }
-                    iv.setImageDrawable(VectorGlyphDrawable(glyphKind, tintCol, 2.0f))
-                }
-                applyTactileSpring(tile, 0.95f)
-            }
-        }
-
-        // 5. STUDY FOCUS CARD (Pure Matte Black + Sky-Blue Accent)
+        // 2. BENTO ROW 1 — RIGHT: TODAY'S STUDY FOCUS GLASS TILE (Soft Pastel Mint Sheen)
         findViewById<View>(R.id.cardHomePdf)?.let { card ->
-            card.background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(matteBlack)
-                setStroke(dp(1), subtleRim)
-            }
-            applyTactileSpring(card, 0.97f)
+            card.background = makeBentoGlassBg(22, "#35A7F3D0", "#1AA7F3D0")
+            card.elevation = dp(4).toFloat()
+            applyTactileSpring(card, 0.95f)
         }
         findViewById<TextView>(R.id.btnHomeOpenPdf)?.let { btn ->
             btn.background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#E0F2FE"))
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#D1FAE5"))
             }
-            btn.setTextColor(Color.parseColor("#0369A1"))
-            applyTactileSpring(btn, 0.93f)
+            btn.setTextColor(Color.parseColor("#065F46"))
+            applyTactileSpring(btn, 0.92f)
+        }
+
+        // 3. FLOATING PILL OVERLAY GLASS CARD (Soft Pastel Periwinkle-Sky Sheen + Custom Floating Pill Icon!)
+        findViewById<View>(R.id.cardHomeOverlayStrip)?.let { strip ->
+            strip.background = makeBentoGlassBg(20, "#30DDD6FE", "#16DDD6FE")
+            strip.elevation = dp(3).toFloat()
+        }
+        styleOverlayPillIcon(OverlayService.isRunning)
+
+        // 4. CLEAN 2-COLUMN STUDY QUICK TILES (Soft Pastel Peach & Lavender Glass Squircle Badges!)
+        val tileConfigs = listOf(
+            Triple(R.id.tileQuickNotes, "notes_clean", Color.parseColor("#FDE68A")),
+            Triple(R.id.tileQuickPdf, "pdf_doc", Color.parseColor("#DDD6FE"))
+        )
+        for ((tileId, glyphKind, tintCol) in tileConfigs) {
+            (findViewById<View>(tileId) as? LinearLayout)?.let { tile ->
+                tile.background = makeBentoGlassBg(18, "#26FFFFFF", "#14FFFFFF")
+                tile.elevation = dp(3).toFloat()
+                (tile.getChildAt(0) as? ImageView)?.let { iv ->
+                    iv.clearColorFilter()
+                    iv.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                    iv.setPadding(dp(9), dp(9), dp(9), dp(9))
+                    iv.background = GradientDrawable().apply {
+                        cornerRadius = dp(11).toFloat()
+                        setColor(Color.argb(36, Color.red(tintCol), Color.green(tintCol), Color.blue(tintCol)))
+                        setStroke(dp(1), Color.argb(85, Color.red(tintCol), Color.green(tintCol), Color.blue(tintCol)))
+                    }
+                    iv.setImageDrawable(VectorGlyphDrawable(glyphKind, tintCol, 2.0f))
+                }
+                if (tile.findViewWithTag<View>("tile_chev") == null) {
+                    tile.addView(makeVectorIcon("chevron_right", 14, Color.parseColor("#94A3B8"), 2.1f).apply {
+                        tag = "tile_chev"
+                    })
+                }
+                applyTactileSpring(tile, 0.95f)
+            }
         }
 
         findViewById<TextView>(R.id.btnHomeSeeAllMusic)?.let { seeAll ->
             seeAll.text = "See All"
             seeAll.background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#1A38BDF8"))
-                setStroke(dp(1), Color.parseColor("#3838BDF8"))
+                setColor(Color.parseColor("#20BAE6FD"))
+                setStroke(dp(1), Color.parseColor("#44BAE6FD"))
             }
-            seeAll.setTextColor(skyBlue)
+            seeAll.setTextColor(pastelSky)
             applyTactileSpring(seeAll, 0.93f)
         }
     }
@@ -2245,67 +2436,86 @@ class MainActivity : AppCompatActivity() {
         if (title.equals("NovaPulse", ignoreCase = true)) {
             return SpannableString("NovaPulse").apply {
                 setSpan(ForegroundColorSpan(Color.WHITE), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(ForegroundColorSpan(Color.parseColor("#38BDF8")), 4, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(Color.parseColor("#BAE6FD")), 4, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         return title
     }
 
     /**
-     * Ultra-Clean Pure Black + Sky-Blue Header Bar:
-     * - Left: Circular Menu Icon + Circular Logo + NovaPulse + Subtle Inline Plan Tag (zero clutter!)
-     * - Right: Uniform 36dp Circular Glass Icons ONLY ([Admin Shield?] [Bell] [Real 8-Tooth Settings Gear])
+     * Floating Rounded Smoked-Glass Top Header Capsule (Exact Twin of Bottom Floating Glass Footer!)
+     * + Brand-New SOLID Minimalist App Icon (zero neon!) + Soft Pastel 34dp Circular Glass Icons
      */
     private fun upgradeHomeWelcomeAndOverlayUi() {
         try {
-            topBarNormal.setBackgroundColor(Color.parseColor("#090A0D"))
+            // Soft translucent top fade fog so scrolled cards glide smoothly behind the glass header!
+            topBarNormal.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#E6080A0F"),
+                    Color.parseColor("#88080A0F"),
+                    Color.TRANSPARENT
+                )
+            )
+
+            // Floating Rounded Smoked-Glass Header Capsule (matches footerGlassCapsule!)
+            findViewById<View>(R.id.topHeaderGlassCapsule)?.let { capsule ->
+                capsule.background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(
+                        Color.parseColor("#D41B2130"),
+                        Color.parseColor("#E2111520")
+                    )
+                ).apply {
+                    cornerRadius = dp(28).toFloat()
+                    setStroke(dp(1), Color.parseColor("#42BAE6FD"))
+                }
+                capsule.elevation = dp(14).toFloat()
+            }
 
             // Left Circular Menu Icon
             findViewById<TextView>(R.id.btnOpenSidebar)?.let { menuBtn ->
                 menuBtn.text = ""
                 menuBtn.background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#15171F"))
-                    setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
+                    setColor(Color.parseColor("#1DFFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
                 }
                 val menuIcon = VectorGlyphDrawable("menu", Color.WHITE, 2.0f).apply {
-                    setBounds(0, 0, dp(18), dp(18))
+                    setBounds(0, 0, dp(16), dp(16))
                 }
                 menuBtn.setCompoundDrawables(menuIcon, null, null, null)
                 menuBtn.setPadding(dp(9), dp(9), dp(9), dp(9))
                 applyTactileSpring(menuBtn, 0.88f)
             }
 
-            // Crisp Circular App Logo
+            // Brand-New SOLID App Icon (Zero neon blur — crisp Royal-Sky solid rounded squircle!)
             findViewById<ImageView>(R.id.ivTopBrandLogo)?.let { logo ->
-                logo.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#141720"))
-                    setStroke(dp(1), Color.parseColor("#4438BDF8"))
-                }
-                logo.setPadding(dp(2), dp(2), dp(2), dp(2))
-                clipViewRounded(logo, 18)
+                logo.background = null
+                logo.setPadding(0, 0, 0, 0)
+                logo.setImageDrawable(SolidNovaLogoDrawable())
+                clipViewRounded(logo, 10)
             }
 
             tvTopTitle.text = formatTwoToneBrandTitle("NovaPulse")
-            tvTopTitle.textSize = 19.5f
+            tvTopTitle.textSize = 18f
             tvTopTitle.letterSpacing = 0.01f
-            tvTopModeBadge.textSize = 10.2f
-            tvTopModeBadge.setTextColor(Color.parseColor("#8B92A5"))
+            tvTopModeBadge.textSize = 9.8f
+            tvTopModeBadge.setTextColor(Color.parseColor("#9DA8BF"))
 
-            // Right Slot -> REAL 8-Tooth Settings Gear Icon (zero sniper scope!)
+            // Right Slot -> REAL 8-Tooth Settings Gear Icon (Uniform 34dp pastel glass circle)
             tvTopStatusBadge.text = ""
             tvTopStatusBadge.layoutParams = (tvTopStatusBadge.layoutParams as? LinearLayout.LayoutParams)?.apply {
-                width = dp(36)
-                height = dp(36)
-            } ?: LinearLayout.LayoutParams(dp(36), dp(36))
+                width = dp(34)
+                height = dp(34)
+            } ?: LinearLayout.LayoutParams(dp(34), dp(34))
             tvTopStatusBadge.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#15171F"))
-                setStroke(dp(1), Color.parseColor("#2A38BDF8"))
+                setColor(Color.parseColor("#20BAE6FD"))
+                setStroke(dp(1), Color.parseColor("#48BAE6FD"))
             }
-            val gearIcon = VectorGlyphDrawable("settings_gear", Color.parseColor("#38BDF8"), 1.85f).apply {
-                setBounds(0, 0, dp(18), dp(18))
+            val gearIcon = VectorGlyphDrawable("settings_gear", Color.parseColor("#BAE6FD"), 1.85f).apply {
+                setBounds(0, 0, dp(16), dp(16))
             }
             tvTopStatusBadge.setCompoundDrawables(gearIcon, null, null, null)
             tvTopStatusBadge.setPadding(dp(9), dp(9), dp(9), dp(9))
@@ -2329,15 +2539,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun styleStartOverlayButton(running: Boolean) {
+        styleOverlayPillIcon(running)
         val base = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             if (running) {
-                intArrayOf(Color.parseColor("#EF4444"), Color.parseColor("#DC2626"))
+                intArrayOf(Color.parseColor("#FDA4AF"), Color.parseColor("#FB7185"))
             } else {
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0EA5E9"))
+                intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#BAE6FD"))
             }
         ).apply {
-            cornerRadius = dp(14).toFloat()
+            cornerRadius = dp(16).toFloat()
         }
         btnStartStop.layoutParams = btnStartStop.layoutParams?.apply {
             height = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2350,7 +2561,7 @@ class MainActivity : AppCompatActivity() {
             base,
             null
         )
-        btnStartStop.setTextColor(if (running) Color.WHITE else Color.parseColor("#0B0C10"))
+        btnStartStop.setTextColor(Color.parseColor("#090D16"))
         btnStartStop.textSize = 11.8f
         btnStartStop.setTypeface(null, Typeface.BOLD)
         btnStartStop.letterSpacing = 0.02f
@@ -2360,12 +2571,6 @@ class MainActivity : AppCompatActivity() {
         btnStartStop.text = if (running) "Stop" else "Start"
     }
 
-    /**
-     * Sets up:
-     * 1) Dedicated PYQ + Important Tab (replacing Widgets in Footer Slot #1)
-     * 2) Brand-New Floating Glass Footer Dock + Elevated Glowing Neon Vinyl Center Music Button
-     * 3) NovaPulse Prism Wave Reveal Overlay for unique tab transitions & live pulse loading
-     */
     private fun setupPyqAndMastFooterUi() {
         val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
         val tabContainer = tabWidgets.parent as? ViewGroup
@@ -4533,7 +4738,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun applyTopSafeSpacing() {
-        val topBarBaseH = dp(64)
         val musicBaseTop = musicRootLinear.paddingTop
         val pdfBaseTop = pdfRootLinear?.paddingTop ?: dp(14)
         val colBaseTop = collectionRootLinear?.paddingTop ?: dp(16)
@@ -4544,8 +4748,20 @@ class MainActivity : AppCompatActivity() {
             val st = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
             if (st > 0) {
                 cachedStatusBarTop = st
-                topBarNormal.layoutParams = topBarNormal.layoutParams.apply { height = topBarBaseH + st }
-                topBarNormal.setPadding(topBarNormal.paddingLeft, dp(4) + st, topBarNormal.paddingRight, topBarNormal.paddingBottom)
+                topBarNormal.setPadding(topBarNormal.paddingLeft, dp(8) + st, topBarNormal.paddingRight, dp(12))
+                val contentSafeTop = dp(78) + st
+                findViewById<View>(R.id.homeContentLinear)?.let {
+                    it.setPadding(it.paddingLeft, contentSafeTop, it.paddingRight, it.paddingBottom)
+                }
+                findViewById<View>(R.id.widgetsContentLinear)?.let {
+                    it.setPadding(it.paddingLeft, contentSafeTop, it.paddingRight, it.paddingBottom)
+                }
+                findViewById<View>(R.id.settingsContentLinear)?.let {
+                    it.setPadding(it.paddingLeft, contentSafeTop, it.paddingRight, it.paddingBottom)
+                }
+                (tabPyq?.getChildAt(0))?.let {
+                    it.setPadding(it.paddingLeft, contentSafeTop, it.paddingRight, dp(112))
+                }
                 musicRootLinear.setPadding(musicRootLinear.paddingLeft, musicBaseTop + st, musicRootLinear.paddingRight, musicRootLinear.paddingBottom)
                 pdfRootLinear?.setPadding(
                     pdfRootLinear!!.paddingLeft,
@@ -4635,12 +4851,304 @@ class MainActivity : AppCompatActivity() {
      * Flagship Calendar-Tile Exam Date-Sheet Card on Home Tab:
      * Zero 'Test' clutter, sleek calendar date blocks, NEXT paper highlight, clean Date/Time & Live Timer badge
      */
+    private fun resolveSubjectPastelPalette(subject: String): Triple<Int, Int, String> {
+        val s = subject.lowercase(Locale.ENGLISH)
+        return when {
+            s.contains("hindi") -> Triple(Color.parseColor("#FDE68A"), Color.parseColor("#24FDE68A"), "Nibandh, Sahityik Parichay aur vyakaran ko crisp revise karo — saaf handwriting se 90+ pakka!")
+            s.contains("math") -> Triple(Color.parseColor("#BAE6FD"), Color.parseColor("#24BAE6FD"), "Saare formulas, integration tricks aur NCERT important derivations ek baar aankhon se nikal lo!")
+            s.contains("phys") -> Triple(Color.parseColor("#A7F3D0"), Color.parseColor("#24A7F3D0"), "Derivations, ray optics diagrams aur SI units par pakad rakho — numericals me formula box zaroor banana!")
+            s.contains("chem") -> Triple(Color.parseColor("#FBCFE8"), Color.parseColor("#24FBCFE8"), "Named reactions, organic conversions aur d/f-block trends revise karo — equations balanced likhna!")
+            s.contains("eng") -> Triple(Color.parseColor("#DDD6FE"), Color.parseColor("#24DDD6FE"), "Grammar rules, unseen passage keywords aur central ideas ko sharp rakho — presentation full marks dilayegi!")
+            s.contains("bio") -> Triple(Color.parseColor("#BBF7D0"), Color.parseColor("#24BBF7D0"), "Clean labelled diagrams aur NCERT keywords hi Biology me topper banate hain!")
+            else -> Triple(Color.parseColor("#C7D2FE"), Color.parseColor("#24C7D2FE"), "Calm mind, smart revision aur time management — har question confident hokar solve karo!")
+        }
+    }
+
+    /**
+     * Brand-New Bottom-Sliding Frosted Glass Exam Detail & Live Ticking Countdown Sheet!
+     * - Upcoming / Live Paper: Live 1-sec ticking DD:HH:MM:SS flip-boxes + subject-tailored prep tagline + 24H alert button
+     * - Completed (Done) Paper: Soft-mint celebration banner + anti-stress tagline + 1-tap jump to Next Upcoming Paper!
+     */
+    @SuppressLint("SetTextI18n")
+    private fun showExamDetailBottomSheet(item: ExamSheetItem, allItems: List<ExamSheetItem>) {
+        val dlg = Dialog(this)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val (pastelAccent, pastelSoftFill, subjectTip) = resolveSubjectPastelPalette(item.subject)
+        val subCol = Color.parseColor("#9DA8BF")
+        val nowInit = System.currentTimeMillis()
+        val isCompleted = item.dateMillis <= nowInit
+        val fullDateFmt = SimpleDateFormat("EEEE, d MMM yyyy • h:mm a", Locale.ENGLISH)
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FC171E2E"), Color.parseColor("#FE0C0F18"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.argb(120, Color.red(pastelAccent), Color.green(pastelAccent), Color.blue(pastelAccent)))
+            }
+            setPadding(dp(18), dp(10), dp(18), dp(22))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        // Drag Handle
+        sheet.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(14)
+            }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#4DFFFFFF")) }
+        })
+
+        // Header Row: Status Tag + Close Circle
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val statusTag = TextView(this).apply {
+            val diff0 = item.dateMillis - nowInit
+            text = when {
+                isCompleted -> "✓  PAPER COMPLETED"
+                diff0 in 1L..(24L * 3_600_000L) -> "●  EXAM DAY LIVE"
+                else -> "✦  UPCOMING PAPER"
+            }
+            setTextColor(if (isCompleted) Color.parseColor("#065F46") else Color.parseColor("#090D16"))
+            textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.09f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(if (isCompleted) Color.parseColor("#A7F3D0") else pastelAccent)
+            }
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+        }
+        val spacer = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f) }
+        val btnCloseX = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+            }
+            addView(ImageView(this@MainActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                setImageDrawable(VectorGlyphDrawable("close", Color.WHITE, 2.2f))
+            })
+            setOnClickListener { dlg.dismiss() }
+        }
+        applyTactileSpring(btnCloseX, 0.88f)
+        topRow.addView(statusTag); topRow.addView(spacer); topRow.addView(btnCloseX)
+        sheet.addView(topRow)
+
+        // Big Subject Title & Schedule Date
+        sheet.addView(TextView(this).apply {
+            text = item.subject
+            setTextColor(Color.WHITE); textSize = 25f; setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(12), 0, dp(2))
+        })
+        sheet.addView(TextView(this).apply {
+            text = fullDateFmt.format(Date(item.dateMillis))
+            setTextColor(pastelAccent); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(16))
+        })
+
+        var tickerRunnable: Runnable? = null
+
+        if (isCompleted) {
+            // --- COMPLETED PAPER STATE (Calm Celebration + Elapsed Info + Next Exam Jump!) ---
+            val elapsedMs = (nowInit - item.dateMillis).coerceAtLeast(0L)
+            val elapsedDays = elapsedMs / (24L * 3_600_000L)
+            val elapsedHours = (elapsedMs % (24L * 3_600_000L)) / 3_600_000L
+            val elapsedLabel = when {
+                elapsedDays >= 1L -> "Finished $elapsedDays ${if (elapsedDays == 1L) "day" else "days"} ago"
+                elapsedHours >= 1L -> "Finished $elapsedHours ${if (elapsedHours == 1L) "hour" else "hours"} ago"
+                else -> "Just wrapped up!"
+            }
+
+            val doneHero = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#26A7F3D0"), Color.parseColor("#121622"))
+                ).apply {
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.parseColor("#55A7F3D0"))
+                }
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(14)
+                }
+            }
+            doneHero.addView(TextView(this).apply {
+                text = "Mission Accomplished  •  $elapsedLabel"
+                setTextColor(Color.parseColor("#A7F3D0")); textSize = 13f; setTypeface(null, Typeface.BOLD)
+            })
+            doneHero.addView(TextView(this).apply {
+                text = "Ye paper done ho chuka hai! Ab pichhle paper ka tension zero rakho — jo likh aaye best tha. Apni poori energy aur confidence agle paper par lagao!"
+                setTextColor(Color.parseColor("#E2E8F0")); textSize = 12.5f
+                setLineSpacing(dp(3).toFloat(), 1.15f)
+                setPadding(0, dp(8), 0, 0)
+            })
+            sheet.addView(doneHero)
+
+            val nextPaper = allItems.filter { it.dateMillis > nowInit }.minByOrNull { it.dateMillis }
+            if (nextPaper != null) {
+                val btnNext = TextView(this).apply {
+                    text = "Open Next Paper: ${nextPaper.subject}  ›"
+                    setTextColor(Color.parseColor("#090D16")); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#BAE6FD"))
+                    ).apply { cornerRadius = dp(16).toFloat() }
+                    setPadding(dp(16), dp(13), dp(16), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setOnClickListener {
+                        dlg.dismiss()
+                        showExamDetailBottomSheet(nextPaper, allItems)
+                    }
+                }
+                applyTactileSpring(btnNext, 0.95f)
+                sheet.addView(btnNext)
+            }
+        } else {
+            // --- LIVE TICKING COUNTDOWN STATE (4 Frosted Flip Boxes + Smart Tagline!) ---
+            val flipRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(14)
+                }
+            }
+            fun makeFlipUnit(lbl: String, addGap: Boolean): Pair<LinearLayout, TextView> {
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(pastelSoftFill, Color.parseColor("#E6141926"))
+                    ).apply {
+                        cornerRadius = dp(18).toFloat()
+                        setStroke(dp(1), Color.argb(95, Color.red(pastelAccent), Color.green(pastelAccent), Color.blue(pastelAccent)))
+                    }
+                    setPadding(dp(6), dp(14), dp(6), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (addGap) marginEnd = dp(8)
+                    }
+                }
+                val tvNum = TextView(this).apply {
+                    text = "00"; setTextColor(Color.WHITE); textSize = 27f; setTypeface(null, Typeface.BOLD)
+                    includeFontPadding = false
+                }
+                val tvLbl = TextView(this).apply {
+                    text = lbl; setTextColor(pastelAccent); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+                    setPadding(0, dp(4), 0, 0)
+                }
+                box.addView(tvNum); box.addView(tvLbl)
+                return box to tvNum
+            }
+
+            val (bD, tvD) = makeFlipUnit("DAYS", true)
+            val (bH, tvH) = makeFlipUnit("HOURS", true)
+            val (bM, tvM) = makeFlipUnit("MINS", true)
+            val (bS, tvS) = makeFlipUnit("SECS", false)
+            flipRow.addView(bD); flipRow.addView(bH); flipRow.addView(bM); flipRow.addView(bS)
+            sheet.addView(flipRow)
+
+            // Subject-Specific Strategy & Motivational Tagline Glass Card
+            val tipCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#16FFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+                }
+                setPadding(dp(15), dp(13), dp(15), dp(13))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(14)
+                }
+            }
+            tipCard.addView(TextView(this).apply {
+                text = "✦  EXAM FOCUS TAGLINE"
+                setTextColor(pastelAccent); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.11f
+            })
+            tipCard.addView(TextView(this).apply {
+                text = subjectTip
+                setTextColor(Color.parseColor("#E2E8F0")); textSize = 12.6f
+                setLineSpacing(dp(3).toFloat(), 1.15f)
+                setPadding(0, dp(6), 0, 0)
+            })
+            sheet.addView(tipCard)
+
+            // Action Buttons Row
+            val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnPinNotif = TextView(this).apply {
+                text = "Pin Live Alert"
+                setTextColor(Color.parseColor("#090D16")); textSize = 12.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(15).toFloat(); setColor(pastelAccent)
+                }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    val hrsRem = ((item.dateMillis - System.currentTimeMillis()) / 3_600_000L).coerceIn(1L, 24L)
+                    ExamReminderManager.triggerTest24hNotification(this@MainActivity, subject = item.subject, hoursFromNow = hrsRem)
+                    Toast.makeText(this@MainActivity, "Live alert pinned for ${item.subject}!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val btnOk = TextView(this).apply {
+                text = "Got it"
+                setTextColor(Color.WHITE); textSize = 12.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(15).toFloat(); setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                }
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { dlg.dismiss() }
+            }
+            applyTactileSpring(btnPinNotif, 0.94f); applyTactileSpring(btnOk, 0.94f)
+            actRow.addView(btnPinNotif); actRow.addView(btnOk)
+            sheet.addView(actRow)
+
+            // Live 1-Second Ticker
+            val tick = object : Runnable {
+                override fun run() {
+                    if (!dlg.isShowing || isFinishing || isDestroyed) return
+                    val rem = (item.dateMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+                    val d = rem / (24L * 3_600_000L)
+                    val h = (rem % (24L * 3_600_000L)) / 3_600_000L
+                    val m = (rem % 3_600_000L) / 60_000L
+                    val s = (rem % 60_000L) / 1000L
+                    tvD.text = String.format(Locale.ENGLISH, "%02d", d)
+                    tvH.text = String.format(Locale.ENGLISH, "%02d", h)
+                    tvM.text = String.format(Locale.ENGLISH, "%02d", m)
+                    tvS.text = String.format(Locale.ENGLISH, "%02d", s)
+                    if (rem > 0L) mainHandler.postDelayed(this, 1000L)
+                }
+            }
+            tickerRunnable = tick
+            mainHandler.post(tick)
+        }
+
+        dlg.setOnDismissListener {
+            tickerRunnable?.let { mainHandler.removeCallbacks(it) }
+        }
+        dlg.setContentView(sheet)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.68f)
+        }
+        dlg.show()
+
+        sheet.translationY = dp(240).toFloat()
+        sheet.alpha = 0f
+        sheet.animate().translationY(0f).alpha(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
+    }
+
     private fun injectHomeExamSheetCard() {
-        val homeInner = (tabHome as? ViewGroup)?.getChildAt(0) as? LinearLayout ?: return
+        val homeInner = findViewById<LinearLayout>(R.id.homeContentLinear)
+            ?: ((tabHome as? ViewGroup)?.getChildAt(0) as? LinearLayout)
+            ?: return
         if (homeInner.findViewWithTag<View>("home_exam_sheet_card") != null) return
 
-        // Insert AFTER cardHomeWeather so Countdown (Light Sky) + Weather Capsule are BOTH visible above the fold!
-        val anchorView = findViewById<View>(R.id.cardHomeWeather) ?: findViewById<View>(R.id.cardHomeCountdown)
+        val anchorView = findViewById<View>(R.id.homeBentoRow1) ?: findViewById<View>(R.id.cardHomeCountdown)
         var insertIdx = homeInner.childCount
         if (anchorView != null) {
             for (i in 0 until homeInner.childCount) {
@@ -4654,18 +5162,15 @@ class MainActivity : AppCompatActivity() {
         val card = LinearLayout(this).apply {
             tag = "home_exam_sheet_card"
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(22).toFloat()
-                setColor(Color.parseColor("#12141B"))
-                setStroke(dp(1), Color.parseColor("#1BFFFFFF"))
-            }
-            setPadding(dp(16), dp(15), dp(16), dp(12))
+            background = makeBentoGlassBg(22, "#2AFFFFFF", "#16DDD6FE")
+            elevation = dp(4).toFloat()
+            setPadding(dp(15), dp(14), dp(15), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(12)
-                bottomMargin = dp(4)
+                topMargin = dp(11)
+                bottomMargin = dp(2)
             }
         }
 
@@ -4682,23 +5187,24 @@ class MainActivity : AppCompatActivity() {
         titleCol.addView(TextView(this).apply {
             text = "Exam Schedule"
             setTextColor(Color.WHITE)
-            textSize = 16.5f
+            textSize = 15.8f
             setTypeface(null, Typeface.BOLD)
         })
         titleCol.addView(TextView(this).apply {
-            text = "Live timeline • 24H auto reminders"
-            setTextColor(Color.parseColor("#7E869A"))
-            textSize = 10.5f
+            text = "Tap any subject pill for live timer"
+            setTextColor(Color.parseColor("#8B95AC"))
+            textSize = 10.3f
         })
 
         val countBadge = TextView(this).apply {
             text = "0 Left"
-            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextColor(Color.parseColor("#BAE6FD"))
             textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#1D38BDF8"))
+                setColor(Color.parseColor("#22BAE6FD"))
+                setStroke(dp(1), Color.parseColor("#44BAE6FD"))
             }
             setPadding(dp(10), dp(5), dp(10), dp(5))
             layoutParams = LinearLayout.LayoutParams(
@@ -4712,7 +5218,7 @@ class MainActivity : AppCompatActivity() {
         val btnAdd = TextView(this).apply {
             text = "+ Add"
             setTextColor(Color.parseColor("#090D16"))
-            textSize = 11f
+            textSize = 10.8f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             visibility = if (isAdminNow) View.VISIBLE else View.GONE
@@ -4735,8 +5241,8 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(1)
-            ).apply { topMargin = dp(12); bottomMargin = dp(6) }
-            setBackgroundColor(Color.parseColor("#14FFFFFF"))
+            ).apply { topMargin = dp(11); bottomMargin = dp(8) }
+            setBackgroundColor(Color.parseColor("#16FFFFFF"))
         })
 
         val listBox = LinearLayout(this).apply {
@@ -4765,20 +5271,18 @@ class MainActivity : AppCompatActivity() {
         val cloudItems = NovaCloudHub.getGlobalDateSheet()
         val rawItems = (if (cloudItems.isNotEmpty()) cloudItems else prefs.getExamSheetList()).sortedBy { it.dateMillis }
         val now = System.currentTimeMillis()
-        // Smart Editorial Order: LIVE & UPCOMING papers FIRST, completed DONE papers quietly at bottom!
         val upcomingItems = rawItems.filter { it.dateMillis > now }
         val doneItems = rawItems.filter { it.dateMillis <= now }
-        val orderedItems = upcomingItems + doneItems
 
         tvHomeExamCountBadge?.text = if (rawItems.isEmpty()) "0 Papers" else "${upcomingItems.size} Left"
 
         val minuteBucket = now / 60_000L
-        val sig = "$isAdminNow|$minuteBucket|" + orderedItems.joinToString(";") { "${it.id}:${it.subject}:${it.dateMillis}" }
+        val sig = "$isAdminNow|$examDoneExpanded|$minuteBucket|" + rawItems.joinToString(";") { "${it.id}:${it.subject}:${it.dateMillis}" }
         if (!force && sig == lastExamSheetSignature && container.childCount > 0) return
         lastExamSheetSignature = sig
         container.removeAllViews()
 
-        if (orderedItems.isEmpty()) {
+        if (rawItems.isEmpty()) {
             container.addView(TextView(this).apply {
                 text = if (isAdminNow) "No exam dates yet. Tap '+ Add' to publish." else "Exam schedule will sync automatically."
                 setTextColor(Color.parseColor("#8B92A5"))
@@ -4789,162 +5293,224 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val dateShortFmt = SimpleDateFormat("d MMM • h:mm a", Locale.ENGLISH)
-        val nextUpcomingId = upcomingItems.firstOrNull()?.id
+        val dayNumFmt = SimpleDateFormat("dd", Locale.ENGLISH)
+        val monFmt = SimpleDateFormat("MMM", Locale.ENGLISH)
+        val timeFmt = SimpleDateFormat("EEE • h:mm a", Locale.ENGLISH)
 
-        orderedItems.forEachIndexed { idx, item ->
-            val diffMs = item.dateMillis - now
-            val isLiveWindow = diffMs in 1L..(24L * 3_600_000L)
-            val isPast = diffMs <= 0L
-            val isNextPaper = !isPast && item.id == nextUpcomingId
-
-            val badgeText = when {
-                isPast -> "Done"
-                isLiveWindow -> {
-                    val h = diffMs / 3_600_000L
-                    val m = (diffMs % 3_600_000L) / 60_000L
-                    "LIVE • ${h}h ${m}m"
-                }
-                else -> {
-                    val d = (diffMs / (24L * 3_600_000L)).coerceAtLeast(1L)
-                    "${d}d left"
+        fun bindExamPillInteractions(view: View, item: ExamSheetItem) {
+            applyTactileSpring(view, 0.96f)
+            view.setOnClickListener { showExamDetailBottomSheet(item, rawItems) }
+            if (isAdminNow) {
+                view.setOnLongClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Remove ${item.subject}?")
+                        .setMessage("Remove this exam from the live Date-Sheet?")
+                        .setPositiveButton("Remove") { _, _ ->
+                            ExamReminderManager.cancelExamReminder(this@MainActivity, item.id)
+                            val updated = prefs.getExamSheetList().filterNot { it.id == item.id }
+                            prefs.saveExamSheetList(updated)
+                            NovaCloudHub.removeGlobalExamDate(item) { _, _ -> }
+                            renderHomeExamSheetList(force = true)
+                            Toast.makeText(this@MainActivity, "Removed ${item.subject}", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                    true
                 }
             }
+        }
 
-            // Sleek Editorial Timeline Row (ZERO boxy rectangles, ZERO ugly red X!)
-            val row = LinearLayout(this).apply {
+        // 1. SOFT PASTEL INTERACTIVE EXAM PILLS (Upcoming & Live!)
+        upcomingItems.forEachIndexed { idx, item ->
+            val diffMs = item.dateMillis - now
+            val isLiveWindow = diffMs in 1L..(24L * 3_600_000L)
+            val (accentCol, softFillCol, _) = resolveSubjectPastelPalette(item.subject)
+
+            val badgeText = if (isLiveWindow) {
+                val h = diffMs / 3_600_000L
+                val m = (diffMs % 3_600_000L) / 60_000L
+                "LIVE • ${h}h ${m}m"
+            } else {
+                val d = (diffMs / (24L * 3_600_000L)).coerceAtLeast(1L)
+                "${d}d left"
+            }
+
+            val pillCard = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                alpha = if (isPast) 0.45f else 1f
-                if (isLiveWindow) {
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(16).toFloat()
-                        setColor(Color.parseColor("#1D38BDF8"))
-                        setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    if (isLiveWindow) {
+                        intArrayOf(
+                            Color.argb(58, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)),
+                            Color.parseColor("#E6141926")
+                        )
+                    } else {
+                        intArrayOf(
+                            Color.argb(24, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)),
+                            Color.parseColor("#E0131722")
+                        )
                     }
-                    setPadding(dp(10), dp(11), dp(10), dp(11))
-                } else {
-                    setPadding(dp(6), dp(10), dp(4), dp(10))
+                ).apply {
+                    cornerRadius = dp(18).toFloat()
+                    setStroke(
+                        dp(1),
+                        Color.argb(if (isLiveWindow) 135 else 65, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol))
+                    )
                 }
+                setPadding(dp(10), dp(10), dp(11), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (isLiveWindow) bottomMargin = dp(4)
-                }
-                if (isAdminNow) {
-                    setOnLongClickListener {
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle("Remove ${item.subject}?")
-                            .setMessage("Remove this exam from the live Date-Sheet?")
-                            .setPositiveButton("Remove") { _, _ ->
-                                ExamReminderManager.cancelExamReminder(this@MainActivity, item.id)
-                                val updated = prefs.getExamSheetList().filterNot { it.id == item.id }
-                                prefs.saveExamSheetList(updated)
-                                NovaCloudHub.removeGlobalExamDate(item) { _, _ -> }
-                                renderHomeExamSheetList(force = true)
-                                Toast.makeText(this@MainActivity, "Removed ${item.subject}", Toast.LENGTH_SHORT).show()
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                        true
-                    }
+                    if (idx < upcomingItems.lastIndex) bottomMargin = dp(8)
                 }
             }
+            bindExamPillInteractions(pillCard, item)
 
-            // Left: Vertical Sky-Blue Timeline Dot Indicator
-            val nodeRing = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(12) }
+            // Left: Soft Pastel Mini Calendar Squircle (Day + Month)
+            val dateObj = Date(item.dateMillis)
+            val dateSquircle = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(46)).apply { marginEnd = dp(11) }
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    when {
-                        isLiveWindow -> {
-                            setColor(Color.parseColor("#38BDF8"))
-                            setStroke(dp(3), Color.parseColor("#55BAE6FD"))
-                        }
-                        isNextPaper -> {
-                            setColor(Color.parseColor("#1D38BDF8"))
-                            setStroke(dp(2), Color.parseColor("#38BDF8"))
-                        }
-                        isPast -> {
-                            setColor(Color.parseColor("#2A3040"))
-                        }
-                        else -> {
-                            setColor(Color.TRANSPARENT)
-                            setStroke(dp(2), Color.parseColor("#475569"))
-                        }
-                    }
-                }
-                if (isLiveWindow) {
-                    addView(View(this@MainActivity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(6), dp(6), Gravity.CENTER)
-                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
-                    })
+                    cornerRadius = dp(13).toFloat()
+                    setColor(if (isLiveWindow) accentCol else softFillCol)
+                    if (!isLiveWindow) setStroke(dp(1), Color.argb(90, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
                 }
             }
+            dateSquircle.addView(TextView(this).apply {
+                text = dayNumFmt.format(dateObj)
+                setTextColor(if (isLiveWindow) Color.parseColor("#090D16") else accentCol)
+                textSize = 16.5f; setTypeface(null, Typeface.BOLD); includeFontPadding = false
+            })
+            dateSquircle.addView(TextView(this).apply {
+                text = monFmt.format(dateObj).uppercase(Locale.ENGLISH)
+                setTextColor(if (isLiveWindow) Color.parseColor("#1E293B") else Color.parseColor("#CBD5E1"))
+                textSize = 8.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+            })
 
-            // Center: Clean Editorial Subject + Crisp Date/Time Micro-line
-            val textCol = LinearLayout(this).apply {
+            // Middle: Subject + Crisp Shift Time
+            val midCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
             }
-            textCol.addView(TextView(this).apply {
+            midCol.addView(TextView(this).apply {
                 text = item.subject
-                setTextColor(if (isPast) Color.parseColor("#9DA3B4") else Color.WHITE)
+                setTextColor(Color.WHITE)
                 textSize = if (isLiveWindow) 15f else 14f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
-            textCol.addView(TextView(this).apply {
-                text = dateShortFmt.format(Date(item.dateMillis))
-                setTextColor(if (isLiveWindow) Color.parseColor("#BAE6FD") else Color.parseColor("#7E869A"))
-                textSize = 11f
+            midCol.addView(TextView(this).apply {
+                text = timeFmt.format(dateObj)
+                setTextColor(if (isLiveWindow) accentCol else Color.parseColor("#8B95AC"))
+                textSize = 10.8f
                 setPadding(0, dp(2), 0, 0)
             })
 
-            // Right: Modern Crisp Light-Sky / Slate Pill
-            val pillBadge = TextView(this).apply {
+            // Right: Soft Pastel Countdown Pill + Subtle Tap Arrow
+            val badgeTv = TextView(this).apply {
                 text = badgeText
-                textSize = 10.5f
+                textSize = 10.2f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(
-                    Color.parseColor(
-                        when {
-                            isLiveWindow -> "#0369A1"
-                            isPast -> "#8B92A5"
-                            else -> "#7DD3FC"
-                        }
-                    )
-                )
+                setTextColor(if (isLiveWindow) Color.parseColor("#090D16") else accentCol)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
-                    setColor(
-                        Color.parseColor(
-                            when {
-                                isLiveWindow -> "#E0F2FE"
-                                isPast -> "#1E222E"
-                                else -> "#1D38BDF8"
-                            }
-                        )
-                    )
+                    setColor(if (isLiveWindow) accentCol else softFillCol)
                 }
-                setPadding(dp(11), dp(6), dp(11), dp(6))
+                setPadding(dp(10), dp(6), dp(10), dp(6))
             }
 
-            row.addView(nodeRing)
-            row.addView(textCol)
-            row.addView(pillBadge)
-            container.addView(row)
+            pillCard.addView(dateSquircle)
+            pillCard.addView(midCol)
+            pillCard.addView(badgeTv)
+            container.addView(pillCard)
+        }
 
-            if (!isLiveWindow && idx < orderedItems.lastIndex) {
-                container.addView(View(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        dp(1)
-                    ).apply { marginStart = dp(30) }
-                    setBackgroundColor(Color.parseColor("#0FFFFFFF"))
-                })
+        // 2. COMPLETED PAPERS — SLEEK COLLAPSIBLE FOOTER (Tap any completed pill -> Celebration Sheet!)
+        if (doneItems.isNotEmpty()) {
+            val toggleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(Color.parseColor("#18A7F3D0"))
+                    setStroke(dp(1), Color.parseColor("#35A7F3D0"))
+                }
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(8) }
+                setOnClickListener {
+                    examDoneExpanded = !examDoneExpanded
+                    renderHomeExamSheetList(force = true)
+                }
+            }
+            toggleRow.addView(TextView(this).apply {
+                text = "✓  ${doneItems.size} Completed ${if (doneItems.size == 1) "Paper" else "Papers"}"
+                setTextColor(Color.parseColor("#A7F3D0"))
+                textSize = 11.2f
+                setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            toggleRow.addView(TextView(this).apply {
+                text = if (examDoneExpanded) "Hide ⌃" else "View ⌄"
+                setTextColor(Color.parseColor("#E0F2FE"))
+                textSize = 10.8f
+                setTypeface(null, Typeface.BOLD)
+            })
+            container.addView(toggleRow)
+
+            if (examDoneExpanded) {
+                for (doneItem in doneItems) {
+                    val dRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat()
+                            setColor(Color.parseColor("#14FFFFFF"))
+                        }
+                        setPadding(dp(12), dp(9), dp(11), dp(9))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = dp(6) }
+                    }
+                    bindExamPillInteractions(dRow, doneItem)
+                    val dCol = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    dCol.addView(TextView(this).apply {
+                        text = doneItem.subject
+                        setTextColor(Color.parseColor("#E2E8F0"))
+                        textSize = 13.2f
+                        setTypeface(null, Typeface.BOLD)
+                    })
+                    dCol.addView(TextView(this).apply {
+                        text = timeFmt.format(Date(doneItem.dateMillis))
+                        setTextColor(Color.parseColor("#8B95AC"))
+                        textSize = 10.2f
+                    })
+                    val doneTag = TextView(this).apply {
+                        text = "Done ✓"
+                        setTextColor(Color.parseColor("#A7F3D0"))
+                        textSize = 10f
+                        setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(Color.parseColor("#22A7F3D0"))
+                        }
+                        setPadding(dp(9), dp(5), dp(9), dp(5))
+                    }
+                    dRow.addView(dCol)
+                    dRow.addView(doneTag)
+                    container.addView(dRow)
+                }
             }
         }
     }
@@ -5319,16 +5885,16 @@ class MainActivity : AppCompatActivity() {
         sidebarPanel.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(
-                Color.parseColor("#FA141822"),
-                Color.parseColor("#FC0E1017"),
-                Color.parseColor("#FE0B0C10")
+                Color.parseColor("#FA121724"),
+                Color.parseColor("#FC0C101A"),
+                Color.parseColor("#FE080A0F")
             )
         ).apply {
             val r = dp(28).toFloat()
             cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
-            setStroke(dp(1), Color.parseColor("#3538BDF8"))
+            setStroke(dp(1), Color.parseColor("#38BAE6FD"))
         }
-        sidebarPanel.setPadding(dp(14), dp(18), dp(14), dp(20))
+        sidebarPanel.setPadding(dp(14), dp(16), dp(14), dp(20))
 
         val sideScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -5347,45 +5913,64 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // 1. Top Brand & Close Strip
+        // 1. Clean Top Brand Row: Solid App Emblem + NovaPulse Two-Tone + Glass Close Circle
         val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
+            ).apply { bottomMargin = dp(14) }
         }
+        val sideBrandLogo = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(9) }
+            setImageDrawable(SolidNovaLogoDrawable())
+        }
+        clipViewRounded(sideBrandLogo, 8)
         val brandTitle = TextView(this).apply {
-            text = "NOVAPULSE PRO"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 11.5f
+            text = formatTwoToneBrandTitle("NovaPulse")
+            textSize = 17.5f
             setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.16f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val btnCloseSide = makeCircleVectorBtn("close", Color.parseColor("#CBD5E1")) { closeSidebar() }.apply {
+        val btnCloseSide = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1DFFFFFF"))
+                setStroke(dp(1), Color.parseColor("#28FFFFFF"))
+            }
+            addView(ImageView(this@MainActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                setImageDrawable(VectorGlyphDrawable("close", Color.WHITE, 2.2f))
+            })
+            setOnClickListener { closeSidebar() }
         }
+        applyTactileSpring(btnCloseSide, 0.88f)
+        brandRow.addView(sideBrandLogo)
         brandRow.addView(brandTitle)
         brandRow.addView(btnCloseSide)
         content.addView(brandRow)
 
-        // 2. Clean Solid + Glass Profile Hero Card (Sky-Blue + Verified Seal!)
+        // 2. FLAGSHIP DIGITAL IDENTITY PASS (Profile + Verified Badge + Real Member ID + Email + Plan + Metrics!)
         val sidePlan = NovaPremiumSystem.getMusicPlan(this)
         val sideIsOwner = NovaCloudHub.isCurrentUserAdmin()
-        val sideVerCol = NovaPremiumSystem.getVerifiedBadgeColor(sidePlan, isOwner = sideIsOwner) ?: Color.parseColor("#38BDF8")
         val sideVerDrawable = NovaPremiumSystem.createVerifiedBadgeDrawable(sidePlan, isOwner = sideIsOwner)
+        val memberIdCode = NovaFriendZone.getMyFriendCode(this)
+        val userEmail = NovaCloudHub.getCurrentUser()?.email?.trim().orEmpty()
+        val planLabel = when (sidePlan) {
+            NovaPremiumSystem.TIER_ULTRA -> "ULTRA"
+            NovaPremiumSystem.TIER_PRO -> "PRO"
+            NovaPremiumSystem.TIER_PLUS -> "PLUS"
+            NovaPremiumSystem.TIER_LITE -> "LITE"
+            else -> "FREE"
+        }
+        val planCol = if (sidePlan == NovaPremiumSystem.TIER_FREE) Color.parseColor("#BAE6FD") else NovaPremiumSystem.getPlanAccentColor(sidePlan)
 
         val profileCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FF192030"), Color.parseColor("#FF13161F"))
-            ).apply {
-                cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#3338BDF8"))
-            }
+            background = HeroCountdownGlassBgDrawable(dp(22).toFloat())
+            elevation = dp(6).toFloat()
             setPadding(dp(14), dp(14), dp(14), dp(13))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -5399,11 +5984,10 @@ class MainActivity : AppCompatActivity() {
         }
         val avatarRing = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(12) }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#1D2230"))
-                setStroke(dp(2), sideVerCol)
-            }
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#BAE6FD"), Color.parseColor("#DDD6FE"))
+            ).apply { shape = GradientDrawable.OVAL }
             setPadding(dp(2), dp(2), dp(2), dp(2))
         }
         (ivSideDevPhoto.parent as? ViewGroup)?.removeView(ivSideDevPhoto)
@@ -5420,31 +6004,10 @@ class MainActivity : AppCompatActivity() {
         (tvSideDevName.parent as? ViewGroup)?.removeView(tvSideDevName)
         tvSideDevName.apply {
             setTextColor(Color.WHITE)
-            textSize = 16.5f
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        }
-        (tvSideDevHandle.parent as? ViewGroup)?.removeView(tvSideDevHandle)
-        tvSideDevHandle.apply {
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 11.5f
-            maxLines = 1
-        }
-        (tvSideModeBadge.parent as? ViewGroup)?.removeView(tvSideModeBadge)
-        tvSideModeBadge.apply {
-            setTextColor(Color.parseColor("#030917"))
-            textSize = 9.5f
-            setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
-            ).apply { cornerRadius = dp(10).toFloat() }
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(5) }
         }
         val sideNameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         sideNameRow.addView(tvSideDevName)
@@ -5454,387 +6017,376 @@ class MainActivity : AppCompatActivity() {
                 setImageDrawable(sideVerDrawable)
             })
         }
+
+        (tvSideDevHandle.parent as? ViewGroup)?.removeView(tvSideDevHandle)
+        tvSideDevHandle.apply {
+            setTextColor(Color.parseColor("#BAE6FD"))
+            textSize = 11.2f
+            maxLines = 1
+        }
+        val handlePlanRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
+        }
+        handlePlanRow.addView(tvSideDevHandle)
+        handlePlanRow.addView(TextView(this).apply {
+            text = planLabel
+            setTextColor(planCol)
+            textSize = 8.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(Color.argb(38, Color.red(planCol), Color.green(planCol), Color.blue(planCol)))
+            }
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) }
+        })
+
+        // Clean Soft-Pastel Mode Pill (replaces harsh yellow-blue gradient!)
+        (tvSideModeBadge.parent as? ViewGroup)?.removeView(tvSideModeBadge)
+        tvSideModeBadge.apply {
+            setTextColor(Color.parseColor("#DDD6FE"))
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(Color.parseColor("#24DDD6FE"))
+            }
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(5) }
+        }
+
         profTextCol.addView(sideNameRow)
-        profTextCol.addView(tvSideDevHandle)
+        profTextCol.addView(handlePlanRow)
         profTextCol.addView(tvSideModeBadge)
         profTop.addView(avatarRing)
         profTop.addView(profTextCol)
-
-        (tvSideDevBio.parent as? ViewGroup)?.removeView(tvSideDevBio)
-        tvSideDevBio.apply {
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 11f
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, dp(9), 0, 0)
-        }
         profileCard.addView(profTop)
-        profileCard.addView(tvSideDevBio)
 
-        // 3. Live Quick-Stats Strip inside Profile Card
-        val statsRow = LinearLayout(this).apply {
+        // Dedicated Clickable Member ID + Email Identity Bar (1-Tap Copy ID!)
+        val idStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#18FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#24BAE6FD"))
+            }
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(11) }
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("NovaPulse ID", memberIdCode))
+                Toast.makeText(this@MainActivity, "Copied ID #$memberIdCode!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        applyTactileSpring(idStrip, 0.96f)
+        val idCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+        idCol.addView(TextView(this).apply {
+            text = "ID  #$memberIdCode"
+            setTextColor(Color.WHITE); textSize = 11.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.04f
+        })
+        if (userEmail.isNotBlank()) {
+            idCol.addView(TextView(this).apply {
+                text = userEmail
+                setTextColor(Color.parseColor("#9DA8BF")); textSize = 9.8f
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+        }
+        idStrip.addView(idCol)
+        idStrip.addView(TextView(this).apply {
+            text = "COPY"
+            setTextColor(Color.parseColor("#090D16")); textSize = 9f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#BAE6FD"))
+            }
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        })
+        profileCard.addView(idStrip)
+
+        (tvSideDevBio.parent as? ViewGroup)?.removeView(tvSideDevBio)
+        tvSideDevBio.apply {
+            setTextColor(Color.parseColor("#9DA8BF"))
+            textSize = 10.6f
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(8), dp(2), 0)
+        }
+        profileCard.addView(tvSideDevBio)
+
+        // Unified 3-Column Hairline Metrics Bar (NO 3 clunky mini-boxes!)
+        val statsDock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(13).toFloat()
+                setColor(Color.parseColor("#12FFFFFF"))
+            }
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
         }
         fun makeStatCell(label: String, valueColor: String): Pair<LinearLayout, TextView> {
             val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(Color.parseColor("#88040B1B"))
-                    setStroke(dp(1), Color.parseColor("#3338BDF8"))
-                }
-                setPadding(dp(4), dp(7), dp(4), dp(7))
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             val tvVal = TextView(this).apply {
-                text = "0"
-                setTextColor(Color.parseColor(valueColor))
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
+                text = "0"; setTextColor(Color.parseColor(valueColor)); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
             }
             val tvLbl = TextView(this).apply {
-                text = label
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 9f
+                text = label; setTextColor(Color.parseColor("#8B95AC")); textSize = 9.2f
             }
-            cell.addView(tvVal)
-            cell.addView(tvLbl)
+            cell.addView(tvVal); cell.addView(tvLbl)
             return cell to tvVal
         }
-        val (stDaysBox, stDaysVal) = makeStatCell("Exam Days", "#FDE047")
-        (stDaysBox.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-        val (stLikedBox, stLikedVal) = makeStatCell("Liked", "#F472B6")
-        (stLikedBox.layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-        val (stLocalBox, stLocalVal) = makeStatCell("Local", "#38BDF8")
+        fun makeVDiv() = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(1), dp(22))
+            setBackgroundColor(Color.parseColor("#20FFFFFF"))
+        }
+        val (stDaysBox, stDaysVal) = makeStatCell("Exam Days", "#FDE68A")
+        val (stLikedBox, stLikedVal) = makeStatCell("Liked", "#FBCFE8")
+        val (stLocalBox, stLocalVal) = makeStatCell("Local", "#BAE6FD")
         tvSideStatDays = stDaysVal
         tvSideStatLiked = stLikedVal
         tvSideStatLocal = stLocalVal
-        statsRow.addView(stDaysBox)
-        statsRow.addView(stLikedBox)
-        statsRow.addView(stLocalBox)
-        profileCard.addView(statsRow)
+        statsDock.addView(stDaysBox); statsDock.addView(makeVDiv())
+        statsDock.addView(stLikedBox); statsDock.addView(makeVDiv())
+        statsDock.addView(stLocalBox)
+        profileCard.addView(statsDock)
         content.addView(profileCard)
 
-        // 4. Quick Focus Presets Strip (Exam • Night • Chill)
+        // 3. Soft Pastel Quick Focus Presets Bar (Exam • Night • Chill)
         content.addView(TextView(this).apply {
-            text = "QUICK FOCUS PRESETS"
-            setTextColor(Color.parseColor("#64748B"))
-            textSize = 9.5f
-            setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.14f
+            text = "FOCUS PRESETS"
+            setTextColor(Color.parseColor("#7E889F")); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
             setPadding(dp(4), dp(14), 0, dp(7))
         })
         val presetsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         fun makePresetPill(label: String, iconKind: String, accentHex: String, onClick: () -> Unit): LinearLayout {
+            val acc = Color.parseColor(accentHex)
             return LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(13).toFloat()
-                    setColor(Color.parseColor("#161A25"))
-                    setStroke(dp(1), Color.parseColor("#2A38BDF8"))
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.argb(30, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                    setStroke(dp(1), Color.argb(72, Color.red(acc), Color.green(acc), Color.blue(acc)))
                 }
                 setPadding(dp(6), dp(9), dp(6), dp(9))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                addView(makeVectorIcon(iconKind, 13, Color.parseColor(accentHex)).apply {
-                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
-                })
+                addView(makeVectorIcon(iconKind, 13, acc).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5) })
                 addView(TextView(this@MainActivity).apply {
-                    text = label
-                    setTextColor(Color.WHITE)
-                    textSize = 11f
-                    setTypeface(null, Typeface.BOLD)
+                    text = label; setTextColor(Color.WHITE); textSize = 11f; setTypeface(null, Typeface.BOLD)
                 })
                 setOnClickListener { onClick() }
                 applyTactileSpring(this, 0.94f)
             }
         }
-        val pExam = makePresetPill("Exam", "sparkle", "#38BDF8") {
-            prefs.showAnime = false
-            prefs.keepScreenAwake = true
-            prefs.smartGlowEnabled = true
-            prefs.nightShieldEnabled = false
-            prefs.ghostModeEnabled = false
-            notifyOverlayRefresh()
-            syncUiState()
-            closeSidebar()
+        val pExam = makePresetPill("Exam", "sparkle", "#BAE6FD") {
+            prefs.showAnime = false; prefs.keepScreenAwake = true; prefs.smartGlowEnabled = true
+            prefs.nightShieldEnabled = false; prefs.ghostModeEnabled = false
+            notifyOverlayRefresh(); syncUiState(); closeSidebar()
             Toast.makeText(this, "Exam Focus preset applied", Toast.LENGTH_SHORT).show()
         }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
 
-        val pNight = makePresetPill("Night", "clock", "#FDE047") {
-            prefs.nightShieldEnabled = true
-            prefs.ghostModeEnabled = true
-            prefs.keepScreenAwake = true
-            notifyOverlayRefresh()
-            syncUiState()
-            closeSidebar()
+        val pNight = makePresetPill("Night", "clock", "#DDD6FE") {
+            prefs.nightShieldEnabled = true; prefs.ghostModeEnabled = true; prefs.keepScreenAwake = true
+            notifyOverlayRefresh(); syncUiState(); closeSidebar()
             Toast.makeText(this, "Night Reading preset applied", Toast.LENGTH_SHORT).show()
         }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
 
-        val pMusic = makePresetPill("Chill", "music", "#F472B6") {
-            prefs.showAnime = true
-            prefs.smartGlowEnabled = true
-            prefs.nightShieldEnabled = false
-            prefs.ghostModeEnabled = false
-            notifyOverlayRefresh()
-            syncUiState()
-            closeSidebar()
+        val pMusic = makePresetPill("Chill", "music", "#A7F3D0") {
+            prefs.showAnime = true; prefs.smartGlowEnabled = true
+            prefs.nightShieldEnabled = false; prefs.ghostModeEnabled = false
+            notifyOverlayRefresh(); syncUiState(); closeSidebar()
             Toast.makeText(this, "Music Chill preset applied", Toast.LENGTH_SHORT).show()
         }
-        presetsRow.addView(pExam)
-        presetsRow.addView(pNight)
-        presetsRow.addView(pMusic)
+        presetsRow.addView(pExam); presetsRow.addView(pNight); presetsRow.addView(pMusic)
         content.addView(presetsRow)
 
-        // 5. Sleek Vector-Icon Menu Rows
-        content.addView(TextView(this).apply {
-            text = "TOOLS & STUDIO"
-            setTextColor(Color.parseColor("#64748B"))
-            textSize = 9.5f
-            setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.14f
-            setPadding(dp(4), dp(14), 0, dp(6))
-        })
-
-        fun makeSideRow(
-            title: String,
-            subtitle: String,
-            iconKind: String,
-            accentHex: String,
-            onClick: () -> Unit
-        ): LinearLayout {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#151822"))
-                    setStroke(dp(1), Color.parseColor("#18FFFFFF"))
-                }
-                setPadding(dp(10), dp(9), dp(10), dp(9))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(7) }
-                setOnClickListener {
-                    closeSidebar()
-                    onClick()
-                }
-            }
-            val iconBox = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(10).toFloat()
-                    setColor(Color.parseColor("#2238BDF8"))
-                }
-                addView(ImageView(this@MainActivity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
-                    setImageDrawable(VectorGlyphDrawable(iconKind, Color.parseColor(accentHex)))
-                })
-            }
-            val tCol = LinearLayout(this).apply {
+        // 4. iOS-Style Grouped Frosted Glass Menu Containers (ZERO cluttered stacked boxes!)
+        fun addGroupedSection(headerText: String, items: List<Triple<Pair<String, String>, Pair<String, String>, () -> Unit>>) {
+            content.addView(TextView(this).apply {
+                text = headerText
+                setTextColor(Color.parseColor("#7E889F")); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
+                setPadding(dp(4), dp(14), 0, dp(6))
+            })
+            val groupCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                background = makeBentoGlassBg(18, "#22FFFFFF", "#12FFFFFF")
+                setPadding(dp(10), dp(4), dp(10), dp(4))
             }
-            tCol.addView(TextView(this).apply {
-                text = title
-                setTextColor(Color.WHITE)
-                textSize = 12.8f
-                setTypeface(null, Typeface.BOLD)
-            })
-            tCol.addView(TextView(this).apply {
-                text = subtitle
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 10f
-            })
-            val chev = makeVectorIcon("chevron_right", 14, Color.parseColor("#64748B"), 2.2f)
-            row.addView(iconBox)
-            row.addView(tCol)
-            row.addView(chev)
-            applyTactileSpring(row, 0.96f)
-            return row
+            items.forEachIndexed { idx, (titles, iconMeta, action) ->
+                val (title, subtitle) = titles
+                val (iconKind, accentHex) = iconMeta
+                val acc = Color.parseColor(accentHex)
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(2), dp(9), dp(2), dp(9))
+                    setOnClickListener { closeSidebar(); action() }
+                }
+                val iconBox = FrameLayout(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(10) }
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(Color.argb(34, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                    }
+                    addView(ImageView(this@MainActivity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                        setImageDrawable(VectorGlyphDrawable(iconKind, acc, 2.0f))
+                    })
+                }
+                val tCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                tCol.addView(TextView(this).apply {
+                    text = title; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                })
+                tCol.addView(TextView(this).apply {
+                    text = subtitle; setTextColor(Color.parseColor("#8B95AC")); textSize = 10f
+                })
+                row.addView(iconBox); row.addView(tCol)
+                row.addView(makeVectorIcon("chevron_right", 14, Color.parseColor("#64748B"), 2.1f))
+                applyTactileSpring(row, 0.97f)
+                groupCard.addView(row)
+                if (idx < items.lastIndex) {
+                    groupCard.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { marginStart = dp(42) }
+                        setBackgroundColor(Color.parseColor("#12FFFFFF"))
+                    })
+                }
+            }
+            content.addView(groupCard)
         }
 
-        // Re-attach btnSideSwitchMode cleanly as a styled glass switch pill
+        // Re-attach btnSideSwitchMode cleanly as a compact soft-lavender mode switch button
         (btnSideSwitchMode.parent as? ViewGroup)?.removeView(btnSideSwitchMode)
         btnSideSwitchMode.apply {
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#DDD6FE"))
+            textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#2238BDF8"))
-                setStroke(dp(1), Color.parseColor("#7738BDF8"))
+                setColor(Color.parseColor("#20DDD6FE"))
+                setStroke(dp(1), Color.parseColor("#44DDD6FE"))
             }
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
         }
         applyTactileSpring(btnSideSwitchMode, 0.96f)
         content.addView(btnSideSwitchMode)
 
-        content.addView(makeSideRow("Widgets & Style Studio", "30 OMEGA-MAX widgets, Color Wheel & Editors", "grid", "#FDE047") {
-            switchTab(5)
-        })
-        content.addView(makeSideRow("Live Music Rooms", "Listen together in real-time sync", "music", "#38BDF8") {
-            openLiveRoomsAndRadio(0)
-        })
-        content.addView(makeSideRow("Bell Notification Inbox", "Announcements, tags & live timers", "bell", "#FDE047") {
-            openNotificationInbox()
-        })
-        content.addView(makeSideRow("Open PDF Document", "Jump straight into HD PDF Reader", "pdf_doc", "#F87171") {
-            pdfLibraryPicker.launch(arrayOf("application/pdf"))
-        })
-        content.addView(makeSideRow("Class 12 Formula & Rx Bank", "Quick Physics, Chem & Math lookup", "sparkle", "#C084FC") {
-            showFormulaBankDialog()
-        })
-        content.addView(makeSideRow("Quick Study Scratchpad", "Fast rough notes & revision points", "grid", "#FBBF24") {
-            showScratchpadDialog()
-        })
-        content.addView(makeSideRow("Live Weather Report", "Feels like, humidity & rain forecast", "clock", "#38BDF8") {
-            showDetailedWeatherDialog()
-        })
-        content.addView(makeSideRow("Help & User Guide", "Tips for widgets, rooms & alerts", "star", "#4ADE80") {
-            openHelpSection()
-        })
-        content.addView(makeSideRow("Check for Update", "Installed: v${NovaCloudHub.getInstalledVersionName(this)}", "download", "#7DD3FC") {
-            NovaCloudHub.checkForAppUpdate(this, silentOnLatest = false)
-        })
+        addGroupedSection(
+            "WORKSPACE",
+            listOf(
+                Triple("Widgets & Style Studio" to "36 widgets, Color Wheel & Editors", "grid" to "#FDE68A") { switchTab(5) },
+                Triple("Live Music Rooms" to "Listen together in real-time sync", "music" to "#BAE6FD") { openLiveRoomsAndRadio(0) },
+                Triple("Notification Inbox" to "Announcements, tags & live timers", "bell" to "#DDD6FE") { openNotificationInbox() },
+                Triple("Open PDF Document" to "Jump straight into HD PDF Reader", "pdf_doc" to "#FBCFE8") { pdfLibraryPicker.launch(arrayOf("application/pdf")) }
+            )
+        )
 
-        content.addView(makeSideRow("NovaMusic Premium Plans", "Lite • Plus • Pro • Ultra (Lifetime)", "star", "#FACC15") {
-            NovaPremiumSystem.openPremiumPlansDialog(this) {
-                syncCloudAuthUiState()
-                if (widgetGalleryBuilt) { widgetPreviewCache.evictAll(); renderWidgetStudioCards() }
-                refreshWidgetsAsync(force = true)
-            }
-        })
-        content.addView(makeSideRow("Widget Watermark & Brand", "Hide NOVAPULSE or set custom text (100% Free)", "sparkle", "#38BDF8") {
-            NovaPremiumSystem.showWatermarkEditorDialog(this) {
-                widgetPreviewCache.evictAll()
-                refreshWidgetsAsync(force = true)
-                if (widgetGalleryBuilt) renderWidgetStudioCards()
-            }
-        })
+        addGroupedSection(
+            "STUDY TOOLS",
+            listOf(
+                Triple("Class 12 Formula Bank" to "Quick Physics, Chem & Math lookup", "sparkle" to "#DDD6FE") { showFormulaBankDialog() },
+                Triple("Quick Rough Scratchpad" to "Fast rough notes & revision points", "notes_clean" to "#FDE68A") { showScratchpadDialog() },
+                Triple("Satellite Live Weather" to "AQI, 24H hourly & 7-day forecast", "clock" to "#BAE6FD") { showDetailedWeatherDialog() }
+            )
+        )
 
-        // Admin Premium Manager Direct Shortcut (Admin Only)
+        addGroupedSection(
+            "PLAN & SYSTEM",
+            listOf(
+                Triple("NovaMusic Plans" to "Lite • Plus • Pro • Ultra (Lifetime)", "star" to "#FDE68A") {
+                    NovaPremiumSystem.openPremiumPlansDialog(this) {
+                        syncCloudAuthUiState()
+                        if (widgetGalleryBuilt) { widgetPreviewCache.evictAll(); renderWidgetStudioCards() }
+                        refreshWidgetsAsync(force = true)
+                    }
+                },
+                Triple("Widget Watermark" to "Hide or customize widget brand text", "sparkle" to "#A7F3D0") {
+                    NovaPremiumSystem.showWatermarkEditorDialog(this) {
+                        widgetPreviewCache.evictAll(); refreshWidgetsAsync(force = true)
+                        if (widgetGalleryBuilt) renderWidgetStudioCards()
+                    }
+                },
+                Triple("Help & User Guide" to "Tips for widgets, rooms & alerts", "star" to "#A7F3D0") { openHelpSection() },
+                Triple("Check for Update" to "Installed: v${NovaCloudHub.getInstalledVersionName(this)}", "download" to "#BAE6FD") {
+                    NovaCloudHub.checkForAppUpdate(this, silentOnLatest = false)
+                },
+                Triple("App Settings" to "Profile, Permissions & Anti-Kill", "settings_gear" to "#BAE6FD") { switchTab(4) }
+            )
+        )
+
+        // Admin Shortcuts (Soft Pastel Gold & Mint Pills — Strictly Admin Only)
         val btnAdminPremSide = TextView(this).apply {
             tag = "sidebar_admin_premium_btn"
             text = "Manage User Premium (Grant / Revoke)"
-            setTextColor(Color.parseColor("#030917"))
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#064E3B"))
+            textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             visibility = if (NovaPremiumSystem.isAdminUser()) View.VISIBLE else View.GONE
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#38BDF8"))
-            ).apply { cornerRadius = dp(15).toFloat() }
+                intArrayOf(Color.parseColor("#A7F3D0"), Color.parseColor("#BAE6FD"))
+            ).apply { cornerRadius = dp(14).toFloat() }
             setPadding(dp(12), dp(11), dp(12), dp(11))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-            setOnClickListener {
-                closeSidebar()
-                openAdminPremiumManager()
-            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+            setOnClickListener { closeSidebar(); openAdminPremiumManager() }
         }
         applyTactileSpring(btnAdminPremSide, 0.95f)
         btnSideAdminPremium = btnAdminPremSide
         content.addView(btnAdminPremSide)
 
-        // Admin Control Center Gold Highlight Pill
         val btnAdminSide = TextView(this).apply {
             tag = "sidebar_admin_btn"
             text = "★  Admin Control Center"
-            setTextColor(Color.parseColor("#030917"))
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#422006"))
+            textSize = 12.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
-            ).apply {
-                cornerRadius = dp(15).toFloat()
-            }
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-            setOnClickListener {
-                closeSidebar()
-                openAdminPanel()
-            }
+                intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#FDE68A"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            setOnClickListener { closeSidebar(); openAdminPanel() }
         }
         applyTactileSpring(btnAdminSide, 0.95f)
         btnSideAdmin = btnAdminSide
         content.addView(btnAdminSide)
 
-        // Dedicated Bottom Settings Row (shifted cleanly from Top Bar into bottom of Sidebar)
-        content.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(1)
-            ).apply { topMargin = dp(12); bottomMargin = dp(4) }
-            setBackgroundColor(Color.parseColor("#3338BDF8"))
-        })
-        content.addView(makeSideRow("App Settings & Permissions", "Profile, Formula PDFs, Weather & Anti-Kill", "settings_gear", "#7DD3FC") {
-            switchTab(4)
-        })
-
         // Compact Footer Links (Terms • About)
         val footRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(14) }
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) }
         }
-        val tvTerms = TextView(this).apply {
-            text = "Terms & Privacy"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 11f
+        footRow.addView(TextView(this).apply {
+            text = "Terms & Privacy"; setTextColor(Color.parseColor("#8B95AC")); textSize = 11f
             setPadding(dp(10), dp(6), dp(10), dp(6))
-            setOnClickListener {
-                closeSidebar()
-                showTermsDialog(mandatory = false)
-            }
-        }
-        val tvDot = TextView(this).apply {
-            text = "•"
-            setTextColor(Color.parseColor("#475569"))
-            textSize = 11f
-        }
-        val tvAbout = TextView(this).apply {
-            text = "About NovaPulse"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 11f
+            setOnClickListener { closeSidebar(); showTermsDialog(mandatory = false) }
+        })
+        footRow.addView(TextView(this).apply { text = "•"; setTextColor(Color.parseColor("#475569")); textSize = 11f })
+        footRow.addView(TextView(this).apply {
+            text = "About NovaPulse"; setTextColor(Color.parseColor("#8B95AC")); textSize = 11f
             setPadding(dp(10), dp(6), dp(10), dp(6))
-            setOnClickListener {
-                closeSidebar()
-                showAboutDeveloperDialog()
-            }
-        }
-        footRow.addView(tvTerms)
-        footRow.addView(tvDot)
-        footRow.addView(tvAbout)
+            setOnClickListener { closeSidebar(); showAboutDeveloperDialog() }
+        })
         content.addView(footRow)
 
         sideScroll.addView(content)
@@ -5848,14 +6400,14 @@ class MainActivity : AppCompatActivity() {
     private fun setupCloudHubUi() {
         val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
 
-        // 1. Add Bell Icon + Unread Dot & Admin Button into topBarNormal
-        val topBarGroup = topBarNormal as? ViewGroup
+        // 1. Add Bell Icon + Unread Dot & Admin Button into the Floating Glass Header Capsule
+        val topBarGroup = findViewById<ViewGroup>(R.id.topHeaderGlassCapsule) ?: (topBarNormal as? ViewGroup)
         if (topBarGroup != null && topBarGroup.findViewWithTag<View>("top_bell_btn") == null) {
             val statusIdx = topBarGroup.indexOfChild(tvTopStatusBadge).let {
                 if (it >= 0) it else topBarGroup.childCount
             }
 
-            // Clean Circular Admin Shield Icon (Uniform 36dp circle — ZERO bulky text pill!)
+            // Clean Circular Admin Shield Icon (Uniform 34dp glass circle!)
             val adminPill = TextView(this).apply {
                 tag = "top_admin_btn"
                 text = ""
@@ -5863,31 +6415,31 @@ class MainActivity : AppCompatActivity() {
                 visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#15171F"))
-                    setStroke(dp(1), Color.parseColor("#2A38BDF8"))
+                    setColor(Color.parseColor("#1A38BDF8"))
+                    setStroke(dp(1), Color.parseColor("#3838BDF8"))
                 }
                 val shIcon = VectorGlyphDrawable("shield_admin", Color.parseColor("#7DD3FC"), 1.9f).apply {
-                    setBounds(0, 0, dp(17), dp(17))
+                    setBounds(0, 0, dp(16), dp(16))
                 }
                 setCompoundDrawables(shIcon, null, null, null)
                 setPadding(dp(9), dp(9), dp(9), dp(9))
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(7) }
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(6) }
                 setOnClickListener { openAdminPanel() }
             }
             applyTactileSpring(adminPill, 0.88f)
             btnTopAdmin = adminPill
 
-            // Clean Circular Bell Icon Button (Uniform 36dp circle)
+            // Clean Circular Bell Icon Button (Uniform 34dp glass circle)
             val bellWrap = FrameLayout(this).apply {
                 tag = "top_bell_btn"
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(7) }
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(6) }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#15171F"))
-                    setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
+                    setColor(Color.parseColor("#1AFFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#26FFFFFF"))
                 }
                 addView(ImageView(this@MainActivity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
                     setImageDrawable(VectorGlyphDrawable("bell", Color.WHITE, 1.95f))
                 })
                 setOnClickListener { openNotificationInbox() }
@@ -9274,6 +9826,9 @@ class MainActivity : AppCompatActivity() {
                 pyqInner.addView(pyqNewsView, minOf(2, pyqInner.childCount))
             }
         }
+        (pyqScroll.getChildAt(0))?.let { inner ->
+            inner.setPadding(inner.paddingLeft, dp(78) + cachedStatusBarTop, inner.paddingRight, dp(112))
+        }
         if (pyqScroll.parent == null) {
             tabContainer.addView(
                 pyqScroll,
@@ -12416,21 +12971,78 @@ class MainActivity : AppCompatActivity() {
         val weatherCode: Int,
         val minC: Int,
         val maxC: Int,
-        val rainPct: Int
+        val rainPct: Int,
+        val uvMax: Float,
+        val windMaxKmh: Int
     )
 
-    private fun fetchSevenDayForecastAsync(cityHint: String, onResult: (List<DailyWeatherItem>) -> Unit) {
+    private data class HourlyWeatherItem(
+        val hourLabel: String,
+        val tempC: Int,
+        val weatherCode: Int,
+        val rainPct: Int,
+        val isDay: Boolean
+    )
+
+    private data class FullWeatherBundle(
+        val cityName: String,
+        val tempC: Int,
+        val feelsLikeC: Int,
+        val weatherCode: Int,
+        val isDay: Boolean,
+        val humidityPct: Int,
+        val dewPointC: Int,
+        val windKmh: Int,
+        val windDirCompass: String,
+        val windGustKmh: Int,
+        val cloudCoverPct: Int,
+        val pressureHpa: Int,
+        val visibilityKm: Float,
+        val precipMm: Float,
+        val uvNow: Float,
+        val sunriseLabel: String,
+        val sunsetLabel: String,
+        val daylightLabel: String,
+        val daylightProgressPct: Int,
+        val usAqi: Int,
+        val pm25: Float,
+        val pm10: Float,
+        val no2: Float,
+        val ozone: Float,
+        val hourly: List<HourlyWeatherItem>,
+        val daily: List<DailyWeatherItem>
+    )
+
+    private fun compassFromDegrees(deg: Double): String {
+        val dirs = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        val idx = (kotlin.math.round(((deg % 360.0) + 360.0) % 360.0 / 45.0).toInt()) % 8
+        return dirs[idx]
+    }
+
+    private fun formatIsoClockShort(iso: String): String {
+        return try {
+            val tPart = iso.substringAfter("T", "")
+            val parts = tPart.split(":")
+            val hr = parts.getOrNull(0)?.toIntOrNull() ?: return "--:--"
+            val mn = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            val ampm = if (hr >= 12) "PM" else "AM"
+            val h12 = when { hr == 0 -> 12; hr > 12 -> hr - 12; else -> hr }
+            String.format(Locale.ENGLISH, "%d:%02d %s", h12, mn, ampm)
+        } catch (_: Throwable) { "--:--" }
+    }
+
+    private fun fetchFullWeatherBundleAsync(cityHint: String, onResult: (FullWeatherBundle?) -> Unit) {
         bgUiExecutor.execute {
-            val out = ArrayList<DailyWeatherItem>()
+            var result: FullWeatherBundle? = null
             try {
-                // Default coordinates (Lakhimpur Kheri / Lucknow, UP) refined by city geocoding
                 var lat = 27.9462
                 var lon = 80.7787
-                val cleanCity = cityHint.trim()
-                if (cleanCity.isNotBlank()) {
+                var resolvedCity = cityHint.trim().ifBlank { "Lucknow" }
+
+                if (resolvedCity.isNotBlank()) {
                     var gConn: HttpURLConnection? = null
                     try {
-                        val enc = URLEncoder.encode(cleanCity, "UTF-8")
+                        val enc = URLEncoder.encode(resolvedCity, "UTF-8")
                         val gUrl = "https://geocoding-api.open-meteo.com/v1/search?name=$enc&count=1&language=en&format=json"
                         gConn = (URL(gUrl).openConnection() as HttpURLConnection).apply {
                             requestMethod = "GET"; connectTimeout = 4500; readTimeout = 4500
@@ -12441,6 +13053,8 @@ class MainActivity : AppCompatActivity() {
                             if (res != null) {
                                 lat = res.optDouble("latitude", lat)
                                 lon = res.optDouble("longitude", lon)
+                                val nm = res.optString("name", "")
+                                if (nm.isNotBlank()) resolvedCity = nm
                             }
                         }
                     } catch (_: Throwable) {
@@ -12449,74 +13063,222 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                // 1. Fetch FULL Open-Meteo Forecast (Current + 24H Hourly + 7-Day Daily + UV + Pressure + Dew Point + Visibility + Sunrise/Sunset)
+                var forecastJson: JSONObject? = null
                 var wConn: HttpURLConnection? = null
                 try {
                     val fUrl = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
-                        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7"
+                        "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m,dew_point_2m,visibility" +
+                        "&hourly=temperature_2m,weather_code,precipitation_probability,uv_index,is_day" +
+                        "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,daylight_duration,uv_index_max,precipitation_probability_max,wind_speed_10m_max" +
+                        "&timezone=auto&forecast_days=7"
                     wConn = (URL(fUrl).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"; connectTimeout = 5000; readTimeout = 5000
+                        requestMethod = "GET"; connectTimeout = 6000; readTimeout = 6000
                     }
                     if (wConn.responseCode in 200..299) {
-                        val daily = JSONObject(wConn.inputStream.bufferedReader().use { it.readText() }).optJSONObject("daily")
-                        val dates = daily?.optJSONArray("time")
-                        val codes = daily?.optJSONArray("weather_code")
-                        val maxs = daily?.optJSONArray("temperature_2m_max")
-                        val mins = daily?.optJSONArray("temperature_2m_min")
-                        val rains = daily?.optJSONArray("precipitation_probability_max")
-                        val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
-                        val dayFmt = SimpleDateFormat("EEE", Locale.ENGLISH)
-                        val cnt = minOf(7, dates?.length() ?: 0)
-                        for (i in 0 until cnt) {
-                            val dStr = dates?.optString(i).orEmpty()
-                            val label = if (i == 0) "Today" else try {
-                                dayFmt.format(inFmt.parse(dStr) ?: Date())
-                            } catch (_: Throwable) { "Day ${i + 1}" }
-                            out.add(
-                                DailyWeatherItem(
-                                    dayLabel = label,
-                                    weatherCode = codes?.optInt(i, 0) ?: 0,
-                                    minC = kotlin.math.round(mins?.optDouble(i, 12.0) ?: 12.0).toInt(),
-                                    maxC = kotlin.math.round(maxs?.optDouble(i, 24.0) ?: 24.0).toInt(),
-                                    rainPct = rains?.optInt(i, 0) ?: 0
-                                )
-                            )
-                        }
+                        forecastJson = JSONObject(wConn.inputStream.bufferedReader().use { it.readText() })
                     }
                 } catch (_: Throwable) {
                 } finally {
                     try { wConn?.disconnect() } catch (_: Throwable) {}
                 }
+
+                // 2. Fetch Live Air Quality API (US AQI, PM2.5, PM10, NO2, Ozone)
+                var aqiJson: JSONObject? = null
+                var aConn: HttpURLConnection? = null
+                try {
+                    val aUrl = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon" +
+                        "&current=us_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=auto"
+                    aConn = (URL(aUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"; connectTimeout = 4500; readTimeout = 4500
+                    }
+                    if (aConn.responseCode in 200..299) {
+                        aqiJson = JSONObject(aConn.inputStream.bufferedReader().use { it.readText() })
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try { aConn?.disconnect() } catch (_: Throwable) {}
+                }
+
+                if (forecastJson != null) {
+                    val cur = forecastJson.optJSONObject("current")
+                    val curTimeIso = cur?.optString("time", "") ?: ""
+                    val curTemp = kotlin.math.round(cur?.optDouble("temperature_2m", 20.0) ?: 20.0).toInt()
+                    val curFeels = kotlin.math.round(cur?.optDouble("apparent_temperature", curTemp.toDouble()) ?: curTemp.toDouble()).toInt()
+                    val curCode = cur?.optInt("weather_code", 0) ?: 0
+                    val curIsDay = (cur?.optInt("is_day", 1) ?: 1) == 1
+                    val curHum = cur?.optInt("relative_humidity_2m", 50) ?: 50
+                    val curDew = kotlin.math.round(cur?.optDouble("dew_point_2m", 10.0) ?: 10.0).toInt()
+                    val curWind = kotlin.math.round(cur?.optDouble("wind_speed_10m", 6.0) ?: 6.0).toInt()
+                    val curWindDir = compassFromDegrees(cur?.optDouble("wind_direction_10m", 0.0) ?: 0.0)
+                    val curGust = kotlin.math.round(cur?.optDouble("wind_gusts_10m", curWind.toDouble()) ?: curWind.toDouble()).toInt()
+                    val curCloud = cur?.optInt("cloud_cover", 0) ?: 0
+                    val curPress = kotlin.math.round(cur?.optDouble("pressure_msl", 1013.0) ?: 1013.0).toInt()
+                    val curVisKm = ((cur?.optDouble("visibility", 10000.0) ?: 10000.0) / 1000.0).toFloat()
+                    val curPrecip = (cur?.optDouble("precipitation", 0.0) ?: 0.0).toFloat()
+
+                    // Parse next 24 hours starting at current hour index
+                    val hourlyList = ArrayList<HourlyWeatherItem>()
+                    var uvNowVal = 0f
+                    val hourly = forecastJson.optJSONObject("hourly")
+                    if (hourly != null) {
+                        val hTimes = hourly.optJSONArray("time")
+                        val hTemps = hourly.optJSONArray("temperature_2m")
+                        val hCodes = hourly.optJSONArray("weather_code")
+                        val hRains = hourly.optJSONArray("precipitation_probability")
+                        val hUvs = hourly.optJSONArray("uv_index")
+                        val hDays = hourly.optJSONArray("is_day")
+                        val totalH = hTimes?.length() ?: 0
+                        val curHourPrefix = curTimeIso.take(13)
+                        var startIdx = 0
+                        for (i in 0 until totalH) {
+                            if ((hTimes?.optString(i) ?: "").startsWith(curHourPrefix)) {
+                                startIdx = i; break
+                            }
+                        }
+                        uvNowVal = (hUvs?.optDouble(startIdx, 0.0) ?: 0.0).toFloat()
+                        val endIdx = minOf(totalH, startIdx + 24)
+                        for (i in startIdx until endIdx) {
+                            val tIso = hTimes?.optString(i).orEmpty()
+                            val hrNum = tIso.substringAfter("T", "00:00").substringBefore(":").toIntOrNull() ?: 0
+                            val hLbl = if (i == startIdx) "Now" else {
+                                val ap = if (hrNum >= 12) "PM" else "AM"
+                                val h12 = when { hrNum == 0 -> 12; hrNum > 12 -> hrNum - 12; else -> hrNum }
+                                "$h12 $ap"
+                            }
+                            hourlyList.add(
+                                HourlyWeatherItem(
+                                    hourLabel = hLbl,
+                                    tempC = kotlin.math.round(hTemps?.optDouble(i, curTemp.toDouble()) ?: curTemp.toDouble()).toInt(),
+                                    weatherCode = hCodes?.optInt(i, curCode) ?: curCode,
+                                    rainPct = hRains?.optInt(i, 0) ?: 0,
+                                    isDay = (hDays?.optInt(i, 1) ?: 1) == 1
+                                )
+                            )
+                        }
+                    }
+
+                    // Parse 7-Day Daily Forecast + Sunrise/Sunset/Daylight
+                    val dailyList = ArrayList<DailyWeatherItem>()
+                    var sunriseLbl = "--:--"
+                    var sunsetLbl = "--:--"
+                    var daylightLbl = "--h --m"
+                    var daylightPct = 50
+                    val daily = forecastJson.optJSONObject("daily")
+                    if (daily != null) {
+                        val dDates = daily.optJSONArray("time")
+                        val dCodes = daily.optJSONArray("weather_code")
+                        val dMaxs = daily.optJSONArray("temperature_2m_max")
+                        val dMins = daily.optJSONArray("temperature_2m_min")
+                        val dRains = daily.optJSONArray("precipitation_probability_max")
+                        val dUvs = daily.optJSONArray("uv_index_max")
+                        val dWinds = daily.optJSONArray("wind_speed_10m_max")
+                        val dSunrises = daily.optJSONArray("sunrise")
+                        val dSunsets = daily.optJSONArray("sunset")
+                        val dDaylights = daily.optJSONArray("daylight_duration")
+
+                        val srIso = dSunrises?.optString(0).orEmpty()
+                        val ssIso = dSunsets?.optString(0).orEmpty()
+                        sunriseLbl = formatIsoClockShort(srIso)
+                        sunsetLbl = formatIsoClockShort(ssIso)
+                        val dlSec = (dDaylights?.optDouble(0, 38000.0) ?: 38000.0).toLong()
+                        daylightLbl = "${dlSec / 3600L}h ${(dlSec % 3600L) / 60L}m"
+
+                        // Compute live daylight progress percentage
+                        try {
+                            val srMin = srIso.substringAfter("T").split(":").let { it[0].toInt() * 60 + it[1].toInt() }
+                            val ssMin = ssIso.substringAfter("T").split(":").let { it[0].toInt() * 60 + it[1].toInt() }
+                            val calNow = Calendar.getInstance()
+                            val nowMin = calNow.get(Calendar.HOUR_OF_DAY) * 60 + calNow.get(Calendar.MINUTE)
+                            daylightPct = (((nowMin - srMin) * 100f) / (ssMin - srMin).coerceAtLeast(1)).toInt().coerceIn(0, 100)
+                        } catch (_: Throwable) {}
+
+                        val inFmt = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
+                        val dayFmt = SimpleDateFormat("EEE", Locale.ENGLISH)
+                        val cnt = minOf(7, dDates?.length() ?: 0)
+                        for (i in 0 until cnt) {
+                            val dStr = dDates?.optString(i).orEmpty()
+                            val lbl = if (i == 0) "Today" else try { dayFmt.format(inFmt.parse(dStr) ?: Date()) } catch (_: Throwable) { "Day ${i + 1}" }
+                            dailyList.add(
+                                DailyWeatherItem(
+                                    dayLabel = lbl,
+                                    weatherCode = dCodes?.optInt(i, 0) ?: 0,
+                                    minC = kotlin.math.round(dMins?.optDouble(i, 12.0) ?: 12.0).toInt(),
+                                    maxC = kotlin.math.round(dMaxs?.optDouble(i, 24.0) ?: 24.0).toInt(),
+                                    rainPct = dRains?.optInt(i, 0) ?: 0,
+                                    uvMax = (dUvs?.optDouble(i, 4.0) ?: 4.0).toFloat(),
+                                    windMaxKmh = kotlin.math.round(dWinds?.optDouble(i, 10.0) ?: 10.0).toInt()
+                                )
+                            )
+                        }
+                    }
+
+                    val aCur = aqiJson?.optJSONObject("current")
+                    result = FullWeatherBundle(
+                        cityName = resolvedCity,
+                        tempC = curTemp,
+                        feelsLikeC = curFeels,
+                        weatherCode = curCode,
+                        isDay = curIsDay,
+                        humidityPct = curHum,
+                        dewPointC = curDew,
+                        windKmh = curWind,
+                        windDirCompass = curWindDir,
+                        windGustKmh = curGust,
+                        cloudCoverPct = curCloud,
+                        pressureHpa = curPress,
+                        visibilityKm = curVisKm,
+                        precipMm = curPrecip,
+                        uvNow = uvNowVal,
+                        sunriseLabel = sunriseLbl,
+                        sunsetLabel = sunsetLbl,
+                        daylightLabel = daylightLbl,
+                        daylightProgressPct = daylightPct,
+                        usAqi = aCur?.optInt("us_aqi", -1) ?: -1,
+                        pm25 = (aCur?.optDouble("pm2_5", 0.0) ?: 0.0).toFloat(),
+                        pm10 = (aCur?.optDouble("pm10", 0.0) ?: 0.0).toFloat(),
+                        no2 = (aCur?.optDouble("nitrogen_dioxide", 0.0) ?: 0.0).toFloat(),
+                        ozone = (aCur?.optDouble("ozone", 0.0) ?: 0.0).toFloat(),
+                        hourly = hourlyList,
+                        daily = dailyList
+                    )
+                }
             } catch (_: Throwable) {}
             runOnUiThread {
-                if (!isFinishing && !isDestroyed) onResult(out)
+                if (!isFinishing && !isDestroyed) onResult(result)
             }
         }
     }
 
     /**
-     * Flagship Bottom-Sliding Smoked-Glass 7-Day Live Weather Forecast Window (Sky-Blue Theme!)
+     * FULL SATELLITE WEATHER BOTTOM SHEET (STRICTLY LAZY ON CLICK + ANIMATED RADAR LOADER!)
+     * Displays ALL Open-Meteo Forecast + Air Quality telemetry:
+     * Hero Live Temp • Live AQI (PM2.5/PM10/NO2/O3) • 24H Hourly Scroll • 6-Metric Atmospheric Grid • Sunrise/Sunset Daylight Arc • 7-Day Forecast!
      */
     @SuppressLint("SetTextI18n")
     private fun showDetailedWeatherDialog() {
-        val w = prefs.getCachedWeather()
+        val cachedW = prefs.getCachedWeather()
         val dlg = Dialog(this)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        val skyBlue = Color.parseColor("#38BDF8")
-        val subCol = Color.parseColor("#9DA3B4")
-        val sheetH = (resources.displayMetrics.heightPixels * 0.84f).toInt()
+        val pastelSky = Color.parseColor("#BAE6FD")
+        val pastelLav = Color.parseColor("#DDD6FE")
+        val pastelMint = Color.parseColor("#A7F3D0")
+        val pastelPeach = Color.parseColor("#FDE68A")
+        val subCol = Color.parseColor("#9DA8BF")
+        val sheetH = (resources.displayMetrics.heightPixels * 0.88f).toInt()
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#FA151C2A"), Color.parseColor("#FC0B0D13"))
+                intArrayOf(Color.parseColor("#FC161D2D"), Color.parseColor("#FE0B0E17"))
             ).apply {
                 val r = dp(28).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setStroke(dp(1), Color.parseColor("#3B38BDF8"))
+                setStroke(dp(1), Color.parseColor("#44BAE6FD"))
             }
-            setPadding(dp(18), dp(10), dp(18), dp(18))
+            setPadding(dp(18), dp(10), dp(18), dp(16))
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sheetH)
         }
 
@@ -12528,7 +13290,7 @@ class MainActivity : AppCompatActivity() {
             background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#4DFFFFFF")) }
         })
 
-        // Sheet Header: Location + Close Circle
+        // Sheet Header: Location + Live Sync Tag + Close Circle
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
@@ -12536,18 +13298,19 @@ class MainActivity : AppCompatActivity() {
         val hLeft = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        hLeft.addView(TextView(this).apply {
-            text = w?.cityName?.takeIf { it.isNotBlank() } ?: "Live Weather"
-            setTextColor(Color.WHITE); textSize = 21f; setTypeface(null, Typeface.BOLD)
-        })
-        val updatedStr = if (w != null) "Updated ${SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(w.updatedAt))}" else "Syncing live forecast..."
-        hLeft.addView(TextView(this).apply {
-            text = updatedStr; setTextColor(subCol); textSize = 11.2f
-        })
+        val tvSheetCity = TextView(this).apply {
+            text = cachedW?.cityName?.takeIf { it.isNotBlank() } ?: prefs.manualCity.ifBlank { "Live Weather" }
+            setTextColor(Color.WHITE); textSize = 21.5f; setTypeface(null, Typeface.BOLD)
+        }
+        val tvSheetSub = TextView(this).apply {
+            text = "Connecting to live weather satellites..."
+            setTextColor(pastelSky); textSize = 11f
+        }
+        hLeft.addView(tvSheetCity); hLeft.addView(tvSheetSub)
         val btnCloseW = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1D2230")); setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
             }
             addView(ImageView(this@MainActivity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
@@ -12559,211 +13322,399 @@ class MainActivity : AppCompatActivity() {
         head.addView(hLeft); head.addView(btnCloseW)
         sheet.addView(head)
 
-        val scroll = ScrollView(this).apply {
+        // Content Frame: Animated Loader Layer + Scrollable Full Weather Dashboard Layer
+        val stageFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+
+        // --- SMOOTH ANIMATED LOADING STATE (Breathing Shimmer Skeletons + Spinning Ring!) ---
+        val loaderBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            setPadding(dp(4), dp(22), dp(4), dp(12))
+        }
+        val spinCircle = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(12) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22BAE6FD")); setStroke(dp(1), Color.parseColor("#55BAE6FD"))
+            }
+            addView(ProgressBar(this@MainActivity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+                indeterminateTintList = ColorStateList.valueOf(pastelSky)
+            })
+        }
+        loaderBox.addView(spinCircle)
+        loaderBox.addView(TextView(this).apply {
+            text = "Loading Live Satellite Weather"
+            setTextColor(Color.WHITE); textSize = 15f; setTypeface(null, Typeface.BOLD)
+        })
+        loaderBox.addView(TextView(this).apply {
+            text = "Fetching AQI, 24-Hour Radar, UV, Dew Point & 7-Day Forecast..."
+            setTextColor(subCol); textSize = 11.2f; gravity = Gravity.CENTER
+            setPadding(dp(16), dp(4), dp(16), dp(18))
+        })
+        val shimmerHold = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        showShimmerCardsInto(shimmerHold, count = 4, clearFirst = true)
+        loaderBox.addView(shimmerHold)
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
+            visibility = View.GONE
         }
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(10)) }
+        scroll.addView(body)
 
-        // 1. Hero Temperature Card
-        val heroCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FF172A44"), Color.parseColor("#FF121622"))
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.parseColor("#4438BDF8"))
-            }
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
-        }
-        val bigIcon = WeatherIconView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(16) }
-            if (w != null) updateWeather(w.weatherCode, w.isDay)
-        }
-        val heroMeta = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-        heroMeta.addView(TextView(this).apply {
-            text = if (w != null) "${w.tempC}°C" else "--°C"
-            setTextColor(Color.WHITE); textSize = 36f; setTypeface(null, Typeface.BOLD); includeFontPadding = false
-        })
-        heroMeta.addView(TextView(this).apply {
-            text = if (w != null) WeatherManager.describeCode(w.weatherCode) else "Fetching weather..."
-            setTextColor(Color.parseColor("#7DD3FC")); textSize = 14f; setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(3), 0, 0)
-        })
-        heroMeta.addView(TextView(this).apply {
-            text = if (w != null) "Feels like ${w.feelsLikeC}°C  •  L: ${w.minTempC}°  H: ${w.maxTempC}°" else "Please wait..."
-            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.5f; setPadding(0, dp(3), 0, 0)
-        })
-        heroCard.addView(bigIcon); heroCard.addView(heroMeta)
-        body.addView(heroCard)
+        stageFrame.addView(loaderBox)
+        stageFrame.addView(scroll)
+        sheet.addView(stageFrame)
 
-        // 2. 3-Column Metrics Strip (Humidity | Wind | Rain)
-        val metricsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(16) }
-        }
-        fun makeMetricTile(lbl: String, valStr: String, col: Int): LinearLayout {
-            return LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
-                    setColor(Color.parseColor("#151822"))
-                    setStroke(dp(1), Color.parseColor("#1DFFFFFF"))
-                }
-                setPadding(dp(10), dp(12), dp(10), dp(12))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                addView(TextView(this@MainActivity).apply {
-                    text = lbl; setTextColor(subCol); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
-                })
-                addView(TextView(this@MainActivity).apply {
-                    text = valStr; setTextColor(col); textSize = 15.5f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(4), 0, 0)
-                })
-            }
-        }
-        val mHum = makeMetricTile("HUMIDITY", if (w != null) "${w.humidity}%" else "--", Color.parseColor("#7DD3FC")).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
-        }
-        val mWind = makeMetricTile("WIND", if (w != null) "${w.windKmh} km/h" else "--", Color.WHITE).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
-        }
-        val mRain = makeMetricTile("RAIN", if (w != null) "${w.rainChance}%" else "--", skyBlue)
-        metricsRow.addView(mHum); metricsRow.addView(mWind); metricsRow.addView(mRain)
-        body.addView(metricsRow)
+        fun renderFullWeather(b: FullWeatherBundle?) {
+            loaderBox.animate().alpha(0f).setDuration(160L).withEndAction {
+                loaderBox.visibility = View.GONE
+                loaderBox.alpha = 1f
+            }.start()
+            scroll.visibility = View.VISIBLE
+            scroll.alpha = 0f
+            scroll.animate().alpha(1f).setDuration(240L).start()
+            body.removeAllViews()
 
-        // 3. 7-Day Forecast Card
-        body.addView(TextView(this).apply {
-            text = "7-DAY FORECAST"
-            setTextColor(subCol); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
-            setPadding(dp(2), 0, 0, dp(8))
-        })
-
-        val forecastCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#141720"))
-                setStroke(dp(1), Color.parseColor("#1CFFFFFF"))
-            }
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-        }
-        forecastCard.addView(TextView(this).apply {
-            text = "Loading 7-day forecast..."
-            setTextColor(subCol); textSize = 12.2f; gravity = Gravity.CENTER
-            setPadding(dp(8), dp(18), dp(8), dp(18))
-        })
-        body.addView(forecastCard)
-
-        fun renderForecastRows(days: List<DailyWeatherItem>) {
-            forecastCard.removeAllViews()
-            if (days.isEmpty()) {
-                forecastCard.addView(TextView(this).apply {
-                    text = "Connect to internet to view the 7-day forecast."
-                    setTextColor(subCol); textSize = 12f; gravity = Gravity.CENTER; setPadding(dp(8), dp(14), dp(8), dp(14))
+            if (b == null) {
+                tvSheetSub.text = "Offline / Network Error"
+                body.addView(TextView(this).apply {
+                    text = "Could not load satellite weather right now. Check internet and tap Refresh."
+                    setTextColor(subCol); textSize = 13f; gravity = Gravity.CENTER; setPadding(dp(16), dp(36), dp(16), dp(36))
                 })
                 return
             }
-            val weekMin = days.minOf { it.minC }
-            val weekMax = days.maxOf { it.maxC }.coerceAtLeast(weekMin + 1)
-            val span = (weekMax - weekMin).toFloat()
 
-            days.forEachIndexed { idx, day ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(10), 0, dp(10))
-                }
-                row.addView(TextView(this).apply {
-                    text = day.dayLabel
-                    setTextColor(if (idx == 0) skyBlue else Color.WHITE)
-                    textSize = 13.2f; setTypeface(null, Typeface.BOLD)
-                    layoutParams = LinearLayout.LayoutParams(dp(54), ViewGroup.LayoutParams.WRAP_CONTENT)
-                })
-                val smallIc = WeatherIconView(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) }
-                    updateWeather(day.weatherCode, true)
-                }
-                row.addView(smallIc)
-                row.addView(TextView(this).apply {
-                    text = if (day.rainPct >= 15) "${day.rainPct}%" else WeatherManager.describeCode(day.weatherCode).substringBefore(" ")
-                    setTextColor(if (day.rainPct >= 15) skyBlue else subCol)
-                    textSize = 10.8f; setTypeface(null, if (day.rainPct >= 15) Typeface.BOLD else Typeface.NORMAL)
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                    layoutParams = LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
-                })
-                row.addView(TextView(this).apply {
-                    text = "${day.minC}°"
-                    setTextColor(subCol); textSize = 12f; setTypeface(null, Typeface.BOLD)
-                    gravity = Gravity.END
-                    layoutParams = LinearLayout.LayoutParams(dp(30), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
-                })
+            tvSheetCity.text = b.cityName
+            tvSheetSub.text = "Live Satellite Sync • ${SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())}"
 
-                // Sky-Blue Temperature Range Bar
-                val barWrap = FrameLayout(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, dp(6), 1f)
-                    background = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(Color.parseColor("#24FFFFFF")) }
+            // 1. HERO LIVE WEATHER CARD (Temp + Condition + Feels Like + Cloud Cover + Rain)
+            val heroCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = HeroCountdownGlassBgDrawable(dp(22).toFloat())
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            }
+            val bigIcon = WeatherIconView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(15) }
+                updateWeather(b.weatherCode, b.isDay)
+            }
+            val hCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+            hCol.addView(TextView(this).apply {
+                text = "${b.tempC}°C"
+                setTextColor(Color.WHITE); textSize = 38f; setTypeface(null, Typeface.BOLD); includeFontPadding = false
+            })
+            hCol.addView(TextView(this).apply {
+                text = WeatherManager.describeCode(b.weatherCode)
+                setTextColor(pastelSky); textSize = 14.5f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(2), 0, 0)
+            })
+            val hiLo = b.daily.firstOrNull()?.let { "L:${it.minC}°  H:${it.maxC}°" } ?: ""
+            hCol.addView(TextView(this).apply {
+                text = "Feels ${b.feelsLikeC}°C  •  $hiLo  •  Clouds ${b.cloudCoverPct}%"
+                setTextColor(Color.parseColor("#CBD5E1")); textSize = 11f; setPadding(0, dp(3), 0, 0)
+            })
+            if (b.precipMm > 0f) {
+                hCol.addView(TextView(this).apply {
+                    text = "Precipitation: ${String.format(Locale.ENGLISH, "%.1f", b.precipMm)} mm"
+                    setTextColor(pastelMint); textSize = 10.8f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(2), 0, 0)
+                })
+            }
+            heroCard.addView(bigIcon); heroCard.addView(hCol)
+            body.addView(heroCard)
+
+            // 2. LIVE AIR QUALITY (AQI) GLASS CARD (US AQI + PM2.5 + PM10 + NO2 + O3)
+            if (b.usAqi >= 0) {
+                val (aqiStatus, aqiCol) = when {
+                    b.usAqi <= 50 -> "Good" to pastelMint
+                    b.usAqi <= 100 -> "Moderate" to pastelPeach
+                    b.usAqi <= 150 -> "Sensitive" to Color.parseColor("#FDBA74")
+                    else -> "Poor" to Color.parseColor("#FDA4AF")
                 }
-                val startFrac = ((day.minC - weekMin) / span).coerceIn(0f, 0.85f)
-                val endFrac = ((day.maxC - weekMin) / span).coerceIn(startFrac + 0.15f, 1f)
-                val fillBar = View(this).apply {
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.LEFT_RIGHT,
-                        intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#7DD3FC"), Color.parseColor("#FDE047"))
-                    ).apply { cornerRadius = dp(3).toFloat() }
+                val aqiCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeBentoGlassBg(20, "#33FFFFFF", "#14FFFFFF")
+                    setPadding(dp(14), dp(13), dp(14), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
                 }
-                barWrap.addView(fillBar)
-                barWrap.post {
-                    val bw = barWrap.width
-                    if (bw > 0) {
-                        val lp = FrameLayout.LayoutParams(((endFrac - startFrac) * bw).toInt().coerceAtLeast(dp(10)), dp(6))
-                        lp.marginStart = (startFrac * bw).toInt()
-                        fillBar.layoutParams = lp
+                val aTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                aTop.addView(TextView(this).apply {
+                    text = "AIR QUALITY INDEX (US AQI)"
+                    setTextColor(subCol); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.11f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                aTop.addView(TextView(this).apply {
+                    text = "${b.usAqi}  •  $aqiStatus"
+                    setTextColor(Color.parseColor("#090D16")); textSize = 10.5f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(aqiCol) }
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                })
+                aqiCard.addView(aTop)
+
+                val pRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                }
+                fun addPol(name: String, v: String, addGap: Boolean) {
+                    val cell = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#12FFFFFF")) }
+                        setPadding(dp(4), dp(7), dp(4), dp(7))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (addGap) marginEnd = dp(6) }
+                    }
+                    cell.addView(TextView(this).apply { text = name; setTextColor(subCol); textSize = 9f; setTypeface(null, Typeface.BOLD) })
+                    cell.addView(TextView(this).apply { text = v; setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(2), 0, 0) })
+                    pRow.addView(cell)
+                }
+                addPol("PM 2.5", "${b.pm25.toInt()}", true)
+                addPol("PM 10", "${b.pm10.toInt()}", true)
+                addPol("NO₂", "${b.no2.toInt()}", true)
+                addPol("O₃", "${b.ozone.toInt()}", false)
+                aqiCard.addView(pRow)
+                body.addView(aqiCard)
+            }
+
+            // 3. 24-HOUR HOURLY FORECAST HORIZONTAL SCROLL STRIP
+            if (b.hourly.isNotEmpty()) {
+                body.addView(TextView(this).apply {
+                    text = "24-HOUR FORECAST"
+                    setTextColor(subCol); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.13f
+                    setPadding(dp(2), 0, 0, dp(7))
+                })
+                val hScroll = HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+                }
+                val hRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                b.hourly.forEachIndexed { idx, hr ->
+                    val isNow = idx == 0
+                    val pill = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(16).toFloat()
+                            setColor(Color.parseColor(if (isNow) "#28BAE6FD" else "#161B28"))
+                            setStroke(dp(1), Color.parseColor(if (isNow) "#66BAE6FD" else "#1EFFFFFF"))
+                        }
+                        setPadding(dp(11), dp(10), dp(11), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                    }
+                    pill.addView(TextView(this).apply {
+                        text = hr.hourLabel; setTextColor(if (isNow) pastelSky else subCol)
+                        textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                    })
+                    pill.addView(WeatherIconView(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { topMargin = dp(6); bottomMargin = dp(5) }
+                        updateWeather(hr.weatherCode, hr.isDay)
+                    })
+                    pill.addView(TextView(this).apply {
+                        text = "${hr.tempC}°"; setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD)
+                    })
+                    pill.addView(TextView(this).apply {
+                        text = if (hr.rainPct >= 10) "💧${hr.rainPct}%" else "—"
+                        setTextColor(if (hr.rainPct >= 10) pastelSky else Color.parseColor("#475569"))
+                        textSize = 9.5f; setPadding(0, dp(2), 0, 0)
+                    })
+                    hRow.addView(pill)
+                }
+                hScroll.addView(hRow)
+                body.addView(hScroll)
+            }
+
+            // 4. 6-TILE DETAILED ATMOSPHERIC METRICS BENTO GRID (2 Rows × 3 Cols!)
+            body.addView(TextView(this).apply {
+                text = "ATMOSPHERIC TELEMETRY"
+                setTextColor(subCol); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.13f
+                setPadding(dp(2), 0, 0, dp(7))
+            })
+            fun makeMetricBox(lbl: String, mainVal: String, subVal: String, accent: Int, addGap: Boolean): LinearLayout {
+                return LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.START
+                    background = makeBentoGlassBg(16, "#22FFFFFF", "#10FFFFFF")
+                    setPadding(dp(11), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (addGap) marginEnd = dp(7) }
+                    addView(TextView(this@MainActivity).apply { text = lbl; setTextColor(subCol); textSize = 9f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f })
+                    addView(TextView(this@MainActivity).apply { text = mainVal; setTextColor(accent); textSize = 15.5f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(4), 0, 0) })
+                    addView(TextView(this@MainActivity).apply { text = subVal; setTextColor(Color.parseColor("#8B95AC")); textSize = 9.5f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0) })
+                }
+            }
+            val uvTag = when { b.uvNow < 3f -> "Low"; b.uvNow < 6f -> "Moderate"; b.uvNow < 8f -> "High"; else -> "Very High" }
+            val gRow1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+            }
+            gRow1.addView(makeMetricBox("UV INDEX", String.format(Locale.ENGLISH, "%.1f", b.uvNow), uvTag, pastelPeach, true))
+            gRow1.addView(makeMetricBox("HUMIDITY", "${b.humidityPct}%", "Dew ${b.dewPointC}°C", pastelSky, true))
+            gRow1.addView(makeMetricBox("WIND", "${b.windKmh} km/h", "${b.windDirCompass} • Gust ${b.windGustKmh}", pastelMint, false))
+            body.addView(gRow1)
+
+            val gRow2 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+            }
+            gRow2.addView(makeMetricBox("VISIBILITY", String.format(Locale.ENGLISH, "%.1f km", b.visibilityKm), if (b.visibilityKm >= 8f) "Clear view" else "Hazy", pastelLav, true))
+            gRow2.addView(makeMetricBox("PRESSURE", "${b.pressureHpa}", "hPa Sea-Level", Color.WHITE, true))
+            gRow2.addView(makeMetricBox("CLOUD COVER", "${b.cloudCoverPct}%", "Sky opacity", Color.parseColor("#FBCFE8"), false))
+            body.addView(gRow2)
+
+            // 5. SUNRISE, SUNSET & DAYLIGHT DURATION CARD
+            val sunCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeBentoGlassBg(18, "#30FDE68A", "#16FDE68A")
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+            }
+            val sTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            sTop.addView(TextView(this).apply {
+                text = "☀  Sunrise ${b.sunriseLabel}"
+                setTextColor(pastelPeach); textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            sTop.addView(TextView(this).apply {
+                text = "Sunset ${b.sunsetLabel}  ☾"
+                setTextColor(pastelLav); textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+            })
+            sunCard.addView(sTop)
+            val sunBarWrap = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(6)).apply { topMargin = dp(9); bottomMargin = dp(6) }
+                background = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(Color.parseColor("#24FFFFFF")) }
+            }
+            val sunFill = View(this).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(pastelPeach, pastelSky, pastelLav)
+                ).apply { cornerRadius = dp(3).toFloat() }
+            }
+            sunBarWrap.addView(sunFill)
+            sunBarWrap.post {
+                val bw = sunBarWrap.width
+                if (bw > 0) {
+                    sunFill.layoutParams = FrameLayout.LayoutParams(((b.daylightProgressPct / 100f) * bw).toInt().coerceAtLeast(dp(10)), dp(6))
+                }
+            }
+            sunCard.addView(sunBarWrap)
+            sunCard.addView(TextView(this).apply {
+                text = "Total Daylight: ${b.daylightLabel}  •  ${b.daylightProgressPct}% elapsed"
+                setTextColor(subCol); textSize = 10.2f; gravity = Gravity.CENTER
+            })
+            body.addView(sunCard)
+
+            // 6. 7-DAY FORECAST CARD
+            if (b.daily.isNotEmpty()) {
+                body.addView(TextView(this).apply {
+                    text = "7-DAY FORECAST"
+                    setTextColor(subCol); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.13f
+                    setPadding(dp(2), 0, 0, dp(7))
+                })
+                val fcCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeBentoGlassBg(20, "#22FFFFFF", "#10FFFFFF")
+                    setPadding(dp(14), dp(6), dp(14), dp(6))
+                }
+                val weekMin = b.daily.minOf { it.minC }
+                val weekMax = b.daily.maxOf { it.maxC }.coerceAtLeast(weekMin + 1)
+                val span = (weekMax - weekMin).toFloat()
+
+                b.daily.forEachIndexed { idx, day ->
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(9), 0, dp(9))
+                    }
+                    row.addView(TextView(this).apply {
+                        text = day.dayLabel; setTextColor(if (idx == 0) pastelSky else Color.WHITE)
+                        textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(dp(50), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    })
+                    row.addView(WeatherIconView(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(8) }
+                        updateWeather(day.weatherCode, true)
+                    })
+                    row.addView(TextView(this).apply {
+                        text = if (day.rainPct >= 15) "💧${day.rainPct}%" else "UV ${day.uvMax.toInt()}"
+                        setTextColor(if (day.rainPct >= 15) pastelSky else subCol)
+                        textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
+                    })
+                    row.addView(TextView(this).apply {
+                        text = "${day.minC}°"; setTextColor(subCol); textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.END
+                        layoutParams = LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                    })
+                    val barWrap = FrameLayout(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, dp(6), 1f)
+                        background = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(Color.parseColor("#22FFFFFF")) }
+                    }
+                    val sFrac = ((day.minC - weekMin) / span).coerceIn(0f, 0.85f)
+                    val eFrac = ((day.maxC - weekMin) / span).coerceIn(sFrac + 0.15f, 1f)
+                    val fillBar = View(this).apply {
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(pastelSky, pastelLav, pastelPeach)
+                        ).apply { cornerRadius = dp(3).toFloat() }
+                    }
+                    barWrap.addView(fillBar)
+                    barWrap.post {
+                        val bw = barWrap.width
+                        if (bw > 0) {
+                            val lp = FrameLayout.LayoutParams(((eFrac - sFrac) * bw).toInt().coerceAtLeast(dp(10)), dp(6))
+                            lp.marginStart = (sFrac * bw).toInt()
+                            fillBar.layoutParams = lp
+                        }
+                    }
+                    row.addView(barWrap)
+                    row.addView(TextView(this).apply {
+                        text = "${day.maxC}°"; setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.END
+                        layoutParams = LinearLayout.LayoutParams(dp(30), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
+                    })
+                    fcCard.addView(row)
+                    if (idx < b.daily.lastIndex) {
+                        fcCard.addView(View(this).apply {
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                            setBackgroundColor(Color.parseColor("#12FFFFFF"))
+                        })
                     }
                 }
-                row.addView(barWrap)
-
-                row.addView(TextView(this).apply {
-                    text = "${day.maxC}°"
-                    setTextColor(Color.WHITE); textSize = 12.5f; setTypeface(null, Typeface.BOLD)
-                    gravity = Gravity.END
-                    layoutParams = LinearLayout.LayoutParams(dp(32), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
-                })
-                forecastCard.addView(row)
-                if (idx < days.lastIndex) {
-                    forecastCard.addView(View(this).apply {
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
-                        setBackgroundColor(Color.parseColor("#12FFFFFF"))
-                    })
-                }
+                body.addView(fcCard)
             }
         }
 
-        scroll.addView(body)
-        sheet.addView(scroll)
+        fun triggerLazyWeatherFetch() {
+            loaderBox.visibility = View.VISIBLE
+            loaderBox.alpha = 1f
+            scroll.visibility = View.GONE
+            tvSheetSub.text = "Syncing live satellite weather & AQI..."
+            fetchFullWeatherBundleAsync(cachedW?.cityName ?: prefs.manualCity) { bundle ->
+                if (dlg.isShowing) renderFullWeather(bundle)
+            }
+        }
 
-        // Bottom Action Buttons: [Refresh Now]  [Change City]
+        // Bottom Action Buttons: [Refresh Live]  [Change City]
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
         }
         val btnRefresh = TextView(this).apply {
-            text = "Refresh Now"; setTextColor(Color.parseColor("#0B0C10")); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            text = "Refresh Live"; setTextColor(Color.parseColor("#090D16")); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0EA5E9"))
+                intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#BAE6FD"))
             ).apply { cornerRadius = dp(15).toFloat() }
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
             setOnClickListener {
-                fetchAndDisplayWeather(showErrorToast = true)
-                fetchSevenDayForecastAsync(w?.cityName ?: prefs.manualCity) { renderForecastRows(it) }
+                fetchAndDisplayWeather(showErrorToast = false)
+                triggerLazyWeatherFetch()
             }
         }
         val btnCity = TextView(this).apply {
             text = "Change City"; setTextColor(Color.WHITE); textSize = 12.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                cornerRadius = dp(15).toFloat(); setColor(Color.parseColor("#1D2230")); setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+                cornerRadius = dp(15).toFloat(); setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
             }
             setPadding(dp(12), dp(12), dp(12), dp(12))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -12782,17 +13733,16 @@ class MainActivity : AppCompatActivity() {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, sheetH)
-            setDimAmount(0.68f)
+            setDimAmount(0.70f)
         }
         dlg.show()
 
-        sheet.translationY = dp(260).toFloat()
+        sheet.translationY = dp(280).toFloat()
         sheet.alpha = 0f
         sheet.animate().translationY(0f).alpha(1f).setDuration(230L).setInterpolator(DecelerateInterpolator()).start()
 
-        fetchSevenDayForecastAsync(w?.cityName ?: prefs.manualCity) { days ->
-            if (dlg.isShowing) renderForecastRows(days)
-        }
+        // Strictly lazy-loaded ONLY now (when user clicked!)
+        triggerLazyWeatherFetch()
     }
 
     private fun closeTermsOverlay() {
@@ -12895,8 +13845,8 @@ class MainActivity : AppCompatActivity() {
         tvTopStatusBadge.text = ""
         tvTopStatusBadge.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor(if (running) "#2238BDF8" else "#15171F"))
-            setStroke(dp(1), Color.parseColor(if (running) "#6638BDF8" else "#2A38BDF8"))
+            setColor(Color.parseColor(if (running) "#2638BDF8" else "#1A38BDF8"))
+            setStroke(dp(1), Color.parseColor(if (running) "#7738BDF8" else "#4038BDF8"))
         }
         tvHomeStatus.text = if (running) "Floating Pill is LIVE over your screen" else "Tap Start to launch floating overlay"
         styleStartOverlayButton(running)
@@ -12948,7 +13898,7 @@ class MainActivity : AppCompatActivity() {
                         val hrs = studiedMin / 60
                         val mins = studiedMin % 60
                         val pct = ((studiedMin * 100f) / goalMin.coerceAtLeast(1)).toInt().coerceIn(0, 100)
-                        tvHomeStudyTime.text = "${hrs}h ${String.format(Locale.ENGLISH, "%02d", mins)}m / ${goalMin / 60}h ($pct%)"
+                        tvHomeStudyTime.text = "${hrs}h ${String.format(Locale.ENGLISH, "%02d", mins)}m / ${goalMin / 60}h"
                         tvHomeStudyBreakdown.text = "Last PDF: $lastPdfSnap  •  Apps ${UsageTrackerManager.formatDurationShort(stats.appStudySeconds)}"
                         pbHomeStudy.progress = pct
                     }

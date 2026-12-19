@@ -10997,6 +10997,7 @@ class MainActivity : AppCompatActivity() {
             }
             4 -> {
                 ensureSettingsEnhancedBuilt()
+                syncSettingsQuickSwitches()
             }
             5 -> {
                 ensureWidgetGalleryBuilt()

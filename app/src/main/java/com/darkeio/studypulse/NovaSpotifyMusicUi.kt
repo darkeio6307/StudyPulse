@@ -423,23 +423,18 @@ class NovaSpotifyMusicUi(
      * so every scroll, tab switch & Rooms open afterwards is 100% smooth with 0% lag!
      */
     @SuppressLint("ClickableViewAccessibility")
-    private fun applySmoothSpring(v: View, scaleDown: Float = 0.95f) {
+    private fun applySmoothSpring(v: View, scaleDown: Float = 0.94f) {
         v.setOnTouchListener { target, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     target.animate().cancel()
                     target.animate().scaleX(scaleDown).scaleY(scaleDown)
-                        .setDuration(55L).setInterpolator(DecelerateInterpolator()).start()
+                        .setDuration(72L).setInterpolator(DecelerateInterpolator()).start()
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     target.animate().cancel()
                     target.animate().scaleX(1f).scaleY(1f)
-                        .setDuration(115L).setInterpolator(DecelerateInterpolator()).start()
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    target.animate().cancel()
-                    target.scaleX = 1f
-                    target.scaleY = 1f
+                        .setDuration(195L).setInterpolator(OvershootInterpolator(1.85f)).start()
                 }
             }
             false
@@ -1225,6 +1220,7 @@ class NovaSpotifyMusicUi(
                 }
             }
         }
+        applySmoothSpring(btnPlayOwner, 0.88f)
         ownerHead.addView(ownerTextCol)
         ownerHead.addView(btnPlayOwner)
         ownerCard.addView(ownerHead)
@@ -1278,6 +1274,7 @@ class NovaSpotifyMusicUi(
             setPadding(dp(12), dp(6), dp(12), dp(6))
             setOnClickListener { switchSubPage(4) }
         }
+        applySmoothSpring(btnTuneTaste, 0.92f)
         feedHead.addView(fhCol)
         feedHead.addView(btnTuneTaste)
         homeContent.addView(feedHead)
@@ -1430,6 +1427,7 @@ class NovaSpotifyMusicUi(
                 })
                 card.addView(iconTile)
                 card.addView(txtCol)
+                applySmoothSpring(card, 0.94f)
                 row.addView(card)
             }
             homeQuickGrid.addView(row)
@@ -1512,6 +1510,7 @@ class NovaSpotifyMusicUi(
                 setPadding(dp(2), dp(2), dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
+            applySmoothSpring(card, 0.93f)
             trendingRow.addView(card)
         }
     }
@@ -1566,6 +1565,7 @@ class NovaSpotifyMusicUi(
                 setPadding(dp(2), dp(2), dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
+            applySmoothSpring(card, 0.93f)
             jumpBackRow.addView(card)
         }
     }
@@ -1625,6 +1625,7 @@ class NovaSpotifyMusicUi(
                 setPadding(dp(2), dp(2), dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
+            applySmoothSpring(item, 0.93f)
             ownerHeroStrip.addView(item)
         }
     }
@@ -1810,6 +1811,7 @@ class NovaSpotifyMusicUi(
             setPadding(dp(2), dp(2), dp(2), 0)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         })
+        applySmoothSpring(card, 0.93f)
         return card
     }
 
@@ -2101,6 +2103,7 @@ class NovaSpotifyMusicUi(
                     layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.BOTTOM or Gravity.END)
                     setImageDrawable(glyph("headphones", Color.argb(115, 255, 255, 255)))
                 })
+                applySmoothSpring(card, 0.94f)
                 row.addView(card)
             }
             searchBrowseGrid.addView(row)
@@ -4966,6 +4969,8 @@ class NovaSpotifyMusicUi(
                 }
             }
 
+            applySmoothSpring(btnAddQ, 0.85f)
+            applySmoothSpring(btnMore, 0.85f)
             row.addView(iv)
             row.addView(tCol)
             row.addView(btnAddQ)
@@ -6807,10 +6812,158 @@ class NovaSpotifyMusicUi(
     // ================= SILKY 2-WAY FINGER-GLIDE WAVE-PRESS + EDGE AUTO-SCROLL (0% SCROLL INTERFERENCE!) =================
 
     private inner class TactileWaveScrollView(ctx: Context) : ScrollView(ctx) {
+        private val touchSlop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+        private val maxPullPx = dp(68).toFloat()
+        private var activeWaveRow: View? = null
+        private var downX = 0f
+        private var downY = 0f
+        private var lastY = 0f
+        private var horizontalLocked = false
+        private var elasticPullY = 0f
+
         init {
             isSmoothScrollingEnabled = true
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalFadingEdgeEnabled = false
+        }
+
+        private fun pressWaveRow(row: View?) {
+            if (row === activeWaveRow) return
+            releaseWaveRow()
+            if (row != null) {
+                activeWaveRow = row
+                row.animate().cancel()
+                row.animate()
+                    .scaleX(0.954f)
+                    .scaleY(0.954f)
+                    .setDuration(72L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+        }
+
+        private fun releaseWaveRow() {
+            val prev = activeWaveRow ?: return
+            activeWaveRow = null
+            prev.animate().cancel()
+            prev.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(210L)
+                .setInterpolator(OvershootInterpolator(1.85f))
+                .start()
+        }
+
+        // Zero-allocation O(visible depth) hit test using pure integer child bounds (0% getLocationOnScreen lag!)
+        private fun findWaveRowAt(parent: ViewGroup, localX: Float, localY: Float): View? {
+            for (i in 0 until parent.childCount) {
+                val child = parent.getChildAt(i)
+                if (child.visibility != View.VISIBLE) continue
+                val cTop = child.top.toFloat() + child.translationY
+                val cBot = child.bottom.toFloat() + child.translationY
+                if (localY < cTop || localY > cBot) continue
+                val cLeft = child.left.toFloat() + child.translationX
+                val cRight = child.right.toFloat() + child.translationX
+                if (localX < cLeft || localX > cRight) continue
+                if (child.tag == NOVA_WAVE_ROW_TAG) return child
+                if (child is ViewGroup && child !is HorizontalScrollView) {
+                    val nested = findWaveRowAt(
+                        child,
+                        localX - cLeft + child.scrollX,
+                        localY - cTop + child.scrollY
+                    )
+                    if (nested != null) return nested
+                }
+            }
+            return null
+        }
+
+        private fun releaseElasticOverscroll() {
+            val child = getChildAt(0) ?: return
+            elasticPullY = 0f
+            if (child.translationY != 0f) {
+                child.animate().cancel()
+                child.animate()
+                    .translationY(0f)
+                    .setDuration(290L)
+                    .setInterpolator(OvershootInterpolator(1.35f))
+                    .start()
+            }
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    lastY = ev.y
+                    horizontalLocked = false
+                    val child = getChildAt(0)
+                    if (child != null && child.translationY != 0f) {
+                        child.animate().cancel()
+                        elasticPullY = child.translationY
+                    } else {
+                        elasticPullY = 0f
+                    }
+                    val hit = findWaveRowAt(this, ev.x + scrollX, ev.y + scrollY)
+                    pressWaveRow(hit)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dxTotal = kotlin.math.abs(ev.x - downX)
+                    val dyTotal = kotlin.math.abs(ev.y - downY)
+                    if (!horizontalLocked && dxTotal > touchSlop && dxTotal > dyTotal * 1.25f) {
+                        horizontalLocked = true
+                        releaseWaveRow()
+                    }
+                    val dyStep = ev.y - lastY
+                    lastY = ev.y
+
+                    if (!horizontalLocked) {
+                        // 1. Elastic bottom-to-top & top-to-bottom spring overscroll on GPU translationY!
+                        val child = getChildAt(0)
+                        if (child != null) {
+                            val atTop = !canScrollVertically(-1)
+                            val atBottom = !canScrollVertically(1)
+                            val pullingTop = (atTop && dyStep > 0f) || (elasticPullY > 0f)
+                            val pullingBottom = (atBottom && dyStep < 0f) || (elasticPullY < 0f)
+                            if (pullingTop || pullingBottom) {
+                                val nextPull = elasticPullY + dyStep * 0.42f
+                                if ((pullingTop && nextPull >= 0f) || (pullingBottom && nextPull <= 0f)) {
+                                    elasticPullY = nextPull.coerceIn(-maxPullPx * 2.2f, maxPullPx * 2.2f)
+                                    val damped = (kotlin.math.atan((elasticPullY / maxPullPx).toDouble()).toFloat() * (2f / Math.PI.toFloat())) * maxPullPx
+                                    child.translationY = damped
+                                } else {
+                                    elasticPullY = 0f
+                                    child.translationY = 0f
+                                }
+                            }
+                        }
+
+                        // 2. Silky 2-way finger-glide wave-press across song rows!
+                        val hit = findWaveRowAt(this, ev.x + scrollX, ev.y + scrollY)
+                        pressWaveRow(hit)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    horizontalLocked = false
+                    releaseWaveRow()
+                    releaseElasticOverscroll()
+                }
+            }
+            return super.dispatchTouchEvent(ev)
+        }
+
+        override fun onDetachedFromWindow() {
+            activeWaveRow?.animate()?.cancel()
+            activeWaveRow?.scaleX = 1f
+            activeWaveRow?.scaleY = 1f
+            activeWaveRow = null
+            getChildAt(0)?.let {
+                it.animate().cancel()
+                it.translationY = 0f
+            }
+            elasticPullY = 0f
+            super.onDetachedFromWindow()
         }
     }
 

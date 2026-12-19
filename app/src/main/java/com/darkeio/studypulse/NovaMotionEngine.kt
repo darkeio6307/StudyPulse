@@ -542,13 +542,112 @@ object NovaMotionEngine {
         }
     }
 
-    // ==================== 3. FLAGSHIP SMOKED-GLASS DYNAMIC TOAST PILL ====================
+    // ==================== 3. MATTE SMOKED-GLASS FLOATING BAR (SWIPE + DUST DISSOLVE!) ====================
 
+    private fun dissolveToastToDust(activity: Activity, targetView: View, accentColor: Int, onRemoved: () -> Unit) {
+        val parent = targetView.parent as? ViewGroup
+        if (parent == null || activity.isFinishing || activity.isDestroyed) {
+            onRemoved()
+            return
+        }
+        val host = findOverlayHost(targetView, activity)
+        val w = targetView.width
+        val h = targetView.height
+        if (host == null || w <= 8 || h <= 8) {
+            try { parent.removeView(targetView) } catch (_: Throwable) {}
+            onRemoved()
+            return
+        }
+
+        val loc = IntArray(2)
+        targetView.getLocationOnScreen(loc)
+        val screenX = loc[0].toFloat()
+        val screenY = loc[1].toFloat()
+
+        val scale = min(1f, 128f / w.toFloat())
+        val bw = (w * scale).toInt().coerceIn(24, 128)
+        val bh = (h * scale).toInt().coerceIn(10, 64)
+        val particles = ArrayList<SnapParticle>(44)
+        var snapBmp: Bitmap? = null
+        try {
+            snapBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+            val c = Canvas(snapBmp)
+            c.scale(scale, scale)
+            targetView.draw(c)
+
+            val cols = 11
+            val rows = 4
+            val cellW = bw.toFloat() / cols
+            val cellH = bh.toFloat() / rows
+            val rnd = Random(System.nanoTime())
+            for (r in 0 until rows) {
+                for (col in 0 until cols) {
+                    val px = ((col + 0.5f) * cellW).toInt().coerceIn(0, bw - 1)
+                    val py = ((r + 0.5f) * cellH).toInt().coerceIn(0, bh - 1)
+                    var colInt = snapBmp.getPixel(px, py)
+                    if (Color.alpha(colInt) < 50) {
+                        colInt = if (rnd.nextFloat() < 0.35f) accentColor else Color.parseColor("#B0BAC9")
+                    }
+                    val startX = screenX + (col + 0.5f) * (w.toFloat() / cols)
+                    val startY = screenY + (r + 0.5f) * (h.toFloat() / rows)
+                    val delayFrac = (col.toFloat() / cols) * 0.28f + rnd.nextFloat() * 0.14f
+                    val vx = dpf(activity, (rnd.nextFloat() - 0.22f) * 34f)
+                    val vy = -dpf(activity, 10f + rnd.nextFloat() * 24f)
+                    val radius = dpf(activity, 1.8f + rnd.nextFloat() * 2.2f)
+                    particles.add(SnapParticle(startX, startY, vx, vy, radius, colInt, delayFrac))
+                }
+            }
+        } catch (_: Throwable) {
+            val rnd = Random(System.nanoTime())
+            for (i in 0 until 32) {
+                particles.add(
+                    SnapParticle(
+                        screenX + rnd.nextFloat() * w,
+                        screenY + rnd.nextFloat() * h,
+                        dpf(activity, (rnd.nextFloat() - 0.3f) * 30f),
+                        -dpf(activity, 10f + rnd.nextFloat() * 22f),
+                        dpf(activity, 2.0f + rnd.nextFloat() * 1.8f),
+                        if (i % 3 == 0) accentColor else Color.parseColor("#CBD5E1"),
+                        rnd.nextFloat() * 0.30f
+                    )
+                )
+            }
+        } finally {
+            try { snapBmp?.recycle() } catch (_: Throwable) {}
+        }
+
+        val dustOverlay = ParticleDissolveView(activity, particles).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            elevation = dpf(activity, 48f)
+            translationZ = dpf(activity, 48f)
+        }
+        host.addView(dustOverlay)
+
+        targetView.isEnabled = false
+        targetView.isClickable = false
+        targetView.animate().cancel()
+        targetView.animate()
+            .alpha(0f)
+            .scaleX(0.97f)
+            .scaleY(0.97f)
+            .setDuration(75L)
+            .withEndAction {
+                try { parent.removeView(targetView) } catch (_: Throwable) {}
+                onRemoved()
+            }
+            .start()
+
+        dustOverlay.startDissolve {
+            try { host.removeView(dustOverlay) } catch (_: Throwable) {}
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     fun showGlassToast(
         activity: Activity,
         message: String,
-        accentColor: Int = Color.parseColor("#38BDF8"),
-        bottomClearanceDp: Int = 96,
+        accentColor: Int = Color.parseColor("#1ED760"),
+        bottomClearanceDp: Int = 112,
         undoLabel: String? = null,
         onUndo: (() -> Unit)? = null
     ) {
@@ -562,7 +661,7 @@ object NovaMotionEngine {
 
         val hasAction = !undoLabel.isNullOrBlank() && onUndo != null
         val isUndoAction = hasAction && undoLabel.equals("Undo", ignoreCase = true)
-        val durationMs = if (hasAction) 2850L else 2050L
+        val durationMs = if (hasAction) 3100L else 2250L
 
         val parts = message.split("•", limit = 2).map { it.trim() }.filter { it.isNotEmpty() }
         val isQueuedStyle = message.startsWith("Queued", ignoreCase = true) || message.contains("Queue", ignoreCase = true)
@@ -572,54 +671,55 @@ object NovaMotionEngine {
         } else ""
         val mainTitle = if (isTwoTier) parts[1] else message
 
+        // Matte Obsidian Smoked-Glass Wide Pill (ZERO neon glow, crisp frosted hairline border!)
         val outerCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#F51B202E"), Color.parseColor("#FA10131C"))
+                intArrayOf(Color.parseColor("#EB1C212E"), Color.parseColor("#F211141D"))
             ).apply {
-                cornerRadius = dp(activity, 20).toFloat()
-                setStroke(dp(activity, 1), Color.argb(115, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                cornerRadius = dp(activity, 22).toFloat()
+                setStroke(dp(activity, 1), Color.parseColor("#2EFFFFFF"))
             }
-            elevation = dpf(activity, 36f)
+            elevation = dpf(activity, 18f)
             layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                if (isTwoTier || isQueuedStyle) FrameLayout.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             ).apply {
                 bottomMargin = dp(activity, bottomClearanceDp)
-                marginStart = dp(activity, 18)
-                marginEnd = dp(activity, 18)
+                marginStart = dp(activity, 14)
+                marginEnd = dp(activity, 14)
             }
         }
 
         val contentRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(activity, 11), dp(activity, 9), dp(activity, 12), dp(activity, 8))
+            setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 8))
         }
 
         var ringView: CountdownRingView? = null
         if (isUndoAction) {
             ringView = CountdownRingView(activity, accentColor).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24)).apply {
-                    marginEnd = dp(activity, 10)
+                layoutParams = LinearLayout.LayoutParams(dp(activity, 28), dp(activity, 28)).apply {
+                    marginEnd = dp(activity, 11)
                 }
             }
             contentRow.addView(ringView)
         } else {
             val iconCircle = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(activity, 28), dp(activity, 28)).apply {
-                    marginEnd = dp(activity, 10)
+                layoutParams = LinearLayout.LayoutParams(dp(activity, 36), dp(activity, 36)).apply {
+                    marginEnd = dp(activity, 11)
                 }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(Color.argb(38, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
-                    setStroke(dp(activity, 1), Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                    setColor(Color.parseColor("#1AFFFFFF"))
+                    setStroke(dp(activity, 1), Color.parseColor("#26FFFFFF"))
                 }
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(activity, 15), dp(activity, 15), Gravity.CENTER)
-                    setImageDrawable(ToastBadgeGlyph(if (isQueuedStyle) "queue" else "check", accentColor))
+                    layoutParams = FrameLayout.LayoutParams(dp(activity, 17), dp(activity, 17), Gravity.CENTER)
+                    setImageDrawable(ToastBadgeGlyph(if (isQueuedStyle) "music_note" else "check", accentColor))
                 })
             }
             contentRow.addView(iconCircle)
@@ -627,36 +727,54 @@ object NovaMotionEngine {
 
         val textCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = if (isTwoTier || isQueuedStyle) {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(activity, 10)
+                }
+            } else {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(activity, 8)
+                }
+            }
         }
         if (isTwoTier) {
             textCol.addView(TextView(activity).apply {
                 text = headerLine
                 setTextColor(accentColor)
-                textSize = 9.2f
+                textSize = 9.4f
                 setTypeface(null, Typeface.BOLD)
-                letterSpacing = 0.08f
+                letterSpacing = 0.09f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                maxWidth = dp(activity, 200)
             })
         }
         textCol.addView(TextView(activity).apply {
             text = mainTitle
             setTextColor(Color.WHITE)
-            textSize = if (isTwoTier) 13f else 12.4f
+            textSize = if (isTwoTier) 14f else 12.8f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(activity, if (hasAction) 186 else 224)
+            setPadding(0, if (isTwoTier) dp(activity, 1) else 0, 0, 0)
         })
         contentRow.addView(textCol)
 
+        var eqView: LiveEqBarsView? = null
+        if (isQueuedStyle) {
+            eqView = LiveEqBarsView(activity, accentColor).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(activity, 16), dp(activity, 16)).apply {
+                    marginEnd = dp(activity, 10)
+                }
+                isPlayingLive = true
+            }
+            contentRow.addView(eqView)
+        }
+
         val barTrack = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(activity, 2)).apply {
-                marginStart = dp(activity, 14)
-                marginEnd = dp(activity, 14)
-                bottomMargin = dp(activity, 3)
+                marginStart = dp(activity, 16)
+                marginEnd = dp(activity, 16)
+                bottomMargin = dp(activity, 4)
             }
             setBackgroundColor(Color.parseColor("#18FFFFFF"))
         }
@@ -671,14 +789,28 @@ object NovaMotionEngine {
         }
         barTrack.addView(barFill)
 
-        fun dismissPillNow() {
+        var isDismissed = false
+        fun stopToastAnimators() {
             activeToastDismissRunnable?.let { mainHandler.removeCallbacks(it) }
             ringView?.stop()
+            eqView?.isPlayingLive = false
             barFill.animate().cancel()
+        }
+
+        fun dismissWithDust() {
+            if (isDismissed) return
+            isDismissed = true
+            stopToastAnimators()
+            dissolveToastToDust(activity, outerCard, accentColor) {}
+        }
+
+        fun dismissQuickSlide(targetX: Float) {
+            if (isDismissed) return
+            isDismissed = true
+            stopToastAnimators()
+            outerCard.animate().cancel()
             outerCard.animate()
-                .translationY(dp(activity, 22).toFloat())
-                .scaleX(0.94f)
-                .scaleY(0.94f)
+                .translationX(targetX)
                 .alpha(0f)
                 .setDuration(155L)
                 .setInterpolator(DecelerateInterpolator())
@@ -689,32 +821,114 @@ object NovaMotionEngine {
         }
 
         if (hasAction) {
-            val btnAct = TextView(activity).apply {
-                text = undoLabel!!.uppercase()
-                setTextColor(if (isUndoAction) accentColor else Color.parseColor("#0B0C10"))
-                textSize = 10.2f
-                setTypeface(null, Typeface.BOLD)
-                letterSpacing = 0.06f
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(activity, 12).toFloat()
-                    if (isUndoAction) {
-                        setColor(Color.argb(38, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
-                        setStroke(dp(activity, 1), Color.argb(80, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
-                    } else {
-                        setColor(accentColor)
+            if (isUndoAction) {
+                val btnUndo = TextView(activity).apply {
+                    text = undoLabel!!.uppercase()
+                    setTextColor(accentColor)
+                    textSize = 10.5f
+                    setTypeface(null, Typeface.BOLD)
+                    letterSpacing = 0.06f
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(activity, 12).toFloat()
+                        setColor(Color.argb(34, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                        setStroke(dp(activity, 1), Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                    }
+                    setPadding(dp(activity, 11), dp(activity, 6), dp(activity, 11), dp(activity, 6))
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        if (!isDismissed) {
+                            isDismissed = true
+                            stopToastAnimators()
+                            try { decor.removeView(outerCard) } catch (_: Throwable) {}
+                            onUndo?.invoke()
+                        }
                     }
                 }
-                setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(activity, 12)
+                contentRow.addView(btnUndo)
+            } else {
+                val btnCircleAct = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#22FFFFFF"))
+                        setStroke(dp(activity, 1), Color.parseColor("#30FFFFFF"))
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(activity, 16), dp(activity, 16), Gravity.CENTER)
+                        setImageDrawable(ToastBadgeGlyph("queue", Color.WHITE))
+                    })
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        if (!isDismissed) {
+                            isDismissed = true
+                            stopToastAnimators()
+                            try { decor.removeView(outerCard) } catch (_: Throwable) {}
+                            onUndo?.invoke()
+                        }
+                    }
                 }
-                setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    dismissPillNow()
-                    onUndo?.invoke()
-                }
+                contentRow.addView(btnCircleAct)
             }
-            contentRow.addView(btnAct)
+        }
+
+        val swipeSlop = ViewConfiguration.get(activity).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var downMs = 0L
+        var swiping = false
+        outerCard.setOnTouchListener { v, ev ->
+            if (isDismissed) return@setOnTouchListener false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    downMs = System.currentTimeMillis()
+                    swiping = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (!swiping && abs(dx) > swipeSlop && abs(dx) > abs(dy) * 1.15f) {
+                        swiping = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (swiping) {
+                        v.translationX = dx
+                        val w = v.width.coerceAtLeast(dp(activity, 200)).toFloat()
+                        v.alpha = (1f - (abs(dx) / (w * 0.85f))).coerceIn(0.18f, 1f)
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dx = ev.rawX - downX
+                    val dt = (System.currentTimeMillis() - downMs).coerceAtLeast(1L)
+                    if (swiping) {
+                        swiping = false
+                        val w = v.width.coerceAtLeast(dp(activity, 220)).toFloat()
+                        val flingDismiss = abs(dx) > w * 0.26f || (abs(dx) > dp(activity, 44) && dt < 240L)
+                        if (flingDismiss) {
+                            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            val targetX = if (dx >= 0f) (w + dp(activity, 40)) else -(w + dp(activity, 40))
+                            dismissQuickSlide(targetX)
+                        } else {
+                            v.animate().translationX(0f).alpha(1f).setDuration(190L)
+                                .setInterpolator(OvershootInterpolator(1.25f)).start()
+                        }
+                        true
+                    } else {
+                        if (ev.actionMasked == MotionEvent.ACTION_UP && hasAction && !isUndoAction) {
+                            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            isDismissed = true
+                            stopToastAnimators()
+                            try { decor.removeView(outerCard) } catch (_: Throwable) {}
+                            onUndo?.invoke()
+                        }
+                        true
+                    }
+                }
+                else -> false
+            }
         }
 
         outerCard.addView(contentRow)
@@ -723,16 +937,16 @@ object NovaMotionEngine {
         activeToastRef = WeakReference(outerCard)
 
         outerCard.alpha = 0f
-        outerCard.translationY = dp(activity, 24).toFloat()
-        outerCard.scaleX = 0.90f
-        outerCard.scaleY = 0.90f
+        outerCard.translationY = dp(activity, 22).toFloat()
+        outerCard.scaleX = 0.93f
+        outerCard.scaleY = 0.93f
         outerCard.animate()
             .alpha(1f)
             .translationY(0f)
             .scaleX(1f)
             .scaleY(1f)
             .setDuration(210L)
-            .setInterpolator(OvershootInterpolator(1.22f))
+            .setInterpolator(OvershootInterpolator(1.18f))
             .start()
 
         barFill.post {
@@ -741,14 +955,14 @@ object NovaMotionEngine {
         }
         ringView?.start(durationMs)
 
-        val autoDismiss = Runnable { dismissPillNow() }
+        val autoDismiss = Runnable { dismissWithDust() }
         activeToastDismissRunnable = autoDismiss
         mainHandler.postDelayed(autoDismiss, durationMs)
     }
 
     private class ToastBadgeGlyph(private val kind: String, tint: Int) : Drawable() {
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint; style = Paint.Style.STROKE; strokeWidth = 2.2f
+            color = tint; style = Paint.Style.STROKE; strokeWidth = 2.1f
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.FILL }
@@ -760,13 +974,21 @@ object NovaMotionEngine {
             canvas.save()
             canvas.translate(b.left + (b.width() - s) / 2f, b.top + (b.height() - s) / 2f)
             canvas.scale(s / 24f, s / 24f)
-            if (kind == "queue") {
-                canvas.drawLine(3.8f, 6.5f, 16.4f, 6.5f, stroke)
-                canvas.drawLine(3.8f, 11.8f, 13.8f, 11.8f, stroke)
-                canvas.drawLine(3.8f, 17.1f, 10.6f, 17.1f, stroke)
-                canvas.drawPath(Path().apply { moveTo(15.0f, 13.4f); lineTo(20.6f, 16.8f); lineTo(15.0f, 20.2f); close() }, fill)
-            } else {
-                canvas.drawPath(Path().apply { moveTo(5.0f, 12.6f); lineTo(9.8f, 17.2f); lineTo(19.0f, 7.6f) }, stroke)
+            when (kind) {
+                "music_note" -> {
+                    canvas.drawPath(Path().apply { moveTo(9.4f, 16.8f); lineTo(9.4f, 6.2f); lineTo(18.6f, 4.4f); lineTo(18.6f, 14.8f) }, stroke)
+                    canvas.drawCircle(7.2f, 16.8f, 2.4f, fill)
+                    canvas.drawCircle(16.4f, 14.8f, 2.4f, fill)
+                }
+                "queue" -> {
+                    canvas.drawLine(3.8f, 6.5f, 16.4f, 6.5f, stroke)
+                    canvas.drawLine(3.8f, 11.8f, 13.8f, 11.8f, stroke)
+                    canvas.drawLine(3.8f, 17.1f, 10.6f, 17.1f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(15.0f, 13.4f); lineTo(20.6f, 16.8f); lineTo(15.0f, 20.2f); close() }, fill)
+                }
+                else -> {
+                    canvas.drawPath(Path().apply { moveTo(5.0f, 12.6f); lineTo(9.8f, 17.2f); lineTo(19.0f, 7.6f) }, stroke)
+                }
             }
             canvas.restore()
         }

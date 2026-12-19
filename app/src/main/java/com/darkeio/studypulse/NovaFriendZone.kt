@@ -123,8 +123,16 @@ object NovaFriendZone {
     @Volatile private var directoryCache: List<FriendProfile> = emptyList()
     @Volatile private var directoryCacheTs: Long = 0L
 
+    data class BlockedUserItem(
+        val uid: String,
+        val code: String,
+        val name: String,
+        val ts: Long
+    )
+
     private val friendUids = ConcurrentHashMap.newKeySet<String>()
     private val friendProfiles = ConcurrentHashMap<String, FriendProfile>()
+    private val blockedUsers = ConcurrentHashMap<String, BlockedUserItem>()
     private val observedFriendProfiles = ConcurrentHashMap.newKeySet<String>()
     private val incomingRequests = ConcurrentHashMap<String, FriendRequestItem>()
     private val sentRequests = ConcurrentHashMap<String, FriendRequestItem>()
@@ -471,7 +479,7 @@ object NovaFriendZone {
             snapChildren(snap)?.forEach { ch ->
                 val map = snapValue(ch) as? Map<*, *> ?: return@forEach
                 val fromUid = map["uid"]?.toString()?.takeIf { it.isNotBlank() } ?: snapKey(ch)
-                if (fromUid.isNotBlank()) {
+                if (fromUid.isNotBlank() && !blockedUsers.containsKey(fromUid)) {
                     incomingRequests[fromUid] = FriendRequestItem(
                         uid = fromUid,
                         code = map["code"]?.toString().orEmpty(),
@@ -527,6 +535,24 @@ object NovaFriendZone {
                 roomInvites[invId] = item
                 if (notifiedInviteIds.add(invId) && (now - ts) < 8L * 60_000L) {
                     postRoomInviteNotification(ctx, item)
+                }
+            }
+            scheduleUiNotify()
+        }
+
+        liveListen(child(myNode, "blockedUsers")) { snap ->
+            blockedUsers.clear()
+            snapChildren(snap)?.forEach { ch ->
+                val bUid = snapKey(ch)
+                val map = snapValue(ch) as? Map<*, *>
+                if (bUid.isNotBlank()) {
+                    blockedUsers[bUid] = BlockedUserItem(
+                        uid = bUid,
+                        code = map?.get("code")?.toString().orEmpty(),
+                        name = map?.get("name")?.toString()?.takeIf { it.isNotBlank() } ?: "User",
+                        ts = (map?.get("ts") as? Number)?.toLong() ?: 0L
+                    )
+                    incomingRequests.remove(bUid)
                 }
             }
             scheduleUiNotify()
@@ -686,6 +712,10 @@ object NovaFriendZone {
             onDone(false, "That is your own User ID")
             return
         }
+        if (blockedUsers.containsKey(target.uid)) {
+            onDone(false, "You blocked ${target.name} — unblock them first")
+            return
+        }
         if (friendUids.contains(target.uid)) {
             onDone(false, "Already in your Friend Zone")
             return
@@ -783,10 +813,54 @@ object NovaFriendZone {
     fun removeFriend(ctx: Context, friendUid: String, onDone: () -> Unit) {
         val root = getRootRef() ?: return
         val myUid = resolveMyUid(ctx)
+        friendUids.remove(friendUid)
+        friendProfiles.remove(friendUid)
+        scheduleUiNotify()
         ioExec.execute {
             val usersRef = child(root, "users")
             removeVal(child(child(child(usersRef, myUid), "friends"), friendUid))
             removeVal(child(child(child(usersRef, friendUid), "friends"), myUid))
+            mainHandler.post { onDone() }
+        }
+    }
+
+    fun blockUser(ctx: Context, target: FriendProfile, onDone: () -> Unit) {
+        val root = getRootRef() ?: return
+        val myUid = resolveMyUid(ctx)
+        val now = System.currentTimeMillis()
+        friendUids.remove(target.uid)
+        friendProfiles.remove(target.uid)
+        incomingRequests.remove(target.uid)
+        sentRequests.remove(target.uid)
+        blockedUsers[target.uid] = BlockedUserItem(target.uid, target.friendCode, target.name, now)
+        scheduleUiNotify()
+        ioExec.execute {
+            val usersRef = child(root, "users")
+            removeVal(child(child(child(usersRef, myUid), "friends"), target.uid))
+            removeVal(child(child(child(usersRef, target.uid), "friends"), myUid))
+            removeVal(child(child(child(usersRef, myUid), "incomingRequests"), target.uid))
+            removeVal(child(child(child(usersRef, target.uid), "sentRequests"), myUid))
+            removeVal(child(child(child(usersRef, myUid), "sentRequests"), target.uid))
+            removeVal(child(child(child(usersRef, target.uid), "incomingRequests"), myUid))
+            val payload = HashMap<String, Any>().apply {
+                put("uid", target.uid)
+                put("code", target.friendCode)
+                put("name", target.name)
+                put("ts", now)
+            }
+            setVal(child(child(child(usersRef, myUid), "blockedUsers"), target.uid), payload)
+            mainHandler.post { onDone() }
+        }
+    }
+
+    fun unblockUser(ctx: Context, targetUid: String, onDone: () -> Unit = {}) {
+        val root = getRootRef() ?: return
+        val myUid = resolveMyUid(ctx)
+        blockedUsers.remove(targetUid)
+        scheduleUiNotify()
+        ioExec.execute {
+            val usersRef = child(root, "users")
+            removeVal(child(child(child(usersRef, myUid), "blockedUsers"), targetUid))
             mainHandler.post { onDone() }
         }
     }
@@ -1853,31 +1927,66 @@ object NovaFriendZone {
                         btnRow.addView(btnJoin)
                     }
 
-                    val btnRem = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                    val dangerRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+                    }
+                    val btnUnfriend = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                         background = GradientDrawable().apply {
-                            cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#2AEF4444")); setStroke(dp(1), Color.parseColor("#55EF4444"))
+                            cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#24EF4444")); setStroke(dp(1), Color.parseColor("#55EF4444"))
                         }
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
                         addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                            setImageDrawable(glyph("trash", Color.parseColor("#F87171")))
+                            layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(6) }
+                            setImageDrawable(glyph("user_minus", Color.parseColor("#FCA5A5")))
                         })
+                        addView(TextView(activity).apply { text = "Unfriend"; setTextColor(Color.parseColor("#FCA5A5")); textSize = 12.2f; setTypeface(null, Typeface.BOLD) })
                         setOnClickListener {
                             AlertDialog.Builder(activity)
-                                .setTitle("Remove Friend")
-                                .setMessage("Remove ${user.name} from your Friend Zone?")
-                                .setPositiveButton("Remove") { _, _ ->
+                                .setTitle("Unfriend ${user.name}?")
+                                .setMessage("${user.name} will be removed from both Friend Zones. You can always add them again later.")
+                                .setPositiveButton("Unfriend") { _, _ ->
                                     removeFriend(activity, user.uid) {
                                         closeProfileSheet()
-                                        Toast.makeText(activity, "Removed ${user.name}", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(activity, "Removed ${user.name} from Friend Zone", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                                 .setNegativeButton("Cancel", null)
                                 .show()
                         }
                     }
-                    spring(btnRem, 0.90f)
-                    btnRow.addView(btnRem)
+                    val btnBlock = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat(); setColor(SOLID_CARD_2); setStroke(dp(1), Color.parseColor("#35F87171"))
+                        }
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(6) }
+                            setImageDrawable(glyph("block", Color.parseColor("#F87171")))
+                        })
+                        addView(TextView(activity).apply { text = "Block"; setTextColor(Color.parseColor("#F87171")); textSize = 12.2f; setTypeface(null, Typeface.BOLD) })
+                        setOnClickListener {
+                            AlertDialog.Builder(activity)
+                                .setTitle("Block ${user.name}?")
+                                .setMessage("This removes ${user.name} from Friend Zone and blocks their friend requests until you unblock them.")
+                                .setPositiveButton("Block") { _, _ ->
+                                    blockUser(activity, user) {
+                                        closeProfileSheet()
+                                        Toast.makeText(activity, "Blocked ${user.name}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        }
+                    }
+                    spring(btnUnfriend, 0.94f); spring(btnBlock, 0.94f)
+                    dangerRow.addView(btnUnfriend); dangerRow.addView(btnBlock)
+                    profSheet.addView(btnRow)
+                    profSheet.addView(dangerRow)
                 }
                 incomingReq != null -> {
                     val btnAccept = LinearLayout(activity).apply {
@@ -1972,7 +2081,7 @@ object NovaFriendZone {
                     btnRow.addView(btnSend)
                 }
             }
-            profSheet.addView(btnRow)
+            if (btnRow.parent == null) profSheet.addView(btnRow)
 
             profBackdrop.visibility = View.VISIBLE
             profBackdrop.alpha = 0f
@@ -2122,7 +2231,7 @@ object NovaFriendZone {
                                     row.addView(btnInv)
                                 }
                                 isIncoming -> {
-                                    val incObj = incomingRequests[u.uid]!!
+                                    val incObj = incomingRequests[u.uid] ?: FriendRequestItem(u.uid, u.friendCode, u.name, u.photoUrl, 0L)
                                     val btnAcc = FrameLayout(activity).apply {
                                         layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
                                         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
@@ -2138,7 +2247,7 @@ object NovaFriendZone {
                                     row.addView(btnAcc)
                                 }
                                 isSent -> {
-                                    val sObj = sentRequests[u.uid]!!
+                                    val sObj = sentRequests[u.uid] ?: FriendRequestItem(u.uid, u.friendCode, u.name, u.photoUrl, 0L)
                                     val btnPend = FrameLayout(activity).apply {
                                         layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
                                         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#28FDE047")); setStroke(dp(1), Color.parseColor("#66FDE047")) }
@@ -2351,6 +2460,43 @@ object NovaFriendZone {
                     }
                     spring(btnCancel, 0.92f)
                     row.addView(tc); row.addView(btnCancel)
+                    requestsCol.addView(row)
+                }
+            }
+
+            val blockedList = blockedUsers.values.sortedByDescending { it.ts }
+            if (blockedList.isNotEmpty()) {
+                requestsCol.addView(TextView(activity).apply {
+                    text = "BLOCKED USERS (${blockedList.size})"
+                    setTextColor(Color.parseColor("#F87171")); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+                    setPadding(0, dp(12), 0, dp(8))
+                })
+                for (b in blockedList) {
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(SOLID_CARD); setStroke(dp(1), Color.parseColor("#24EF4444")) }
+                        setPadding(dp(12), dp(9), dp(10), dp(9))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                    }
+                    val tc = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                    }
+                    tc.addView(TextView(activity).apply { text = b.name; setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD) })
+                    if (b.code.isNotBlank()) {
+                        tc.addView(TextView(activity).apply { text = "ID • ${b.code} • Blocked"; setTextColor(SUB); textSize = 10.5f })
+                    }
+                    val btnUnblock = TextView(activity).apply {
+                        text = "Unblock"; setTextColor(GREEN); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#221ED760")); setStroke(dp(1), Color.parseColor("#4D1ED760")) }
+                        setPadding(dp(10), dp(6), dp(10), dp(6))
+                        setOnClickListener {
+                            unblockUser(activity, b.uid) {
+                                Toast.makeText(activity, "Unblocked ${b.name}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    spring(btnUnblock, 0.92f)
+                    row.addView(tc); row.addView(btnUnblock)
                     requestsCol.addView(row)
                 }
             }
@@ -2624,7 +2770,70 @@ object NovaFriendZone {
                 }
                 spring(btnInvQuick, 0.86f)
 
-                row.addView(avWrap); row.addView(infoCol); row.addView(btnCopyQuick); row.addView(btnInvQuick)
+                val btnMoreFriend = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(6) }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(SOLID_CARD_2)
+                        setStroke(dp(1), Color.parseColor("#22FFFFFF"))
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                        setImageDrawable(glyph("more_dots", Color.parseColor("#CBD5E1")))
+                    })
+                    setOnClickListener {
+                        val opts = arrayOf(
+                            "View Profile",
+                            "Copy User ID (${f.friendCode.ifBlank { "-----" }})",
+                            "Invite to Live Room",
+                            "Unfriend ${f.name}",
+                            "Block ${f.name}"
+                        )
+                        AlertDialog.Builder(activity)
+                            .setTitle(f.name)
+                            .setItems(opts) { _, which ->
+                                when (which) {
+                                    0 -> openUserProfileSheet(f)
+                                    1 -> {
+                                        if (f.friendCode.isNotBlank()) {
+                                            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("Friend ID", f.friendCode))
+                                            Toast.makeText(activity, "Copied ID: ${f.friendCode}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    2 -> inviteFriendToRoom(activity, f) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+                                    3 -> {
+                                        AlertDialog.Builder(activity)
+                                            .setTitle("Unfriend ${f.name}?")
+                                            .setMessage("Remove ${f.name} from your Friend Zone?")
+                                            .setPositiveButton("Unfriend") { _, _ ->
+                                                removeFriend(activity, f.uid) {
+                                                    Toast.makeText(activity, "Removed ${f.name}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            .setNegativeButton("Cancel", null)
+                                            .show()
+                                    }
+                                    4 -> {
+                                        AlertDialog.Builder(activity)
+                                            .setTitle("Block ${f.name}?")
+                                            .setMessage("Remove & block ${f.name} so they can't send requests?")
+                                            .setPositiveButton("Block") { _, _ ->
+                                                blockUser(activity, f) {
+                                                    Toast.makeText(activity, "Blocked ${f.name}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            .setNegativeButton("Cancel", null)
+                                            .show()
+                                    }
+                                }
+                            }
+                            .show()
+                    }
+                }
+                spring(btnMoreFriend, 0.86f)
+
+                row.addView(avWrap); row.addView(infoCol); row.addView(btnCopyQuick); row.addView(btnInvQuick); row.addView(btnMoreFriend)
                 friendsListCol.addView(row)
             }
         }
@@ -2740,6 +2949,22 @@ object NovaFriendZone {
                     canvas.drawLine(5.4f, 6.6f, 18.6f, 6.6f, stroke)
                     canvas.drawLine(9.5f, 4.0f, 14.5f, 4.0f, stroke)
                     canvas.drawRoundRect(RectF(7.0f, 6.6f, 17.0f, 19.6f), 1.8f, 1.8f, stroke)
+                }
+                "more_dots" -> {
+                    canvas.drawCircle(12f, 5.8f, 1.7f, fill)
+                    canvas.drawCircle(12f, 12f, 1.7f, fill)
+                    canvas.drawCircle(12f, 18.2f, 1.7f, fill)
+                }
+                "user_minus" -> {
+                    canvas.drawCircle(9.2f, 8.0f, 3.3f, stroke)
+                    canvas.drawPath(Path().apply {
+                        moveTo(3.5f, 18.8f); cubicTo(3.5f, 15.4f, 6.1f, 13.8f, 9.2f, 13.8f); cubicTo(12.3f, 13.8f, 14.9f, 15.4f, 14.9f, 18.8f)
+                    }, stroke)
+                    canvas.drawLine(15.6f, 11.7f, 21.4f, 11.7f, stroke)
+                }
+                "block" -> {
+                    canvas.drawCircle(12f, 12f, 8.2f, stroke)
+                    canvas.drawLine(6.4f, 6.4f, 17.6f, 17.6f, stroke)
                 }
             }
             canvas.restore()

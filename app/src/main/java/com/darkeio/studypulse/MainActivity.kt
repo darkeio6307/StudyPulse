@@ -2077,7 +2077,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderLightSkyCountdownRing(daysLeft: Long, progressPct: Int): Bitmap {
+    private fun renderLightSkyCountdownRing(daysLeft: Int, progressPct: Int): Bitmap {
         val size = 240
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)

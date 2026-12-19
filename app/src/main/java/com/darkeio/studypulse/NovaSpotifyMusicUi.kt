@@ -60,6 +60,8 @@ import androidx.appcompat.widget.SwitchCompat
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.bumptech.glide.load.resource.bitmap.CenterCrop
+import com.bumptech.glide.load.resource.bitmap.RoundedCorners
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -290,6 +292,9 @@ class NovaSpotifyMusicUi(
     private var lastOwnerSig = ""
     private var lastQuickSig = ""
     private var lastJumpSig = ""
+    private var lastLibSig = ""
+    private var lastOwnerDetailSig = ""
+    private var lastSearchHistSig = ""
     private val artFileExistsCache = HashMap<String, Boolean>()
     private var lastPatchedActiveId: String? = null
     private var lastPatchedPlaying: Boolean = false
@@ -418,19 +423,23 @@ class NovaSpotifyMusicUi(
      * so every scroll, tab switch & Rooms open afterwards is 100% smooth with 0% lag!
      */
     @SuppressLint("ClickableViewAccessibility")
-    private fun applySmoothSpring(v: View, scaleDown: Float = 0.94f) {
+    private fun applySmoothSpring(v: View, scaleDown: Float = 0.95f) {
         v.setOnTouchListener { target, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    target.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     target.animate().cancel()
-                    target.animate().scaleX(scaleDown).scaleY(scaleDown).alpha(0.88f)
-                        .setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
+                    target.animate().scaleX(scaleDown).scaleY(scaleDown)
+                        .setDuration(55L).setInterpolator(DecelerateInterpolator()).start()
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
                     target.animate().cancel()
-                    target.animate().scaleX(1f).scaleY(1f).alpha(1f)
-                        .setDuration(155L).setInterpolator(OvershootInterpolator(1.75f)).start()
+                    target.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(115L).setInterpolator(DecelerateInterpolator()).start()
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    target.animate().cancel()
+                    target.scaleX = 1f
+                    target.scaleY = 1f
                 }
             }
             false
@@ -448,6 +457,19 @@ class NovaSpotifyMusicUi(
 
     private val circleOutline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) { outline.setOval(0, 0, view.width, view.height) }
+    }
+    private val sharedRowPlusBg by lazy {
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#1AFFFFFF"))
+            setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+        }
+    }
+    private val sharedRowMoreBg by lazy {
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor("#12FFFFFF"))
+        }
     }
     private val outlineCache = HashMap<Int, ViewOutlineProvider>()
     private fun sharedRoundedOutline(radiusDp: Int): ViewOutlineProvider =
@@ -704,6 +726,18 @@ class NovaSpotifyMusicUi(
 
     fun openOwnerPlaylist() {
         show(initialSubPage = 3)
+    }
+
+    fun openLibrarySection(key: String) {
+        libActiveCardKey = when (key.uppercase(Locale.ENGLISH)) {
+            "LIKED" -> "LIKED"
+            "OFFLINE" -> "OFFLINE"
+            "LOCAL" -> { requestLoadLocalSongs(); "LOCAL" }
+            "OWNER" -> "OWNER"
+            "QUEUE" -> "QUEUE"
+            else -> null
+        }
+        show(initialSubPage = 2)
     }
 
     fun openTasteProfile() {
@@ -1396,7 +1430,6 @@ class NovaSpotifyMusicUi(
                 })
                 card.addView(iconTile)
                 card.addView(txtCol)
-                applySmoothSpring(card, 0.95f)
                 row.addView(card)
             }
             homeQuickGrid.addView(row)
@@ -1438,7 +1471,6 @@ class NovaSpotifyMusicUi(
                     NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, trk, tracks)
                 }
             }
-            applySmoothSpring(card, 0.95f)
             val artFrame = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(130), dp(130))
             }
@@ -1446,8 +1478,7 @@ class NovaSpotifyMusicUi(
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
-            clipRounded(iv, 11)
-            loadTrackThumb(iv, trk, 220)
+            loadTrackThumb(iv, trk, 220, cornerDp = 11)
             val miniPlay = FrameLayout(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END).apply {
                     marginEnd = dp(6); bottomMargin = dp(6)
@@ -1510,13 +1541,11 @@ class NovaSpotifyMusicUi(
                     NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, trk, recent)
                 }
             }
-            applySmoothSpring(card, 0.95f)
             val iv = ImageView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(128), dp(128))
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
-            clipRounded(iv, 11)
-            loadTrackThumb(iv, trk, 200)
+            loadTrackThumb(iv, trk, 200, cornerDp = 11)
             card.addView(iv)
             card.addView(TextView(activity).apply {
                 text = trk.title
@@ -1571,13 +1600,11 @@ class NovaSpotifyMusicUi(
                     }
                 }
             }
-            applySmoothSpring(item, 0.95f)
             val iv = ImageView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(128), dp(128))
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
-            clipRounded(iv, 11)
-            loadThumb(iv, entry.artworkUrl.ifBlank { null }, 190)
+            loadThumb(iv, entry.artworkUrl.ifBlank { null }, 190, cornerDp = 11)
             item.addView(iv)
             item.addView(TextView(activity).apply {
                 text = entry.title
@@ -1701,7 +1728,6 @@ class NovaSpotifyMusicUi(
             }
             setOnClickListener { openAlbumDetail(alb) }
         }
-        applySmoothSpring(card, 0.95f)
 
         val stackH = dp(innerArtDp + 8)
         val stackWrap = FrameLayout(activity).apply {
@@ -1731,8 +1757,7 @@ class NovaSpotifyMusicUi(
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
-        clipRounded(iv, 11)
-        loadThumb(iv, alb.artworkUrl, 240)
+        loadThumb(iv, alb.artworkUrl, 240, cornerDp = 11)
         artFrame.addView(iv)
 
         artFrame.addView(LinearLayout(activity).apply {
@@ -2076,7 +2101,6 @@ class NovaSpotifyMusicUi(
                     layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.BOTTOM or Gravity.END)
                     setImageDrawable(glyph("headphones", Color.argb(115, 255, 255, 255)))
                 })
-                applySmoothSpring(card, 0.94f)
                 row.addView(card)
             }
             searchBrowseGrid.addView(row)
@@ -2118,11 +2142,20 @@ class NovaSpotifyMusicUi(
 
     private fun renderSearchHistory() {
         val items = NovaSpotifyTasteEngine.getSearchHistory(activity)
-        searchHistoryList.removeAllViews()
-        if (items.isEmpty() || etSearch.text.isNotBlank()) {
+        val hasQuery = etSearch.text.isNotBlank()
+        if (items.isEmpty() || hasQuery) {
+            lastSearchHistSig = "EMPTY|$hasQuery"
+            searchHistoryList.removeAllViews()
             searchHistorySection.visibility = View.GONE
             return
         }
+        val sig = items.take(8).joinToString("|") { "${it.trackId}:${it.query}" } + "|${NovaMusicEngine.currentTrack?.id}"
+        if (sig == lastSearchHistSig && searchHistoryList.childCount > 0) {
+            searchHistorySection.visibility = View.VISIBLE
+            return
+        }
+        lastSearchHistSig = sig
+        searchHistoryList.removeAllViews()
         searchHistorySection.visibility = View.VISIBLE
         items.take(8).forEachIndexed { idx, entry ->
             val row = LinearLayout(activity).apply {
@@ -2598,10 +2631,14 @@ class NovaSpotifyMusicUi(
         selectorSheetCard.animate().translationY(0f).setDuration(210L).setInterpolator(DecelerateInterpolator()).start()
     }
 
-    private fun renderLibraryContent() {
+    private fun renderLibraryContent(force: Boolean = false) {
+        val activeKey = libActiveCardKey
+        val uPlSig = NovaSpotifyTasteEngine.getUserPlaylists(activity).joinToString(",") { "${it.id}:${it.name}:${it.tracks.size}" }
+        val sig = "$activeKey|${NovaSpotifyTasteEngine.getOwnerPlaylist().size}|${prefs.getLikedTracks().size}|${NovaSpotifyTasteEngine.getManualQueue().size}|${getLocalSongs().size}|${isOnlyMusicMode()}|$uPlSig"
+        if (!force && sig == lastLibSig && libListContainer.childCount > 0) return
+        lastLibSig = sig
         libListContainer.removeAllViews()
         libRowHolders.clear()
-        val activeKey = libActiveCardKey
 
         if (activeKey == null) {
             renderLibraryCardsHub()
@@ -3336,9 +3373,12 @@ class NovaSpotifyMusicUi(
         return sv
     }
 
-    private fun renderOwnerPlaylistDetail() {
-        ownerDetailList.removeAllViews()
+    private fun renderOwnerPlaylistDetail(force: Boolean = false) {
         val entries = NovaSpotifyTasteEngine.getOwnerPlaylist()
+        val sig = entries.joinToString(",") { it.id } + "|${NovaMusicEngine.currentTrack?.id}"
+        if (!force && sig == lastOwnerDetailSig && ownerDetailList.childCount > 0) return
+        lastOwnerDetailSig = sig
+        ownerDetailList.removeAllViews()
         tvOwnerDetailSub.text = "${entries.size} songs • Auto-synced when Owner listens 80%+"
         renderOwnerEntriesInto(ownerDetailList, entries)
     }
@@ -4857,8 +4897,7 @@ class NovaSpotifyMusicUi(
                 layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(11) }
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
-            clipRounded(iv, 9)
-            loadTrackThumb(iv, track, 96)
+            loadTrackThumb(iv, track, 96, cornerDp = 9)
 
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -4898,11 +4937,7 @@ class NovaSpotifyMusicUi(
 
             val btnAddQ = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(4) }
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#1AFFFFFF"))
-                    setStroke(dp(1), Color.parseColor("#24FFFFFF"))
-                }
+                background = sharedRowPlusBg.constantState?.newDrawable()?.mutate() ?: sharedRowPlusBg
                 addView(ImageView(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
                     setImageDrawable(glyph("plus", Color.parseColor("#E4E4E7")))
@@ -4918,14 +4953,10 @@ class NovaSpotifyMusicUi(
                     )
                 }
             }
-            applySmoothSpring(btnAddQ, 0.86f)
 
             val btnMore = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#12FFFFFF"))
-                }
+                background = sharedRowMoreBg.constantState?.newDrawable()?.mutate() ?: sharedRowMoreBg
                 addView(ImageView(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                     setImageDrawable(glyph("more", SP_SUB))
@@ -4934,7 +4965,6 @@ class NovaSpotifyMusicUi(
                     showAnchoredGlassMenu(anchor, track, insidePlaylistId)
                 }
             }
-            applySmoothSpring(btnMore, 0.86f)
 
             row.addView(iv)
             row.addView(tCol)
@@ -6382,7 +6412,7 @@ class NovaSpotifyMusicUi(
                 cornerRadius = dp(16).toFloat()
                 setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
             }
-            elevation = dp(8).toFloat()
+            elevation = 0f
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(dp(12), dp(2), dp(12), dp(7))
             }
@@ -6581,7 +6611,7 @@ class NovaSpotifyMusicUi(
                 cornerRadius = dp(26).toFloat()
                 setStroke(dp(1), Color.parseColor("#3BFFFFFF"))
             }
-            elevation = dp(12).toFloat()
+            elevation = 0f
             setPadding(dp(10), dp(7), dp(10), dp(9))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -6670,26 +6700,7 @@ class NovaSpotifyMusicUi(
         pageProfileTaste.visibility = if (target == 4) View.VISIBLE else View.GONE
         pageAlbumDetail.visibility = if (target == 5) View.VISIBLE else View.GONE
 
-        // Silky GPU-Only Page Glide Transition (0% lag on 144Hz!)
-        if (changed) {
-            val activePage: View = when (target) {
-                1 -> pageSearch
-                2 -> pageLibrary
-                3 -> pageOwnerDetail
-                4 -> pageProfileTaste
-                5 -> pageAlbumDetail
-                else -> pageHome
-            }
-            activePage.animate().cancel()
-            activePage.alpha = 0.85f
-            activePage.translationY = dp(8).toFloat()
-            activePage.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(145L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
-        }
+        // Telegram-style instant 0ms tab swap (ZERO 10MB offscreen FBO alpha layer allocation!)
 
         val glyphIdle = mapOf(0 to "home", 1 to "search", 2 to "library", 99 to "rooms")
         val glyphActive = mapOf(0 to "home_filled", 1 to "search_filled", 2 to "library_filled", 99 to "rooms_filled")
@@ -6739,38 +6750,40 @@ class NovaSpotifyMusicUi(
         return prefs.defaultMusicCoverUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
     }
 
-    private fun loadTrackThumb(iv: ImageView, track: NovaTrack, px: Int) {
+    private fun loadTrackThumb(iv: ImageView, track: NovaTrack, px: Int, cornerDp: Int = 0) {
         val syncArt = resolveArt(track)
         if (syncArt != null) {
-            loadThumb(iv, syncArt, px)
+            loadThumb(iv, syncArt, px, cornerDp)
             return
         }
-        // Downloaded/local song without cached art yet -> show placeholder & extract/fetch its OWN cover immediately!
         val fallbackUri = prefs.defaultMusicCoverUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
-        loadThumb(iv, fallbackUri, px)
+        loadThumb(iv, fallbackUri, px, cornerDp)
         iv.setTag(R.id.ivAppCosmicBg, track.id)
         NovaSpotifyTasteEngine.resolveLocalTrackArtAsync(activity, track) { artFile ->
             if (!activity.isFinishing && !activity.isDestroyed && iv.getTag(R.id.ivAppCosmicBg) == track.id) {
-                loadThumb(iv, artFile, px)
+                loadThumb(iv, artFile, px, cornerDp)
             }
         }
     }
 
-    private fun loadThumb(iv: ImageView, src: Any?, px: Int) {
+    private fun loadThumb(iv: ImageView, src: Any?, px: Int, cornerDp: Int = 0) {
         try {
             val actual: Any = src ?: R.drawable.img_music_cover_default
-            val tagKey = "$actual|$px"
+            val tagKey = "$actual|$px|$cornerDp"
             if (iv.tag == tagKey && iv.drawable != null) return
             iv.tag = tagKey
-            Glide.with(activity)
+            var req = Glide.with(activity)
                 .load(actual)
                 .override(px, px)
                 .format(DecodeFormat.PREFER_RGB_565)
                 .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
                 .dontAnimate()
-                .centerCrop()
-                .error(R.drawable.img_music_cover_default)
-                .into(iv)
+            req = if (cornerDp > 0) {
+                req.transform(CenterCrop(), RoundedCorners(dp(cornerDp)))
+            } else {
+                req.centerCrop()
+            }
+            req.error(R.drawable.img_music_cover_default).into(iv)
         } catch (_: Throwable) {
             iv.setImageResource(R.drawable.img_music_cover_default)
         }
@@ -6809,6 +6822,7 @@ class NovaSpotifyMusicUi(
         private val secondaryColor: Int
     ) : View(ctx) {
         private var angleDeg = 0f
+        private var lastSpinFrameMs = 0L
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             color = Color.argb(38, 255, 255, 255)
@@ -6841,8 +6855,12 @@ class NovaSpotifyMusicUi(
                         repeatCount = ValueAnimator.INFINITE
                         interpolator = LinearInterpolator()
                         addUpdateListener {
-                            angleDeg = it.animatedValue as Float
-                            invalidate()
+                            val now = System.currentTimeMillis()
+                            if (now - lastSpinFrameMs >= 22L) {
+                                lastSpinFrameMs = now
+                                angleDeg = it.animatedValue as Float
+                                invalidate()
+                            }
                         }
                         start()
                     }

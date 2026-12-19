@@ -9,8 +9,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -408,32 +412,21 @@ object NovaMotionEngine {
             isFocusable = false
             setLayerType(LAYER_TYPE_HARDWARE, null)
 
-            val rnd = Random(System.nanoTime())
-            val list = ArrayList<SmokeMote>(28)
-            val cols = 7
-            val rows = 4
-            for (r in 0 until rows) {
-                for (c in 0 until cols) {
-                    val rx = (c + 0.5f) / cols - 0.5f
-                    val ry = (r + 0.5f) / rows - 0.5f
-                    val sampledCol = if (cardBmp != null && !cardBmp.isRecycled) {
-                        val px = ((c + 0.5f) / cols * cardBmp.width).toInt().coerceIn(0, cardBmp.width - 1)
-                        val py = ((r + 0.5f) / rows * cardBmp.height).toInt().coerceIn(0, cardBmp.height - 1)
-                        val raw = cardBmp.getPixel(px, py)
-                        if (Color.alpha(raw) > 80 && rnd.nextFloat() < 0.65f) raw else accentColor
-                    } else accentColor
-                    list.add(
-                        SmokeMote(
-                            relX = rx * startScreenRect.width(),
-                            relY = ry * startScreenRect.height(),
-                            spreadX = (rnd.nextFloat() - 0.5f) * dpf(ctx, 36f),
-                            spreadY = (rnd.nextFloat() - 0.5f) * dpf(ctx, 26f),
-                            radius = dpf(ctx, 3.2f + rnd.nextFloat() * 4.2f),
-                            delay = rnd.nextFloat() * 0.22f,
-                            color = sampledCol
-                        )
+            // Clean minimalist 7-point glowing comet trail (ZERO blobby green/grey dots!)
+            val list = ArrayList<SmokeMote>(7)
+            for (i in 0 until 7) {
+                val frac = i / 6f
+                list.add(
+                    SmokeMote(
+                        relX = 0f,
+                        relY = 0f,
+                        spreadX = 0f,
+                        spreadY = 0f,
+                        radius = dpf(ctx, 4.4f - frac * 2.6f),
+                        delay = frac * 0.14f,
+                        color = if (i == 0) Color.WHITE else accentColor
                     )
-                }
+                )
             }
             motes = list
         }
@@ -528,32 +521,28 @@ object NovaMotionEngine {
                 canvas.restore()
             }
 
-            if (t >= 0.18f) {
-                val sBase = ((t - 0.18f) / 0.82f).coerceIn(0f, 1f)
+            if (t >= 0.24f) {
+                val sBase = ((t - 0.24f) / 0.76f).coerceIn(0f, 1f)
                 val liftY = sy - dpf(context, 12f)
                 for (i in motes.indices) {
                     val m = motes[i]
-                    val mt = ((sBase - m.delay) / (1f - m.delay).coerceAtLeast(0.2f)).coerceIn(0f, 1f)
-                    if (mt <= 0f || mt >= 1f) continue
-                    val inv = 1f - mt
-                    val p0x = sx + m.relX * 0.82f
-                    val p0y = liftY + m.relY * 0.82f
-                    val cMx = ctrlX + m.spreadX
-                    val cMy = ctrlY + m.spreadY
-                    val mx = inv * inv * p0x + 2f * inv * mt * cMx + mt * mt * ex
-                    val my = inv * inv * p0y + 2f * inv * mt * cMy + mt * mt * ey
-
-                    val puffBell = sin((mt * Math.PI)).toFloat()
-                    val rad = m.radius * (0.45f + puffBell * 1.15f)
-                    val a = (puffBell * 215f).toInt().coerceIn(0, 215)
+                    val mt = (sBase - m.delay).coerceIn(0f, 1f)
+                    if (mt <= 0.02f || mt >= 0.99f) continue
+                    val ease = mt * mt * (3f - 2f * mt)
+                    val inv = 1f - ease
+                    val mx = inv * inv * sx + 2f * inv * ease * ctrlX + ease * ease * ex
+                    val my = inv * inv * liftY + 2f * inv * ease * ctrlY + ease * ease * ey
+                    val bell = sin((mt * Math.PI)).toFloat()
+                    val tailFade = 1f - (i / motes.size.toFloat()) * 0.72f
+                    val a = (bell * tailFade * 210f).toInt().coerceIn(0, 210)
                     smokePaint.color = Color.argb(a, Color.red(m.color), Color.green(m.color), Color.blue(m.color))
-                    canvas.drawCircle(mx, my, rad, smokePaint)
+                    canvas.drawCircle(mx, my, m.radius * (0.65f + bell * 0.45f), smokePaint)
                 }
             }
         }
     }
 
-    // ==================== 3. TELEGRAM FLOATING GLASS UNDO / TOAST PILL ====================
+    // ==================== 3. FLAGSHIP SMOKED-GLASS DYNAMIC TOAST PILL ====================
 
     fun showGlassToast(
         activity: Activity,
@@ -571,20 +560,27 @@ object NovaMotionEngine {
             try { decor.removeView(old) } catch (_: Throwable) {}
         }
 
-        val hasUndo = !undoLabel.isNullOrBlank() && onUndo != null
-        val durationMs = if (hasUndo) 3200L else 1850L
+        val hasAction = !undoLabel.isNullOrBlank() && onUndo != null
+        val isUndoAction = hasAction && undoLabel.equals("Undo", ignoreCase = true)
+        val durationMs = if (hasAction) 2850L else 2050L
 
-        val pill = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val parts = message.split("•", limit = 2).map { it.trim() }.filter { it.isNotEmpty() }
+        val isQueuedStyle = message.startsWith("Queued", ignoreCase = true) || message.contains("Queue", ignoreCase = true)
+        val isTwoTier = parts.size == 2
+        val headerLine = if (isTwoTier) {
+            if (isQueuedStyle) "ADDED TO QUEUE  •  ${parts[0].removePrefix("Queued").trim().ifBlank { "NEXT" }}" else parts[0].uppercase()
+        } else ""
+        val mainTitle = if (isTwoTier) parts[1] else message
+
+        val outerCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#F2181F2E"), Color.parseColor("#F6111622"))
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#F51B202E"), Color.parseColor("#FA10131C"))
             ).apply {
-                cornerRadius = dp(activity, 24).toFloat()
-                setStroke(dp(activity, 1), Color.argb(120, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                cornerRadius = dp(activity, 20).toFloat()
+                setStroke(dp(activity, 1), Color.argb(115, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
             }
-            setPadding(dp(activity, 13), dp(activity, 9), dp(activity, 13), dp(activity, 9))
             elevation = dpf(activity, 36f)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -597,64 +593,120 @@ object NovaMotionEngine {
             }
         }
 
+        val contentRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(activity, 11), dp(activity, 9), dp(activity, 12), dp(activity, 8))
+        }
+
         var ringView: CountdownRingView? = null
-        if (hasUndo) {
+        if (isUndoAction) {
             ringView = CountdownRingView(activity, accentColor).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(activity, 19), dp(activity, 19)).apply {
-                    marginEnd = dp(activity, 9)
+                layoutParams = LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24)).apply {
+                    marginEnd = dp(activity, 10)
                 }
             }
-            pill.addView(ringView)
+            contentRow.addView(ringView)
         } else {
-            pill.addView(View(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(activity, 8), dp(activity, 8)).apply {
-                    marginEnd = dp(activity, 9)
+            val iconCircle = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(activity, 28), dp(activity, 28)).apply {
+                    marginEnd = dp(activity, 10)
                 }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(accentColor)
+                    setColor(Color.argb(38, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                    setStroke(dp(activity, 1), Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
                 }
-            })
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(activity, 15), dp(activity, 15), Gravity.CENTER)
+                    setImageDrawable(ToastBadgeGlyph(if (isQueuedStyle) "queue" else "check", accentColor))
+                })
+            }
+            contentRow.addView(iconCircle)
         }
 
-        pill.addView(TextView(activity).apply {
-            text = message
+        val textCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        if (isTwoTier) {
+            textCol.addView(TextView(activity).apply {
+                text = headerLine
+                setTextColor(accentColor)
+                textSize = 9.2f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.08f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = dp(activity, 200)
+            })
+        }
+        textCol.addView(TextView(activity).apply {
+            text = mainTitle
             setTextColor(Color.WHITE)
-            textSize = 12f
+            textSize = if (isTwoTier) 13f else 12.4f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(activity, 228)
+            maxWidth = dp(activity, if (hasAction) 186 else 224)
         })
+        contentRow.addView(textCol)
+
+        val barTrack = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(activity, 2)).apply {
+                marginStart = dp(activity, 14)
+                marginEnd = dp(activity, 14)
+                bottomMargin = dp(activity, 3)
+            }
+            setBackgroundColor(Color.parseColor("#18FFFFFF"))
+        }
+        val barFill = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(activity, 2).toFloat()
+                setColor(accentColor)
+            }
+            pivotX = 0f
+            scaleX = 1f
+        }
+        barTrack.addView(barFill)
 
         fun dismissPillNow() {
             activeToastDismissRunnable?.let { mainHandler.removeCallbacks(it) }
             ringView?.stop()
-            pill.animate()
-                .translationY(dp(activity, 24).toFloat())
+            barFill.animate().cancel()
+            outerCard.animate()
+                .translationY(dp(activity, 22).toFloat())
+                .scaleX(0.94f)
+                .scaleY(0.94f)
                 .alpha(0f)
-                .setDuration(165L)
+                .setDuration(155L)
                 .setInterpolator(DecelerateInterpolator())
                 .withEndAction {
-                    try { decor.removeView(pill) } catch (_: Throwable) {}
+                    try { decor.removeView(outerCard) } catch (_: Throwable) {}
                 }
                 .start()
         }
 
-        if (hasUndo) {
-            val btnUndo = TextView(activity).apply {
+        if (hasAction) {
+            val btnAct = TextView(activity).apply {
                 text = undoLabel!!.uppercase()
-                setTextColor(accentColor)
-                textSize = 11f
+                setTextColor(if (isUndoAction) accentColor else Color.parseColor("#0B0C10"))
+                textSize = 10.2f
                 setTypeface(null, Typeface.BOLD)
                 letterSpacing = 0.06f
                 background = GradientDrawable().apply {
                     cornerRadius = dp(activity, 12).toFloat()
-                    setColor(Color.argb(38, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                    if (isUndoAction) {
+                        setColor(Color.argb(38, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                        setStroke(dp(activity, 1), Color.argb(80, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                    } else {
+                        setColor(accentColor)
+                    }
                 }
-                setPadding(dp(activity, 10), dp(activity, 5), dp(activity, 10), dp(activity, 5))
+                setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(activity, 10)
+                    marginStart = dp(activity, 12)
                 }
                 setOnClickListener {
                     it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -662,30 +714,67 @@ object NovaMotionEngine {
                     onUndo?.invoke()
                 }
             }
-            pill.addView(btnUndo)
+            contentRow.addView(btnAct)
         }
 
-        decor.addView(pill)
-        activeToastRef = WeakReference(pill)
+        outerCard.addView(contentRow)
+        outerCard.addView(barTrack)
+        decor.addView(outerCard)
+        activeToastRef = WeakReference(outerCard)
 
-        pill.alpha = 0f
-        pill.translationY = dp(activity, 26).toFloat()
-        pill.scaleX = 0.93f
-        pill.scaleY = 0.93f
-        pill.animate()
+        outerCard.alpha = 0f
+        outerCard.translationY = dp(activity, 24).toFloat()
+        outerCard.scaleX = 0.90f
+        outerCard.scaleY = 0.90f
+        outerCard.animate()
             .alpha(1f)
             .translationY(0f)
             .scaleX(1f)
             .scaleY(1f)
             .setDuration(210L)
-            .setInterpolator(OvershootInterpolator(1.2f))
+            .setInterpolator(OvershootInterpolator(1.22f))
             .start()
 
+        barFill.post {
+            barFill.pivotX = 0f
+            barFill.animate().scaleX(0f).setDuration(durationMs).setInterpolator(LinearInterpolator()).start()
+        }
         ringView?.start(durationMs)
 
         val autoDismiss = Runnable { dismissPillNow() }
         activeToastDismissRunnable = autoDismiss
         mainHandler.postDelayed(autoDismiss, durationMs)
+    }
+
+    private class ToastBadgeGlyph(private val kind: String, tint: Int) : Drawable() {
+        private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint; style = Paint.Style.STROKE; strokeWidth = 2.2f
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.FILL }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val s = minOf(b.width(), b.height()).toFloat()
+            canvas.save()
+            canvas.translate(b.left + (b.width() - s) / 2f, b.top + (b.height() - s) / 2f)
+            canvas.scale(s / 24f, s / 24f)
+            if (kind == "queue") {
+                canvas.drawLine(3.8f, 6.5f, 16.4f, 6.5f, stroke)
+                canvas.drawLine(3.8f, 11.8f, 13.8f, 11.8f, stroke)
+                canvas.drawLine(3.8f, 17.1f, 10.6f, 17.1f, stroke)
+                canvas.drawPath(Path().apply { moveTo(15.0f, 13.4f); lineTo(20.6f, 16.8f); lineTo(15.0f, 20.2f); close() }, fill)
+            } else {
+                canvas.drawPath(Path().apply { moveTo(5.0f, 12.6f); lineTo(9.8f, 17.2f); lineTo(19.0f, 7.6f) }, stroke)
+            }
+            canvas.restore()
+        }
+
+        override fun setAlpha(alpha: Int) { stroke.alpha = alpha; fill.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { stroke.colorFilter = cf; fill.colorFilter = cf }
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     private class CountdownRingView(ctx: Context, private val ringColor: Int) : View(ctx) {

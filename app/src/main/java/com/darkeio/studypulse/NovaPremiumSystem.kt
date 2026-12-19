@@ -7,7 +7,11 @@ import android.content.Context
 import android.graphics.drawable.ColorDrawable
 import android.view.Window
 import android.view.WindowManager
+import android.animation.ValueAnimator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
+import android.widget.ImageView
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -715,17 +719,33 @@ object NovaPremiumSystem {
         return try { snap?.javaClass?.getMethod("getKey")?.invoke(snap)?.toString().orEmpty() } catch (_: Throwable) { "" }
     }
 
+    @Volatile private var giftCardCurrentlyShowing = false
+
     private fun applySyncedPlanFromMap(ctx: Context, map: Map<*, *>?, onUpdated: (() -> Unit)? = null) {
         val safeMap = map ?: return
         val rawTier = safeMap["plan"]?.toString() ?: safeMap["tier"]?.toString()
         if (rawTier.isNullOrBlank()) return
         val newTier = normalizeTier(rawTier)
         val newTag = safeMap["specialTag"]?.toString()?.trim().orEmpty()
+        val giftId = (safeMap["giftId"] as? Number)?.toLong()
+            ?: (safeMap["grantedAt"] as? Number)?.toLong()
+            ?: 0L
+        val giftNote = safeMap["giftNote"]?.toString()?.trim().orEmpty()
+        val giftFrom = safeMap["giftFrom"]?.toString()?.trim().orEmpty()
         val prevTier = sp(ctx).getString("music_plan_tier", TIER_FREE) ?: TIER_FREE
         val prevBitrate = bitrateForTier(prevTier)
 
-        val ed = sp(ctx).edit().putString("music_plan_tier", newTier)
+        val prefsObj = sp(ctx)
+        val ed = prefsObj.edit().putString("music_plan_tier", newTier)
         if (newTag.isNotBlank()) ed.putString("music_special_tag", newTag)
+        val lastSeenGiftId = prefsObj.getLong("seen_gift_id", 0L)
+        if (newTier != TIER_FREE && giftId > 0L && giftId > lastSeenGiftId) {
+            ed.putLong("pending_gift_id", giftId)
+            ed.putString("pending_gift_tier", newTier)
+            ed.putString("pending_gift_note", giftNote)
+            ed.putString("pending_gift_from", giftFrom.ifBlank { "Mohammad Arshad" })
+            ed.putString("pending_gift_tag", newTag)
+        }
         ed.apply()
 
         cachedPlanTier = if (isAdminUser() && newTier == TIER_FREE) TIER_ULTRA else newTier
@@ -738,6 +758,347 @@ object NovaPremiumSystem {
         NovaFriendZone.schedulePresencePush()
         notifyPlanChanged()
         if (onUpdated != null) mainHandler.post { onUpdated() }
+    }
+
+    fun checkAndShowPendingGiftCard(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed || giftCardCurrentlyShowing) return
+        val p = sp(activity)
+        val pendingId = p.getLong("pending_gift_id", 0L)
+        val seenId = p.getLong("seen_gift_id", 0L)
+        if (pendingId <= 0L || pendingId <= seenId) return
+        val tier = normalizeTier(p.getString("pending_gift_tier", getMusicPlan(activity)))
+        if (tier == TIER_FREE) {
+            p.edit().putLong("seen_gift_id", pendingId).apply()
+            return
+        }
+        val note = p.getString("pending_gift_note", "")?.trim().orEmpty()
+        val from = p.getString("pending_gift_from", "Mohammad Arshad")?.trim().orEmpty().ifBlank { "Mohammad Arshad" }
+        val tag = p.getString("pending_gift_tag", "")?.trim().orEmpty()
+        p.edit().putLong("seen_gift_id", pendingId).remove("pending_gift_id").apply()
+        mainHandler.postDelayed({
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                showPremiumGiftGreetingCard(
+                    activity = activity,
+                    planTier = tier,
+                    personalNote = note,
+                    fromName = from,
+                    specialTag = tag
+                )
+            }
+        }, 380L)
+    }
+
+    @SuppressLint("SetTextI18n")
+    fun showPremiumGiftGreetingCard(
+        activity: Activity,
+        planTier: String,
+        personalNote: String,
+        fromName: String = "Mohammad Arshad",
+        specialTag: String = ""
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val tier = normalizeTier(planTier).let { if (it == TIER_FREE) TIER_PRO else it }
+        val accent = getPlanAccentColor(tier)
+        val verifiedCol = getVerifiedBadgeColor(tier, isOwner = false) ?: accent
+        val verifiedIcon = createVerifiedBadgeDrawable(tier, isOwner = false)
+        val planSpec = ALL_MUSIC_PLANS.firstOrNull { it.id == tier } ?: ALL_MUSIC_PLANS.last()
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+
+        giftCardCurrentlyShowing = true
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dlg.setOnDismissListener { giftCardCurrentlyShowing = false }
+
+        val root = FrameLayout(activity).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.parseColor("#CC05070C"))
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+        }
+
+        // Animated Floating Sparkle & Confetti Canvas Behind the Gift Card!
+        val particleCanvas = GiftSparkleCanvasView(activity, accent, verifiedCol).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        root.addView(particleCanvas)
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor(planSpec.bgStartHex),
+                    Color.parseColor("#131620"),
+                    Color.parseColor(planSpec.bgEndHex)
+                )
+            ).apply {
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(2), accent)
+            }
+            elevation = dp(18).toFloat()
+            setPadding(dp(22), dp(24), dp(22), dp(22))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        }
+
+        // Top Special Gift Ribbon Pill
+        val ribbon = TextView(activity).apply {
+            text = "SPECIAL PREMIUM GIFT"
+            setTextColor(Color.parseColor("#0B0C10"))
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.16f
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(accent, verifiedCol)
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+        }
+        card.addView(ribbon)
+
+        // Glowing Center Verified Seal Crest
+        val sealRing = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(82), dp(82)).apply {
+                topMargin = dp(18)
+                bottomMargin = dp(14)
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(38, Color.red(verifiedCol), Color.green(verifiedCol), Color.blue(verifiedCol)))
+                setStroke(dp(2), verifiedCol)
+            }
+            if (verifiedIcon != null) {
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER)
+                    setImageDrawable(verifiedIcon)
+                })
+            }
+        }
+        card.addView(sealRing)
+
+        // Congrats Headline + Plan Name
+        card.addView(TextView(activity).apply {
+            text = "You've Been Gifted"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 13f
+            gravity = Gravity.CENTER
+        })
+        card.addView(TextView(activity).apply {
+            text = "${planSpec.name} • Lifetime"
+            setTextColor(Color.WHITE)
+            textSize = 24f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, dp(2))
+        })
+        if (specialTag.isNotBlank()) {
+            card.addView(TextView(activity).apply {
+                text = specialTag
+                setTextColor(accent)
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.10f
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(9).toFloat()
+                    setColor(Color.argb(30, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                    setStroke(dp(1), Color.argb(95, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                }
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(6)
+                }
+            })
+        }
+
+        // Frosted Glass Personal Note Quote Box
+        val noteText = personalNote.ifBlank {
+            "Welcome to ${planSpec.name}! Enjoy crystal-clear audio, exclusive perks, and your new Verified Badge — gifted with love."
+        }
+        val noteBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#880B0E16"))
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+            }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(16)
+                bottomMargin = dp(14)
+            }
+        }
+        noteBox.addView(TextView(activity).apply {
+            text = "PERSONAL NOTE"
+            setTextColor(accent)
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.14f
+        })
+        noteBox.addView(TextView(activity).apply {
+            text = "\u201C$noteText\u201D"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 14f
+            setTypeface(null, Typeface.ITALIC)
+            setLineSpacing(dp(3).toFloat(), 1.15f)
+            setPadding(0, dp(7), 0, dp(8))
+        })
+        noteBox.addView(TextView(activity).apply {
+            text = "— $fromName"
+            setTextColor(Color.parseColor("#9DA3B4"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        card.addView(noteBox)
+
+        // Unlocked Perks Mini Strip
+        val perksRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(18)
+            }
+        }
+        val dlChip = if (planSpec.weeklyDownloads == Int.MAX_VALUE) "Unlimited DL" else "${planSpec.weeklyDownloads} DL / wk"
+        for ((idx, chipTxt) in listOf(planSpec.audioLabel.substringBefore(" ("), dlChip, "Verified Badge").withIndex()) {
+            perksRow.addView(TextView(activity).apply {
+                text = chipTxt
+                setTextColor(Color.WHITE)
+                textSize = 10.2f
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#1DFFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                }
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (idx < 2) marginEnd = dp(6)
+                }
+            })
+        }
+        card.addView(perksRow)
+
+        // Glowing Claim Button
+        val btnClaim = TextView(activity).apply {
+            text = "Claim & Enjoy"
+            setTextColor(Color.parseColor("#0B0C10"))
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(accent, Color.WHITE)
+            ).apply { cornerRadius = dp(18).toFloat() }
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                card.animate().scaleX(0.88f).scaleY(0.88f).alpha(0f).setDuration(180L).withEndAction {
+                    dlg.dismiss()
+                }.start()
+            }
+        }
+        card.addView(btnClaim)
+        root.addView(card)
+
+        dlg.setContentView(root)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            setDimAmount(0.55f)
+        }
+        dlg.show()
+
+        // Cinematic Card Spring Entrance + Badge Pop!
+        card.scaleX = 0.72f
+        card.scaleY = 0.72f
+        card.alpha = 0f
+        card.translationY = dp(64).toFloat()
+        card.animate()
+            .scaleX(1f).scaleY(1f).alpha(1f).translationY(0f)
+            .setDuration(420L)
+            .setInterpolator(OvershootInterpolator(1.25f))
+            .start()
+
+        sealRing.scaleX = 0.3f
+        sealRing.scaleY = 0.3f
+        sealRing.rotation = -32f
+        sealRing.animate()
+            .scaleX(1f).scaleY(1f).rotation(0f)
+            .setStartDelay(170L)
+            .setDuration(460L)
+            .setInterpolator(OvershootInterpolator(1.8f))
+            .start()
+    }
+
+    private class GiftSparkleCanvasView(
+        ctx: Context,
+        private val c1: Int,
+        private val c2: Int
+    ) : View(ctx) {
+        private data class Spark(val xFrac: Float, val yStart: Float, val speed: Float, val radius: Float, val col: Int, val phase: Float)
+        private val sparks = ArrayList<Spark>(36)
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private var t = 0f
+        private var anim: ValueAnimator? = null
+
+        init {
+            val palette = intArrayOf(c1, c2, Color.WHITE, Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+            val rnd = java.util.Random(42L)
+            for (i in 0 until 36) {
+                sparks.add(
+                    Spark(
+                        xFrac = rnd.nextFloat(),
+                        yStart = rnd.nextFloat(),
+                        speed = 0.16f + rnd.nextFloat() * 0.34f,
+                        radius = 3.2f + rnd.nextFloat() * 5.2f,
+                        col = palette[i % palette.size],
+                        phase = rnd.nextFloat() * 6.28f
+                    )
+                )
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            anim?.cancel()
+            anim = ValueAnimator.ofFloat(0f, 100f).apply {
+                duration = 90_000L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener {
+                    t = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            anim?.cancel()
+            anim = null
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            for (sp in sparks) {
+                val yNorm = (sp.yStart + t * sp.speed) % 1.15f - 0.08f
+                val drift = kotlin.math.sin((t * 4.5f + sp.phase).toDouble()).toFloat() * 26f
+                val px = sp.xFrac * w + drift
+                val py = yNorm * h
+                val twinkle = 0.42f + 0.58f * kotlin.math.abs(kotlin.math.sin((t * 6.0f + sp.phase).toDouble()).toFloat())
+                paint.color = Color.argb((twinkle * 210).toInt().coerceIn(30, 225), Color.red(sp.col), Color.green(sp.col), Color.blue(sp.col))
+                canvas.drawCircle(px, py, sp.radius * (0.75f + 0.35f * twinkle), paint)
+            }
+        }
     }
 
     fun syncFromCloud(ctx: Context, onUpdated: (() -> Unit)? = null) {
@@ -780,6 +1141,7 @@ object NovaPremiumSystem {
         targetName: String,
         planTier: String,
         customSpecialTag: String = "",
+        giftNote: String = "",
         onDone: (Boolean, String) -> Unit
     ) {
         if (!isAdminUser()) {
@@ -797,6 +1159,10 @@ object NovaPremiumSystem {
                 val friendsRoot = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_friends_v1")
 
                 fun writeGrant(resolvedUid: String, resolvedCode: String) {
+                    val nowTs = System.currentTimeMillis()
+                    val senderName = try {
+                        WidgetRefreshHelper.resolveFullUserName(ctx, PrefsManager(ctx)).takeIf { it.isNotBlank() }
+                    } catch (_: Throwable) { null } ?: "Mohammad Arshad"
                     val payload = HashMap<String, Any>().apply {
                         put("plan", cleanTier)
                         put("tier", cleanTier)
@@ -804,8 +1170,11 @@ object NovaPremiumSystem {
                         put("friendCode", resolvedCode)
                         put("name", targetName.ifBlank { "Listener #$resolvedCode" })
                         put("specialTag", cleanTag)
+                        put("giftNote", giftNote.trim().take(240))
+                        put("giftId", nowTs)
+                        put("giftFrom", senderName)
                         put("lifetime", true)
-                        put("grantedAt", System.currentTimeMillis())
+                        put("grantedAt", nowTs)
                         put("grantedBy", NovaCloudHub.getCurrentUser()?.email ?: "admin")
                     }
                     if (resolvedUid.isNotBlank()) {
@@ -1483,6 +1852,21 @@ object NovaPremiumSystem {
         }
         col.addView(etCustomTag)
 
+        // Personal Greeting Card Note Input (shows on recipient's animated Gift Card!)
+        val etGiftNote = EditText(activity).apply {
+            hint = "Personal Gift Card Note (shown with animation on their phone)"
+            setHintTextColor(Color.parseColor("#6D7485"))
+            setTextColor(Color.WHITE); textSize = 12.8f; maxLines = 3
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat(); setColor(SOLID_CARD); setStroke(dp(1), Color.parseColor("#3538BDF8"))
+            }
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        }
+        col.addView(etGiftNote)
+
         // Step 2: Select User (Name + 5-Digit UID)
         col.addView(TextView(activity).apply {
             text = "2. SELECT USER (NAME + 5-DIGIT UID)"
@@ -1517,20 +1901,44 @@ object NovaPremiumSystem {
         }
         col.addView(etSearchUser)
 
-        // Action CTA: Give Premium
-        val btnGrant = TextView(activity).apply {
-            text = "Give Premium (Lifetime)"
-            setTextColor(Color.parseColor("#0B0C10")); textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(GREEN, Color.parseColor("#FACC15"))
-            ).apply { cornerRadius = dp(16).toFloat() }
-            setPadding(dp(14), dp(13), dp(14), dp(13))
+        // Action CTA Row: [Give Premium (Lifetime)]  [Preview Card]
+        val ctaRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12)
             }
         }
-        col.addView(btnGrant)
+        val btnGrant = TextView(activity).apply {
+            text = "Give Premium + Send Card"
+            setTextColor(Color.parseColor("#0B0C10")); textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FACC15"))
+            ).apply { cornerRadius = dp(16).toFloat() }
+            setPadding(dp(12), dp(13), dp(12), dp(13))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f).apply { marginEnd = dp(8) }
+        }
+        val btnPreviewCard = TextView(activity).apply {
+            text = "Preview Card"
+            setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat(); setColor(SOLID_CARD_2); setStroke(dp(1), Color.parseColor("#3838BDF8"))
+            }
+            setPadding(dp(10), dp(13), dp(10), dp(13))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
+            setOnClickListener {
+                showPremiumGiftGreetingCard(
+                    activity = activity,
+                    planTier = selectedPlan,
+                    personalNote = etGiftNote.text.toString(),
+                    fromName = try { WidgetRefreshHelper.resolveFullUserName(activity, PrefsManager(activity)) } catch (_: Throwable) { "Mohammad Arshad" },
+                    specialTag = etCustomTag.text.toString().trim().uppercase(Locale.ENGLISH)
+                )
+            }
+        }
+        ctaRow.addView(btnGrant)
+        ctaRow.addView(btnPreviewCard)
+        col.addView(ctaRow)
 
         // Scrollable Users Directory List (Name + UID + Current Plan Badge)
         val scroll = ScrollView(activity).apply {
@@ -1630,7 +2038,8 @@ object NovaPremiumSystem {
                 targetCode = targetCode,
                 targetName = targetName,
                 planTier = selectedPlan,
-                customSpecialTag = etCustomTag.text.toString()
+                customSpecialTag = etCustomTag.text.toString(),
+                giftNote = etGiftNote.text.toString()
             ) { ok, msg ->
                 Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                 if (ok) {

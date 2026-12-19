@@ -214,16 +214,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchKeepAwake: SwitchCompat
 
     // Redesigned NovaMusic Tab
-    private lateinit var musicRootLinear: LinearLayout
-    private lateinit var ivMusicHeroBanner: ImageView
-    private lateinit var etMusicSearch: EditText
-    private lateinit var btnMusicSearchClear: ImageView
-    private lateinit var tvMusicListHeading: TextView
-    private lateinit var tvMusicStatus: TextView
-    private lateinit var musicListContainer: LinearLayout
-    private lateinit var musicRecentCarousel: LinearLayout
-    private lateinit var tvPhoneMusicBanner: TextView
-    private val musicFilterChips = mutableMapOf<String, Triple<LinearLayout, ImageView, TextView>>()
 
     // Redesigned PDF Library Study Tab (All PDFs / Recent / Favorites — NO Folders)
     private data class PdfLibraryEntry(
@@ -268,7 +258,6 @@ class MainActivity : AppCompatActivity() {
     private var cloudSyncDebounceRunnable: Runnable? = null
     private var pyqCloudSyncedOnce = false
     private var friendZoneInited = false
-    private var legacyFullPlayerStyled = false
     private var lastOverlayStyledState: Boolean? = null
     private var lastGoalStyledMin: Int = -1
     private var lastModeBadgeStyled: Boolean? = null
@@ -329,7 +318,6 @@ class MainActivity : AppCompatActivity() {
     private var scratchpadOverlay: FrameLayout? = null
     private var refreshScratchpadFn: (() -> Unit)? = null
     private var refreshSettingsFormulaCountsFn: (() -> Unit)? = null
-    private var tvFullTastePill: TextView? = null
     private var pendingFormulaSubject: String = "Physics"
     private var pendingSharedPyqDeepLink: Pair<String, String>? = null
 
@@ -338,8 +326,6 @@ class MainActivity : AppCompatActivity() {
     private var pyqReaderOverlay: FrameLayout? = null
     private var refreshPyqFn: (() -> Unit)? = null
     // System gamification removed cleanly in OMEGA-22
-    private var prismTransitionView: NovaPulsePrismOverlay? = null
-    private var vinylPulseAnimator: ObjectAnimator? = null
     private var selectLiveHubSectionFn: ((Int) -> Unit)? = null
     private var refreshLiveHubFn: (() -> Unit)? = null
     private var tvMusicLiveRoomBadge: TextView? = null
@@ -363,20 +349,10 @@ class MainActivity : AppCompatActivity() {
     private val ownerHomeSyncListener: () -> Unit = {
         if (uiInitialized && !isFinishing && !isDestroyed && !mainAppSuspendedForMusic) {
             refreshMusicStatsAndCarousels(force = true)
-            tvFullTastePill?.text = NovaSpotifyTasteEngine.getTasteBadgeText(this)
-            updateSleepTimerPill()
         }
     }
 
     // Dedicated Full-Screen Collection Page Overlay
-    private var collectionOverlay: FrameLayout? = null
-    private var collectionRootLinear: LinearLayout? = null
-    private var ivCollectionHero: ImageView? = null
-    private var tvCollectionTitle: TextView? = null
-    private var tvCollectionSubtitle: TextView? = null
-    private var collectionTracksContainer: LinearLayout? = null
-    private var activeCollectionKey: String? = null
-    private var activeCollectionTracks: List<NovaTrack> = emptyList()
 
     // Mini-Player & Redesigned Solid Full-Screen Player Overlay
     private lateinit var miniPlayerBar: LinearLayout
@@ -387,24 +363,6 @@ class MainActivity : AppCompatActivity() {
     private var miniLoadingSpinner: ProgressBar? = null
 
     private lateinit var fullPlayerOverlay: FrameLayout
-    private lateinit var fullPlayerCard: View
-    private lateinit var tvFullPlayerBadge: TextView
-    private lateinit var btnFullPlayerLike: TextView
-    private lateinit var ivFullPlayerArt: ImageView
-    private lateinit var tvFullPlayerTitle: TextView
-    private lateinit var tvFullPlayerArtist: TextView
-    private lateinit var seekFullMusic: SeekBar
-    private lateinit var tvFullElapsed: TextView
-    private lateinit var tvFullTotal: TextView
-    private lateinit var btnFullShuffle: TextView
-    private lateinit var btnFullPlayPause: ImageView
-    private lateinit var btnFullRepeat: TextView
-    private lateinit var btnFullAutoNext: TextView
-    private var btnFullDownloadDevice: LinearLayout? = null
-    private var btnFullUpNext: TextView? = null
-    private var btnFullSleepTimer: TextView? = null
-    private var btnFullSoundFx: TextView? = null
-    private var fullLoadingPill: LinearLayout? = null
 
     // Legacy Study Views (bound for XML compatibility + synced with Settings/Sidebar tools)
     private lateinit var tvStudyLastPdfTitle: TextView
@@ -445,31 +403,11 @@ class MainActivity : AppCompatActivity() {
     private var selectedSubject = "ALL"
     private var pickingMode = "study_gif"
     private var pendingExamMillis: Long = 0L
-    private data class TrackRowHolder(
-        val trackId: String,
-        val row: LinearLayout,
-        val titleTv: TextView,
-        val playBtn: ImageView,
-        val spinner: ProgressBar,
-        val eqIcon: ImageView
-    )
 
-    private val musicRowHolders = LinkedHashMap<String, TrackRowHolder>()
-    private val collectionRowHolders = LinkedHashMap<String, TrackRowHolder>()
 
-    private var currentTrackList: MutableList<NovaTrack> = mutableListOf()
     private var localSongsCache: List<NovaTrack> = emptyList()
-    private var userSeekingMusic = false
-    private var activeMusicFilter = "ALL"
 
     // Instagram-style Endless Song Feed state
-    private var endlessFeedBatchIndex = 0
-    private var endlessSearchPage = 1
-    private var activeSearchQuery = ""
-    private var isFetchingEndlessBatch = false
-    private var endlessFooterPill: LinearLayout? = null
-    private var endlessFooterText: TextView? = null
-    private var endlessFooterSpinner: ProgressBar? = null
 
     // Premium Welcome Hero + Sidebar Dynamic Stats refs
     private var tvHomeGreetingPill: TextView? = null
@@ -491,7 +429,6 @@ class MainActivity : AppCompatActivity() {
     private var lastCountdownCacheKey = ""
     private var cachedCountdownRing: Bitmap? = null
     private var lastCarouselSignature = ""
-    private var lastPlayingRowKey = ""
     private var lastExamSheetSignature = ""
     private var lastPdfListSignature = ""
     @Volatile
@@ -505,7 +442,6 @@ class MainActivity : AppCompatActivity() {
     private var widgetGalleryBuilt = false
     private var settingsEnhancedBuilt = false
     private var sidebarEnhancedBuilt = false
-    private var musicFeedInitialized = false
     private var pdfVisibleLimit = 20
     private var cachedStatusBarTop = 0
     private var fullAppBooted = false
@@ -552,8 +488,7 @@ class MainActivity : AppCompatActivity() {
         syncSettingsQuickSwitches()
         if (enabled) {
             silenceAllNonMusicServicesAndAlarms()
-            mainHandler.removeCallbacks(musicSeekTicker)
-            mainHandler.removeCallbacks(inboxTimerTicker)
+                mainHandler.removeCallbacks(inboxTimerTicker)
             Toast.makeText(this, "Only Music Mode ON — Sirf NovaMusic chalega (0% Lag)", Toast.LENGTH_LONG).show()
             switchTab(2)
         } else {
@@ -567,7 +502,6 @@ class MainActivity : AppCompatActivity() {
         if (fullAppBooted) return
         fullAppBooted = true
         safeRun("seedPdfLib") { seedLastPdfIntoLibraryIfNeeded() }
-        safeRun("mockupMusic") { buildMockupNovaMusicUi() }
         safeRun("flushCards") {
             applyFlushHomeCards()
             upgradeHomeWelcomeAndOverlayUi()
@@ -766,43 +700,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val musicSeekTicker = object : Runnable {
-        override fun run() {
-            if (!uiInitialized) return
-            if (NovaMusicEngine.isPlaying && !userSeekingMusic && fullPlayerOverlay.visibility == View.VISIBLE) {
-                val pos = NovaMusicEngine.getCurrentPositionMs()
-                val dur = NovaMusicEngine.getDurationMs().coerceAtLeast(1)
-                seekFullMusic.max = dur
-                seekFullMusic.progress = pos.coerceIn(0, dur)
-                tvFullElapsed.text = formatMs(pos)
-                tvFullTotal.text = formatMs(dur)
-                updateSleepTimerPill()
-            }
-            if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
-                mainHandler.postDelayed(this, 750L)
-            }
-        }
-    }
-
     private val novaMusicListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
         runOnUiThread {
             if (!uiInitialized || isFinishing || isDestroyed) return@runOnUiThread
             if (mainAppSuspendedForMusic) return@runOnUiThread // 0% Lag: main app suspended while NovaMusic is open!
             safeRun("musicListener") {
                 updateAllPlayerViews(track, playing)
-                val rowKey = "${track?.id}_${playing}_${NovaMusicEngine.isLoading}"
-                if (rowKey != lastPlayingRowKey) {
-                    lastPlayingRowKey = rowKey
-                    // O(1) Zero-Lag in-place row update (NO removeAllViews() stutter when tapping Play!)
-                    patchTrackRowsInPlace(musicRowHolders, track?.id, playing, NovaMusicEngine.isLoading)
-                    if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey != null) {
-                        patchTrackRowsInPlace(collectionRowHolders, track?.id, playing, NovaMusicEngine.isLoading)
-                    }
-                }
-                if (playing && fullPlayerOverlay.visibility == View.VISIBLE) {
-                    mainHandler.removeCallbacks(musicSeekTicker)
-                    mainHandler.post(musicSeekTicker)
-                }
             }
         }
     }
@@ -865,25 +768,16 @@ class MainActivity : AppCompatActivity() {
                 "liked_card_bg" -> {
                     customArtPrefs().edit().putString("liked_card_bg", uri.toString()).apply()
                     refreshMusicStatsAndCarousels(force = true)
-                    if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey == "LIKED") {
-                        refreshActiveCollectionContent()
-                    }
                     Toast.makeText(this, "Liked Card photo updated", Toast.LENGTH_SHORT).show()
                 }
                 "fav_card_bg" -> {
                     customArtPrefs().edit().putString("fav_card_bg", uri.toString()).apply()
                     refreshMusicStatsAndCarousels(force = true)
-                    if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey == "FAVOURITES") {
-                        refreshActiveCollectionContent()
-                    }
                     Toast.makeText(this, "Favourites Card photo updated", Toast.LENGTH_SHORT).show()
                 }
                 "offline_card_bg" -> {
                     customArtPrefs().edit().putString("offline_card_bg", uri.toString()).apply()
                     refreshMusicStatsAndCarousels(force = true)
-                    if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey == "OFFLINE") {
-                        refreshActiveCollectionContent()
-                    }
                     Toast.makeText(this, "Offline Card photo updated", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -1156,6 +1050,7 @@ class MainActivity : AppCompatActivity() {
 
         try {
             setContentView(R.layout.activity_main)
+            window.setBackgroundDrawable(null)
         } catch (t: Throwable) {
             showFatalCrashScreen("setContentView", t)
             return
@@ -1167,6 +1062,9 @@ class MainActivity : AppCompatActivity() {
 
         try {
             bindViews()
+            // Free 120+ unused legacy XML child views immediately so RAM & Measure/Layout stay Telegram-light!
+            (tabMusic as? ViewGroup)?.removeAllViews()
+            (fullPlayerOverlay as? ViewGroup)?.removeAllViews()
             uiInitialized = true
         } catch (t: Throwable) {
             showFatalCrashScreen("bindViews", t)
@@ -1202,7 +1100,6 @@ class MainActivity : AppCompatActivity() {
         if (!onlyMusicBoot) {
             fullAppBooted = true
             bgUiExecutor.execute { try { seedLastPdfIntoLibraryIfNeeded() } catch (_: Throwable) {} }
-            safeRun("mockupMusic") { buildMockupNovaMusicUi() }
             safeRun("flushCards") {
                 applyFlushHomeCards()
                 upgradeHomeWelcomeAndOverlayUi()
@@ -1212,7 +1109,6 @@ class MainActivity : AppCompatActivity() {
             safeRun("artwork") { loadAppArtwork() }
         } else {
             // Only Music Mode: keep legacy music views safely initialized without heavy home/widget/weather load!
-            safeRun("mockupMusic") { buildMockupNovaMusicUi() }
             safeRun("silenceNonMusic") { silenceAllNonMusicServicesAndAlarms() }
         }
 
@@ -1317,6 +1213,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!uiInitialized) return
+        unlockHighRefreshRate()
         if (isOnlyMusicModeEnabled()) {
             if (currentTab != 2) switchTab(2)
             return
@@ -1348,8 +1245,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
-            mainHandler.removeCallbacks(musicSeekTicker)
-            mainHandler.post(musicSeekTicker)
         }
     }
 
@@ -1358,7 +1253,6 @@ class MainActivity : AppCompatActivity() {
             try { unregisterReceiver(livePowerStateReceiver) } catch (_: Throwable) {}
             powerReceiverRegistered = false
         }
-        mainHandler.removeCallbacks(musicSeekTicker)
         mainHandler.removeCallbacks(inboxTimerTicker)
         super.onPause()
     }
@@ -1492,19 +1386,6 @@ class MainActivity : AppCompatActivity() {
         btnMiniPlayPause = findViewById(R.id.btnMiniPlayPause)
 
         fullPlayerOverlay = findViewById(R.id.fullPlayerOverlay)
-        fullPlayerCard = findViewById(R.id.fullPlayerCard)
-        tvFullPlayerBadge = findViewById(R.id.tvFullPlayerBadge)
-        btnFullPlayerLike = findViewById(R.id.btnFullPlayerLike)
-        ivFullPlayerArt = findViewById(R.id.ivFullPlayerArt)
-        tvFullPlayerTitle = findViewById(R.id.tvFullPlayerTitle)
-        tvFullPlayerArtist = findViewById(R.id.tvFullPlayerArtist)
-        seekFullMusic = findViewById(R.id.seekFullMusic)
-        tvFullElapsed = findViewById(R.id.tvFullElapsed)
-        tvFullTotal = findViewById(R.id.tvFullTotal)
-        btnFullShuffle = findViewById(R.id.btnFullShuffle)
-        btnFullPlayPause = findViewById(R.id.btnFullPlayPause)
-        btnFullRepeat = findViewById(R.id.btnFullRepeat)
-        btnFullAutoNext = findViewById(R.id.btnFullAutoNext)
 
         tvStudyLastPdfTitle = findViewById(R.id.tvStudyLastPdfTitle)
         btnModeBoard = findViewById(R.id.btnModeBoard)
@@ -2071,123 +1952,6 @@ class MainActivity : AppCompatActivity() {
 
     // ================= 90HZ SMOOTH SCROLL & FLUSH ROUNDED CORNERS =================
 
-    private class NeonBorderDrawable(
-        private val radiusPx: Float,
-        private val strokePx: Float,
-        private val startColor: Int,
-        private val endColor: Int
-    ) : Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokePx
-        }
-        private val rectF = RectF()
-        private var cachedW = -1
-        private var cachedH = -1
-
-        override fun onBoundsChange(bounds: Rect) {
-            super.onBoundsChange(bounds)
-            val w = bounds.width()
-            val h = bounds.height()
-            if (w <= 0 || h <= 0) return
-            if (w != cachedW || h != cachedH) {
-                cachedW = w
-                cachedH = h
-                val half = strokePx / 2f
-                rectF.set(
-                    bounds.left + half,
-                    bounds.top + half,
-                    bounds.right - half,
-                    bounds.bottom - half
-                )
-                paint.shader = LinearGradient(
-                    bounds.left.toFloat(), bounds.top.toFloat(),
-                    bounds.right.toFloat(), bounds.bottom.toFloat(),
-                    startColor, endColor, Shader.TileMode.CLAMP
-                )
-            }
-        }
-
-        override fun draw(canvas: Canvas) {
-            if (cachedW <= 0 || cachedH <= 0) {
-                onBoundsChange(bounds)
-                if (cachedW <= 0 || cachedH <= 0) return
-            }
-            canvas.drawRoundRect(rectF, radiusPx, radiusPx, paint)
-        }
-
-        override fun setAlpha(alpha: Int) {
-            paint.alpha = alpha
-        }
-
-        override fun setColorFilter(cf: ColorFilter?) {
-            paint.colorFilter = cf
-        }
-
-        @Suppress("OVERRIDE_DEPRECATION")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    }
-
-    /**
-     * Minimal, Calm 2dp Top Shimmer Hairline (ONLY fires quietly on async search/mix fetches — zero heavy flash!)
-     */
-    private class NovaPulsePrismOverlay(context: Context) : View(context) {
-        private var pulsePhase = 0f
-        private var pulseActive = false
-        private var pulseAnim: ValueAnimator? = null
-        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.style = Paint.Style.FILL
-        }
-
-        init {
-            isClickable = false
-            isFocusable = false
-            setLayerType(LAYER_TYPE_HARDWARE, null)
-        }
-
-        fun fireTabPrismSweep(accentColor: Int) {
-            // Intentionally calm: tab switches use a gentle 150ms fade+lift with zero full-screen flash!
-        }
-
-        fun firePulseWave(durationMs: Long = 520L) {
-            pulseAnim?.cancel()
-            pulseActive = true
-            pulseAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = durationMs
-                interpolator = DecelerateInterpolator()
-                addUpdateListener {
-                    pulsePhase = it.animatedValue as Float
-                    invalidate()
-                }
-                start()
-            }
-            postDelayed({
-                if (pulsePhase >= 0.98f) {
-                    pulseActive = false
-                    invalidate()
-                }
-            }, durationMs + 30L)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            if (!pulseActive || pulsePhase >= 0.99f) return
-            val w = width.toFloat()
-            if (w <= 0f) return
-            val hBar = 2.2f * resources.displayMetrics.density
-            val alpha = ((1f - pulsePhase) * 185f).toInt().coerceIn(0, 185)
-            val headX = w * pulsePhase
-            val tailX = (headX - w * 0.35f).coerceAtLeast(0f)
-            barPaint.shader = LinearGradient(
-                tailX, 0f, headX.coerceAtLeast(tailX + 8f), 0f,
-                intArrayOf(Color.TRANSPARENT, Color.argb(alpha, 56, 189, 248), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.7f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRect(tailX, 0f, headX, hBar, barPaint)
-        }
-    }
-
     private val sharedOutlineCache = HashMap<Int, ViewOutlineProvider>()
 
     private fun getSharedRoundedOutline(cornerDp: Int): ViewOutlineProvider =
@@ -2228,20 +1992,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun unlockHighRefreshRate() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val activeDisplay = display ?: return
+        try {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            if (activeDisplay != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 val current = activeDisplay.mode
                 val bestMode = activeDisplay.supportedModes
                     .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
                     .maxByOrNull { it.refreshRate }
-                if (bestMode != null && bestMode.refreshRate > current.refreshRate) {
-                    window.attributes = window.attributes.apply {
-                        preferredDisplayModeId = bestMode.modeId
+                // Smart Adaptive Refresh: stays 60Hz cleanly on 60Hz screens, unlocks 90/120/144Hz on high-Hz screens!
+                if (bestMode != null && bestMode.refreshRate > 61f) {
+                    val lp = window.attributes
+                    if (lp.preferredDisplayModeId != bestMode.modeId || lp.preferredRefreshRate != bestMode.refreshRate) {
+                        lp.preferredDisplayModeId = bestMode.modeId
+                        lp.preferredRefreshRate = bestMode.refreshRate
+                        window.attributes = lp
                     }
                 }
-            } catch (_: Throwable) {
             }
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && uiInitialized) {
+            unlockHighRefreshRate()
         }
     }
 
@@ -2276,94 +2051,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Attaches a smooth dark-scrimmed photo backdrop to any Home card if its drawable PNG exists in drawable-nodpi
-     */
-    private fun attachPhotoBackdropToCard(cardView: View?, drawableName: String, cornerDp: Int = 18) {
-        val vg = cardView as? ViewGroup ?: return
-        val resId = resources.getIdentifier(drawableName, "drawable", packageName)
-        if (resId == 0) return
-        if (vg.findViewWithTag<View>("card_photo_bg_$drawableName") != null) return
-
-        applyFlushRoundedCard(vg, cornerDp = cornerDp, zeroPadding = false)
-        if (vg is FrameLayout) {
-            val bgImg = ImageView(this).apply {
-                tag = "card_photo_bg_$drawableName"
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                scaleType = ImageView.ScaleType.CENTER_CROP
-            }
-            val scrim = View(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.parseColor("#99030A18"), Color.parseColor("#CC030A18"))
-                )
-            }
-            vg.addView(bgImg, 0)
-            vg.addView(scrim, 1)
-            loadArtSafe(bgImg, null, resId, 640, 360, rgb565 = true)
-        } else {
-            // Wrap LinearLayout card content inside a clean FrameLayout backdrop without changing parent order
-            val parent = vg.parent as? ViewGroup ?: return
-            val idx = parent.indexOfChild(vg)
-            val lp = vg.layoutParams
-            parent.removeViewAt(idx)
-
-            val frame = FrameLayout(this).apply {
-                layoutParams = lp
-                tag = "card_photo_bg_$drawableName"
-            }
-            applyFlushRoundedCard(frame, cornerDp = cornerDp, zeroPadding = true)
-
-            val bgImg = ImageView(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                scaleType = ImageView.ScaleType.CENTER_CROP
-            }
-            val scrim = View(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Color.parseColor("#CC040B1B"), Color.parseColor("#88040B1B"))
-                )
-            }
-            vg.background = null
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) vg.foreground = null
-            vg.layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT
-            )
-            frame.addView(bgImg)
-            frame.addView(scrim)
-            frame.addView(vg)
-            parent.addView(frame, idx)
-            loadArtSafe(bgImg, null, resId, 680, 340, rgb565 = true)
-        }
-    }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun applyTactileSpring(target: View, scaleDown: Float = 0.96f) {
         target.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    v.animate().scaleX(scaleDown).scaleY(scaleDown).alpha(0.92f).setDuration(80L)
+                    v.animate().cancel()
+                    v.animate().scaleX(scaleDown).scaleY(scaleDown).setDuration(55L)
                         .setInterpolator(DecelerateInterpolator()).start()
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(155L)
-                        .setInterpolator(OvershootInterpolator(2.0f)).start()
+                MotionEvent.ACTION_UP -> {
+                    v.animate().cancel()
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(115L)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.animate().cancel()
+                    v.scaleX = 1f
+                    v.scaleY = 1f
                 }
             }
             false
@@ -2581,15 +2287,13 @@ class MainActivity : AppCompatActivity() {
 
         override fun draw(canvas: Canvas) {
             if (rect.width() <= 0f || rect.height() <= 0f) return
-            canvas.save()
-            canvas.clipPath(cachedClipPath)
-            canvas.drawRect(rect, basePaint)
-            canvas.drawRect(rect, glowSkyPaint)
-            canvas.drawRect(rect, glowLavPaint)
+            // Pure GPU drawRoundRect (0% stencil clipPath penalty on 60Hz-144Hz GPUs!)
+            canvas.drawRoundRect(rect, cornerPx, cornerPx, basePaint)
+            canvas.drawRoundRect(rect, cornerPx, cornerPx, glowSkyPaint)
+            canvas.drawRoundRect(rect, cornerPx, cornerPx, glowLavPaint)
             if (cachedDotPts.isNotEmpty()) {
                 canvas.drawPoints(cachedDotPts, dotPaint)
             }
-            canvas.restore()
             canvas.drawRoundRect(rimRect, cornerPx, cornerPx, rimPaint)
         }
 
@@ -2870,7 +2574,7 @@ class MainActivity : AppCompatActivity() {
                     cornerRadius = dp(28).toFloat()
                     setStroke(dp(1), Color.parseColor("#42BAE6FD"))
                 }
-                capsule.elevation = dp(14).toFloat()
+                capsule.elevation = 0f
             }
 
             // Left Circular Menu Icon
@@ -2977,18 +2681,7 @@ class MainActivity : AppCompatActivity() {
 
         // 1. Zero-waste startup: PYQ cloud sync deferred lazily until user opens PYQ tab or Admin!
 
-        // 2. Attach Prism Wave Transition Overlay cleanly above tabs (non-blocking)
-        if (prismTransitionView == null) {
-            val prism = NovaPulsePrismOverlay(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            }
-            val insertBeforeIdx = rootFrame.indexOfChild(sidebarBackdrop).coerceAtLeast(0)
-            rootFrame.addView(prism, insertBeforeIdx)
-            prismTransitionView = prism
-        }
+        // Zero idle overlay views above tabs -> max FPS on 60Hz-144Hz!
 
         // 3. True Floating Translucent Smoked-Glass 5-Tab Footer (Identical Polish to NovaMusic in Sky-Blue!)
         val navHome = findViewById<View>(R.id.navHome)
@@ -3019,7 +2712,7 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = dp(28).toFloat()
                 setStroke(dp(1), Color.parseColor("#38FFFFFF"))
             }
-            bar.elevation = dp(14).toFloat()
+            bar.elevation = 0f
         }
 
         // Style all 5 top Sky-Blue indicator bars cleanly
@@ -3042,50 +2735,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateCenterVinylAnimation(playing: Boolean) {
-        vinylPulseAnimator?.cancel()
-        vinylPulseAnimator = null
-    }
 
-    /**
-     * Brand-New Glowing Audio Progress Slider (SeekBar) for Full-Screen Music Player
-     */
-    private fun stylePremiumMusicSlider() {
-        try {
-            val trackBg = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(4).toFloat()
-                setColor(Color.parseColor("#3894A3B8"))
-                setSize(-1, dp(6))
-            }
-            val progressFill = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#818CF8"), Color.parseColor("#FDE047"))
-            ).apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(4).toFloat()
-                setSize(-1, dp(6))
-            }
-            val progressClip = ClipDrawable(progressFill, Gravity.START, ClipDrawable.HORIZONTAL)
-            val layers = LayerDrawable(arrayOf(trackBg, progressClip)).apply {
-                setId(0, android.R.id.background)
-                setId(1, android.R.id.progress)
-            }
-            val glowingThumb = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.WHITE, Color.parseColor("#7DD3FC"))
-            ).apply {
-                shape = GradientDrawable.OVAL
-                setSize(dp(18), dp(18))
-                setStroke(dp(2), Color.parseColor("#FDE047"))
-            }
-            seekFullMusic.progressDrawable = layers
-            seekFullMusic.thumb = glowingThumb
-            seekFullMusic.splitTrack = false
-            seekFullMusic.setPadding(dp(10), dp(6), dp(10), dp(6))
-        } catch (_: Throwable) {
-        }
-    }
     // ================= REDESIGNED STUDY TAB: SLEEK PDF READER LIBRARY =================
 
     private fun getPdfLibraryPrefs() = getSharedPreferences("novapulse_pdf_library_v1", Context.MODE_PRIVATE)
@@ -3990,18 +3640,6 @@ class MainActivity : AppCompatActivity() {
     }
     // ================= MOCKUP-EXACT NOVAMUSIC UI =================
 
-    private fun buildMockupNovaMusicUi() {
-        // Ultra-Opt: NovaSpotifyMusicUi handles Tab 2 exclusively — zero dead legacy view inflation at startup!
-        musicRootLinear = LinearLayout(this)
-        ivMusicHeroBanner = ImageView(this)
-        etMusicSearch = EditText(this)
-        btnMusicSearchClear = ImageView(this)
-        tvMusicListHeading = TextView(this)
-        tvMusicStatus = TextView(this)
-        musicListContainer = LinearLayout(this)
-        musicRecentCarousel = LinearLayout(this)
-        tvPhoneMusicBanner = TextView(this)
-    }
 
     private fun makeSectionHeader(
         titleText: String,
@@ -4053,306 +3691,14 @@ class MainActivity : AppCompatActivity() {
         row.addView(actionWrap)
         return Triple(tvTitle, tvAction, row)
     }
-    // ================= DEDICATED COLLECTION PAGE OVERLAY =================
-
-    private fun buildCollectionOverlayPage() {
-        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return
-        if (collectionOverlay != null) return
-
-        val overlay = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.parseColor("#FF040B18"))
-            visibility = View.GONE
-            isClickable = true
-            isFocusable = true
-        }
-
-        val scroll = ScrollView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            isVerticalScrollBarEnabled = false
-            isSmoothScrollingEnabled = true
-            overScrollMode = View.OVER_SCROLL_NEVER
-        }
-
-        val inner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            setPadding(dp(14), dp(16), dp(14), dp(28))
-        }
-
-        val topRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
-        }
-        val btnBack = makeCircleVectorBtn("back", Color.WHITE) { closeCollectionPage() }
-        val lblTop = TextView(this).apply {
-            text = "COLLECTION"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            letterSpacing = 0.14f
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(40)
-            }
-        }
-        topRow.addView(btnBack)
-        topRow.addView(lblTop)
-        inner.addView(topRow)
-
-        val heroCard = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(176)).apply {
-                topMargin = dp(10)
-            }
-        }
-        applyFlushRoundedCard(heroCard, cornerDp = 20)
-
-        val heroImg = ImageView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            scaleType = ImageView.ScaleType.CENTER_CROP
-        }
-        val heroScrim = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#33040B18"), Color.parseColor("#E6040B18"))
-            )
-        }
-        val heroMeta = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.BOTTOM
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-        }
-        val tvTitle = TextView(this).apply {
-            text = "Liked Songs"
-            setTextColor(Color.WHITE)
-            textSize = 22f
-            setTypeface(null, Typeface.BOLD)
-        }
-        val tvSub = TextView(this).apply {
-            text = "0 Tracks • Auto-saved for offline"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 11.5f
-            setPadding(0, dp(2), 0, dp(10))
-        }
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val btnPlayAll = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
-            ).apply { cornerRadius = dp(20).toFloat() }
-            setPadding(dp(16), dp(8), dp(18), dp(8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)).apply {
-                marginEnd = dp(10)
-            }
-            setOnClickListener {
-                if (activeCollectionTracks.isNotEmpty()) {
-                    NovaMusicEngine.shuffleEnabled = false
-                    NovaMusicEngine.playFromQueue(this@MainActivity, activeCollectionTracks, 0)
-                } else {
-                    Toast.makeText(this@MainActivity, "No songs inside this collection yet", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        btnPlayAll.addView(ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) }
-            setImageResource(R.drawable.ic_play)
-            setColorFilter(Color.WHITE)
-        })
-        btnPlayAll.addView(TextView(this).apply {
-            text = "Play All"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-        })
-
-        val btnShuffleAll = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#CC08152C"))
-                setStroke(dp(1), Color.parseColor("#88FDE047"))
-            }
-            setPadding(dp(14), dp(8), dp(16), dp(8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36))
-            setOnClickListener {
-                if (activeCollectionTracks.isNotEmpty()) {
-                    NovaMusicEngine.shuffleEnabled = true
-                    NovaMusicEngine.playFromQueue(this@MainActivity, activeCollectionTracks, activeCollectionTracks.indices.random())
-                } else {
-                    Toast.makeText(this@MainActivity, "No songs inside this collection yet", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        btnShuffleAll.addView(makeVectorIcon("shuffle", 14, Color.parseColor("#FDE047")).apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-        })
-        btnShuffleAll.addView(TextView(this).apply {
-            text = "Shuffle"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-        })
-
-        btnRow.addView(btnPlayAll)
-        btnRow.addView(btnShuffleAll)
-        heroMeta.addView(tvTitle)
-        heroMeta.addView(tvSub)
-        heroMeta.addView(btnRow)
-
-        heroCard.addView(heroImg)
-        heroCard.addView(heroScrim)
-        heroCard.addView(heroMeta)
-        inner.addView(heroCard)
-
-        val tracksContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-        inner.addView(tracksContainer)
-
-        scroll.addView(inner)
-        overlay.addView(scroll)
-
-        val fullIdx = rootFrame.indexOfChild(fullPlayerOverlay).coerceAtLeast(0)
-        rootFrame.addView(overlay, fullIdx)
-
-        collectionOverlay = overlay
-        collectionRootLinear = inner
-        ivCollectionHero = heroImg
-        tvCollectionTitle = tvTitle
-        tvCollectionSubtitle = tvSub
-        collectionTracksContainer = tracksContainer
-    }
-
     private fun openCollectionPage(key: String) {
-        if (collectionOverlay == null) {
-            buildCollectionOverlayPage()
-            if (cachedStatusBarTop > 0) {
-                collectionRootLinear?.let { cr ->
-                    cr.setPadding(cr.paddingLeft, dp(16) + cachedStatusBarTop, cr.paddingRight, cr.paddingBottom)
-                }
-            }
-        }
-        val overlay = collectionOverlay ?: return
-        activeCollectionKey = key
-        refreshActiveCollectionContent()
-
-        if (overlay.visibility != View.VISIBLE) {
-            overlay.visibility = View.VISIBLE
-            overlay.translationX = resources.displayMetrics.widthPixels * 0.25f
-            overlay.alpha = 0f
-            overlay.animate()
-                .translationX(0f)
-                .alpha(1f)
-                .setDuration(210L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
-        }
+        currentTab = 2
+        ensureFriendZoneInitialized()
+        setMainAppSuspendedForMusic(true)
+        ensureSpotifyMusicUi()?.openLibrarySection(key)
+        updateMiniPlayerVisibility()
     }
 
-    private fun refreshActiveCollectionContent() {
-        val key = activeCollectionKey ?: return
-        val tracks: List<NovaTrack>
-        val title: String
-        val subSuffix: String
-        val fixedHeroRes: Int
-
-        when (key) {
-            "LIKED" -> {
-                tracks = prefs.getLikedTracks()
-                title = "Liked Songs"
-                subSuffix = "Your favourite heart-saved tracks"
-                fixedHeroRes = R.drawable.img_music_cover_default
-            }
-            "FAVOURITES" -> {
-                tracks = prefs.getRecentTracks()
-                title = "Favourites & Recent"
-                subSuffix = "Recently played tracks"
-                fixedHeroRes = R.drawable.img_mix_card_bg
-            }
-            "OFFLINE" -> {
-                val map = LinkedHashMap<String, NovaTrack>()
-                prefs.getRecentTracks().filter { NovaMusicEngine.isTrackCachedOffline(this, it) }.forEach { map[it.id] = it }
-                localSongsCache.forEach { map[it.id] = it }
-                tracks = map.values.toList()
-                title = "Offline Ready Songs"
-                subSuffix = "Saved MP3 & Local Phone Library"
-                fixedHeroRes = R.drawable.img_weather_card_bg
-            }
-            "LOCAL" -> {
-                tracks = localSongsCache
-                title = "Phone Music Library"
-                subSuffix = "Stored on your device"
-                fixedHeroRes = R.drawable.img_hero_banner
-            }
-            else -> {
-                val map = LinkedHashMap<String, NovaTrack>()
-                prefs.getRecentTracks().forEach { map[it.id] = it }
-                localSongsCache.forEach { map[it.id] = it }
-                tracks = map.values.toList()
-                title = "All Your Songs"
-                subSuffix = "Local & Offline Library"
-                fixedHeroRes = R.drawable.img_music_cover_default
-            }
-        }
-
-        val customArtKey = when (key) {
-            "LIKED" -> "liked_card_bg"
-            "FAVOURITES" -> "fav_card_bg"
-            "OFFLINE" -> "offline_card_bg"
-            else -> null
-        }
-        val customArtUri = customArtKey?.let { customArtPrefs().getString(it, null) }
-        activeCollectionTracks = tracks
-        tvCollectionTitle?.text = title
-        tvCollectionSubtitle?.text = "${tracks.size} Tracks • $subSuffix"
-        ivCollectionHero?.let { loadArtSafe(it, customArtUri, fixedHeroRes, 760, 420) }
-        collectionTracksContainer?.let { renderTrackRowsInto(it, tracks, limit = 100, holderMap = collectionRowHolders) }
-    }
-
-    private fun closeCollectionPage() {
-        val overlay = collectionOverlay ?: return
-        if (overlay.visibility != View.VISIBLE) return
-        overlay.animate()
-            .translationX(resources.displayMetrics.widthPixels * 0.25f)
-            .alpha(0f)
-            .setDuration(165L)
-            .withEndAction {
-                overlay.visibility = View.GONE
-                activeCollectionKey = null
-            }
-            .start()
-    }
     // ================= MINI-PLAYER & REDESIGNED FULL-SCREEN PLAYER =================
 
     @SuppressLint("ClickableViewAccessibility")
@@ -4365,7 +3711,7 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = dp(20).toFloat()
             setStroke(dp(1), Color.parseColor("#3ABAE6FD"))
         }
-        miniPlayerBar.elevation = dp(10).toFloat()
+        miniPlayerBar.elevation = 0f
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             miniPlayerBar.foreground = null
         }
@@ -4478,339 +3824,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Complete Redesign of Full-Screen Music Player (Solid Deep Midnight Canvas — ZERO bleed-through!)
-     */
-    private fun redesignFullPlayerOverlay() {
-        fullPlayerOverlay.setBackgroundColor(Color.parseColor("#FF030815"))
-        fullPlayerOverlay.isClickable = true
-        fullPlayerOverlay.isFocusable = true
-
-        fullPlayerCard.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(
-                Color.parseColor("#FF0D234A"),
-                Color.parseColor("#FF061126"),
-                Color.parseColor("#FF030814")
-            )
-        )
-
-        findViewById<View>(R.id.btnFullPlayerClose)?.let { closeBtn ->
-            closeBtn.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#CC0A1C3A"))
-                setStroke(dp(1), Color.parseColor("#8838BDF8"))
-            }
-            if (closeBtn is TextView) {
-                closeBtn.text = "⌄"
-                closeBtn.textSize = 20f
-                closeBtn.setTextColor(Color.WHITE)
-            }
-            applyTactileSpring(closeBtn, 0.92f)
-        }
-        btnFullPlayerLike.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#CC141B35"))
-            setStroke(dp(1), Color.parseColor("#99F472B6"))
-        }
-        applyTactileSpring(btnFullPlayerLike, 0.90f)
-
-        tvFullPlayerBadge.background = GradientDrawable().apply {
-            cornerRadius = dp(14).toFloat()
-            setColor(Color.parseColor("#2838BDF8"))
-            setStroke(dp(1), Color.parseColor("#5538BDF8"))
-        }
-        tvFullPlayerBadge.setPadding(dp(12), dp(4), dp(12), dp(4))
-        tvFullPlayerBadge.setTextColor(Color.parseColor("#7DD3FC"))
-
-        (ivFullPlayerArt.parent as? View)?.let { artFrame ->
-            artFrame.layoutParams = artFrame.layoutParams.apply {
-                width = dp(272)
-                height = dp(272)
-            }
-            artFrame.elevation = dp(12).toFloat()
-            applyFlushRoundedCard(
-                view = artFrame,
-                cornerDp = 28,
-                startColor = Color.parseColor("#DD38BDF8"),
-                endColor = Color.parseColor("#EEFDE047"),
-                strokeDp = 1.9f,
-                zeroPadding = true
-            )
-        }
-
-        val titleParent = tvFullPlayerArtist.parent as? LinearLayout
-        if (titleParent != null) {
-            if (titleParent.findViewWithTag<View>("full_taste_pill") == null) {
-                val artistIdx = titleParent.indexOfChild(tvFullPlayerArtist)
-                val tastePill = TextView(this).apply {
-                    tag = "full_taste_pill"
-                    text = NovaMusicEngine.getTasteSummaryLabel(this@MainActivity)
-                    setTextColor(Color.parseColor("#BAE6FD"))
-                    textSize = 10.5f
-                    setTypeface(null, Typeface.BOLD)
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(16).toFloat()
-                        setColor(Color.parseColor("#2438BDF8"))
-                        setStroke(dp(1), Color.parseColor("#4D38BDF8"))
-                    }
-                    setPadding(dp(12), dp(4), dp(12), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        topMargin = dp(8)
-                    }
-                }
-                titleParent.addView(tastePill, artistIdx + 1)
-                tvFullTastePill = tastePill
-            }
-
-            if (titleParent.findViewWithTag<View>("full_loading_pill") == null) {
-                val tasteIdx = titleParent.indexOfChild(tvFullTastePill ?: tvFullPlayerArtist)
-                val pill = LinearLayout(this).apply {
-                    tag = "full_loading_pill"
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER
-                    visibility = View.GONE
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(16).toFloat()
-                        setColor(Color.parseColor("#2638BDF8"))
-                        setStroke(dp(1), Color.parseColor("#8838BDF8"))
-                    }
-                    setPadding(dp(12), dp(4), dp(14), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        topMargin = dp(6)
-                    }
-                }
-                pill.addView(ProgressBar(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) }
-                    indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
-                })
-                pill.addView(TextView(this).apply {
-                    text = "Buffering stream..."
-                    setTextColor(Color.parseColor("#7DD3FC"))
-                    textSize = 11f
-                    setTypeface(null, Typeface.BOLD)
-                })
-                titleParent.addView(pill, tasteIdx + 1)
-                fullLoadingPill = pill
-            }
-        }
-
-        // Frosted obsidian glass dock behind main transport controls
-        (btnFullPlayPause.parent as? View)?.let { transportRow ->
-            transportRow.background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#A8091B38"), Color.parseColor("#C4061228"), Color.parseColor("#A8091B38"))
-            ).apply {
-                cornerRadius = dp(32).toFloat()
-                setStroke(dp(1), Color.parseColor("#4A38BDF8"))
-            }
-            transportRow.setPadding(dp(14), dp(10), dp(14), dp(10))
-        }
-
-        btnFullPlayPause.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#2563EB"))
-        ).apply {
-            shape = GradientDrawable.OVAL
-            setStroke(dp(2), Color.parseColor("#FDE047"))
-        }
-        btnFullPlayPause.elevation = dp(8).toFloat()
-        btnFullPlayPause.setColorFilter(Color.WHITE)
-        applyTactileSpring(btnFullPlayPause, 0.90f)
-
-        findViewById<View>(R.id.btnFullPrev)?.let { prev ->
-            prev.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#CC0A1C3A"))
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
-            }
-            applyTactileSpring(prev, 0.92f)
-        }
-        findViewById<View>(R.id.btnFullNext)?.let { nxt ->
-            nxt.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#CC0A1C3A"))
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
-            }
-            applyTactileSpring(nxt, 0.92f)
-        }
-
-        val bottomRow = btnFullAutoNext.parent as? LinearLayout ?: return
-        btnFullAutoNext.background = GradientDrawable().apply {
-            cornerRadius = dp(20).toFloat()
-            setColor(Color.parseColor("#CC0A1B36"))
-            setStroke(dp(1), Color.parseColor("#8838BDF8"))
-        }
-        btnFullAutoNext.setPadding(dp(12), dp(8), dp(12), dp(8))
-        applyTactileSpring(btnFullAutoNext, 0.94f)
-
-        findViewById<TextView>(R.id.btnFullStopKill)?.apply {
-            text = "Stop"
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#3B1219"))
-                setStroke(dp(1), Color.parseColor("#88F87171"))
-            }
-            setTextColor(Color.parseColor("#FCA5A5"))
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            applyTactileSpring(this, 0.94f)
-        }
-
-        if (bottomRow.findViewWithTag<View>("full_download_btn") == null) {
-            val dlBtn = LinearLayout(this).apply {
-                tag = "full_download_btn"
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(Color.parseColor("#CC0D3B2E"))
-                    setStroke(dp(1), Color.parseColor("#8822C55E"))
-                }
-                setPadding(dp(12), dp(8), dp(14), dp(8))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(8)
-                }
-                setOnClickListener {
-                    val track = NovaMusicEngine.currentTrack ?: return@setOnClickListener
-                    triggerDownloadToDevice(track)
-                }
-            }
-            dlBtn.addView(makeVectorIcon("download", 14, Color.parseColor("#4ADE80")).apply {
-                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
-            })
-            dlBtn.addView(TextView(this).apply {
-                text = "Save MP3"
-                setTextColor(Color.parseColor("#4ADE80"))
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-            })
-            applyTactileSpring(dlBtn, 0.94f)
-            bottomRow.addView(dlBtn)
-            btnFullDownloadDevice = dlBtn
-        }
-
-        val playerParent = bottomRow.parent as? LinearLayout
-        if (playerParent != null && playerParent.findViewWithTag<View>("full_pro_tools_row") == null) {
-            val bottomIdx = playerParent.indexOfChild(bottomRow)
-            val proRow = LinearLayout(this).apply {
-                tag = "full_pro_tools_row"
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(10) }
-            }
-
-            val upNextBtn = TextView(this).apply {
-                text = "Up Next"
-                setTextColor(Color.parseColor("#7DD3FC"))
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(Color.parseColor("#CC0A1B36"))
-                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
-                }
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(6) }
-                setOnClickListener { showUpNextQueueDialog() }
-            }
-            applyTactileSpring(upNextBtn, 0.94f)
-            btnFullUpNext = upNextBtn
-
-            val sleepBtn = TextView(this).apply {
-                text = "Sleep: Off"
-                setTextColor(Color.parseColor("#FDE047"))
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(Color.parseColor("#26FBBF24"))
-                    setStroke(dp(1), Color.parseColor("#66FBBF24"))
-                }
-                setPadding(dp(11), dp(8), dp(11), dp(8))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(6) }
-                setOnClickListener { cycleSleepTimer() }
-            }
-            applyTactileSpring(sleepBtn, 0.94f)
-            btnFullSleepTimer = sleepBtn
-
-            val fxBtn = TextView(this).apply {
-                text = "FX: Normal"
-                setTextColor(Color.parseColor("#C084FC"))
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(Color.parseColor("#29A855F7"))
-                    setStroke(dp(1), Color.parseColor("#77C084FC"))
-                }
-                setPadding(dp(11), dp(8), dp(11), dp(8))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(6) }
-                setOnClickListener {
-                    val msg = NovaMusicEngine.cycleSoundPreset(this@MainActivity)
-                    updateSleepTimerPill()
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                }
-            }
-            applyTactileSpring(fxBtn, 0.94f)
-            btnFullSoundFx = fxBtn
-
-            val dislikeBtn = TextView(this).apply {
-                text = "Less"
-                setTextColor(Color.parseColor("#FCA5A5"))
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(Color.parseColor("#28EF4444"))
-                    setStroke(dp(1), Color.parseColor("#66F87171"))
-                }
-                setPadding(dp(11), dp(8), dp(11), dp(8))
-                setOnClickListener {
-                    val cur = NovaMusicEngine.currentTrack
-                    if (cur != null) {
-                        NovaSpotifyTasteEngine.recordLessLikeThis(this@MainActivity, cur)
-                    } else {
-                        NovaMusicEngine.recordDislikeAndSkip(this@MainActivity)
-                    }
-                    Toast.makeText(this@MainActivity, "Hidden — skipping & tuning your Smart Taste!", Toast.LENGTH_SHORT).show()
-                }
-            }
-            applyTactileSpring(dislikeBtn, 0.94f)
-
-            proRow.addView(upNextBtn)
-            proRow.addView(sleepBtn)
-            proRow.addView(fxBtn)
-            proRow.addView(dislikeBtn)
-            playerParent.addView(proRow, bottomIdx + 1)
-        }
-    }
 
     private fun cycleSleepTimer() {
         val remMin = ((NovaMusicEngine.getSleepTimerRemainingMs() + 59_000L) / 60_000L).toInt()
@@ -4822,81 +3835,8 @@ class MainActivity : AppCompatActivity() {
             else -> 0
         }
         NovaMusicEngine.setSleepTimerMinutes(this, nextMin)
-        updateSleepTimerPill()
         val msg = if (nextMin == 0) "Sleep Timer turned OFF" else "Sleep Timer set: Music pauses in $nextMin min"
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-    }
-
-    private fun updateSleepTimerPill() {
-        val btn = btnFullSleepTimer ?: return
-        val remMs = NovaMusicEngine.getSleepTimerRemainingMs()
-        if (remMs > 0L) {
-            val mins = ((remMs + 59_000L) / 60_000L).toInt()
-            btn.text = "⏱  Sleep: ${mins}m"
-            btn.setTextColor(Color.parseColor("#030917"))
-            btn.background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#FDE047"))
-            }
-        } else {
-            btn.text = "⏱  Sleep: Off"
-            btn.setTextColor(Color.parseColor("#FDE047"))
-            btn.background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#26FBBF24"))
-                setStroke(dp(1), Color.parseColor("#66FBBF24"))
-            }
-        }
-        val upCount = NovaSpotifyTasteEngine.getManualQueue().size + NovaSpotifyTasteEngine.getSmartUpNextPreview().size
-        btnFullUpNext?.text = if (upCount > 0) "Up Next ($upCount)" else "Up Next"
-        btnFullSoundFx?.let { fx ->
-            val fxLbl = NovaMusicEngine.getSoundPresetLabel()
-            val fxActive = NovaMusicEngine.activeSoundPreset != NovaMusicEngine.FX_NORMAL
-            fx.text = "FX: $fxLbl"
-            fx.setTextColor(Color.parseColor(if (fxActive) "#030917" else "#C084FC"))
-            fx.background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                if (fxActive) {
-                    setColor(Color.parseColor("#C084FC"))
-                } else {
-                    setColor(Color.parseColor("#29A855F7"))
-                    setStroke(dp(1), Color.parseColor("#77C084FC"))
-                }
-            }
-        }
-    }
-
-    private fun showUpNextQueueDialog() {
-        ensureSpotifyMusicUi()?.let {
-            it.showEditableQueueSheet()
-            return
-        }
-        val manual = NovaSpotifyTasteEngine.getManualQueue()
-        val smart = NovaSpotifyTasteEngine.getSmartUpNextPreview()
-        val labels = mutableListOf<String>()
-        manual.forEachIndexed { idx, t -> labels.add("[QUEUE #${idx + 1}] ${t.title} — ${t.artist}") }
-        smart.take(10).forEach { t -> labels.add("[AUTO] ${t.title} — ${t.artist}") }
-        if (labels.isEmpty()) {
-            Toast.makeText(this, "Queue empty — tap '+Q' in Music to queue your next song!", Toast.LENGTH_SHORT).show()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Up Next Queue (${manual.size} Queued)")
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (which < manual.size) {
-                    val t = manual[which]
-                    NovaSpotifyTasteEngine.removeFromManualQueue(which)
-                    NovaSpotifyTasteEngine.playTrackWithSmartQueue(this, t)
-                } else {
-                    smart.getOrNull(which - manual.size)?.let { NovaSpotifyTasteEngine.playTrackWithSmartQueue(this, it) }
-                }
-            }
-            .setNeutralButton("Clear Queue") { _, _ ->
-                NovaSpotifyTasteEngine.clearManualQueue()
-                Toast.makeText(this, "Queue cleared", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
 
     private fun triggerDownloadToDevice(track: NovaTrack) {
@@ -4936,11 +3876,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun applyTopSafeSpacing() {
-        val musicBaseTop = musicRootLinear.paddingTop
         val pdfBaseTop = pdfRootLinear?.paddingTop ?: dp(14)
-        val colBaseTop = collectionRootLinear?.paddingTop ?: dp(16)
         val sideBaseTop = sidebarPanel.paddingTop
-        val fullBaseTop = fullPlayerCard.paddingTop
 
         ViewCompat.setOnApplyWindowInsetsListener(topBarNormal) { _, insets ->
             val st = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
@@ -4960,21 +3897,13 @@ class MainActivity : AppCompatActivity() {
                 (tabPyq?.getChildAt(0))?.let {
                     it.setPadding(it.paddingLeft, contentSafeTop, it.paddingRight, dp(112))
                 }
-                musicRootLinear.setPadding(musicRootLinear.paddingLeft, musicBaseTop + st, musicRootLinear.paddingRight, musicRootLinear.paddingBottom)
                 pdfRootLinear?.setPadding(
                     pdfRootLinear!!.paddingLeft,
                     pdfBaseTop + st,
                     pdfRootLinear!!.paddingRight,
                     pdfRootLinear!!.paddingBottom
                 )
-                collectionRootLinear?.setPadding(
-                    collectionRootLinear!!.paddingLeft,
-                    colBaseTop + st,
-                    collectionRootLinear!!.paddingRight,
-                    collectionRootLinear!!.paddingBottom
-                )
                 sidebarPanel.setPadding(sidebarPanel.paddingLeft, sideBaseTop + st, sidebarPanel.paddingRight, sidebarPanel.paddingBottom)
-                fullPlayerCard.setPadding(fullPlayerCard.paddingLeft, fullBaseTop + st, fullPlayerCard.paddingRight, fullPlayerCard.paddingBottom)
             }
             insets
         }
@@ -6466,379 +5395,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun injectExtraArtworkPickersIntoSettings() {
-        val resetBtn = findViewById<View>(R.id.btnResetAppPhotos) ?: return
-        val artCard = resetBtn.parent as? LinearLayout ?: return
-        if (artCard.findViewWithTag<View>("extra_art_row_1") != null) return
-
-        val insertIdx = artCard.indexOfChild(resetBtn).coerceAtLeast(0)
-
-        val row1 = LinearLayout(this).apply {
-            tag = "extra_art_row_1"
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            }
-        }
-        val btnPdfHero = makeArtworkSlotBtn("PDF Library Hero") {
-            pickingMode = "pdf_hero_bg"
-            mediaPicker.launch(arrayOf("image/*"))
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
-        val btnLikedCard = makeArtworkSlotBtn("Liked Card") {
-            pickingMode = "liked_card_bg"
-            mediaPicker.launch(arrayOf("image/*"))
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6) }
-        row1.addView(btnPdfHero)
-        row1.addView(btnLikedCard)
-
-        val row2 = LinearLayout(this).apply {
-            tag = "extra_art_row_2"
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-                bottomMargin = dp(6)
-            }
-        }
-        val btnFavCard = makeArtworkSlotBtn("Favourites Card") {
-            pickingMode = "fav_card_bg"
-            mediaPicker.launch(arrayOf("image/*"))
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
-        val btnOfflineCard = makeArtworkSlotBtn("Offline Card") {
-            pickingMode = "offline_card_bg"
-            mediaPicker.launch(arrayOf("image/*"))
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6) }
-        row2.addView(btnFavCard)
-        row2.addView(btnOfflineCard)
-
-        artCard.addView(row1, insertIdx)
-        artCard.addView(row2, insertIdx + 1)
-    }
-
-    private fun makeArtworkSlotBtn(label: String, onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#CC0D2342"))
-                setStroke(dp(1), Color.parseColor("#4438BDF8"))
-            }
-            setPadding(dp(10), dp(11), dp(10), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { onClick() }
-        }
-    }
-
-    /**
-     * 100% eliminates ALL duplicate XML permission rows & blank space in Settings,
-     * removes Instant Circle Search (Accessibility), and renders 7 crisp single-list rows
-     */
-    private fun setupModernPermissionRows() {
-        val parent = tvPermStatus.parent as? LinearLayout ?: return
-        if (parent.findViewWithTag<View>("modern_perm_rows") != null) return
-
-        // Detect whether 'parent' is exclusively the Permissions card (does not hold other Settings cards)
-        val otherSettingsViews = setOfNotNull<View>(
-            etManualCity,
-            ivSettingsDevPhoto,
-            etDevName,
-            etDevHandle,
-            etDevBio,
-            tvFooterWatermark,
-            findViewById(R.id.btnChangeAppBg),
-            findViewById(R.id.btnResetAppPhotos)
-        )
-        val isDedicatedPermCard = !viewContainsAny(parent, otherSettingsViews)
-
-        // Safely detach the Auto-Restart switch row (if inside this card) so we wipe 100% of old duplicate XML rows
-        var autoBootRow: View? = null
-        if (viewContainsAny(parent, setOf(switchAutoBoot))) {
-            val swParent = switchAutoBoot.parent as? ViewGroup
-            autoBootRow = if (swParent != null && swParent !== parent && swParent is LinearLayout && swParent.orientation == LinearLayout.HORIZONTAL) {
-                swParent
-            } else {
-                switchAutoBoot
-            }
-        }
-
-        if (isDedicatedPermCard) {
-            (tvPermStatus.parent as? ViewGroup)?.removeView(tvPermStatus)
-            (autoBootRow?.parent as? ViewGroup)?.removeView(autoBootRow)
-            parent.removeAllViews()
-        } else {
-            val protectedSet = otherSettingsViews + setOfNotNull(tvPermStatus, autoBootRow, switchAutoBoot)
-            for (i in parent.childCount - 1 downTo 0) {
-                val child = parent.getChildAt(i)
-                if (!viewContainsAny(child, protectedSet)) {
-                    parent.removeViewAt(i)
-                }
-            }
-        }
-
-        parent.orientation = LinearLayout.VERTICAL
-        parent.gravity = Gravity.START
-        parent.minimumHeight = 0
-        parent.setPadding(dp(14), dp(14), dp(14), dp(14))
-        parent.layoutParams = parent.layoutParams?.apply {
-            height = ViewGroup.LayoutParams.WRAP_CONTENT
-        }
-
-        var ancestor = parent.parent as? View
-        var hops = 0
-        while (ancestor != null && ancestor !is ScrollView && hops < 2) {
-            ancestor.minimumHeight = 0
-            if (ancestor.layoutParams != null && ancestor.layoutParams.height > 0) {
-                ancestor.layoutParams = ancestor.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
-            }
-            ancestor = ancestor.parent as? View
-            hops++
-        }
-
-        tvPermStatus.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply {
-            topMargin = dp(4)
-            bottomMargin = dp(4)
-        }
-        tvPermStatus.setPadding(0, 0, 0, 0)
-        tvPermStatus.gravity = Gravity.START
-
-        val heading = TextView(this).apply {
-            text = "Permissions & Anti-Kill Engine"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 14.5f
-            setTypeface(null, Typeface.BOLD)
-        }
-
-        val rowsContainer = LinearLayout(this).apply {
-            tag = "modern_perm_rows"
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(6)
-                bottomMargin = dp(6)
-            }
-        }
-
-        // Accessibility (Instant Circle Search) permanently removed — zero Restricted Settings hassle!
-        val specs: List<Pair<Triple<String, String, String>, () -> Unit>> = listOf(
-            Triple("overlay", "Display Over Apps", "Floating pill, night shield & control drawer") to { openOverlayPermission() },
-            Triple("usage", "Usage Access Tracker", "Auto-track study apps & Our Vibes widget") to { openUsageAccessSettings() },
-            Triple("location", "GPS Weather Location", "Live local weather sync (Auto-IP fallback)") to { requestLocationPermission() },
-            Triple("media", "Music Controls Sync", "Control external players from floating pill") to { openNotificationListenerPermission() },
-            Triple("audio", "Phone Music Library", "Load local MP3 & audio files in NovaMusic") to { requestAudioPermission() },
-            Triple("all_files", "All Device PDFs Access", "Auto-show every PDF on phone without adding") to { requestAllFilesPermission() },
-            Triple("battery", "Anti-Kill Battery Mode", "Unrestricted background for pill & widgets") to { requestIgnoreBatteryOptimization() }
-        )
-
-        for ((meta, onClickAction) in specs) {
-            val (key, title, subtitle) = meta
-            val rowBg = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#99071429"))
-                setStroke(dp(1), Color.parseColor("#3B38BDF8"))
-            }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rowBg
-                setPadding(dp(12), dp(10), dp(10), dp(10))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(7) }
-                setOnClickListener { onClickAction() }
-            }
-
-            val textCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(8)
-                }
-            }
-            textCol.addView(TextView(this).apply {
-                text = title
-                setTextColor(Color.WHITE)
-                textSize = 12.8f
-                setTypeface(null, Typeface.BOLD)
-            })
-            textCol.addView(TextView(this).apply {
-                text = subtitle
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 10.5f
-                setPadding(0, dp(1), 0, 0)
-            })
-
-            val pillBadge = TextView(this).apply {
-                text = "ENABLE"
-                textSize = 10f
-                setTypeface(null, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-            }
-            permStatusBadges[key] = pillBadge
-
-            row.addView(textCol)
-            row.addView(pillBadge)
-            rowsContainer.addView(row)
-        }
-
-        if (isDedicatedPermCard) {
-            parent.addView(heading)
-            parent.addView(tvPermStatus)
-            parent.addView(rowsContainer)
-            autoBootRow?.let { bootRow ->
-                bootRow.layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(10) }
-                parent.addView(bootRow)
-            }
-        } else {
-            val statusIdx = parent.indexOfChild(tvPermStatus).coerceAtLeast(0)
-            parent.addView(heading, statusIdx)
-            val finalIdx = (parent.indexOfChild(tvPermStatus) + 1).coerceIn(1, parent.childCount)
-            parent.addView(rowsContainer, finalIdx)
-        }
-    }
-
-    private fun injectStudyToolsIntoSettings() {
-        val permCard = (tvPermStatus.parent as? View)?.parent as? ViewGroup ?: return
-        val settingsInner = (permCard.parent as? LinearLayout) ?: (tvPermStatus.parent as? LinearLayout) ?: return
-        if (settingsInner.findViewWithTag<View>("settings_study_card") != null) return
-
-        val card = LinearLayout(this).apply {
-            tag = "settings_study_card"
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_glass_card)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-
-        card.addView(TextView(this).apply {
-            text = "Study Mode & Exam Countdown"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 14.5f
-            setTypeface(null, Typeface.BOLD)
-        })
-
-        val summaryTv = TextView(this).apply {
-            text = "Board Mode • Target: ${prefs.getFormattedExamDate()} • Goal ${prefs.dailyGoalMinutes / 60}h"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 11.5f
-            setPadding(0, dp(4), 0, dp(10))
-        }
-        tvSettingsStudySummary = summaryTv
-        card.addView(summaryTv)
-
-        val row1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        val btnSwitchMode = TextView(this).apply {
-            text = if (isMedicalMode()) "Switch to Class 12 Board" else "Switch to Medical / B.Sc."
-            setTextColor(Color.parseColor("#DDD6FE"))
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#26DDD6FE"))
-                setStroke(dp(1), Color.parseColor("#55DDD6FE"))
-            }
-            setPadding(dp(8), dp(10), dp(8), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
-            setOnClickListener {
-                val next = if (isMedicalMode()) PrefsManager.MODE_BOARD else PrefsManager.MODE_MEDICAL
-                applyAppMode(next)
-                text = if (isMedicalMode()) "Switch to Class 12 Board" else "Switch to Medical / B.Sc."
-            }
-        }
-        val btnExamCfg = makeSettingsPillBtn("Edit Exam & Goal") {
-            showExamAndGoalConfigDialog()
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
-        }
-        row1.addView(btnSwitchMode)
-        row1.addView(btnExamCfg)
-        card.addView(row1)
-
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            }
-        }
-        val btnApps = makeSettingsPillBtn("Tracked Study Apps (${prefs.trackedStudyPackages.size})") {
-            showStudyAppsPickerDialog()
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-        }
-        val btnAlerts = makeSettingsPillBtn("Add Exam Alert") {
-            showAddExamSheetDialog()
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
-        }
-        row2.addView(btnApps)
-        row2.addView(btnAlerts)
-        card.addView(row2)
-
-        val btnTestBanner = TextView(this).apply {
-            tag = "settings_admin_test_notif_btn"
-            visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
-            text = "Test 24H Live Exam Notification"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#33FBBF24"))
-                setStroke(dp(1), Color.parseColor("#BBFBBF24"))
-            }
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            }
-            setOnClickListener { triggerTestExamAlert() }
-        }
-        card.addView(btnTestBanner)
-
-        val insertAt = if (settingsInner === tvPermStatus.parent) {
-            settingsInner.childCount
-        } else {
-            (settingsInner.indexOfChild(permCard) + 1).coerceIn(1, settingsInner.childCount)
-        }
-        settingsInner.addView(card, insertAt)
-    }
-
-    private fun makeSettingsPillBtn(label: String, onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#990A1D3B"))
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
-            }
-            setPadding(dp(8), dp(10), dp(8), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { onClick() }
-        }
-    }
-
     /**
      * Brand-New Glassmorphism Sidebar Slider Drawer:
      * Curved right edge, glowing profile hero, live stats strip, focus preset pills, crisp vector-icon menu rows
@@ -6934,7 +5490,7 @@ class MainActivity : AppCompatActivity() {
         val profileCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = HeroCountdownGlassBgDrawable(dp(22).toFloat())
-            elevation = dp(6).toFloat()
+            elevation = 0f
             setPadding(dp(13), dp(13), dp(13), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -7090,7 +5646,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = makeBentoGlassBg(26, "#32BAE6FD", "#16BAE6FD")
-            elevation = dp(4).toFloat()
+            elevation = 0f
             setPadding(dp(8), dp(9), dp(8), dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -7501,103 +6057,6 @@ class MainActivity : AppCompatActivity() {
         syncCloudAuthUiState()
     }
 
-    private fun injectCloudAccountCardIntoSettings() {
-        val permCard = (tvPermStatus.parent as? View)?.parent as? ViewGroup ?: return
-        val settingsInner = (permCard.parent as? LinearLayout) ?: (tvPermStatus.parent as? LinearLayout) ?: return
-        if (settingsInner.findViewWithTag<View>("settings_cloud_account_card") != null) return
-
-        val card = LinearLayout(this).apply {
-            tag = "settings_cloud_account_card"
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_glass_card)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
-        }
-
-        val topRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val tvHead = TextView(this).apply {
-            text = "Google Account & Cloud Sync"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 14.5f
-            setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val tvRole = TextView(this).apply {
-            text = "MEMBER"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor("#152B49"))
-                setStroke(dp(1), Color.parseColor("#38BDF8"))
-            }
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-        }
-        tvSettingsAccountRole = tvRole
-        topRow.addView(tvHead)
-        topRow.addView(tvRole)
-
-        val tvAccInfo = TextView(this).apply {
-            text = "Not signed in"
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 12f
-            setPadding(0, dp(6), 0, dp(10))
-        }
-        tvSettingsAccountSummary = tvAccInfo
-
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        val btnHelpCenter = makeSettingsPillBtn("Help & User Guide") {
-            openHelpSection()
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-        }
-        val btnSignOut = makeSettingsPillBtn("Sign Out / Switch") {
-            NovaCloudHub.signOut(this) {
-                syncCloudAuthUiState()
-                loginOverlay?.visibility = View.VISIBLE
-                Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show()
-            }
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = dp(6)
-        }
-        btnRow.addView(btnHelpCenter)
-        btnRow.addView(btnSignOut)
-
-        val btnCheckUpdate = TextView(this).apply {
-            text = "Check for Update  (v${NovaCloudHub.getInstalledVersionName(this@MainActivity)})"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#990A2444"))
-                setStroke(dp(1), Color.parseColor("#6638BDF8"))
-            }
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-            setOnClickListener { NovaCloudHub.checkForAppUpdate(this@MainActivity, silentOnLatest = false) }
-        }
-
-        card.addView(topRow)
-        card.addView(tvAccInfo)
-        card.addView(btnRow)
-        card.addView(btnCheckUpdate)
-        settingsInner.addView(card, 0)
-    }
 
     private fun hideSoftKeyboard() {
         try {
@@ -8848,8 +7307,6 @@ class MainActivity : AppCompatActivity() {
         refreshScratchpadFn = { loadSlot(activeSlot) }
     }
 
-
-
     private fun updatePermissionBadge(key: String, granted: Boolean, softOptionalLabel: String? = null) {
         val badge = permStatusBadges[key] ?: return
         val bg = GradientDrawable().apply { cornerRadius = dp(12).toFloat() }
@@ -8877,7 +7334,6 @@ class MainActivity : AppCompatActivity() {
         tvHomeWelcomeName.typeface = displayTf
         tvHomeTemp.typeface = displayTf
         tvHomeDaysLeft.typeface = displayTf
-        tvFullPlayerTitle.typeface = displayTf
     }
 
     private fun loadAppArtwork() {
@@ -11029,7 +9485,7 @@ class MainActivity : AppCompatActivity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = makeBentoGlassBg(20, "#24FFFFFF", "#12FFFFFF")
-                elevation = dp(3).toFloat()
+                elevation = 0f
                 setPadding(dp(14), dp(12), dp(13), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -11193,7 +9649,7 @@ class MainActivity : AppCompatActivity() {
         val accountCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = HeroCountdownGlassBgDrawable(dp(24).toFloat())
-            elevation = dp(6).toFloat()
+            elevation = 0f
             setPadding(dp(15), dp(15), dp(15), dp(14))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12)
@@ -11294,7 +9750,7 @@ class MainActivity : AppCompatActivity() {
         val togglesCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeBentoGlassBg(22, "#30A7F3D0", "#14A7F3D0")
-            elevation = dp(4).toFloat()
+            elevation = 0f
             setPadding(dp(13), dp(6), dp(12), dp(6))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12)
@@ -11780,15 +10236,7 @@ class MainActivity : AppCompatActivity() {
             iv.setImageDrawable(VectorGlyphDrawable(if (selected) activeGlyph else idleGlyph, iconCol, if (selected) 2.2f else 1.95f))
             tv?.setTextColor(if (selected) Color.WHITE else Color.parseColor("#8B92A5"))
             tv?.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            findViewById<View>(indId)?.let { ind ->
-                ind.animate().cancel()
-                ind.animate()
-                    .alpha(if (selected) 1f else 0f)
-                    .scaleX(if (selected) 1f else 0.25f)
-                    .setDuration(155L)
-                    .setInterpolator(DecelerateInterpolator())
-                    .start()
-            }
+            findViewById<View>(indId)?.alpha = 0f
         }
 
         styleFooterSlot(R.id.navHome, R.id.indNavHome, ivNavHome, tvNavHome, index == 0, "home_outline", "home_filled")
@@ -11831,29 +10279,7 @@ class MainActivity : AppCompatActivity() {
             else -> "NovaMusic"
         }
 
-        // Calm, silky-smooth 150ms fade + subtle 6dp vertical glide (zero heavy/flashy distraction!)
-        if (changed) {
-            val activeView: View? = when (index) {
-                0 -> tabHome
-                1 -> tabPyq
-                2 -> tabMusic
-                3 -> tabStudy
-                4 -> tabSettings
-                5 -> tabWidgets
-                else -> null
-            }
-            activeView?.let { v ->
-                v.animate().cancel()
-                v.alpha = 0.86f
-                v.translationY = dp(6).toFloat()
-                v.animate()
-                    .alpha(1f)
-                    .translationY(0f)
-                    .setDuration(150L)
-                    .setInterpolator(DecelerateInterpolator())
-                    .start()
-            }
-        }
+        // Telegram-style instant 0ms tab swap (ZERO full-screen offscreen FBO alpha allocation!)
 
         when (index) {
             1 -> {
@@ -11903,8 +10329,6 @@ class MainActivity : AppCompatActivity() {
         val mainShell = (topBarNormal.parent as? View)?.takeIf { it !== rootFrame }
 
         if (suspend) {
-            mainHandler.removeCallbacks(musicSeekTicker)
-            updateCenterVinylAnimation(false)
             ivAppCosmicBg.visibility = View.GONE
             mainShell?.visibility = View.GONE
             tabHome.visibility = View.GONE
@@ -11914,11 +10338,9 @@ class MainActivity : AppCompatActivity() {
             tabSettings.visibility = View.GONE
             tabWidgets.visibility = View.GONE
             miniPlayerBar.visibility = View.GONE
-            prismTransitionView?.visibility = View.GONE
         } else {
             ivAppCosmicBg.visibility = View.GONE
             mainShell?.visibility = View.VISIBLE
-            prismTransitionView?.visibility = View.VISIBLE
             updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
             refreshMusicStatsAndCarousels(force = false)
         }
@@ -11951,8 +10373,7 @@ class MainActivity : AppCompatActivity() {
             onCycleSleepTimer = { cycleSleepTimer() },
             onCycleSoundFx = {
                 val msg = NovaMusicEngine.cycleSoundPreset(this)
-                updateSleepTimerPill()
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             },
             isOnlyMusicMode = { isOnlyMusicModeEnabled() },
             onSetOnlyMusicMode = { enabled -> setOnlyMusicModeEnabled(enabled) },
@@ -12008,7 +10429,6 @@ class MainActivity : AppCompatActivity() {
                 when {
                     liveRoomsOverlay?.visibility == View.VISIBLE -> closeLiveRoomsAndRadio()
                     spotifyMusicUi?.handleBackPress() == true -> Unit
-                    fullPlayerOverlay.visibility == View.VISIBLE -> closeFullPlayerOverlay()
                     adminPremiumOverlay?.visibility == View.VISIBLE -> closeAdminPremiumManager()
                     adminOverlay?.visibility == View.VISIBLE -> closeAdminPanel()
                     inboxOverlay?.visibility == View.VISIBLE -> closeNotificationInbox()
@@ -12027,7 +10447,6 @@ class MainActivity : AppCompatActivity() {
                     formulaBankOverlay?.visibility == View.VISIBLE -> closeFormulaBankOverlay()
                     scratchpadOverlay?.visibility == View.VISIBLE -> closeScratchpadOverlay()
                     helpOverlay?.visibility == View.VISIBLE -> closeHelpSection()
-                    collectionOverlay?.visibility == View.VISIBLE -> closeCollectionPage()
                     sidebarBackdrop.visibility == View.VISIBLE -> closeSidebar()
                     currentTab == 1 && (tabPyq?.tag as? (() -> Boolean))?.invoke() == true -> Unit
                     currentTab != 0 -> switchTab(0)
@@ -12171,326 +10590,21 @@ class MainActivity : AppCompatActivity() {
     // ================= MOCKUP NOVAMUSIC, MINI-PLAYER & FULL PLAYER =================
 
     private fun setupMusicAndPlayerListeners() {
-        etMusicSearch.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val empty = s.isNullOrBlank()
-                btnMusicSearchClear.visibility = if (empty) View.GONE else View.VISIBLE
-                if (empty && activeMusicFilter == "ONLINE") {
-                    applyMusicFilter("ALL")
-                }
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-
-        etMusicSearch.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                executeOnlineMusicSearch(etMusicSearch.text.toString())
-                true
-            } else false
-        }
-
-        btnMusicSearchClear.setOnClickListener {
-            etMusicSearch.setText("")
-            applyMusicFilter("ALL")
-        }
-
         miniPlayerBar.setOnClickListener { openFullPlayerOverlay() }
         btnMiniPlayPause.setOnClickListener { NovaMusicEngine.togglePlayPause(this) }
         findViewById<View>(R.id.btnMiniNext)?.setOnClickListener {
             if (!NovaMusicEngine.isLoading) NovaSpotifyTasteEngine.playNextSmartOrQueued(this)
         }
-
-        findViewById<View>(R.id.btnFullPlayerClose)?.setOnClickListener { closeFullPlayerOverlay() }
-        btnFullPlayerLike.setOnClickListener {
-            val t = NovaMusicEngine.currentTrack ?: return@setOnClickListener
-            val liked = prefs.toggleLikedTrack(t)
-            NovaSpotifyTasteEngine.recordExplicitLike(this, t, liked)
-            btnFullPlayerLike.text = if (liked) "♥" else "♡"
-            refreshMusicStatsAndCarousels(force = true)
-            if (collectionOverlay?.visibility == View.VISIBLE) refreshActiveCollectionContent()
-            Toast.makeText(this, if (liked) "Added to Liked Songs" else "Removed from Liked", Toast.LENGTH_SHORT).show()
-        }
-        seekFullMusic.setOnSeekBarChangeListener(createMusicSeekListener())
-        btnFullShuffle.setOnClickListener {
-            NovaMusicEngine.shuffleEnabled = !NovaMusicEngine.shuffleEnabled
-            syncShuffleRepeatUi()
-        }
-        findViewById<View>(R.id.btnFullPrev)?.setOnClickListener {
-            if (!NovaMusicEngine.isLoading) NovaMusicEngine.playPrevious(this)
-        }
-        btnFullPlayPause.setOnClickListener { NovaMusicEngine.togglePlayPause(this) }
-        findViewById<View>(R.id.btnFullNext)?.setOnClickListener {
-            if (!NovaMusicEngine.isLoading) NovaSpotifyTasteEngine.playNextSmartOrQueued(this)
-        }
-        btnFullRepeat.setOnClickListener {
-            NovaMusicEngine.repeatOneEnabled = !NovaMusicEngine.repeatOneEnabled
-            syncShuffleRepeatUi()
-        }
-        btnFullAutoNext.setOnClickListener { toggleAutoNextSimilar() }
-        findViewById<View>(R.id.btnFullStopKill)?.setOnClickListener {
-            NovaMusicEngine.stopAndRelease(this)
-            closeFullPlayerOverlay()
-            Toast.makeText(this, "Music stopped & background cleared", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun updateMusicFilterChipStyles() {
-        val kindMap = mapOf(
-            "ALL" to "grid",
-            "LIKED" to "heart_filled",
-            "OFFLINE" to "download",
-            "LOCAL" to "music",
-            "VIBE" to "sparkle"
-        )
-        for ((key, triple) in musicFilterChips) {
-            val (box, iv, tv) = triple
-            val selected = activeMusicFilter == key
-            val isVibe = key == "VIBE"
-            val bg = GradientDrawable()
-            bg.cornerRadius = dp(18).toFloat()
-            val iconKind = kindMap[key] ?: "grid"
-
-            when {
-                selected -> {
-                    bg.colors = intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
-                    bg.orientation = GradientDrawable.Orientation.LEFT_RIGHT
-                    bg.setStroke(dp(1), Color.parseColor("#BAE6FD"))
-                    tv.setTextColor(Color.WHITE)
-                    iv.setImageDrawable(VectorGlyphDrawable(iconKind, Color.WHITE))
-                }
-                isVibe -> {
-                    bg.setColor(Color.parseColor("#CC1B160B"))
-                    bg.setStroke(dp(1), Color.parseColor("#BBFBBF24"))
-                    tv.setTextColor(Color.parseColor("#FDE047"))
-                    iv.setImageDrawable(VectorGlyphDrawable(iconKind, Color.parseColor("#FDE047")))
-                }
-                else -> {
-                    bg.setColor(Color.parseColor("#CC08152C"))
-                    bg.setStroke(dp(1), Color.parseColor("#5538BDF8"))
-                    tv.setTextColor(Color.parseColor("#CBD5E1"))
-                    val idleTint = when (key) {
-                        "LIKED" -> Color.parseColor("#F472B6")
-                        "OFFLINE" -> Color.parseColor("#4ADE80")
-                        else -> Color.parseColor("#7DD3FC")
-                    }
-                    iv.setImageDrawable(VectorGlyphDrawable(iconKind, idleTint))
-                }
-            }
-            box.background = bg
-        }
-    }
-
-    private fun applyMusicFilter(filterKey: String) {
-        activeMusicFilter = filterKey
-        updateMusicFilterChipStyles()
-        isFetchingEndlessBatch = false
-        when (filterKey) {
-            "ALL" -> {
-                val combined = LinkedHashMap<String, NovaTrack>()
-                prefs.getRecentTracks().take(6).forEach { combined[it.id] = it }
-                localSongsCache.take(4).forEach { combined[it.id] = it }
-                val list = combined.values.toMutableList()
-                currentTrackList = list
-                endlessFeedBatchIndex = 0
-                tvMusicListHeading.text = "Endless Music Feed"
-                tvMusicStatus.text = "Auto-Feed"
-                if (list.isEmpty()) {
-                    showShimmerCardsInto(musicListContainer, count = 5, clearFirst = true)
-                } else {
-                    renderTrackRowsInto(musicListContainer, list, limit = list.size, holderMap = musicRowHolders)
-                }
-                endlessFooterPill?.visibility = View.VISIBLE
-                // Automatically fetch fresh Instagram-style discovery songs so feed is ALWAYS rich & endless!
-                loadNextEndlessSongsBatch()
-            }
-            "LIKED" -> {
-                val liked = prefs.getLikedTracks().toMutableList()
-                currentTrackList = liked
-                tvMusicListHeading.text = "Liked Songs"
-                tvMusicStatus.text = "${liked.size} Saved"
-                endlessFooterPill?.visibility = View.GONE
-                renderTrackRowsInto(musicListContainer, liked, limit = 60, holderMap = musicRowHolders)
-            }
-            "OFFLINE" -> {
-                val offline = LinkedHashMap<String, NovaTrack>()
-                prefs.getRecentTracks()
-                    .filter { NovaMusicEngine.isTrackCachedOffline(this, it) }
-                    .forEach { offline[it.id] = it }
-                localSongsCache.forEach { offline[it.id] = it }
-                val list = offline.values.toMutableList()
-                currentTrackList = list
-                tvMusicListHeading.text = "Offline Ready Songs"
-                tvMusicStatus.text = "${list.size} Ready"
-                endlessFooterPill?.visibility = View.GONE
-                renderTrackRowsInto(musicListContainer, list, limit = 60, holderMap = musicRowHolders)
-            }
-            "LOCAL" -> {
-                endlessFooterPill?.visibility = View.GONE
-                loadLocalSongsIntoUnifiedList(forceShow = true)
-            }
-            "VIBE" -> {
-                // Never auto-type artist into search bar! Load a fresh personalized multi-artist Vibe Mix!
-                if (!etMusicSearch.text.isNullOrBlank()) {
-                    etMusicSearch.setText("")
-                }
-                activeSearchQuery = ""
-                tvMusicListHeading.text = "Your Vibe Mix"
-                tvMusicStatus.text = "Mixing..."
-                endlessFooterPill?.visibility = View.GONE
-                prismTransitionView?.firePulseWave(650L)
-                showShimmerCardsInto(musicListContainer, count = 5, clearFirst = true)
-                musicRowHolders.clear()
-                val excludeNow = currentTrackList.take(12).map { it.id }.toSet()
-                NovaMusicEngine.fetchPersonalizedVibeMix(this, excludeNow) { tracks, mixTitle ->
-                    if (isFinishing || isDestroyed || activeMusicFilter != "VIBE") return@fetchPersonalizedVibeMix
-                    currentTrackList = tracks.toMutableList()
-                    tvMusicListHeading.text = mixTitle
-                    tvMusicStatus.text = "${tracks.size} Fresh"
-                    renderTrackRowsInto(musicListContainer, currentTrackList, limit = tracks.size, holderMap = musicRowHolders)
-                    updateEndlessFooterUi(false, "Scroll for more fresh songs...")
-                }
-            }
-        }
-    }
-
-    private fun updateEndlessFooterUi(loading: Boolean, label: String) {
-        endlessFooterPill?.visibility = View.VISIBLE
-        endlessFooterSpinner?.visibility = if (loading) View.VISIBLE else View.GONE
-        endlessFooterText?.text = label
-    }
-
-    /**
-     * Instagram-Style Endless Scroll Batch Loader:
-     * Smoothly appends 12-16 fresh tracks to the bottom of the feed with zero flicker or scroll jump!
-     */
-    private fun loadNextEndlessSongsBatch() {
-        if (isFetchingEndlessBatch) return
-        if (activeMusicFilter != "ALL" && activeMusicFilter != "ONLINE" && activeMusicFilter != "VIBE") return
-        isFetchingEndlessBatch = true
-        updateEndlessFooterUi(true, "Loading more fresh vibes...")
-
-        val existingIds = currentTrackList.map { it.id }.toSet()
-        if (activeMusicFilter == "ONLINE" && activeSearchQuery.isNotBlank()) {
-            val nextPage = endlessSearchPage + 1
-            val qSnap = activeSearchQuery
-            NovaMusicEngine.searchOnlineJioSaavnPaged(this, qSnap, nextPage) { more ->
-                isFetchingEndlessBatch = false
-                if (isFinishing || isDestroyed || activeMusicFilter != "ONLINE" || activeSearchQuery != qSnap) return@searchOnlineJioSaavnPaged
-                val fresh = more.filterNot { existingIds.contains(it.id) }
-                if (fresh.isNotEmpty()) {
-                    endlessSearchPage = nextPage
-                    val startIdx = currentTrackList.size
-                    currentTrackList.addAll(fresh)
-                    tvMusicStatus.text = "${currentTrackList.size} Loaded"
-                    appendTrackRowsInto(musicListContainer, fresh, startIdx, musicRowHolders)
-                    updateEndlessFooterUi(false, "Scroll down for more results...")
-                } else {
-                    // Seamless handoff to endless discovery once search pages finish!
-                    activeMusicFilter = "ALL"
-                    updateEndlessFooterUi(false, "Scroll for related endless songs...")
-                }
-            }
-        } else {
-            val batchIdx = endlessFeedBatchIndex
-            // Always advance cursor immediately so a weak seed can NEVER trap the feed in a loop!
-            endlessFeedBatchIndex = batchIdx + 1
-            NovaMusicEngine.fetchEndlessFeedBatch(this, batchIdx, existingIds) { batch ->
-                isFetchingEndlessBatch = false
-                if (isFinishing || isDestroyed || (activeMusicFilter != "ALL" && activeMusicFilter != "VIBE")) return@fetchEndlessFeedBatch
-                if (batch.isNotEmpty()) {
-                    if (currentTrackList.isEmpty()) {
-                        musicListContainer.removeAllViews()
-                        musicRowHolders.clear()
-                    }
-                    val startIdx = currentTrackList.size
-                    currentTrackList.addAll(batch)
-                    tvMusicStatus.text = "${currentTrackList.size} Live"
-                    appendTrackRowsInto(musicListContainer, batch, startIdx, musicRowHolders)
-                    updateEndlessFooterUi(false, "Keep scrolling for more songs...")
-                } else {
-                    // Advance extra offset so next tap/scroll fetches a fresh artist immediately
-                    endlessFeedBatchIndex += 2
-                    updateEndlessFooterUi(false, "Tap to load next mix...")
-                }
-            }
-        }
-    }
-
-    private fun createMusicSeekListener(): SeekBar.OnSeekBarChangeListener {
-        return object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    tvFullElapsed.text = formatMs(progress)
-                }
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {
-                userSeekingMusic = true
-            }
-            override fun onStopTrackingTouch(sb: SeekBar?) {
-                userSeekingMusic = false
-                sb?.let { NovaMusicEngine.seekTo(it.progress) }
-            }
-        }
     }
 
     private fun toggleAutoNextSimilar() {
         prefs.musicAutoNextSimilar = !prefs.musicAutoNextSimilar
-        syncShuffleRepeatUi()
         val msg = if (prefs.musicAutoNextSimilar) {
             "Smart Auto-Next ON: plays similar songs matching your taste"
         } else {
             "Smart Auto-Next OFF: stops & kills background after current track"
         }
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-    }
-
-    private fun syncShuffleRepeatUi() {
-        val cyan = Color.parseColor("#38BDF8")
-        val gold = Color.parseColor("#FDE047")
-        val idle = Color.parseColor("#94A3B8")
-
-        btnFullShuffle.setTextColor(if (NovaMusicEngine.shuffleEnabled) cyan else idle)
-        btnFullRepeat.setTextColor(if (NovaMusicEngine.repeatOneEnabled) gold else idle)
-
-        val autoOn = prefs.musicAutoNextSimilar
-        btnFullAutoNext.text = if (autoOn) "Auto-Next: ON" else "Auto-Next: OFF"
-        btnFullAutoNext.setTextColor(if (autoOn) cyan else idle)
-    }
-
-    private fun executeOnlineMusicSearch(rawQuery: String) {
-        val q = rawQuery.trim()
-        if (q.isEmpty()) {
-            applyMusicFilter("ALL")
-            return
-        }
-        activeMusicFilter = "ONLINE"
-        activeSearchQuery = q
-        endlessSearchPage = 1
-        isFetchingEndlessBatch = false
-        updateMusicFilterChipStyles()
-        tvMusicListHeading.text = "Results: \"$q\""
-        tvMusicStatus.text = "Loading..."
-        endlessFooterPill?.visibility = View.GONE
-        // Instant Shimmer + NovaPulse Wave Loading Effect while fetching search results!
-        prismTransitionView?.firePulseWave(620L)
-        showShimmerCardsInto(musicListContainer, count = 5, clearFirst = true)
-        musicRowHolders.clear()
-
-        NovaMusicEngine.searchOnlineJioSaavnPaged(this, q, 1) { tracks ->
-            if (isFinishing || isDestroyed || activeSearchQuery != q) return@searchOnlineJioSaavnPaged
-            currentTrackList = tracks.toMutableList()
-            if (tracks.isEmpty()) {
-                tvMusicStatus.text = "No results"
-                endlessFooterPill?.visibility = View.GONE
-                renderTrackRowsInto(musicListContainer, currentTrackList, limit = 25, holderMap = musicRowHolders)
-                Toast.makeText(this, "No online results. Try another query or tap API.", Toast.LENGTH_LONG).show()
-            } else {
-                tvMusicStatus.text = "${tracks.size} Online"
-                renderTrackRowsInto(musicListContainer, currentTrackList, limit = tracks.size, holderMap = musicRowHolders)
-                updateEndlessFooterUi(false, "Scroll down for more results...")
-            }
-        }
     }
 
     private fun loadLocalSongsIntoUnifiedList(forceShow: Boolean) {
@@ -12510,323 +10624,7 @@ class MainActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return@loadLocalSongs
             localSongsCache = songs
             tvTileLocalCount.text = "${songs.size} Songs"
-            tvPhoneMusicBanner.text = if (songs.isEmpty()) {
-                "No local audio files found. Tap to scan or search online."
-            } else {
-                "${songs.size} local songs ready on your phone • Tap to open"
-            }
-            if (forceShow || activeMusicFilter == "LOCAL") {
-                activeMusicFilter = "LOCAL"
-                updateMusicFilterChipStyles()
-                currentTrackList = songs.toMutableList()
-                tvMusicListHeading.text = "Phone Music"
-                tvMusicStatus.text = "${songs.size} Local"
-                endlessFooterPill?.visibility = View.GONE
-                renderTrackRowsInto(musicListContainer, currentTrackList, limit = 80, holderMap = musicRowHolders)
-            }
-            if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey == "LOCAL") {
-                refreshActiveCollectionContent()
-            }
             refreshMusicStatsAndCarousels(force = true)
-        }
-    }
-
-    /**
-     * Ultra-Fast O(1) In-Place Row State Patcher:
-     * Updates ONLY the affected track rows without destroying views or reloading Glide thumbnails -> 0ms tap lag!
-     */
-    private fun patchTrackRowsInPlace(
-        holderMap: LinkedHashMap<String, TrackRowHolder>,
-        activeTrackId: String?,
-        isNowPlaying: Boolean,
-        isNowLoading: Boolean
-    ) {
-        if (holderMap.isEmpty()) return
-        for ((id, h) in holderMap) {
-            val isThisActive = (id == activeTrackId)
-            val prevActive = (h.row.tag == "ACTIVE_ROW")
-            if (isThisActive || prevActive) {
-                h.row.tag = if (isThisActive) "ACTIVE_ROW" else "IDLE_ROW"
-                h.row.background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    if (isThisActive) {
-                        intArrayOf(Color.parseColor("#D90D2B54"), Color.parseColor("#CC071832"))
-                    } else {
-                        intArrayOf(Color.parseColor("#B808152C"), Color.parseColor("#B8050E20"))
-                    }
-                ).apply {
-                    cornerRadius = dp(15).toFloat()
-                    setStroke(dp(1), Color.parseColor(if (isThisActive) "#CC38BDF8" else "#3838BDF8"))
-                }
-                h.titleTv.setTextColor(if (isThisActive) Color.parseColor("#7DD3FC") else Color.WHITE)
-                h.spinner.visibility = if (isThisActive && isNowLoading) View.VISIBLE else View.GONE
-                h.eqIcon.visibility = if (isThisActive && isNowPlaying && !isNowLoading) View.VISIBLE else View.GONE
-                h.playBtn.setImageResource(if (isThisActive && isNowPlaying) R.drawable.ic_pause else R.drawable.ic_play)
-                h.playBtn.setColorFilter(if (isThisActive) Color.parseColor("#38BDF8") else Color.WHITE)
-                h.playBtn.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor(if (isThisActive) "#3338BDF8" else "#26FFFFFF"))
-                    setStroke(dp(1), Color.parseColor(if (isThisActive) "#AA38BDF8" else "#44FFFFFF"))
-                }
-            }
-        }
-    }
-
-    private fun renderTrackRowsInto(
-        container: LinearLayout,
-        tracks: List<NovaTrack>,
-        limit: Int,
-        holderMap: LinkedHashMap<String, TrackRowHolder>? = null
-    ) {
-        container.removeAllViews()
-        holderMap?.clear()
-
-        if (tracks.isEmpty()) {
-            val emptyTv = TextView(this).apply {
-                text = "No songs here yet. Search any song above or scroll to discover!"
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 12f
-                setPadding(dp(8), dp(14), dp(8), dp(14))
-            }
-            container.addView(emptyTv)
-            return
-        }
-
-        appendTrackRowsInto(container, tracks.take(limit), 0, holderMap, sourceQueue = tracks)
-    }
-
-    private fun appendTrackRowsInto(
-        container: LinearLayout,
-        batch: List<NovaTrack>,
-        startOffset: Int,
-        holderMap: LinkedHashMap<String, TrackRowHolder>? = null,
-        sourceQueue: List<NovaTrack>? = null
-    ) {
-        val likedIds = prefs.getLikedTracks().map { it.id }.toSet()
-        val activeTrackId = NovaMusicEngine.currentTrack?.id
-        val isNowPlaying = NovaMusicEngine.isPlaying
-        val isNowLoading = NovaMusicEngine.isLoading
-
-        batch.forEachIndexed { localIdx, track ->
-            val queueIndex = startOffset + localIdx
-            val isThisActive = track.id == activeTrackId
-            val row = LinearLayout(this).apply {
-                tag = if (isThisActive) "ACTIVE_ROW" else "IDLE_ROW"
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    if (isThisActive) {
-                        intArrayOf(Color.parseColor("#D90D2B54"), Color.parseColor("#CC071832"))
-                    } else {
-                        intArrayOf(Color.parseColor("#B808152C"), Color.parseColor("#B8050E20"))
-                    }
-                ).apply {
-                    cornerRadius = dp(15).toFloat()
-                    setStroke(dp(1), Color.parseColor(if (isThisActive) "#CC38BDF8" else "#3838BDF8"))
-                }
-                setPadding(dp(9), dp(8), dp(8), dp(8))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(8) }
-                setOnClickListener {
-                    val isCurrentlySelected = NovaMusicEngine.currentTrack?.id == track.id
-                    if (isCurrentlySelected) {
-                        NovaMusicEngine.togglePlayPause(this@MainActivity)
-                    } else if (activeMusicFilter == "ONLINE" && holderMap === musicRowHolders) {
-                        NovaMusicEngine.playSearchTrackWithSmartRadio(this@MainActivity, track)
-                    } else {
-                        val playList = sourceQueue ?: currentTrackList
-                        val safeIdx = playList.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else queueIndex }
-                        NovaMusicEngine.playFromQueue(this@MainActivity, playList, safeIdx.coerceIn(0, (playList.size - 1).coerceAtLeast(0)))
-                    }
-                }
-            }
-            applyTactileSpring(row, 0.975f)
-
-            val art = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-                scaleType = ImageView.ScaleType.CENTER_CROP
-            }
-            clipViewRounded(art, 11)
-            loadArtSafe(art, resolveTrackArtSource(track), R.drawable.img_music_cover_default, 140, 140)
-
-            val col = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = dp(11)
-                    marginEnd = dp(6)
-                }
-            }
-
-            val titleRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-
-            val tvT = TextView(this).apply {
-                text = track.title
-                setTextColor(if (isThisActive) Color.parseColor("#7DD3FC") else Color.WHITE)
-                textSize = 13.5f
-                setTypeface(null, Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-
-            val isOfflineCached = !track.isLocal && NovaMusicEngine.isTrackCachedOffline(this, track)
-            val badgeBg = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                when {
-                    track.isLocal -> {
-                        setColor(Color.parseColor("#1E3A5F"))
-                        setStroke(dp(1), Color.parseColor("#38BDF8"))
-                    }
-                    isOfflineCached -> {
-                        setColor(Color.parseColor("#0D3B2E"))
-                        setStroke(dp(1), Color.parseColor("#22C55E"))
-                    }
-                    else -> {
-                        setColor(Color.parseColor("#3B2809"))
-                        setStroke(dp(1), Color.parseColor("#FBBF24"))
-                    }
-                }
-            }
-            val badge = TextView(this).apply {
-                text = when {
-                    track.isLocal -> "LOCAL"
-                    isOfflineCached -> "OFFLINE"
-                    else -> "ONLINE"
-                }
-                setTextColor(
-                    Color.parseColor(
-                        when {
-                            track.isLocal -> "#7DD3FC"
-                            isOfflineCached -> "#4ADE80"
-                            else -> "#FDE047"
-                        }
-                    )
-                )
-                textSize = 8f
-                setTypeface(null, Typeface.BOLD)
-                background = badgeBg
-                setPadding(dp(5), dp(2), dp(5), dp(2))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = dp(6) }
-            }
-
-            titleRow.addView(tvT)
-            titleRow.addView(badge)
-
-            val tvA = TextView(this).apply {
-                text = track.artist
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 11f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(2), 0, 0)
-            }
-            col.addView(titleRow)
-            col.addView(tvA)
-
-            row.addView(art)
-            row.addView(col)
-
-            val rowSpinner = ProgressBar(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(6) }
-                indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
-                visibility = if (isThisActive && isNowLoading) View.VISIBLE else View.GONE
-            }
-            val rowEq = makeVectorIcon("eq", 16, Color.parseColor("#38BDF8")).apply {
-                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6)
-                visibility = if (isThisActive && isNowPlaying && !isNowLoading) View.VISIBLE else View.GONE
-            }
-            row.addView(rowSpinner)
-            row.addView(rowEq)
-
-            val btnPlayCircle = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(5) }
-                setPadding(dp(8), dp(8), dp(8), dp(8))
-                setImageResource(if (isThisActive && isNowPlaying) R.drawable.ic_pause else R.drawable.ic_play)
-                setColorFilter(if (isThisActive) Color.parseColor("#38BDF8") else Color.WHITE)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor(if (isThisActive) "#3338BDF8" else "#26FFFFFF"))
-                    setStroke(dp(1), Color.parseColor(if (isThisActive) "#AA38BDF8" else "#44FFFFFF"))
-                }
-                setOnClickListener {
-                    val isCurrentlySelected = NovaMusicEngine.currentTrack?.id == track.id
-                    if (isCurrentlySelected) {
-                        NovaMusicEngine.togglePlayPause(this@MainActivity)
-                    } else if (activeMusicFilter == "ONLINE" && holderMap === musicRowHolders) {
-                        NovaMusicEngine.playSearchTrackWithSmartRadio(this@MainActivity, track)
-                    } else {
-                        val playList = sourceQueue ?: currentTrackList
-                        val safeIdx = playList.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else queueIndex }
-                        NovaMusicEngine.playFromQueue(this@MainActivity, playList, safeIdx.coerceIn(0, (playList.size - 1).coerceAtLeast(0)))
-                    }
-                }
-            }
-            row.addView(btnPlayCircle)
-
-            if (!track.isLocal) {
-                val btnDl = FrameLayout(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(4) }
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor("#221E3A5F"))
-                    }
-                    addView(ImageView(this@MainActivity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
-                        setImageDrawable(VectorGlyphDrawable("download", Color.parseColor("#7DD3FC")))
-                    })
-                    setOnClickListener { triggerDownloadToDevice(track) }
-                }
-                row.addView(btnDl)
-            }
-
-            var isLiked = likedIds.contains(track.id)
-            val btnHeart = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                setImageDrawable(
-                    VectorGlyphDrawable(
-                        if (isLiked) "heart_filled" else "heart_outline",
-                        Color.parseColor(if (isLiked) "#F472B6" else "#94A3B8")
-                    )
-                )
-                setOnClickListener {
-                    isLiked = prefs.toggleLikedTrack(track)
-                    NovaMusicEngine.recordLikeSignal(this@MainActivity, track, isLiked)
-                    setImageDrawable(
-                        VectorGlyphDrawable(
-                            if (isLiked) "heart_filled" else "heart_outline",
-                            Color.parseColor(if (isLiked) "#F472B6" else "#94A3B8")
-                        )
-                    )
-                    refreshMusicStatsAndCarousels(force = true)
-                    if (collectionOverlay?.visibility == View.VISIBLE && activeCollectionKey == "LIKED") {
-                        refreshActiveCollectionContent()
-                    }
-                }
-            }
-            row.addView(btnHeart)
-            container.addView(row)
-
-            holderMap?.put(
-                track.id,
-                TrackRowHolder(
-                    trackId = track.id,
-                    row = row,
-                    titleTv = tvT,
-                    playBtn = btnPlayCircle,
-                    spinner = rowSpinner,
-                    eqIcon = rowEq
-                )
-            )
         }
     }
 
@@ -12837,11 +10635,6 @@ class MainActivity : AppCompatActivity() {
 
         tvTileLikedCount.text = "${liked.size} Songs"
         tvTileLocalCount.text = if (localSongsCache.isEmpty()) "All Media" else "${localSongsCache.size} Songs"
-        tvPhoneMusicBanner.text = if (localSongsCache.isEmpty()) {
-            "No local audio files found. Tap to scan or search online."
-        } else {
-            "${localSongsCache.size} local songs ready on your phone • Tap to open"
-        }
 
         val ownerCnt = NovaSpotifyTasteEngine.getOwnerPlaylist().size
         val sig = "$ownerCnt|${liked.size}|${localSongsCache.size}|$offlineCount|${recent.take(5).joinToString(",") { it.id }}"
@@ -12925,169 +10718,6 @@ class MainActivity : AppCompatActivity() {
         renderModernHomeMusicCards(container, specs)
     }
 
-    private fun populateMusicMixCarousel(
-        container: LinearLayout,
-        likedCount: Int,
-        recentCount: Int,
-        offlineCount: Int
-    ) {
-        val cArt = customArtPrefs()
-        val roomBgRes = resources.getIdentifier("img_music_room_bg", "drawable", packageName)
-        val specs = listOf(
-            MixCardSpec(
-                title = "Liked",
-                subtitle = "$likedCount Songs",
-                topIconKind = "heart_filled",
-                topBadgeText = null,
-                topColor = Color.parseColor("#F472B6"),
-                artSource = cArt.getString("liked_card_bg", null),
-                fallbackRes = R.drawable.img_music_cover_default,
-                borderStart = Color.parseColor("#AA38BDF8"),
-                borderEnd = Color.parseColor("#BBF472B6")
-            ) {
-                openCollectionPage("LIKED")
-            },
-            MixCardSpec(
-                title = "Favourites",
-                subtitle = "$recentCount Tracks",
-                topIconKind = "star",
-                topBadgeText = null,
-                topColor = Color.parseColor("#FDE047"),
-                artSource = cArt.getString("fav_card_bg", null),
-                fallbackRes = R.drawable.img_mix_card_bg,
-                borderStart = Color.parseColor("#AAFBBF24"),
-                borderEnd = Color.parseColor("#BB38BDF8")
-            ) {
-                openCollectionPage("FAVOURITES")
-            },
-            MixCardSpec(
-                title = "Offline",
-                subtitle = "$offlineCount Ready",
-                topIconKind = "download",
-                topBadgeText = null,
-                topColor = Color.parseColor("#4ADE80"),
-                artSource = cArt.getString("offline_card_bg", null),
-                fallbackRes = R.drawable.img_weather_card_bg,
-                borderStart = Color.parseColor("#AA38BDF8"),
-                borderEnd = Color.parseColor("#BB22C55E")
-            ) {
-                openCollectionPage("OFFLINE")
-            },
-            MixCardSpec(
-                title = "Phone",
-                subtitle = "${localSongsCache.size} Local",
-                topIconKind = "phone",
-                topBadgeText = null,
-                topColor = Color.parseColor("#7DD3FC"),
-                artSource = null,
-                fallbackRes = R.drawable.img_hero_banner,
-                borderStart = Color.parseColor("#AA38BDF8"),
-                borderEnd = Color.parseColor("#AA818CF8")
-            ) {
-                if (localSongsCache.isNotEmpty()) openCollectionPage("LOCAL")
-                else loadLocalSongsIntoUnifiedList(forceShow = true)
-            },
-            MixCardSpec(
-                title = "Rooms",
-                subtitle = "Live Sync",
-                topIconKind = "music",
-                topBadgeText = null,
-                topColor = Color.parseColor("#38BDF8"),
-                artSource = null,
-                fallbackRes = if (roomBgRes != 0) roomBgRes else R.drawable.img_mix_card_bg,
-                borderStart = Color.parseColor("#AA38BDF8"),
-                borderEnd = Color.parseColor("#CCFBBF24")
-            ) {
-                openLiveRoomsAndRadio(0)
-            }
-        )
-
-        // Render compact 62dp horizontal glass dock pills so Songs List sits high & prominent!
-        container.removeAllViews()
-        for (item in specs) {
-            val card = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(132), dp(62)).apply {
-                    marginEnd = dp(8)
-                }
-                setOnClickListener { item.onClick() }
-            }
-            applyFlushRoundedCard(
-                view = card,
-                cornerDp = 15,
-                startColor = item.borderStart,
-                endColor = item.borderEnd,
-                strokeDp = 1.2f,
-                zeroPadding = true
-            )
-            val bgImg = ImageView(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                scaleType = ImageView.ScaleType.CENTER_CROP
-            }
-            loadArtSafe(bgImg, item.artSource, item.fallbackRes, 260, 130)
-
-            val scrim = View(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Color.parseColor("#E6040C1E"), Color.parseColor("#B5040C1E"))
-                )
-            }
-
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                setPadding(dp(9), dp(6), dp(9), dp(6))
-            }
-            val iconCircle = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) }
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#CC040C1C"))
-                    setStroke(dp(1), item.topColor)
-                }
-                addView(ImageView(this@MainActivity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
-                    setImageDrawable(VectorGlyphDrawable(item.topIconKind ?: "music", item.topColor))
-                })
-            }
-            val tCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            tCol.addView(TextView(this).apply {
-                text = item.title
-                setTextColor(Color.WHITE)
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            tCol.addView(TextView(this).apply {
-                text = item.subtitle
-                setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 9.5f
-                maxLines = 1
-            })
-            row.addView(iconCircle)
-            row.addView(tCol)
-
-            card.addView(bgImg)
-            card.addView(scrim)
-            card.addView(row)
-            applyTactileSpring(card, 0.95f)
-            container.addView(card)
-        }
-    }
 
     /**
      * Brand-New Smoked-Glass Framed Music Cards for Home Tab (Matches NovaMusic's exact modern card UI!)
@@ -13185,190 +10815,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderFlushMixCards(container: LinearLayout, specs: List<MixCardSpec>, cardW: Int, cardH: Int) {
-        container.removeAllViews()
-        for (item in specs) {
-            val card = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(cardW), dp(cardH)).apply {
-                    marginEnd = dp(10)
-                }
-                setOnClickListener { item.onClick() }
-            }
-            applyFlushRoundedCard(
-                view = card,
-                cornerDp = 16,
-                startColor = item.borderStart,
-                endColor = item.borderEnd,
-                strokeDp = 1.4f,
-                zeroPadding = true
-            )
-
-            val img = ImageView(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                scaleType = ImageView.ScaleType.CENTER_CROP
-            }
-            loadArtSafe(img, item.artSource, item.fallbackRes, 280, 320)
-
-            val scrim = View(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    dp(62),
-                    Gravity.BOTTOM
-                )
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.TRANSPARENT, Color.parseColor("#E0030A18"))
-                )
-            }
-
-            val bottomRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.BOTTOM
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM
-                )
-                setPadding(dp(9), dp(4), dp(8), dp(8))
-            }
-
-            val labelBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            labelBox.addView(TextView(this).apply {
-                text = item.title
-                setTextColor(Color.WHITE)
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            labelBox.addView(TextView(this).apply {
-                text = item.subtitle
-                setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 9.5f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-
-            val arrowCircle = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(4) }
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#99040C1C"))
-                    setStroke(dp(1), Color.parseColor("#88FFFFFF"))
-                }
-                addView(ImageView(this@MainActivity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
-                    setImageDrawable(VectorGlyphDrawable("chevron_right", Color.WHITE, 2.6f))
-                })
-            }
-
-            bottomRow.addView(labelBox)
-            bottomRow.addView(arrowCircle)
-
-            card.addView(img)
-            card.addView(scrim)
-            card.addView(bottomRow)
-
-            if (item.topIconKind != null) {
-                val badgeCircle = FrameLayout(this).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP or Gravity.END).apply {
-                        topMargin = dp(7)
-                        marginEnd = dp(7)
-                    }
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor("#B8040C1C"))
-                        setStroke(dp(1), item.topColor)
-                    }
-                    addView(ImageView(this@MainActivity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
-                        setImageDrawable(VectorGlyphDrawable(item.topIconKind, item.topColor))
-                    })
-                }
-                card.addView(badgeCircle)
-            } else if (!item.topBadgeText.isNullOrBlank()) {
-                val bTv = TextView(this).apply {
-                    text = item.topBadgeText
-                    setTextColor(item.topColor)
-                    textSize = 8f
-                    setTypeface(null, Typeface.BOLD)
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(8).toFloat()
-                        setColor(Color.parseColor("#B8040C1C"))
-                        setStroke(dp(1), item.topColor)
-                    }
-                    setPadding(dp(5), dp(2), dp(5), dp(2))
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.TOP or Gravity.END
-                    ).apply {
-                        topMargin = dp(7)
-                        marginEnd = dp(7)
-                    }
-                }
-                card.addView(bTv)
-            }
-
-            container.addView(card)
-        }
-    }
     private fun updateAllPlayerViews(track: NovaTrack?, playing: Boolean) {
         val loading = NovaMusicEngine.isLoading
         val title = track?.title ?: "Nothing Playing"
         val artist = if (loading) "Buffering audio stream..." else (track?.artist ?: "Tap any song below to play")
         val playIcon = if (playing) R.drawable.ic_pause else R.drawable.ic_play
-        val isCachedOffline = track != null && !track.isLocal && NovaMusicEngine.isTrackCachedOffline(this, track)
 
         tvMiniTitle.text = title
         tvMiniArtist.text = artist
         btnMiniPlayPause.setImageResource(playIcon)
         miniLoadingSpinner?.visibility = if (loading) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnMiniNext)?.alpha = if (loading) 0.45f else 1.0f
 
-        val nextAlpha = if (loading) 0.45f else 1.0f
-        findViewById<View>(R.id.btnMiniNext)?.alpha = nextAlpha
-        findViewById<View>(R.id.btnFullNext)?.alpha = nextAlpha
-        findViewById<View>(R.id.btnFullPrev)?.alpha = nextAlpha
-
-        tvFullPlayerTitle.text = title
-        tvFullPlayerArtist.text = track?.artist ?: "Tap any song below to play"
-        btnFullPlayPause.setImageResource(playIcon)
-        fullLoadingPill?.visibility = if (loading) View.VISIBLE else View.GONE
-
-        tvFullPlayerBadge.text = when {
-            track == null -> "NOVAMUSIC"
-            loading -> "LOADING TRACK..."
-            track.isLocal -> "PLAYING • LOCAL LIBRARY"
-            isCachedOffline -> "PLAYING • OFFLINE CACHED"
-            else -> "PLAYING • ONLINE STREAM"
+        if (track != null) {
+            val artSource = resolveTrackArtSource(track)
+            loadArtSafe(ivMiniArt, artSource, R.drawable.img_music_cover_default, 128, 128)
         }
-        btnFullPlayerLike.text = if (track != null && prefs.isTrackLiked(track.id)) "♥" else "♡"
-        btnFullDownloadDevice?.visibility = if (track != null && !track.isLocal) View.VISIBLE else View.GONE
-
-        val artSource = resolveTrackArtSource(track)
-        loadArtSafe(ivMiniArt, artSource, R.drawable.img_music_cover_default, 140, 140)
-        loadArtSafe(ivFullPlayerArt, artSource, R.drawable.img_music_cover_default, 600, 600)
-
-        val tasteLabel = NovaSpotifyTasteEngine.getTasteBadgeText(this)
-        tvFullTastePill?.text = tasteLabel
-        if (NovaLiveHub.getActiveRoom() == null) {
-            tvMusicLiveRoomBadge?.text = tasteLabel
-        }
-        syncShuffleRepeatUi()
-        updateSleepTimerPill()
-        updateCenterVinylAnimation(playing)
         updateMiniPlayerVisibility()
     }
 
     private fun updateMiniPlayerVisibility() {
         val hasTrack = NovaMusicEngine.currentTrack != null
-        if (hasTrack && fullPlayerOverlay.visibility != View.VISIBLE && currentTab != 2) {
+        if (hasTrack && currentTab != 2) {
             miniPlayerBar.translationX = 0f
             miniPlayerBar.alpha = 1f
             miniPlayerBar.visibility = View.VISIBLE
@@ -13378,37 +10846,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFullPlayerOverlay() {
-        ensureSpotifyMusicUi()?.let { sp ->
-            sp.openNowPlaying()
-            return
-        }
-        if (fullPlayerOverlay.visibility == View.VISIBLE) return
-        if (!legacyFullPlayerStyled) {
-            legacyFullPlayerStyled = true
-            redesignFullPlayerOverlay()
-            stylePremiumMusicSlider()
-        }
-        updateAllPlayerViews(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
-        fullPlayerOverlay.visibility = View.VISIBLE
-        miniPlayerBar.visibility = View.GONE
-        fullPlayerCard.translationY = resources.displayMetrics.heightPixels * 0.25f
-        fullPlayerCard.alpha = 0f
-        fullPlayerCard.animate().translationY(0f).alpha(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
-        mainHandler.removeCallbacks(musicSeekTicker)
-        mainHandler.post(musicSeekTicker)
-    }
-
-    private fun closeFullPlayerOverlay() {
-        if (fullPlayerOverlay.visibility != View.VISIBLE) return
-        fullPlayerCard.animate()
-            .translationY(resources.displayMetrics.heightPixels * 0.25f)
-            .alpha(0f)
-            .setDuration(170L)
-            .withEndAction {
-                fullPlayerOverlay.visibility = View.GONE
-                updateMiniPlayerVisibility()
-            }
-            .start()
+        ensureFriendZoneInitialized()
+        ensureSpotifyMusicUi()?.openNowPlaying()
     }
 
     private fun showCustomMusicApiDialog() {

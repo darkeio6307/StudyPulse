@@ -4,7 +4,7 @@
     android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0C10">
+    android:background="#090A0D">
 
     <!-- Hidden legacy cosmic bg (kept for ID safety, zero GPU overdraw) -->
     <ImageView
@@ -85,11 +85,16 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Main 5-Tab Stage -->
+        <!-- Main 5-Tab Stage + Translucent Floating Glass Dock Overlay (content scrolls smoothly behind glass footer!) -->
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
+
+            <FrameLayout
+                android:id="@+id/mainTabsStage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
 
             <!-- ================= TAB 1: FLAGSHIP HOME DASHBOARD ================= -->
             <ScrollView
@@ -102,10 +107,11 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:clipToPadding="false"
                     android:orientation="vertical"
                     android:paddingHorizontal="14dp"
                     android:paddingTop="4dp"
-                    android:paddingBottom="18dp">
+                    android:paddingBottom="108dp">
 
                     <!-- Legacy Photo Greeting Banner (Hidden per clean redesign — IDs preserved safely) -->
                     <FrameLayout
@@ -133,7 +139,7 @@
                             android:text="Dream Bigger... Achieve Greater" />
                     </FrameLayout>
 
-                    <!-- 1. FULL-WIDTH FLAGSHIP EXAM COUNTDOWN HERO CARD (Sky-Blue Solid + Glass) -->
+                    <!-- 1. LIGHT-SKY AIRY EXAM COUNTDOWN HERO CARD (Pops on Pure Black OLED Canvas!) -->
                     <LinearLayout
                         android:id="@+id/cardHomeCountdown"
                         android:layout_width="match_parent"
@@ -141,8 +147,8 @@
                         android:layout_marginTop="4dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
-                        android:paddingHorizontal="16dp"
-                        android:paddingVertical="16dp">
+                        android:paddingHorizontal="18dp"
+                        android:paddingVertical="17dp">
 
                         <LinearLayout
                             android:layout_width="0dp"
@@ -152,24 +158,27 @@
                             android:orientation="vertical">
 
                             <TextView
+                                android:id="@+id/tvCountdownTagPill"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:letterSpacing="0.12"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="3dp"
                                 android:text="EXAM COUNTDOWN"
-                                android:textColor="#38BDF8"
-                                android:textSize="9.5sp"
+                                android:textColor="#0369A1"
+                                android:textSize="9sp"
                                 android:textStyle="bold" />
 
                             <TextView
                                 android:id="@+id/tvHomeExamTitle"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="4dp"
+                                android:layout_marginTop="6dp"
                                 android:ellipsize="end"
                                 android:maxLines="1"
                                 android:text="UP Board Class 12"
-                                android:textColor="#FFFFFF"
-                                android:textSize="18.5sp"
+                                android:textColor="#090D16"
+                                android:textSize="19sp"
                                 android:textStyle="bold" />
 
                             <TextView
@@ -178,8 +187,9 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="3dp"
                                 android:text="Target: 5 Feb 2027"
-                                android:textColor="#9DA3B4"
-                                android:textSize="11.5sp" />
+                                android:textColor="#334155"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
 
                             <LinearLayout
                                 android:layout_width="wrap_content"
@@ -193,7 +203,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:text="48 Days"
-                                    android:textColor="#7DD3FC"
+                                    android:textColor="#0284C7"
                                     android:textSize="15.5sp"
                                     android:textStyle="bold" />
 
@@ -201,16 +211,16 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginStart="6dp"
-                                    android:text="remaining • Tap to edit"
-                                    android:textColor="#64748B"
+                                    android:text="left • Tap to edit"
+                                    android:textColor="#475569"
                                     android:textSize="11sp" />
                             </LinearLayout>
                         </LinearLayout>
 
                         <ImageView
                             android:id="@+id/ivHomeCountdownRing"
-                            android:layout_width="82dp"
-                            android:layout_height="82dp"
+                            android:layout_width="84dp"
+                            android:layout_height="84dp"
                             android:contentDescription="Countdown Ring"
                             android:scaleType="fitCenter" />
                     </LinearLayout>
@@ -614,8 +624,11 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:clipToPadding="false"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:paddingHorizontal="14dp"
+                    android:paddingTop="14dp"
+                    android:paddingBottom="108dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -2068,8 +2081,11 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:clipToPadding="false"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:paddingHorizontal="14dp"
+                    android:paddingTop="14dp"
+                    android:paddingBottom="108dp">
 
                     <!-- Customize App & Card Artwork -->
                     <LinearLayout
@@ -2701,217 +2717,252 @@
                 </LinearLayout>
             </ScrollView>
 
-        </FrameLayout>
+            </FrameLayout>
 
-        <!-- Floating Spotify-Style Bottom Mini-Player -->
-        <LinearLayout
-            android:id="@+id/miniPlayerBar"
-            android:layout_width="match_parent"
-            android:layout_height="58dp"
-            android:layout_marginHorizontal="12dp"
-            android:layout_marginBottom="6dp"
-            android:background="@drawable/bg_neon_card_glow"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:visibility="gone">
-
-            <ImageView
-                android:id="@+id/ivMiniArt"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:contentDescription="Mini Art"
-                android:scaleType="centerCrop" />
-
+            <!-- Translucent Floating Bottom Overlay Stack (Zero solid black bar behind glass footer!) -->
             <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:id="@+id/tvMiniTitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Nothing Playing"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tvMiniArtist"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Tap to expand player"
-                    android:textColor="#94A3B8"
-                    android:textSize="10.5sp" />
-            </LinearLayout>
-
-            <ImageView
-                android:id="@+id/btnMiniPlayPause"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_glass_card"
-                android:padding="8dp"
-                android:src="@drawable/ic_play"
-                app:tint="#FDE047" />
-
-            <ImageView
-                android:id="@+id/btnMiniNext"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:layout_marginStart="4dp"
-                android:padding="6dp"
-                android:src="@android:drawable/ic_media_next"
-                app:tint="#FFFFFF" />
-        </LinearLayout>
-
-        <!-- Smart Floating Smoked-Glass Bottom Navigation Bar (Matching NovaMusic in Sky-Blue!) -->
-        <FrameLayout
-            android:id="@+id/bottomDockContainer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingHorizontal="12dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="12dp">
-
-            <FrameLayout
+                android:id="@+id/floatingBottomStack"
                 android:layout_width="match_parent"
-                android:layout_height="66dp">
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:orientation="vertical"
+                android:paddingTop="14dp">
 
+                <!-- Floating Smoked-Glass Mini-Player -->
                 <LinearLayout
+                    android:id="@+id/miniPlayerBar"
                     android:layout_width="match_parent"
                     android:layout_height="58dp"
-                    android:layout_gravity="bottom"
+                    android:layout_marginHorizontal="12dp"
+                    android:layout_marginBottom="7dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingHorizontal="8dp">
-
-                    <LinearLayout
-                        android:id="@+id/navHome"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:orientation="vertical">
-
-                        <ImageView
-                            android:id="@+id/ivNavHome"
-                            android:layout_width="22dp"
-                            android:layout_height="22dp"
-                            android:src="@drawable/ic_tab_home" />
-
-                        <TextView
-                            android:id="@+id/tvNavHome"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Home"
-                            android:textColor="#38BDF8"
-                            android:textSize="10sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/navWidgets"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:orientation="vertical">
-
-                        <ImageView
-                            android:id="@+id/ivNavWidgets"
-                            android:layout_width="22dp"
-                            android:layout_height="22dp"
-                            android:src="@drawable/ic_tab_widgets" />
-
-                        <TextView
-                            android:id="@+id/tvNavWidgets"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Widgets"
-                            android:textColor="#94A3B8"
-                            android:textSize="10sp" />
-                    </LinearLayout>
-
-                    <View
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1" />
-
-                    <LinearLayout
-                        android:id="@+id/navStudy"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:orientation="vertical">
-
-                        <ImageView
-                            android:id="@+id/ivNavStudy"
-                            android:layout_width="22dp"
-                            android:layout_height="22dp"
-                            android:src="@drawable/ic_tab_study" />
-
-                        <TextView
-                            android:id="@+id/tvNavStudy"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Study"
-                            android:textColor="#94A3B8"
-                            android:textSize="10sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/navSettings"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:orientation="vertical">
-
-                        <ImageView
-                            android:id="@+id/ivNavSettings"
-                            android:layout_width="22dp"
-                            android:layout_height="22dp"
-                            android:src="@drawable/ic_tab_settings" />
-
-                        <TextView
-                            android:id="@+id/tvNavSettings"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:text="Settings"
-                            android:textColor="#94A3B8"
-                            android:textSize="10sp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- Center Raised Glowing Circular Music Button -->
-                <FrameLayout
-                    android:id="@+id/navMusic"
-                    android:layout_width="58dp"
-                    android:layout_height="58dp"
-                    android:layout_gravity="top|center_horizontal"
-                    android:background="@drawable/bg_bottom_nav_glow">
+                    android:paddingHorizontal="10dp"
+                    android:visibility="gone">
 
                     <ImageView
-                        android:id="@+id/ivNavMusic"
-                        android:layout_width="26dp"
-                        android:layout_height="26dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_tab_music"
+                        android:id="@+id/ivMiniArt"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:contentDescription="Mini Art"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvMiniTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="Nothing Playing"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvMiniArtist"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="Tap to expand player"
+                            android:textColor="#94A3B8"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:id="@+id/btnMiniPlayPause"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_play"
                         app:tint="#38BDF8" />
+
+                    <ImageView
+                        android:id="@+id/btnMiniNext"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:padding="6dp"
+                        android:src="@android:drawable/ic_media_next"
+                        app:tint="#FFFFFF" />
+                </LinearLayout>
+
+                <!-- Floating Smoked-Glass Capsule Dock (5 Equal Sleek Tabs — Identical Polish to NovaMusic!) -->
+                <FrameLayout
+                    android:id="@+id/bottomDockContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingHorizontal="12dp"
+                    android:paddingBottom="12dp">
+
+                    <LinearLayout
+                        android:id="@+id/footerGlassCapsule"
+                        android:layout_width="match_parent"
+                        android:layout_height="60dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="8dp">
+
+                        <LinearLayout
+                            android:id="@+id/navHome"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:orientation="vertical">
+
+                            <View
+                                android:id="@+id/indNavHome"
+                                android:layout_width="22dp"
+                                android:layout_height="3dp"
+                                android:layout_marginBottom="5dp" />
+
+                            <ImageView
+                                android:id="@+id/ivNavHome"
+                                android:layout_width="21dp"
+                                android:layout_height="21dp"
+                                android:src="@drawable/ic_tab_home" />
+
+                            <TextView
+                                android:id="@+id/tvNavHome"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="3dp"
+                                android:text="Home"
+                                android:textColor="#FFFFFF"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/navWidgets"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:orientation="vertical">
+
+                            <View
+                                android:id="@+id/indNavWidgets"
+                                android:layout_width="22dp"
+                                android:layout_height="3dp"
+                                android:layout_marginBottom="5dp" />
+
+                            <ImageView
+                                android:id="@+id/ivNavWidgets"
+                                android:layout_width="21dp"
+                                android:layout_height="21dp"
+                                android:src="@drawable/ic_tab_widgets" />
+
+                            <TextView
+                                android:id="@+id/tvNavWidgets"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="3dp"
+                                android:text="PYQ"
+                                android:textColor="#8B92A5"
+                                android:textSize="10sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/navMusic"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:orientation="vertical">
+
+                            <View
+                                android:id="@+id/indNavMusic"
+                                android:layout_width="22dp"
+                                android:layout_height="3dp"
+                                android:layout_marginBottom="5dp" />
+
+                            <ImageView
+                                android:id="@+id/ivNavMusic"
+                                android:layout_width="21dp"
+                                android:layout_height="21dp"
+                                android:src="@drawable/ic_tab_music" />
+
+                            <TextView
+                                android:id="@+id/tvNavMusic"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="3dp"
+                                android:text="Music"
+                                android:textColor="#8B92A5"
+                                android:textSize="10sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/navStudy"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:orientation="vertical">
+
+                            <View
+                                android:id="@+id/indNavStudy"
+                                android:layout_width="22dp"
+                                android:layout_height="3dp"
+                                android:layout_marginBottom="5dp" />
+
+                            <ImageView
+                                android:id="@+id/ivNavStudy"
+                                android:layout_width="21dp"
+                                android:layout_height="21dp"
+                                android:src="@drawable/ic_tab_study" />
+
+                            <TextView
+                                android:id="@+id/tvNavStudy"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="3dp"
+                                android:text="Study"
+                                android:textColor="#8B92A5"
+                                android:textSize="10sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/navSettings"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:orientation="vertical">
+
+                            <View
+                                android:id="@+id/indNavSettings"
+                                android:layout_width="22dp"
+                                android:layout_height="3dp"
+                                android:layout_marginBottom="5dp" />
+
+                            <ImageView
+                                android:id="@+id/ivNavSettings"
+                                android:layout_width="21dp"
+                                android:layout_height="21dp"
+                                android:src="@drawable/ic_tab_settings" />
+
+                            <TextView
+                                android:id="@+id/tvNavSettings"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="3dp"
+                                android:text="Widgets"
+                                android:textColor="#8B92A5"
+                                android:textSize="10sp" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </FrameLayout>
-            </FrameLayout>
+            </LinearLayout>
         </FrameLayout>
     </LinearLayout>
 

@@ -4253,15 +4253,17 @@ class MainActivity : AppCompatActivity() {
     }
     // ================= MINI-PLAYER & REDESIGNED FULL-SCREEN PLAYER =================
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun enhanceMiniPlayerBar() {
-        clipViewRounded(ivMiniArt, 10)
+        clipViewRounded(ivMiniArt, 11)
         miniPlayerBar.background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.parseColor("#F01B202C"), Color.parseColor("#F4141822"))
+            intArrayOf(Color.parseColor("#EB171D2B"), Color.parseColor("#F210141F"))
         ).apply {
-            cornerRadius = dp(18).toFloat()
-            setStroke(dp(1), Color.parseColor("#3338BDF8"))
+            cornerRadius = dp(20).toFloat()
+            setStroke(dp(1), Color.parseColor("#3ABAE6FD"))
         }
+        miniPlayerBar.elevation = dp(10).toFloat()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             miniPlayerBar.foreground = null
         }
@@ -4271,7 +4273,7 @@ class MainActivity : AppCompatActivity() {
             val spinner = ProgressBar(this).apply {
                 tag = "mini_loading_spinner"
                 layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(6) }
-                indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#38BDF8"))
+                indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#BAE6FD"))
                 visibility = View.GONE
             }
             miniLoadingSpinner = spinner
@@ -4281,11 +4283,11 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(4) }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#331E3A5F"))
+                    setColor(Color.parseColor("#22BAE6FD"))
                 }
                 addView(ImageView(this@MainActivity).apply {
                     layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
-                    setImageDrawable(VectorGlyphDrawable("chevron_up", Color.parseColor("#CBD5E1")))
+                    setImageDrawable(VectorGlyphDrawable("chevron_up", Color.parseColor("#BAE6FD")))
                 })
                 setOnClickListener { openFullPlayerOverlay() }
             }
@@ -4302,6 +4304,75 @@ class MainActivity : AppCompatActivity() {
             miniPlayerBar.addView(spinner, playIdx)
             miniPlayerBar.addView(btnExpand, playIdx + 1)
             miniPlayerBar.addView(btnPrev, playIdx + 2)
+        }
+
+        // Smooth Left OR Right Swipe-to-Dismiss on Floating Mini-Player!
+        var downX = 0f
+        var downY = 0f
+        var downTime = 0L
+        var isSwiping = false
+        val touchSlop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+
+        miniPlayerBar.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    downTime = System.currentTimeMillis()
+                    isSwiping = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (!isSwiping && kotlin.math.abs(dx) > touchSlop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.15f) {
+                        isSwiping = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (isSwiping) {
+                        v.translationX = dx
+                        val w = v.width.coerceAtLeast(1).toFloat()
+                        v.alpha = (1f - (kotlin.math.abs(dx) / (w * 0.85f))).coerceIn(0.16f, 1f)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dx = ev.rawX - downX
+                    val dt = (System.currentTimeMillis() - downTime).coerceAtLeast(1L)
+                    if (isSwiping) {
+                        isSwiping = false
+                        val w = v.width.coerceAtLeast(dp(240)).toFloat()
+                        val shouldDismiss = kotlin.math.abs(dx) > w * 0.28f || (kotlin.math.abs(dx) > dp(48) && dt < 230L)
+                        if (shouldDismiss) {
+                            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            val targetX = if (dx >= 0f) (w + dp(40)) else -(w + dp(40))
+                            v.animate()
+                                .translationX(targetX)
+                                .alpha(0f)
+                                .setDuration(180L)
+                                .setInterpolator(DecelerateInterpolator())
+                                .withEndAction {
+                                    v.visibility = View.GONE
+                                    v.translationX = 0f
+                                    v.alpha = 1f
+                                    NovaMusicEngine.stopAndRelease(this@MainActivity)
+                                }
+                                .start()
+                        } else {
+                            v.animate()
+                                .translationX(0f)
+                                .alpha(1f)
+                                .setDuration(200L)
+                                .setInterpolator(OvershootInterpolator(1.25f))
+                                .start()
+                        }
+                    } else if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                        openFullPlayerOverlay()
+                    }
+                    true
+                }
+                else -> false
+            }
         }
     }
 
@@ -4894,6 +4965,119 @@ class MainActivity : AppCompatActivity() {
      * - Upcoming / Live Paper: Live 1-sec ticking DD:HH:MM:SS flip-boxes + subject-tailored prep tagline + 24H alert button
      * - Completed (Done) Paper: Soft-mint celebration banner + anti-stress tagline + 1-tap jump to Next Upcoming Paper!
      */
+    /**
+     * Reusable Physical Draggable Top Handle (----) for Bottom Sheets:
+     * Grab & drag UP to expand (when expandable=true) or DOWN to smoothly slide & dismiss!
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun createDraggableSheetHandle(
+        sheet: ViewGroup,
+        dlg: Dialog,
+        expandable: Boolean = false,
+        normalHeightPx: Int = 0
+    ): FrameLayout {
+        val screenH = resources.displayMetrics.heightPixels
+        val minPeekH = (screenH * 0.56f).toInt()
+        val maxExpandH = (screenH * 0.95f).toInt()
+        val baseH = if (normalHeightPx > 0) normalHeightPx else (screenH * 0.86f).toInt()
+
+        val pill = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(46), dp(4), Gravity.CENTER)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(3).toFloat()
+                setColor(Color.parseColor("#66FFFFFF"))
+            }
+        }
+        val touchZone = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(28)).apply {
+                bottomMargin = dp(6)
+            }
+            isClickable = true
+            isFocusable = true
+            addView(pill)
+        }
+
+        var startRawY = 0f
+        var startH = baseH
+        var downMs = 0L
+
+        touchZone.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawY = ev.rawY
+                    startH = dlg.window?.attributes?.height?.takeIf { it > 0 } ?: sheet.height.coerceAtLeast(baseH)
+                    downMs = System.currentTimeMillis()
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    pill.animate().scaleX(1.26f).setDuration(100L).start()
+                    (pill.background as? GradientDrawable)?.setColor(Color.parseColor("#BAE6FD"))
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.rawY - startRawY
+                    if (expandable && dy < 0f) {
+                        sheet.translationY = 0f
+                        val newH = (startH - dy.toInt()).coerceIn(minPeekH, maxExpandH)
+                        dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, newH)
+                        sheet.layoutParams = sheet.layoutParams?.apply { height = newH }
+                    } else if (dy < 0f) {
+                        // Gentle elastic rubber-band resistance on fixed wrap-content sheets
+                        sheet.translationY = (dy * 0.18f).coerceAtLeast(-dp(22).toFloat())
+                    } else {
+                        sheet.translationY = dy
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    pill.animate().scaleX(1f).setDuration(140L).start()
+                    (pill.background as? GradientDrawable)?.setColor(Color.parseColor("#66FFFFFF"))
+                    val totalDy = ev.rawY - startRawY
+                    val dt = (System.currentTimeMillis() - downMs).coerceAtLeast(1L)
+                    val fastDown = totalDy > dp(56) && dt < 240L
+                    val fastUp = expandable && totalDy < -dp(56) && dt < 240L
+
+                    if (sheet.translationY > dp(95) || fastDown) {
+                        sheet.animate()
+                            .translationY(sheet.height.toFloat().coerceAtLeast(dp(300).toFloat()))
+                            .alpha(0f)
+                            .setDuration(170L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .withEndAction { dlg.dismiss() }
+                            .start()
+                    } else {
+                        sheet.animate()
+                            .translationY(0f)
+                            .setDuration(195L)
+                            .setInterpolator(OvershootInterpolator(1.1f))
+                            .start()
+                        if (expandable) {
+                            val curH = dlg.window?.attributes?.height?.takeIf { it > 0 } ?: baseH
+                            val targetH = when {
+                                fastUp -> maxExpandH
+                                curH >= (baseH + maxExpandH) / 2 -> maxExpandH
+                                else -> baseH
+                            }
+                            if (curH != targetH) {
+                                ValueAnimator.ofInt(curH, targetH).apply {
+                                    duration = 195L
+                                    interpolator = DecelerateInterpolator()
+                                    addUpdateListener { anim ->
+                                        val h = anim.animatedValue as Int
+                                        dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, h)
+                                        sheet.layoutParams = sheet.layoutParams?.apply { height = h }
+                                    }
+                                    start()
+                                }
+                            }
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        return touchZone
+    }
+
     @SuppressLint("SetTextI18n")
     private fun showExamDetailBottomSheet(item: ExamSheetItem, allItems: List<ExamSheetItem>) {
         val dlg = Dialog(this)
@@ -4919,13 +5103,8 @@ class MainActivity : AppCompatActivity() {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // Drag Handle
-        sheet.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(14)
-            }
-            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#4DFFFFFF")) }
-        })
+        // Interactive Draggable Top Handle (----)
+        sheet.addView(createDraggableSheetHandle(sheet, dlg, expandable = false))
 
         // Header Row: Status Tag + Close Circle
         val topRow = LinearLayout(this).apply {
@@ -7837,21 +8016,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun updatePermissionBadge(key: String, granted: Boolean, softOptionalLabel: String? = null) {
         val badge = permStatusBadges[key] ?: return
-        val bg = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
+        val bg = GradientDrawable().apply { cornerRadius = dp(12).toFloat() }
         if (granted) {
-            bg.setColor(Color.parseColor("#143B2E"))
-            bg.setStroke(dp(1), Color.parseColor("#22C55E"))
-            badge.setTextColor(Color.parseColor("#4ADE80"))
+            bg.setColor(Color.parseColor("#24A7F3D0"))
+            bg.setStroke(dp(1), Color.parseColor("#55A7F3D0"))
+            badge.setTextColor(Color.parseColor("#A7F3D0"))
             badge.text = "ACTIVE"
         } else if (softOptionalLabel != null) {
-            bg.setColor(Color.parseColor("#112945"))
-            bg.setStroke(dp(1), Color.parseColor("#38BDF8"))
-            badge.setTextColor(Color.parseColor("#7DD3FC"))
+            bg.setColor(Color.parseColor("#24BAE6FD"))
+            bg.setStroke(dp(1), Color.parseColor("#55BAE6FD"))
+            badge.setTextColor(Color.parseColor("#BAE6FD"))
             badge.text = softOptionalLabel
         } else {
-            bg.setColor(Color.parseColor("#3B2408"))
-            bg.setStroke(dp(1), Color.parseColor("#F59E0B"))
-            badge.setTextColor(Color.parseColor("#FDE047"))
+            bg.setColor(Color.parseColor("#24FDE68A"))
+            bg.setStroke(dp(1), Color.parseColor("#55FDE68A"))
+            badge.setTextColor(Color.parseColor("#FDE68A"))
             badge.text = "ENABLE"
         }
         badge.background = bg
@@ -9888,9 +10067,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Brand-New Gol-Type Rounded Liquid-Glass Settings Studio:
-     * 26dp rounded obsidian glass cards, clean pill inputs & toggles, glowing account/logout card,
-     * dedicated Custom Display Name control, Subject-Wise Formula Bank PDF uploader, and clean App Info card!
+     * Flagship Soft Pastel Frosted-Glass Settings Studio:
+     * - Proper top/bottom safe clearance under floating glass header & dock (zero clipping!)
+     * - Compact Digital Account Card + Unified Quick Toggles Card (Only Music Mode, Medical/Board Mode, Auto-Boot, Keep Awake)
+     * - Smooth Expand / Collapse Accordion Glass Cards with rotating chevrons & live status badges (zero vertical clutter!)
      */
     private fun rebuildPremiumSettingsUi() {
         val settingsScroll = tabSettings as? ViewGroup ?: return
@@ -9906,88 +10086,61 @@ class MainActivity : AppCompatActivity() {
         }
         settingsInner.removeAllViews()
         settingsInner.orientation = LinearLayout.VERTICAL
-        settingsInner.setPadding(dp(14), dp(12), dp(14), dp(36))
+        settingsInner.clipToPadding = false
+        val safeTop = dp(80) + cachedStatusBarTop
+        settingsInner.setPadding(dp(14), safeTop, dp(14), dp(118))
 
-        fun makeGolCard(strokeHex: String = "#5538BDF8"): LinearLayout {
-            return LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.parseColor("#E00A1B38"), Color.parseColor("#E8040C1C"))
-                ).apply {
-                    cornerRadius = dp(26).toFloat()
-                    setStroke(dp(1), Color.parseColor(strokeHex))
-                }
-                setPadding(dp(16), dp(16), dp(16), dp(16))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(13) }
-            }
+        val pastelSky = "#BAE6FD"
+        val pastelMint = "#A7F3D0"
+        val pastelLav = "#DDD6FE"
+        val pastelPeach = "#FDE68A"
+        val pastelRose = "#FBCFE8"
+        val subCol = Color.parseColor("#8B95AC")
+
+        fun stylePastelSwitch(sw: SwitchCompat, activeHex: String) {
+            val activeCol = Color.parseColor(activeHex)
+            val trackStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            val trackColors = intArrayOf(
+                Color.argb(115, Color.red(activeCol), Color.green(activeCol), Color.blue(activeCol)),
+                Color.parseColor("#2AFFFFFF")
+            )
+            val thumbColors = intArrayOf(activeCol, Color.parseColor("#CBD5E1"))
+            sw.trackTintList = ColorStateList(trackStates, trackColors)
+            sw.thumbTintList = ColorStateList(trackStates, thumbColors)
         }
 
-        fun makeCardHeader(title: String, subtitle: String, iconKind: String, accentHex: String): LinearLayout {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(12) }
-            }
-            val iconDisc = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(11) }
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#CC040B1A"))
-                    setStroke(dp(1), Color.parseColor(accentHex))
-                }
-                addView(ImageView(this@MainActivity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                    setImageDrawable(VectorGlyphDrawable(iconKind, Color.parseColor(accentHex)))
-                })
-            }
-            val tCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            tCol.addView(TextView(this).apply {
-                text = title
-                setTextColor(Color.WHITE)
-                textSize = 15f
+        fun makeSectionLabel(txt: String): TextView {
+            return TextView(this).apply {
+                text = txt
+                setTextColor(Color.parseColor("#7E889F"))
+                textSize = 9.6f
                 setTypeface(null, Typeface.BOLD)
-            })
-            tCol.addView(TextView(this).apply {
-                text = subtitle
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 10.5f
-            })
-            row.addView(iconDisc)
-            row.addView(tCol)
-            return row
+                letterSpacing = 0.14f
+                setPadding(dp(4), dp(6), 0, dp(7))
+            }
         }
 
-        fun styleGolInput(et: EditText, hintTxt: String) {
+        fun makePastelInput(et: EditText, hintTxt: String) {
             et.hint = hintTxt
             et.setHintTextColor(Color.parseColor("#64748B"))
             et.setTextColor(Color.WHITE)
-            et.textSize = 13f
+            et.textSize = 12.8f
             et.background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#B8040C1C"))
-                setStroke(dp(1), Color.parseColor("#4D38BDF8"))
+                cornerRadius = dp(15).toFloat()
+                setColor(Color.parseColor("#18FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#28BAE6FD"))
             }
-            et.setPadding(dp(16), dp(11), dp(16), dp(11))
+            et.setPadding(dp(14), dp(10), dp(14), dp(10))
             et.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(9) }
+            ).apply { bottomMargin = dp(8) }
         }
 
-        fun makeGolPillBtn(
+        fun makePastelPillBtn(
             label: String,
-            bgHex: String = "#CC0D2345",
-            strokeHex: String = "#6638BDF8",
+            bgHex: String = "#1DFFFFFF",
+            strokeHex: String = "#2AFFFFFF",
             textHex: String = "#FFFFFF",
             weight: Float = 1f,
             onClick: () -> Unit
@@ -9995,20 +10148,20 @@ class MainActivity : AppCompatActivity() {
             val tv = TextView(this).apply {
                 text = label
                 setTextColor(Color.parseColor(textHex))
-                textSize = 12f
+                textSize = 11.8f
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(22).toFloat()
+                    cornerRadius = dp(15).toFloat()
                     setColor(Color.parseColor(bgHex))
-                    setStroke(dp(1), Color.parseColor(strokeHex))
+                    if (strokeHex.isNotEmpty()) setStroke(dp(1), Color.parseColor(strokeHex))
                 }
-                setPadding(dp(12), dp(11), dp(12), dp(11))
+                setPadding(dp(10), dp(10), dp(10), dp(10))
                 layoutParams = if (weight > 0f) {
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight)
                 } else {
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
                 setOnClickListener { onClick() }
             }
@@ -10016,55 +10169,198 @@ class MainActivity : AppCompatActivity() {
             return tv
         }
 
-        // ==================== CARD 0: ONLY MUSIC MODE (0% LAG • NO OTHER NOTIFICATIONS) ====================
-        val onlyMusicCard = makeGolCard("#881ED760")
-        onlyMusicCard.addView(
-            makeCardHeader(
-                title = "Only Music Mode",
-                subtitle = "Open directly in NovaMusic only — 0% lag & zero other notifications",
-                iconKind = "music",
-                accentHex = "#1ED760"
-            )
-        )
-        val omToggleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#B004120A"))
-                setStroke(dp(1), Color.parseColor("#441ED760"))
+        fun makeAccordionCard(
+            title: String,
+            subtitle: String,
+            iconKind: String,
+            accentHex: String,
+            badgeText: String = "",
+            defaultExpanded: Boolean = false
+        ): Triple<LinearLayout, LinearLayout, TextView> {
+            val acc = Color.parseColor(accentHex)
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeBentoGlassBg(20, "#24FFFFFF", "#12FFFFFF")
+                elevation = dp(3).toFloat()
+                setPadding(dp(14), dp(12), dp(13), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
             }
-            setPadding(dp(14), dp(10), dp(12), dp(10))
-        }
-        val omDescCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
-        }
-        omDescCol.addView(TextView(this).apply {
-            text = "Sirf Music App Chalao"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-        })
-        omDescCol.addView(TextView(this).apply {
-            text = "Widgets, Weather, Exam Alerts aur baaki saari notifications band ho jayengi. Baad me NovaMusic → Profile se kabhi bhi OFF kar sakte ho."
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 10.5f
-            setPadding(0, dp(2), 0, 0)
-        })
-        val swSettingsOnlyMusic = SwitchCompat(this).apply {
-            isChecked = isOnlyMusicModeEnabled()
-            setOnCheckedChangeListener { _, checked ->
-                setOnlyMusicModeEnabled(checked)
-            }
-        }
-        omToggleRow.addView(omDescCol)
-        omToggleRow.addView(swSettingsOnlyMusic)
-        onlyMusicCard.addView(omToggleRow)
-        settingsInner.addView(onlyMusicCard)
 
-        // ==================== CARD 1: ACCOUNT & GOOGLE CLOUD ====================
-        val accountCard = makeGolCard("#7738BDF8")
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            val iconBox = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(11) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(Color.argb(34, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                    setStroke(dp(1), Color.argb(72, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                    setImageDrawable(VectorGlyphDrawable(iconKind, acc, 2.0f))
+                })
+            }
+            val tCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            }
+            tCol.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            tCol.addView(TextView(this).apply {
+                text = subtitle
+                setTextColor(subCol)
+                textSize = 10.2f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+
+            val badgePill = TextView(this).apply {
+                text = badgeText
+                visibility = if (badgeText.isNotBlank()) View.VISIBLE else View.GONE
+                setTextColor(acc)
+                textSize = 9.5f
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.argb(32, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                }
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(7)
+                }
+            }
+
+            val chevWrap = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#16FFFFFF"))
+                }
+            }
+            val chevIcon = ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                setImageDrawable(VectorGlyphDrawable("chevron_down", Color.parseColor("#CBD5E1"), 2.2f))
+                rotation = if (defaultExpanded) 180f else 0f
+            }
+            chevWrap.addView(chevIcon)
+
+            header.addView(iconBox)
+            header.addView(tCol)
+            header.addView(badgePill)
+            header.addView(chevWrap)
+
+            val bodyWrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = if (defaultExpanded) View.VISIBLE else View.GONE
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            bodyWrap.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                    topMargin = dp(11)
+                    bottomMargin = dp(11)
+                }
+                setBackgroundColor(Color.parseColor("#18FFFFFF"))
+            })
+
+            header.setOnClickListener {
+                val expand = bodyWrap.visibility != View.VISIBLE
+                header.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                chevIcon.animate().rotation(if (expand) 180f else 0f).setDuration(190L).setInterpolator(DecelerateInterpolator()).start()
+                if (expand) {
+                    bodyWrap.visibility = View.VISIBLE
+                    bodyWrap.alpha = 0f
+                    bodyWrap.animate().alpha(1f).setDuration(190L).start()
+                } else {
+                    bodyWrap.animate().alpha(0f).setDuration(130L).withEndAction {
+                        bodyWrap.visibility = View.GONE
+                        bodyWrap.alpha = 1f
+                    }.start()
+                }
+            }
+
+            card.addView(header)
+            card.addView(bodyWrap)
+            return Triple(card, bodyWrap, badgePill)
+        }
+
+        fun makeToggleSubRow(
+            title: String,
+            subtitle: String,
+            iconKind: String,
+            accentHex: String,
+            switchView: SwitchCompat
+        ): LinearLayout {
+            val acc = Color.parseColor(accentHex)
+            stylePastelSwitch(switchView, accentHex)
+            switchView.text = ""
+            switchView.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(9), dp(2), dp(9))
+            }
+            val iBox = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.argb(34, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                }
+                addView(ImageView(this@MainActivity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                    setImageDrawable(VectorGlyphDrawable(iconKind, acc, 2.0f))
+                })
+            }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            col.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                textSize = 13.2f
+                setTypeface(null, Typeface.BOLD)
+            })
+            col.addView(TextView(this).apply {
+                text = subtitle
+                setTextColor(subCol)
+                textSize = 10.2f
+                setPadding(0, dp(2), 0, 0)
+            })
+            row.addView(iBox)
+            row.addView(col)
+            row.addView(switchView)
+            return row
+        }
+
+        fun makeHairline() = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { marginStart = dp(44) }
+            setBackgroundColor(Color.parseColor("#14FFFFFF"))
+        }
+
+        // ==================== 1. DIGITAL ACCOUNT HERO CARD (Matches Home & Sidebar!) ====================
+        val memberIdCode = NovaFriendZone.getMyFriendCode(this)
+        val accountCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = HeroCountdownGlassBgDrawable(dp(24).toFloat())
+            elevation = dp(6).toFloat()
+            setPadding(dp(15), dp(15), dp(15), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
         val accTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -10073,7 +10369,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(12) }
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
+                intArrayOf(Color.parseColor(pastelSky), Color.parseColor(pastelLav))
             ).apply { shape = GradientDrawable.OVAL }
             setPadding(dp(2), dp(2), dp(2), dp(2))
             setOnClickListener {
@@ -10081,6 +10377,7 @@ class MainActivity : AppCompatActivity() {
                 mediaPicker.launch(arrayOf("image/*"))
             }
         }
+        applyTactileSpring(avatarRing, 0.92f)
         ivSettingsDevPhoto.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
@@ -10094,29 +10391,36 @@ class MainActivity : AppCompatActivity() {
         val tvAccSummary = TextView(this).apply {
             text = "Not signed in"
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
+            setLineSpacing(dp(2).toFloat(), 1.05f)
         }
         tvSettingsAccountSummary = tvAccSummary
         accInfoCol.addView(tvAccSummary)
         accInfoCol.addView(TextView(this).apply {
-            text = "Tap photo to change avatar"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 10f
-            setPadding(0, dp(2), 0, 0)
+            text = "ID #$memberIdCode  •  Tap avatar to change"
+            setTextColor(Color.parseColor(pastelSky))
+            textSize = 10.2f
+            setPadding(0, dp(3), 0, 0)
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("NovaPulse ID", memberIdCode))
+                Toast.makeText(this@MainActivity, "Copied ID #$memberIdCode!", Toast.LENGTH_SHORT).show()
+            }
         })
 
         val tvRole = TextView(this).apply {
             text = "MEMBER"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 10f
+            setTextColor(Color.parseColor(pastelSky))
+            textSize = 9.5f
             setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
             background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(Color.parseColor("#183254"))
-                setStroke(dp(1), Color.parseColor("#38BDF8"))
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#24BAE6FD"))
+                setStroke(dp(1), Color.parseColor("#55BAE6FD"))
             }
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setPadding(dp(9), dp(4), dp(9), dp(4))
         }
         tvSettingsAccountRole = tvRole
 
@@ -10131,13 +10435,13 @@ class MainActivity : AppCompatActivity() {
                 topMargin = dp(13)
             }
         }
-        val btnAccHelp = makeGolPillBtn("Help Guide", "#CC0D2345", "#5538BDF8", "#7DD3FC") {
+        accBtnRow.addView(makePastelPillBtn("Help Guide", "#1DFFFFFF", "#2AFFFFFF", "#E0F2FE") {
             openHelpSection()
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
-        val btnAccUpdate = makeGolPillBtn("Updates", "#CC0D2345", "#55FBBF24", "#FDE047") {
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7) })
+        accBtnRow.addView(makePastelPillBtn("Updates", "#20FDE68A", "#44FDE68A", "#FDE68A") {
             NovaCloudHub.checkForAppUpdate(this@MainActivity, silentOnLatest = false)
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
-        val btnAccLogout = makeGolPillBtn("Log Out", "#38EF4444", "#88F87171", "#FCA5A5") {
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7) })
+        accBtnRow.addView(makePastelPillBtn("Log Out", "#24FDA4AF", "#48FDA4AF", "#FDA4AF") {
             NovaCloudHub.signOut(this@MainActivity) {
                 syncCloudAuthUiState()
                 renderDeveloperProfile()
@@ -10145,178 +10449,136 @@ class MainActivity : AppCompatActivity() {
                 loginOverlay?.visibility = View.VISIBLE
                 Toast.makeText(this@MainActivity, "Signed out", Toast.LENGTH_SHORT).show()
             }
-        }
-        accBtnRow.addView(btnAccHelp)
-        accBtnRow.addView(btnAccUpdate)
-        accBtnRow.addView(btnAccLogout)
+        })
         accountCard.addView(accBtnRow)
         settingsInner.addView(accountCard)
 
-        // ==================== CARD 2: CUSTOM DISPLAY NAME & PROFILE ====================
-        val profileCard = makeGolCard("#66FBBF24")
-        profileCard.addView(
-            makeCardHeader(
-                "Personalize Name & Widgets",
-                "Updates Home Welcome, Google Bar & 2x2 Greetings",
-                "sparkle",
-                "#FDE047"
-            )
-        )
-        styleGolInput(etDevName, "Custom Name (leave blank for Gmail name)")
-        styleGolInput(etDevHandle, "Handle (e.g. @your_handle)")
-        styleGolInput(etDevBio, "Short Bio / Motivation")
-        profileCard.addView(etDevName)
-        profileCard.addView(etDevHandle)
-        profileCard.addView(etDevBio)
-
-        val profBtnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // ==================== 2. QUICK MODE TOGGLES (Only Music Mode + Study Mode + Auto-Boot + Keep Awake) ====================
+        settingsInner.addView(makeSectionLabel("QUICK CONTROLS"))
+        val togglesCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeBentoGlassBg(22, "#30A7F3D0", "#14A7F3D0")
+            elevation = dp(4).toFloat()
+            setPadding(dp(13), dp(6), dp(12), dp(6))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4)
+                bottomMargin = dp(12)
             }
         }
-        val btnSaveProf = makeGolPillBtn("Save Name & Profile", "#0284C7", "#7DD3FC", "#FFFFFF", weight = 1.3f) {
+
+        // Toggle A: Sirf Music App Chalao (Only Music Mode — Prominence Preserved!)
+        val swOnlyMusic = SwitchCompat(this).apply {
+            isChecked = isOnlyMusicModeEnabled()
+            setOnCheckedChangeListener { _, checked -> setOnlyMusicModeEnabled(checked) }
+        }
+        togglesCard.addView(
+            makeToggleSubRow(
+                title = "Sirf Music App Chalao",
+                subtitle = "Only NovaMusic • Widgets, Weather & Exam Alerts OFF (0% Lag)",
+                iconKind = "music",
+                accentHex = pastelMint,
+                switchView = swOnlyMusic
+            )
+        )
+        togglesCard.addView(makeHairline())
+
+        // Toggle B: Medical / B.Sc. Mode Switch (Clean Toggle right where it belongs!)
+        val swMedicalMode = SwitchCompat(this).apply {
+            isChecked = isMedicalMode()
+            setOnCheckedChangeListener { _, checked ->
+                applyAppMode(if (checked) PrefsManager.MODE_MEDICAL else PrefsManager.MODE_BOARD)
+            }
+        }
+        togglesCard.addView(
+            makeToggleSubRow(
+                title = "Medical / B.Sc. Study Mode",
+                subtitle = "OFF: UP Board Class 12  •  ON: Medical / B.Sc. Formula Hub",
+                iconKind = "grad_cap",
+                accentHex = pastelLav,
+                switchView = swMedicalMode
+            )
+        )
+        togglesCard.addView(makeHairline())
+
+        // Toggle C: Auto-Restart Pill After Reboot (Uses bound switchAutoBoot!)
+        togglesCard.addView(
+            makeToggleSubRow(
+                title = "Auto-Restart Floating Pill",
+                subtitle = "Keep floating pill alive automatically after phone reboot",
+                iconKind = "floating_pill",
+                accentHex = pastelSky,
+                switchView = switchAutoBoot
+            )
+        )
+        togglesCard.addView(makeHairline())
+
+        // Toggle D: Keep Screen Always ON while studying
+        val swQuickAwake = SwitchCompat(this).apply {
+            isChecked = prefs.keepScreenAwake
+            setOnCheckedChangeListener { _, checked ->
+                prefs.keepScreenAwake = checked
+                switchKeepAwake.isChecked = checked
+                notifyOverlayRefresh()
+            }
+        }
+        togglesCard.addView(
+            makeToggleSubRow(
+                title = "Keep Screen Always ON",
+                subtitle = "Prevent auto screen-sleep during long study & PDF sessions",
+                iconKind = "sparkle",
+                accentHex = pastelPeach,
+                switchView = swQuickAwake
+            )
+        )
+        settingsInner.addView(togglesCard)
+
+        // ==================== 3. EXPANDABLE ACCORDION SECTIONS ====================
+        settingsInner.addView(makeSectionLabel("CUSTOMIZE & STUDY"))
+
+        // --- Accordion 1: Personalize Name & Profile ---
+        val (profAccCard, profBody, profBadge) = makeAccordionCard(
+            title = "Personalize Name & Profile",
+            subtitle = "Custom display name, handle & bio for widgets",
+            iconKind = "sparkle",
+            accentHex = pastelPeach,
+            badgeText = prefs.devHandle.ifBlank { "Edit" }
+        )
+        makePastelInput(etDevName, "Custom Name (leave blank for Gmail name)")
+        makePastelInput(etDevHandle, "Handle (e.g. @Dark_eio)")
+        makePastelInput(etDevBio, "Short Bio / Motivation")
+        profBody.addView(etDevName)
+        profBody.addView(etDevHandle)
+        profBody.addView(etDevBio)
+        val profBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
+        }
+        profBtnRow.addView(makePastelPillBtn("Save Profile", "#BAE6FD", "", "#090D16", weight = 1.3f) {
             val entered = etDevName.text.toString().trim()
-            prefs.devName = entered
             WidgetRefreshHelper.setCustomDisplayName(this@MainActivity, entered)
             prefs.devHandle = etDevHandle.text.toString().trim()
             prefs.devBio = etDevBio.text.toString().trim()
+            profBadge.text = prefs.devHandle.ifBlank { "Saved" }
             renderDeveloperProfile()
             refreshWidgetsAsync(force = true)
-            Toast.makeText(this@MainActivity, "Updated Home, Google & Greetings widgets!", Toast.LENGTH_SHORT).show()
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) }
-        val btnResetGmailName = makeGolPillBtn("Use Gmail", "#CC0D2345", "#5538BDF8", "#CBD5E1", weight = 0.85f) {
+            Toast.makeText(this@MainActivity, "Updated Name & Widgets!", Toast.LENGTH_SHORT).show()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) })
+        profBtnRow.addView(makePastelPillBtn("Use Gmail", "#1DFFFFFF", "#2AFFFFFF", "#E2E8F0", weight = 0.85f) {
             WidgetRefreshHelper.setCustomDisplayName(this@MainActivity, "")
-            prefs.devName = ""
             etDevName.setText("")
             renderDeveloperProfile()
             refreshWidgetsAsync(force = true)
-            Toast.makeText(this@MainActivity, "Using your Gmail display name!", Toast.LENGTH_SHORT).show()
-        }
-        profBtnRow.addView(btnSaveProf)
-        profBtnRow.addView(btnResetGmailName)
-        profileCard.addView(profBtnRow)
-        settingsInner.addView(profileCard)
+            Toast.makeText(this@MainActivity, "Switched back to Gmail name!", Toast.LENGTH_SHORT).show()
+        })
+        profBody.addView(profBtnRow)
+        settingsInner.addView(profAccCard)
 
-        // ==================== CARD 3: 12th FORMULA BANK PDFs (SUBJECT-WISE) ====================
-        val formulaCard = makeGolCard("#66C084FC")
-        formulaCard.addView(
-            makeCardHeader(
-                "12th Formula Bank PDFs",
-                "Upload your subject-wise formula PDFs for 1-tap study",
-                "pdf_doc",
-                "#C084FC"
-            )
-        )
-        val countTextMap = LinkedHashMap<String, TextView>()
-        val subColors = mapOf(
-            "Physics" to "#38BDF8",
-            "Chemistry" to "#4ADE80",
-            "Maths" to "#FDE047",
-            "Biology" to "#F472B6",
-            "Other" to "#C084FC"
-        )
-        for (sub in formulaSubjects) {
-            val accent = subColors[sub] ?: "#38BDF8"
-            val sRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(18).toFloat()
-                    setColor(Color.parseColor("#99061226"))
-                    setStroke(dp(1), Color.parseColor("#3338BDF8"))
-                }
-                setPadding(dp(12), dp(9), dp(10), dp(9))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(7)
-                }
-            }
-            val sCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-            }
-            sCol.addView(TextView(this).apply {
-                text = sub
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                setTypeface(null, Typeface.BOLD)
-            })
-            val tvCnt = TextView(this).apply {
-                text = "0 PDFs attached"
-                setTextColor(Color.parseColor(accent))
-                textSize = 10.5f
-            }
-            countTextMap[sub] = tvCnt
-            sCol.addView(tvCnt)
-
-            val btnOpenSub = TextView(this).apply {
-                text = "Open"
-                setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
-                    setColor(Color.parseColor("#2438BDF8"))
-                }
-                setPadding(dp(11), dp(6), dp(11), dp(6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(6)
-                }
-                setOnClickListener { showFormulaBankDialog(sub) }
-            }
-            val btnUpSub = TextView(this).apply {
-                text = "+ PDF"
-                setTextColor(Color.parseColor("#030917"))
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
-                    setColor(Color.parseColor(accent))
-                }
-                setPadding(dp(12), dp(6), dp(12), dp(6))
-                setOnClickListener { launchFormulaPdfPickerFor(sub) }
-            }
-            sRow.addView(sCol)
-            sRow.addView(btnOpenSub)
-            sRow.addView(btnUpSub)
-            formulaCard.addView(sRow)
-        }
-
-        val formulaQuickRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4)
-            }
-        }
-        val btnAllFormulas = makeGolPillBtn("Open Formula Bank", "#CC191236", "#77C084FC", "#E9D5FF") {
-            showFormulaBankDialog("All")
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) }
-        val btnRoughPad = makeGolPillBtn("Rough Scratchpad", "#CC1B160B", "#77FBBF24", "#FDE047") {
-            showScratchpadDialog()
-        }
-        formulaQuickRow.addView(btnAllFormulas)
-        formulaQuickRow.addView(btnRoughPad)
-        formulaCard.addView(formulaQuickRow)
-
-        refreshSettingsFormulaCountsFn = {
-            val all = loadFormulaPdfs()
-            for ((sub, tv) in countTextMap) {
-                val c = all.count { it.subject.equals(sub, ignoreCase = true) }
-                tv.text = if (c == 0) "No PDF uploaded" else "$c PDF${if (c == 1) "" else "s"} ready"
-            }
-        }
-        refreshSettingsFormulaCountsFn?.invoke()
-        settingsInner.addView(formulaCard)
-
-        // ==================== CARD 4: STUDY MODE & EXAM COUNTDOWN ====================
-        val studyCard = makeGolCard("#5538BDF8")
-        studyCard.addView(
-            makeCardHeader(
-                "Study Mode & Exam Goals",
-                "Switch Board/Medical mode, target exam & tracked apps",
-                "clock",
-                "#38BDF8"
-            )
+        // --- Accordion 2: Exam Target & Study Apps ---
+        val (studyAccCard, studyBody, _) = makeAccordionCard(
+            title = "Exam Target & Study Apps",
+            subtitle = "Board target date, daily goal & tracked apps",
+            iconKind = "clock",
+            accentHex = pastelSky,
+            badgeText = "${prefs.getDaysUntilExam()}d • ${prefs.dailyGoalMinutes / 60}h"
         )
         val summaryTv = TextView(this).apply {
             text = "Board Mode • Target: ${prefs.getFormattedExamDate()} • Goal ${prefs.dailyGoalMinutes / 60}h"
@@ -10325,100 +10587,155 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(2), 0, dp(2), dp(10))
         }
         tvSettingsStudySummary = summaryTv
-        studyCard.addView(summaryTv)
+        studyBody.addView(summaryTv)
 
         val stRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        stRow1.addView(makeGolPillBtn("Board / Medical") {
-            val next = if (isMedicalMode()) PrefsManager.MODE_BOARD else PrefsManager.MODE_MEDICAL
-            applyAppMode(next)
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) })
-        stRow1.addView(makeGolPillBtn("Edit Exam & Goal") {
+        stRow1.addView(makePastelPillBtn("Edit Exam & Goal", "#22BAE6FD", "#48BAE6FD", "#E0F2FE") {
             showExamAndGoalConfigDialog()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) })
+        stRow1.addView(makePastelPillBtn("Study Apps (${prefs.trackedStudyPackages.size})", "#1DFFFFFF", "#2AFFFFFF", "#FFFFFF") {
+            showStudyAppsPickerDialog()
         })
-        studyCard.addView(stRow1)
+        studyBody.addView(stRow1)
 
         val stRow2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
         }
-        stRow2.addView(makeGolPillBtn("Study Apps (${prefs.trackedStudyPackages.size})") {
-            showStudyAppsPickerDialog()
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) })
-        stRow2.addView(makeGolPillBtn("Add Exam Alert") {
+        stRow2.addView(makePastelPillBtn("+ Add Exam Alert", "#20DDD6FE", "#44DDD6FE", "#DDD6FE") {
             showAddExamSheetDialog()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) })
+        stRow2.addView(makePastelPillBtn("Open Formula Bank", "#20A7F3D0", "#44A7F3D0", "#A7F3D0") {
+            showFormulaBankDialog()
         })
-        studyCard.addView(stRow2)
+        studyBody.addView(stRow2)
 
-        val btnTestBanner = makeGolPillBtn(
+        val btnTestBanner = makePastelPillBtn(
             "Test 24H Live Exam Notification",
-            "#33FBBF24", "#BBFBBF24", "#FDE047", weight = 0f
-        ) {
-            triggerTestExamAlert()
-        }.apply {
+            "#24FDE68A",
+            "#55FDE68A",
+            "#FDE68A",
+            weight = 0f
+        ) { triggerTestExamAlert() }.apply {
             tag = "settings_admin_test_notif_btn"
             visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
             (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8)
         }
-        studyCard.addView(btnTestBanner)
-        settingsInner.addView(studyCard)
+        studyBody.addView(btnTestBanner)
+        settingsInner.addView(studyAccCard)
 
-        // ==================== CARD 5: WEATHER & LOCATION ====================
-        val weatherCard = makeGolCard("#5538BDF8")
-        weatherCard.addView(
-            makeCardHeader(
-                "Weather & Location",
-                "Auto GPS/IP sync or set your custom city manually",
-                "sparkle",
-                "#7DD3FC"
-            )
+        // --- Accordion 3: 12th Formula Bank PDFs (Subject-Wise) ---
+        val (formulaAccCard, formulaBody, formulaTotalBadge) = makeAccordionCard(
+            title = "12th Formula Bank PDFs",
+            subtitle = "Attach subject-wise formula PDFs for 1-tap lookup",
+            iconKind = "pdf_doc",
+            accentHex = pastelLav,
+            badgeText = "0 PDFs"
         )
-        styleGolInput(etManualCity, "City Name (e.g. Lakhimpur Kheri)")
-        weatherCard.addView(etManualCity)
+        val countTextMap = LinkedHashMap<String, TextView>()
+        val subPastels = mapOf(
+            "Physics" to pastelSky,
+            "Chemistry" to pastelMint,
+            "Maths" to pastelPeach,
+            "Biology" to pastelRose,
+            "Other" to pastelLav
+        )
+        formulaSubjects.forEachIndexed { idx, sub ->
+            val accent = subPastels[sub] ?: pastelSky
+            val accCol = Color.parseColor(accent)
+            val sRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(8), dp(2), dp(8))
+            }
+            val sCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            sCol.addView(TextView(this).apply {
+                text = sub; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+            })
+            val tvCnt = TextView(this).apply {
+                text = "No PDF uploaded"; setTextColor(accCol); textSize = 10.2f
+            }
+            countTextMap[sub] = tvCnt
+            sCol.addView(tvCnt)
 
-        val wRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        wRow.addView(makeGolPillBtn("Save City", "#0284C7", "#7DD3FC", "#FFFFFF") {
-            val city = etManualCity.text.toString().trim()
-            prefs.manualCity = city
-            if (city.isNotEmpty()) tvHomeCity.text = "Syncing $city..."
-            fetchAndDisplayWeather(showErrorToast = city.isNotEmpty())
-            notifyOverlayRefresh()
-            Toast.makeText(
-                this@MainActivity,
-                if (city.isEmpty()) "Auto GPS/IP Weather enabled" else "Searching $city...",
-                Toast.LENGTH_SHORT
-            ).show()
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) })
-        wRow.addView(makeGolPillBtn("Auto GPS/IP") {
-            etManualCity.setText("")
-            prefs.manualCity = ""
-            fetchAndDisplayWeather()
-            notifyOverlayRefresh()
-            Toast.makeText(this@MainActivity, "Switched to Auto GPS/IP Weather", Toast.LENGTH_SHORT).show()
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) })
-        wRow.addView(makeGolPillBtn("Report", "#CC112645", "#55FBBF24", "#FDE047") {
-            showDetailedWeatherDialog()
+            val btnOpenSub = TextView(this).apply {
+                text = "Open"; setTextColor(Color.parseColor("#E2E8F0")); textSize = 10.8f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#1DFFFFFF")) }
+                setPadding(dp(11), dp(6), dp(11), dp(6))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                setOnClickListener { showFormulaBankDialog(sub) }
+            }
+            val btnUpSub = TextView(this).apply {
+                text = "+ PDF"; setTextColor(Color.parseColor("#090D16")); textSize = 10.8f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(accCol) }
+                setPadding(dp(11), dp(6), dp(11), dp(6))
+                setOnClickListener { launchFormulaPdfPickerFor(sub) }
+            }
+            applyTactileSpring(btnOpenSub, 0.92f); applyTactileSpring(btnUpSub, 0.92f)
+            sRow.addView(sCol); sRow.addView(btnOpenSub); sRow.addView(btnUpSub)
+            formulaBody.addView(sRow)
+            if (idx < formulaSubjects.lastIndex) {
+                formulaBody.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                    setBackgroundColor(Color.parseColor("#12FFFFFF"))
+                })
+            }
+        }
+        val fQuickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+        }
+        fQuickRow.addView(makePastelPillBtn("Open Bank", "#22DDD6FE", "#44DDD6FE", "#DDD6FE") { showFormulaBankDialog("All") }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
         })
-        weatherCard.addView(wRow)
-        settingsInner.addView(weatherCard)
+        fQuickRow.addView(makePastelPillBtn("Rough Scratchpad", "#22FDE68A", "#44FDE68A", "#FDE68A") { showScratchpadDialog() })
+        formulaBody.addView(fQuickRow)
 
-        // ==================== CARD 6: PERMISSIONS & ANTI-KILL ENGINE ====================
-        val permCard = makeGolCard("#554ADE80")
-        permCard.addView(
-            makeCardHeader(
-                "Permissions & Anti-Kill Engine",
-                "Keep floating pill, widgets & alerts smooth in background",
-                "grid",
-                "#4ADE80"
-            )
+        refreshSettingsFormulaCountsFn = {
+            val all = loadFormulaPdfs()
+            formulaTotalBadge.text = "${all.size} PDF${if (all.size == 1) "" else "s"}"
+            for ((sub, tv) in countTextMap) {
+                val c = all.count { it.subject.equals(sub, ignoreCase = true) }
+                tv.text = if (c == 0) "No PDF uploaded" else "$c PDF${if (c == 1) "" else "s"} ready"
+            }
+        }
+        refreshSettingsFormulaCountsFn?.invoke()
+        settingsInner.addView(formulaAccCard)
+
+        settingsInner.addView(makeSectionLabel("SYSTEM & APPEARANCE"))
+
+        // --- Accordion 4: Permissions & Anti-Kill Engine ---
+        val (permAccCard, permBody, permHeaderBadge) = makeAccordionCard(
+            title = "Permissions & Anti-Kill",
+            subtitle = "Keep floating pill, widgets & alerts smooth",
+            iconKind = "shield_admin",
+            accentHex = pastelMint,
+            badgeText = ""
         )
-        tvPermStatus.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(8) }
-        tvPermStatus.textSize = 11.5f
-        permCard.addView(tvPermStatus)
+        // Put bound tvPermStatus right into the header slot so syncUiState() updates the collapsed pill live!
+        val permHeaderRow = permHeaderBadge.parent as? LinearLayout
+        if (permHeaderRow != null) {
+            val bIdx = permHeaderRow.indexOfChild(permHeaderBadge)
+            permHeaderRow.removeView(permHeaderBadge)
+            tvPermStatus.apply {
+                text = "7/7 Ready"
+                textSize = 9.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(pastelMint))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#22A7F3D0"))
+                }
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(7)
+                }
+            }
+            permHeaderRow.addView(tvPermStatus, bIdx)
+        }
 
         permStatusBadges.clear()
         val permSpecs: List<Pair<Triple<String, String, String>, () -> Unit>> = listOf(
@@ -10430,119 +10747,103 @@ class MainActivity : AppCompatActivity() {
             Triple("all_files", "All Device PDFs Access", "Auto-show every PDF on phone without adding") to { requestAllFilesPermission() },
             Triple("battery", "Anti-Kill Battery Mode", "Unrestricted background for pill & widgets") to { requestIgnoreBatteryOptimization() }
         )
-        for ((meta, onClickAction) in permSpecs) {
+        permSpecs.forEachIndexed { idx, (meta, onClickAction) ->
             val (key, title, subtitle) = meta
             val pRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(18).toFloat()
-                    setColor(Color.parseColor("#99061226"))
-                    setStroke(dp(1), Color.parseColor("#3338BDF8"))
-                }
-                setPadding(dp(13), dp(10), dp(11), dp(10))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(7)
-                }
+                setPadding(dp(2), dp(8), dp(2), dp(8))
                 setOnClickListener { onClickAction() }
             }
             val tCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
             }
-            tCol.addView(TextView(this).apply {
-                text = title
-                setTextColor(Color.WHITE)
-                textSize = 12.8f
-                setTypeface(null, Typeface.BOLD)
-            })
-            tCol.addView(TextView(this).apply {
-                text = subtitle
-                setTextColor(Color.parseColor("#94A3B8"))
-                textSize = 10.5f
-            })
+            tCol.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD) })
+            tCol.addView(TextView(this).apply { text = subtitle; setTextColor(subCol); textSize = 10f })
             val pillBadge = TextView(this).apply {
-                text = "ENABLE"
-                textSize = 10f
-                setTypeface(null, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(dp(11), dp(5), dp(11), dp(5))
+                text = "ENABLE"; textSize = 9.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(10), dp(5), dp(10), dp(5))
             }
             permStatusBadges[key] = pillBadge
-            pRow.addView(tCol)
-            pRow.addView(pillBadge)
-            permCard.addView(pRow)
-        }
-
-        // Sleek Gol-Type Auto-Boot Toggle Row
-        val bootRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#AA081B36"))
-                setStroke(dp(1), Color.parseColor("#4D38BDF8"))
-            }
-            setPadding(dp(13), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4)
+            pRow.addView(tCol); pRow.addView(pillBadge)
+            permBody.addView(pRow)
+            if (idx < permSpecs.lastIndex) {
+                permBody.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                    setBackgroundColor(Color.parseColor("#12FFFFFF"))
+                })
             }
         }
-        val bootCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-        }
-        bootCol.addView(TextView(this).apply {
-            text = "Auto-Start Pill on Phone Boot"
-            setTextColor(Color.WHITE)
-            textSize = 12.8f
-            setTypeface(null, Typeface.BOLD)
-        })
-        bootCol.addView(TextView(this).apply {
-            text = "Restores floating overlay automatically after restart"
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 10.5f
-        })
-        switchAutoBoot.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        bootRow.addView(bootCol)
-        bootRow.addView(switchAutoBoot)
-        permCard.addView(bootRow)
-        settingsInner.addView(permCard)
+        settingsInner.addView(permAccCard)
 
-        // ==================== CARD 7: APP & CARD ARTWORK STUDIO ====================
-        val artCard = makeGolCard("#55F472B6")
-        artCard.addView(
-            makeCardHeader(
-                "App & Card Artwork",
-                "Customize backgrounds across Home, PDFs & Music cards",
-                "star",
-                "#F472B6"
-            )
+        // --- Accordion 5: Weather & Location ---
+        val (weatherAccCard, weatherBody, weatherBadge) = makeAccordionCard(
+            title = "Weather & Location",
+            subtitle = "Auto GPS/IP sync or custom manual city",
+            iconKind = "clock",
+            accentHex = pastelSky,
+            badgeText = prefs.manualCity.ifBlank { "Auto GPS" }
+        )
+        makePastelInput(etManualCity, "City Name (e.g. Lakhimpur Kheri)")
+        weatherBody.addView(etManualCity)
+        val wRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        wRow.addView(makePastelPillBtn("Save City", "#BAE6FD", "", "#090D16") {
+            val city = etManualCity.text.toString().trim()
+            prefs.manualCity = city
+            weatherBadge.text = city.ifBlank { "Auto GPS" }
+            if (city.isNotEmpty()) tvHomeCity.text = "Syncing $city..."
+            fetchAndDisplayWeather(showErrorToast = city.isNotEmpty())
+            notifyOverlayRefresh()
+            refreshWidgetsAsync(force = true)
+            Toast.makeText(
+                this@MainActivity,
+                if (city.isEmpty()) "Auto GPS/IP weather active" else "City set to $city",
+                Toast.LENGTH_SHORT
+            ).show()
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) })
+        wRow.addView(makePastelPillBtn("Auto GPS/IP", "#1DFFFFFF", "#2AFFFFFF", "#FFFFFF") {
+            etManualCity.setText("")
+            prefs.manualCity = ""
+            weatherBadge.text = "Auto GPS"
+            fetchAndDisplayWeather()
+            notifyOverlayRefresh()
+            refreshWidgetsAsync(force = true)
+        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) })
+        wRow.addView(makePastelPillBtn("Report", "#22FDE68A", "#44FDE68A", "#FDE68A") {
+            showDetailedWeatherDialog()
+        })
+        weatherBody.addView(wRow)
+        settingsInner.addView(weatherAccCard)
+
+        // --- Accordion 6: App & Card Artwork ---
+        val (artAccCard, artBody, _) = makeAccordionCard(
+            title = "App & Card Artwork",
+            subtitle = "Customize banners, covers & background photos",
+            iconKind = "grid",
+            accentHex = pastelRose,
+            badgeText = "8 Slots"
         )
         val artPairs = listOf(
-            ("App Wallpaper" to "app_bg") to ("Home Hero Banner" to "hero_bg"),
-            ("Weather Card BG" to "weather_bg") to ("Default Music Cover" to "music_cover_bg"),
-            ("PDF Library Hero" to "pdf_hero_bg") to ("Liked Card BG" to "liked_card_bg"),
-            ("Favourites Card" to "fav_card_bg") to ("Offline Card BG" to "offline_card_bg")
+            ("App Wallpaper" to "app_bg") to ("Home Hero" to "hero_bg"),
+            ("Weather Card" to "weather_bg") to ("Music Cover" to "music_cover_bg"),
+            ("PDF Hero" to "pdf_hero_bg") to ("Liked Card" to "liked_card_bg"),
+            ("Favourites Card" to "fav_card_bg") to ("Offline Card" to "offline_card_bg")
         )
         for ((left, right) in artPairs) {
             val aRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8)
-                }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
             }
-            aRow.addView(makeGolPillBtn(left.first) {
-                pickingMode = left.second
-                mediaPicker.launch(arrayOf("image/*"))
+            aRow.addView(makePastelPillBtn(left.first, "#1AFFFFFF", "#26FFFFFF", "#E2E8F0") {
+                pickingMode = left.second; mediaPicker.launch(arrayOf("image/*"))
             }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) })
-            aRow.addView(makeGolPillBtn(right.first) {
-                pickingMode = right.second
-                mediaPicker.launch(arrayOf("image/*"))
+            aRow.addView(makePastelPillBtn(right.first, "#1AFFFFFF", "#26FFFFFF", "#E2E8F0") {
+                pickingMode = right.second; mediaPicker.launch(arrayOf("image/*"))
             })
-            artCard.addView(aRow)
+            artBody.addView(aRow)
         }
-        artCard.addView(makeGolPillBtn("Reset All Default Artworks", "#33EF4444", "#77F87171", "#FCA5A5", weight = 0f) {
+        artBody.addView(makePastelPillBtn("Restore Default Artworks", "#24FDA4AF", "#48FDA4AF", "#FDA4AF", weight = 0f) {
             prefs.bgAppPhotoUri = null
             prefs.heroBannerPhotoUri = null
             prefs.weatherCardPhotoUri = null
@@ -10550,52 +10851,37 @@ class MainActivity : AppCompatActivity() {
             customArtPrefs().edit().clear().apply()
             loadAppArtwork()
             refreshMusicStatsAndCarousels(force = true)
-            Toast.makeText(this@MainActivity, "All default high-res artworks restored", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this@MainActivity, "All default artworks restored", Toast.LENGTH_SHORT).show()
         })
-        settingsInner.addView(artCard)
+        settingsInner.addView(artAccCard)
 
-        // ==================== CARD 8: APP INFO, HELP & LEGAL ====================
-        val infoCard = makeGolCard("#5538BDF8")
-        infoCard.addView(
-            makeCardHeader(
-                "App Info & Support",
-                "Version v${NovaCloudHub.getInstalledVersionName(this)} • NovaPulse Pro",
-                "bell",
-                "#7DD3FC"
-            )
-        )
-        val infoRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        infoRow1.addView(makeGolPillBtn("Check Update", "#CC0D2345", "#5538BDF8", "#7DD3FC") {
-            NovaCloudHub.checkForAppUpdate(this@MainActivity, silentOnLatest = false)
-        }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) })
-        infoRow1.addView(makeGolPillBtn("Help & Guide", "#CC0D2345", "#554ADE80", "#4ADE80") {
-            openHelpSection()
-        })
-        infoCard.addView(infoRow1)
-
-        val infoRow2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // ==================== 4. COMPACT SUPPORT, LEGAL & VERSION FOOTER ====================
+        val footCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeBentoGlassBg(20, "#20FFFFFF", "#0EFFFFFF")
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
+                topMargin = dp(4)
             }
         }
-        infoRow2.addView(makeGolPillBtn("Terms & Privacy") {
+        val linkRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        linkRow.addView(makePastelPillBtn("Terms & Privacy", "#16FFFFFF", "#22FFFFFF", "#CBD5E1") {
             showTermsDialog(mandatory = false)
         }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) })
-        infoRow2.addView(makeGolPillBtn("About NovaPulse") {
+        linkRow.addView(makePastelPillBtn("About NovaPulse", "#16FFFFFF", "#22FFFFFF", "#BAE6FD") {
             showAboutDeveloperDialog()
         })
-        infoCard.addView(infoRow2)
+        footCard.addView(linkRow)
 
         tvFooterWatermark.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(12) }
+        ).apply { topMargin = dp(10) }
         tvFooterWatermark.gravity = Gravity.CENTER
-        tvFooterWatermark.textSize = 11f
+        tvFooterWatermark.textSize = 10.5f
         tvFooterWatermark.setTextColor(Color.parseColor("#64748B"))
-        infoCard.addView(tvFooterWatermark)
-        settingsInner.addView(infoCard)
+        footCard.addView(tvFooterWatermark)
+        settingsInner.addView(footCard)
     }
 
     private fun ensureSidebarEnhancedBuilt() {
@@ -12210,10 +12496,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateMiniPlayerVisibility() {
         val hasTrack = NovaMusicEngine.currentTrack != null
-        miniPlayerBar.visibility = if (hasTrack && fullPlayerOverlay.visibility != View.VISIBLE && currentTab != 2) {
-            View.VISIBLE
+        if (hasTrack && fullPlayerOverlay.visibility != View.VISIBLE && currentTab != 2) {
+            miniPlayerBar.translationX = 0f
+            miniPlayerBar.alpha = 1f
+            miniPlayerBar.visibility = View.VISIBLE
         } else {
-            View.GONE
+            miniPlayerBar.visibility = View.GONE
         }
     }
 
@@ -13307,13 +13595,8 @@ class MainActivity : AppCompatActivity() {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sheetH)
         }
 
-        // Top Drag Handle
-        sheet.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12)
-            }
-            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#4DFFFFFF")) }
-        })
+        // Interactive Draggable Top Handle (----) — Pull UP to expand 95%, DOWN to dismiss!
+        sheet.addView(createDraggableSheetHandle(sheet, dlg, expandable = true, normalHeightPx = sheetH))
 
         // Sheet Header: Location + Live Sync Tag + Close Circle
         val head = LinearLayout(this).apply {
@@ -13969,8 +14252,10 @@ class MainActivity : AppCompatActivity() {
             val hasBattery = isIgnoringBatteryOptimizations()
 
             val activeCount = listOf(hasOverlay, hasUsage, hasLoc, hasMusic, hasAudio, hasAllFiles, hasBattery).count { it }
-            tvPermStatus.text = "$activeCount / 7 Permissions Active  |  Tap any row to configure"
-            tvPermStatus.setTextColor(Color.parseColor(if (activeCount >= 6) "#4ADE80" else "#FBBF24"))
+            tvPermStatus.text = "$activeCount/7 Active"
+            val pCol = Color.parseColor(if (activeCount >= 6) "#A7F3D0" else "#FDE68A")
+            tvPermStatus.setTextColor(pCol)
+            (tvPermStatus.background as? GradientDrawable)?.setColor(Color.argb(34, Color.red(pCol), Color.green(pCol), Color.blue(pCol)))
 
             updatePermissionBadge("overlay", hasOverlay)
             updatePermissionBadge("usage", hasUsage)

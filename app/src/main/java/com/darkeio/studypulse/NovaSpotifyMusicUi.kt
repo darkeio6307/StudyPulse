@@ -18,6 +18,7 @@ import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
@@ -139,7 +140,8 @@ class NovaSpotifyMusicUi(
     private var libChip = "OWNER"
 
     private lateinit var pageHome: ScrollView
-    private lateinit var pageSearch: ScrollView
+    private lateinit var pageSearch: FrameLayout
+    private lateinit var pageSearchScroll: ScrollView
     private lateinit var pageLibrary: ScrollView
     private lateinit var pageOwnerDetail: ScrollView
     private lateinit var pageProfileTaste: ScrollView
@@ -195,8 +197,12 @@ class NovaSpotifyMusicUi(
     private var searchActionIsClear = false
     private lateinit var devanagariHintCard: LinearLayout
     private var devanagariHintDismissed = false
-    private lateinit var lyricsMatchBanner: GoldenSweepCardLayout
-    private lateinit var tvLyricsMatchLabel: TextView
+    private lateinit var aiInfoTopBtn: LinearLayout
+    private lateinit var ivAiTopIcon: ImageView
+    private lateinit var aiMatchDropPill: GoldenSweepCardLayout
+    private lateinit var tvAiDropTag: TextView
+    private lateinit var tvAiDropSong: TextView
+    private var aiDropHideRunnable: Runnable? = null
     private lateinit var aiInfoBackdrop: FrameLayout
     private lateinit var aiInfoSheetCard: LinearLayout
     private lateinit var voiceBackdrop: FrameLayout
@@ -1888,14 +1894,19 @@ class NovaSpotifyMusicUi(
 
     // ================= SUB-PAGE 1: SPOTIFY SEARCH + SEARCH HISTORY =================
 
-    private fun buildSearchPage(topSafe: Int): ScrollView {
-        val sv = TactileWaveScrollView(activity).apply {
+    private fun buildSearchPage(topSafe: Int): FrameLayout {
+        val pageWrap = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             visibility = View.GONE
+            setBackgroundColor(SP_BG)
+        }
+        val sv = TactileWaveScrollView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             setBackgroundColor(SP_BG)
         }
+        pageSearchScroll = sv
 
         searchContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1941,28 +1952,32 @@ class NovaSpotifyMusicUi(
         }
         btnSearchApiAdmin = apiBtn
 
-        val aiInfoTopBtn = LinearLayout(activity).apply {
+        ivAiTopIcon = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(7) }
+            setImageDrawable(glyph("ai_sparkle", AI_GOLD))
+        }
+        aiInfoTopBtn = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
+            minimumWidth = dp(76)
+            minimumHeight = dp(32)
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(AI_CARD_BG)
                 setStroke(dp(1), AI_GOLD)
             }
-            setPadding(dp(11), dp(6), dp(12), dp(6))
-            addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) }
-                setImageDrawable(glyph("ai_sparkle", AI_GOLD))
-            })
+            setPadding(dp(14), dp(6), dp(15), dp(6))
+            addView(ivAiTopIcon)
             addView(TextView(activity).apply {
                 text = "AI"
                 setTextColor(AI_GOLD_TEXT)
-                textSize = 11.8f
+                textSize = 12.2f
                 setTypeface(null, Typeface.BOLD)
-                letterSpacing = 0.05f
+                letterSpacing = 0.08f
             })
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                dismissAiMatchDropPill(immediate = true)
                 openAiInfoSheet()
             }
         }
@@ -2088,7 +2103,7 @@ class NovaSpotifyMusicUi(
                         activeSearchQuery = ""
                         hasMoreSearch = false
                         isFetchingSearch = false
-                        lyricsMatchBanner.visibility = View.GONE
+                        dismissAiMatchDropPill(immediate = true)
                         searchLoadingBox.visibility = View.GONE
                         searchLoadingBox.removeAllViews()
                         searchTypeBar.visibility = View.GONE
@@ -2151,32 +2166,6 @@ class NovaSpotifyMusicUi(
             }
         })
         col.addView(devanagariHintCard)
-
-        // Luxury Matte #11141D + Crisp 1px #D4AF37 Golden Border Banner (NO Glow, 4x Golden Sweep on arrival!)
-        lyricsMatchBanner = GoldenSweepCardLayout(activity, cornerRadiusPx = dp(14).toFloat(), playInitialSweep = true).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10)
-            }
-        }
-        lyricsMatchBanner.addView(ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(9) }
-            setImageDrawable(glyph("ai_sparkle", AI_GOLD))
-        })
-        tvLyricsMatchLabel = TextView(activity).apply {
-            text = ""
-            setTextColor(Color.WHITE)
-            textSize = 11.8f
-            setTypeface(null, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        lyricsMatchBanner.addView(tvLyricsMatchLabel)
-        col.addView(lyricsMatchBanner)
 
         // Songs | Albums Segmented Filter Bar (shown when searching!)
         searchTypeBar = LinearLayout(activity).apply {
@@ -2356,7 +2345,161 @@ class NovaSpotifyMusicUi(
         col.addView(tvSearchLoader)
 
         sv.addView(col)
-        return sv
+        pageWrap.addView(sv)
+
+        // Dynamic Island-style Downward Drop Pill anchored right under top-right [ ✦ AI ] button!
+        aiMatchDropPill = GoldenSweepCardLayout(activity, cornerRadiusPx = dp(16).toFloat(), playInitialSweep = false).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            elevation = dp(10).toFloat()
+            setPadding(dp(13), dp(9), dp(15), dp(9))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = topSafe + dp(44)
+                marginEnd = dp(14)
+                marginStart = dp(24)
+            }
+            setOnClickListener {
+                dismissAiMatchDropPill(immediate = false)
+            }
+        }
+        aiMatchDropPill.addView(FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(9) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(Color.parseColor("#18FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#66D4AF37"))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                setImageDrawable(glyph("ai_sparkle", AI_GOLD))
+            })
+        })
+        val dropTextCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        tvAiDropTag = TextView(activity).apply {
+            text = "AI MATCH"
+            setTextColor(AI_GOLD_TEXT)
+            textSize = 9.2f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.10f
+            maxLines = 1
+        }
+        tvAiDropSong = TextView(activity).apply {
+            text = ""
+            setTextColor(Color.WHITE)
+            textSize = 12.6f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(228)
+            setPadding(0, dp(1), 0, 0)
+        }
+        dropTextCol.addView(tvAiDropTag)
+        dropTextCol.addView(tvAiDropSong)
+        aiMatchDropPill.addView(dropTextCol)
+        pageWrap.addView(aiMatchDropPill)
+
+        return pageWrap
+    }
+
+    private fun showAiMatchDropPill(songLabel: String, isUnavailable: Boolean) {
+        if (!::aiMatchDropPill.isInitialized || songLabel.isBlank()) return
+        aiDropHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        aiDropHideRunnable = null
+
+        tvAiDropTag.text = if (isUnavailable) "AI MATCH  •  UNAVAILABLE" else "AI MATCH"
+        tvAiDropSong.text = songLabel
+
+        // Align drop pill precisely 6dp below the top-right [ ✦ AI ] button
+        val lp = aiMatchDropPill.layoutParams as? FrameLayout.LayoutParams
+        if (lp != null) {
+            val anchorLoc = IntArray(2)
+            val parentLoc = IntArray(2)
+            aiInfoTopBtn.getLocationInWindow(anchorLoc)
+            pageSearch.getLocationInWindow(parentLoc)
+            val relBottom = (anchorLoc[1] - parentLoc[1]) + aiInfoTopBtn.height
+            lp.topMargin = if (aiInfoTopBtn.height > 0 && relBottom > 0) {
+                relBottom + dp(6)
+            } else {
+                resolveTopInsetPx() + dp(44)
+            }
+            aiMatchDropPill.layoutParams = lp
+        }
+
+        // Subtle pulse + sparkle spin on top-right [ ✦ AI ] button
+        aiInfoTopBtn.animate().cancel()
+        aiInfoTopBtn.animate().scaleX(1.06f).scaleY(1.06f).setDuration(130L).withEndAction {
+            aiInfoTopBtn.animate().scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(DecelerateInterpolator()).start()
+        }.start()
+        ivAiTopIcon.animate().cancel()
+        ivAiTopIcon.rotation = 0f
+        ivAiTopIcon.animate().rotation(180f).setDuration(360L).setInterpolator(DecelerateInterpolator()).start()
+
+        // Smooth downward drop-open animation (100% GPU translation/scale/alpha, ZERO layout jump!)
+        aiMatchDropPill.animate().cancel()
+        aiMatchDropPill.visibility = View.VISIBLE
+        aiMatchDropPill.alpha = 0f
+        aiMatchDropPill.translationY = -dp(18).toFloat()
+        aiMatchDropPill.scaleX = 0.90f
+        aiMatchDropPill.scaleY = 0.72f
+        aiMatchDropPill.post {
+            aiMatchDropPill.pivotX = aiMatchDropPill.width.toFloat()
+            aiMatchDropPill.pivotY = 0f
+            aiMatchDropPill.animate()
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(270L)
+                .setInterpolator(DecelerateInterpolator(2.0f))
+                .start()
+            aiMatchDropPill.restartGoldenSweep()
+        }
+
+        // Auto-hide smoothly back upward after 3.6 seconds (3–4 sec window)
+        val hideTask = Runnable {
+            dismissAiMatchDropPill(immediate = false)
+        }
+        aiDropHideRunnable = hideTask
+        mainHandler.postDelayed(hideTask, 3600L)
+    }
+
+    private fun dismissAiMatchDropPill(immediate: Boolean) {
+        aiDropHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        aiDropHideRunnable = null
+        if (!::aiMatchDropPill.isInitialized || aiMatchDropPill.visibility != View.VISIBLE) return
+        aiMatchDropPill.animate().cancel()
+        if (immediate) {
+            aiMatchDropPill.visibility = View.GONE
+            aiMatchDropPill.alpha = 1f
+            aiMatchDropPill.translationY = 0f
+            aiMatchDropPill.scaleX = 1f
+            aiMatchDropPill.scaleY = 1f
+            return
+        }
+        aiMatchDropPill.pivotX = aiMatchDropPill.width.toFloat()
+        aiMatchDropPill.pivotY = 0f
+        aiMatchDropPill.animate()
+            .translationY(-dp(16).toFloat())
+            .scaleX(0.90f)
+            .scaleY(0.74f)
+            .alpha(0f)
+            .setDuration(220L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                aiMatchDropPill.visibility = View.GONE
+                aiMatchDropPill.alpha = 1f
+                aiMatchDropPill.translationY = 0f
+                aiMatchDropPill.scaleX = 1f
+                aiMatchDropPill.scaleY = 1f
+            }
+            .start()
     }
 
     private fun renderSearchHistory() {
@@ -2484,7 +2627,7 @@ class NovaSpotifyMusicUi(
         isFetchingSearch = false
         searchTracks.clear()
         searchAlbums.clear()
-        lyricsMatchBanner.visibility = View.GONE
+        dismissAiMatchDropPill(immediate = true)
         searchTypeBar.visibility = View.VISIBLE
         searchHistorySection.visibility = View.GONE
         searchBrowseGrid.visibility = View.GONE
@@ -2503,7 +2646,7 @@ class NovaSpotifyMusicUi(
         }
         tvSearchLoader.visibility = View.GONE
         showSplashSearchLoading(isAiLyricsMode = isLikelyLyrics, isAlbums = searchModeAlbums)
-        pageSearch.scrollTo(0, 0)
+        pageSearchScroll.scrollTo(0, 0)
         loadNextSearchPage()
     }
 
@@ -2564,13 +2707,7 @@ class NovaSpotifyMusicUi(
                     searchResultsList.animate().alpha(1f).setDuration(165L).start()
                 }
                 if (pageNow == 1 && resolvedByAi && matchedLbl.isNotBlank()) {
-                    tvLyricsMatchLabel.text = if (songUnavailable) {
-                        "AI Match  •  $matchedLbl  (Unavailable)"
-                    } else {
-                        "Verified AI Match  •  $matchedLbl"
-                    }
-                    lyricsMatchBanner.visibility = View.VISIBLE
-                    lyricsMatchBanner.restartGoldenSweep()
+                    showAiMatchDropPill(matchedLbl, songUnavailable)
                 }
                 val existingIds = searchTracks.map { it.id }.toHashSet()
                 val clean = res.filterNot { !aiIds.contains(it.id) && NovaSpotifyTasteEngine.isJunkOrPoetryTrack(it) }
@@ -7734,6 +7871,7 @@ class NovaSpotifyMusicUi(
         val changed = (subPage != target)
         subPage = target
         pageHome.visibility = if (target == 0) View.VISIBLE else View.GONE
+        if (target != 1) dismissAiMatchDropPill(immediate = true)
         pageSearch.visibility = if (target == 1) View.VISIBLE else View.GONE
         pageLibrary.visibility = if (target == 2) View.VISIBLE else View.GONE
         pageOwnerDetail.visibility = if (target == 3) View.VISIBLE else View.GONE
@@ -8002,36 +8140,58 @@ class NovaSpotifyMusicUi(
         }
     }
 
-    // ================= CRISP 1PX GOLDEN BORDER CARD + 4-LOOP PERIMETER SWEEP (ZERO GLOW, 0% LAG!) =================
+    // ================= SILKY 144HZ CONSTANT-SPEED PATHMEASURE GOLDEN BORDER CARD (ZERO GLOW, 0% LAG!) =================
 
     private inner class GoldenSweepCardLayout(
         ctx: Context,
         private val cornerRadiusPx: Float,
         private val playInitialSweep: Boolean
     ) : LinearLayout(ctx) {
-        private var sweepAngle = 0f
+        private var totalProgress = 0f // 0f .. 3f (3 calm, silky constant-pixel-speed laps!)
         private var sweepActive = false
         private var hasPlayedSweep = false
-        private var lastSweepFrameMs = 0L
         private var sweepAnim: ValueAnimator? = null
+
         private val borderRect = RectF()
-        private val sweepMatrix = Matrix()
+        private val borderPath = Path()
+        private val pathMeasure = PathMeasure()
+        private val segTailPath = Path()
+        private val segMidPath = Path()
+        private val segHeadPath = Path()
+        private var cachedW = -1
+        private var cachedH = -1
+        private var cachedPathLen = 0f
+
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = AI_CARD_BG
         }
         private val staticBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = (1.1f * d).coerceAtLeast(1.5f)
+            strokeWidth = (1.0f * d).coerceAtLeast(1.4f)
             color = AI_GOLD
         }
-        private val sweepBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val tailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = (1.45f * d).coerceAtLeast(2.0f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (1.15f * d).coerceAtLeast(1.6f)
+            color = Color.parseColor("#A6D4AF37")
         }
-        private var cachedShaderW = -1
-        private var cachedShaderH = -1
-        private var sweepShader: SweepGradient? = null
+        private val midPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (1.35f * d).coerceAtLeast(1.9f)
+            color = Color.parseColor("#F3D572")
+        }
+        private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (1.5f * d).coerceAtLeast(2.1f)
+            color = Color.parseColor("#FFF6D1")
+        }
 
         init {
             setWillNotDraw(false)
@@ -8047,23 +8207,20 @@ class NovaSpotifyMusicUi(
             sweepAnim?.cancel()
             sweepActive = true
             hasPlayedSweep = true
-            sweepAnim = ValueAnimator.ofFloat(0f, 360f).apply {
-                duration = 720L
-                repeatCount = 3 // 4 full crisp sweeps around the border, then rests static (0% CPU!)
+            totalProgress = 0f
+            // 3 calm, luxury laps (2.05s per lap = 6.15s total), synced natively to display VSync (120/144Hz)!
+            sweepAnim = ValueAnimator.ofFloat(0f, 3.0f).apply {
+                duration = 6150L
                 interpolator = LinearInterpolator()
                 addUpdateListener { a ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastSweepFrameMs >= 16L) {
-                        lastSweepFrameMs = now
-                        sweepAngle = a.animatedValue as Float
-                        invalidate()
-                    }
+                    totalProgress = a.animatedValue as Float
+                    postInvalidateOnAnimation()
                 }
                 addListener(object : android.animation.AnimatorListenerAdapter() {
                     override fun onAnimationEnd(animation: android.animation.Animator) {
                         sweepActive = false
                         sweepAnim = null
-                        invalidate()
+                        postInvalidateOnAnimation()
                     }
                     override fun onAnimationCancel(animation: android.animation.Animator) {
                         sweepActive = false
@@ -8071,6 +8228,32 @@ class NovaSpotifyMusicUi(
                     }
                 })
                 start()
+            }
+        }
+
+        private fun ensureBorderPath(w: Int, h: Int) {
+            if (cachedW == w && cachedH == h && cachedPathLen > 1f) return
+            cachedW = w
+            cachedH = h
+            val inset = staticBorderPaint.strokeWidth * 0.6f
+            borderRect.set(inset, inset, w - inset, h - inset)
+            borderPath.reset()
+            borderPath.addRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
+            pathMeasure.setPath(borderPath, true)
+            cachedPathLen = pathMeasure.length
+        }
+
+        private fun extractWrappedSegment(startRaw: Float, length: Float, out: Path) {
+            out.reset()
+            if (cachedPathLen <= 1f || length <= 0.5f) return
+            var s = startRaw % cachedPathLen
+            if (s < 0f) s += cachedPathLen
+            val e = s + length
+            if (e <= cachedPathLen) {
+                pathMeasure.getSegment(s, e, out, true)
+            } else {
+                pathMeasure.getSegment(s, cachedPathLen, out, true)
+                pathMeasure.getSegment(0f, e - cachedPathLen, out, true)
             }
         }
 
@@ -8102,34 +8285,41 @@ class NovaSpotifyMusicUi(
             val w = width
             val h = height
             if (w <= 4 || h <= 4) return
-            val inset = staticBorderPaint.strokeWidth * 0.55f
-            borderRect.set(inset, inset, w - inset, h - inset)
+            ensureBorderPath(w, h)
+
+            // Smoothly fade beam in at start and melt seamlessly into static 1px #D4AF37 border at end
+            val beamFade = when {
+                !sweepActive -> 0f
+                totalProgress < 0.14f -> (totalProgress / 0.14f).coerceIn(0f, 1f)
+                totalProgress > 2.65f -> ((3.0f - totalProgress) / 0.35f).coerceIn(0f, 1f)
+                else -> 1f
+            }
 
             // Crisp 1px static golden border (#D4AF37, ZERO glow!)
-            canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, staticBorderPaint)
+            staticBorderPaint.alpha = if (sweepActive) {
+                (155 + ((1f - beamFade) * 100f)).toInt().coerceIn(155, 255)
+            } else 255
+            canvas.drawPath(borderPath, staticBorderPaint)
 
-            // Active travelling golden shimmer line (runs 4 loops on arrival, then turns completely off!)
-            if (sweepActive) {
-                if (sweepShader == null || cachedShaderW != w || cachedShaderH != h) {
-                    cachedShaderW = w
-                    cachedShaderH = h
-                    sweepShader = SweepGradient(
-                        w * 0.5f,
-                        h * 0.5f,
-                        intArrayOf(
-                            Color.TRANSPARENT,
-                            Color.parseColor("#55D4AF37"),
-                            Color.parseColor("#FFF4C2"),
-                            AI_GOLD,
-                            Color.TRANSPARENT
-                        ),
-                        floatArrayOf(0.0f, 0.70f, 0.86f, 0.94f, 1.0f)
-                    )
-                    sweepBorderPaint.shader = sweepShader
-                }
-                sweepMatrix.setRotate(sweepAngle, w * 0.5f, h * 0.5f)
-                sweepShader?.setLocalMatrix(sweepMatrix)
-                canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, sweepBorderPaint)
+            // Constant linear pixel-speed golden trail along the exact rounded rectangle perimeter!
+            if (sweepActive && cachedPathLen > 1f && beamFade > 0.01f) {
+                val lapFrac = totalProgress % 1.0f
+                val headDist = lapFrac * cachedPathLen
+                val tailLen = cachedPathLen * 0.24f
+                val midLen = cachedPathLen * 0.12f
+                val headLen = cachedPathLen * 0.045f
+
+                extractWrappedSegment(headDist - tailLen, tailLen, segTailPath)
+                extractWrappedSegment(headDist - midLen, midLen, segMidPath)
+                extractWrappedSegment(headDist - headLen, headLen, segHeadPath)
+
+                tailPaint.alpha = (165f * beamFade).toInt().coerceIn(0, 255)
+                midPaint.alpha = (235f * beamFade).toInt().coerceIn(0, 255)
+                headPaint.alpha = (255f * beamFade).toInt().coerceIn(0, 255)
+
+                canvas.drawPath(segTailPath, tailPaint)
+                canvas.drawPath(segMidPath, midPaint)
+                canvas.drawPath(segHeadPath, headPaint)
             }
         }
     }
@@ -8175,12 +8365,8 @@ class NovaSpotifyMusicUi(
                         repeatCount = ValueAnimator.INFINITE
                         interpolator = LinearInterpolator()
                         addUpdateListener {
-                            val now = System.currentTimeMillis()
-                            if (now - lastSpinFrameMs >= 22L) {
-                                lastSpinFrameMs = now
-                                angleDeg = it.animatedValue as Float
-                                invalidate()
-                            }
+                            angleDeg = it.animatedValue as Float
+                            postInvalidateOnAnimation()
                         }
                         start()
                     }
@@ -8475,25 +8661,34 @@ class NovaSpotifyMusicUi(
                     canvas.drawPath(p, fill)
                 }
                 "ai_sparkle" -> {
-                    // Crisp Gemini-style 4-point geometric sparkle with smooth tapered cubic curves
+                    // Flagship sharp 4-point luxury AI emblem (main tapered star + crisp secondary star + micro-spark)
                     val mainStar = path {
-                        moveTo(10.8f, 2.2f)
-                        cubicTo(11.3f, 8.2f, 13.6f, 10.5f, 19.6f, 11.0f)
-                        cubicTo(13.6f, 11.5f, 11.3f, 13.8f, 10.8f, 19.8f)
-                        cubicTo(10.3f, 13.8f, 8.0f, 11.5f, 2.0f, 11.0f)
-                        cubicTo(8.0f, 10.5f, 10.3f, 8.2f, 10.8f, 2.2f)
+                        moveTo(10.0f, 2.4f)
+                        cubicTo(10.7f, 8.6f, 12.2f, 10.1f, 18.4f, 10.8f)
+                        cubicTo(12.2f, 11.5f, 10.7f, 13.0f, 10.0f, 19.2f)
+                        cubicTo(9.3f, 13.0f, 7.8f, 11.5f, 1.6f, 10.8f)
+                        cubicTo(7.8f, 10.1f, 9.3f, 8.6f, 10.0f, 2.4f)
                         close()
                     }
                     canvas.drawPath(mainStar, fill)
                     val miniStar = path {
                         moveTo(18.6f, 2.6f)
-                        cubicTo(18.8f, 4.9f, 19.7f, 5.8f, 22.0f, 6.0f)
-                        cubicTo(19.7f, 6.2f, 18.8f, 7.1f, 18.6f, 9.4f)
-                        cubicTo(18.4f, 7.1f, 17.5f, 6.2f, 15.2f, 6.0f)
-                        cubicTo(17.5f, 5.8f, 18.4f, 4.9f, 18.6f, 2.6f)
+                        cubicTo(18.9f, 5.0f, 19.5f, 5.6f, 21.9f, 5.9f)
+                        cubicTo(19.5f, 6.2f, 18.9f, 6.8f, 18.6f, 9.2f)
+                        cubicTo(18.3f, 6.8f, 17.7f, 6.2f, 15.3f, 5.9f)
+                        cubicTo(17.7f, 5.6f, 18.3f, 5.0f, 18.6f, 2.6f)
                         close()
                     }
                     canvas.drawPath(miniStar, fill)
+                    val microStar = path {
+                        moveTo(17.8f, 14.8f)
+                        cubicTo(18.0f, 16.3f, 18.4f, 16.7f, 19.9f, 16.9f)
+                        cubicTo(18.4f, 17.1f, 18.0f, 17.5f, 17.8f, 19.0f)
+                        cubicTo(17.6f, 17.5f, 17.2f, 17.1f, 15.7f, 16.9f)
+                        cubicTo(17.2f, 16.7f, 17.6f, 16.3f, 17.8f, 14.8f)
+                        close()
+                    }
+                    canvas.drawPath(microStar, fill)
                 }
                 "mic" -> {
                     canvas.drawRoundRect(rect(9.0f, 3.6f, 15.0f, 13.4f), 3.0f, 3.0f, stroke)

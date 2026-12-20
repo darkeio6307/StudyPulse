@@ -1327,18 +1327,19 @@ object NovaOmegaMaxHub {
 
     // ================= PREVIEW & GLOBAL REFRESH HELPERS =================
 
-    fun renderOmegaPreviewBitmap(ctx: Context, id: String): Bitmap {
-        return when (id) {
-            "wid_hyper_reactor" -> renderHyperReactorCharging(ctx, 320, 160)
-            "wid_google_hub" -> renderGoogleSpatialHub(ctx, 320, 160)
-            "wid_cassette_deck" -> renderCassetteDeck(ctx, 320, 160)
-            "wid_matrix_radar" -> renderMatrixRadarShell(ctx, 168, 168, drawStaticBeam = true)
-            "wid_routine_list" -> renderRoutineChecklist(ctx, 168, 168)
-            "wid_year_matrix" -> renderYearMatrix(ctx, 168, 168)
-            "wid_net_speed" -> renderNetSpeedHud(ctx, 168, 168)
-            else -> renderFlipDateCube(ctx, 168, 168)
+    fun renderOmegaPreviewBitmap(ctx: Context, id: String): Bitmap =
+        NovaWidgetEffectsEngine.withWidgetScope(ctx, id) {
+            when (id) {
+                "wid_hyper_reactor" -> renderHyperReactorCharging(ctx, 320, 160)
+                "wid_google_hub" -> renderGoogleSpatialHub(ctx, 320, 160)
+                "wid_cassette_deck" -> renderCassetteDeck(ctx, 320, 160)
+                "wid_matrix_radar" -> renderMatrixRadarShell(ctx, 168, 168, drawStaticBeam = true)
+                "wid_routine_list" -> renderRoutineChecklist(ctx, 168, 168)
+                "wid_year_matrix" -> renderYearMatrix(ctx, 168, 168)
+                "wid_net_speed" -> renderNetSpeedHud(ctx, 168, 168)
+                else -> renderFlipDateCube(ctx, 168, 168)
+            }
         }
-    }
 
     fun buildOmegaPreviewRemoteViews(ctx: Context, id: String): RemoteViews {
         val bmp = renderOmegaPreviewBitmap(ctx, id)
@@ -1394,16 +1395,23 @@ class HyperReactorChargingWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, HyperReactorChargingWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(ctx)
-            val views = RemoteViews(ctx.packageName, R.layout.widget_live_charging)
-            val pi = PendingIntent.getBroadcast(
-                ctx, 13001 + id,
-                Intent(ctx, HyperReactorChargingWidgetProvider::class.java).apply { action = NovaOmegaMaxHub.ACTION_CYCLE_CHARGE_MODE },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.chargeAnimRoot, pi)
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_hyper_reactor") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
+                val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(ctx)
+                val views = RemoteViews(ctx.packageName, R.layout.widget_live_charging)
+                val pi = PendingIntent.getBroadcast(
+                    ctx, 13001 + id,
+                    Intent(ctx, HyperReactorChargingWidgetProvider::class.java).apply {
+                        action = NovaOmegaMaxHub.ACTION_CYCLE_CHARGE_MODE
+                        setPackage(ctx.packageName)
+                        addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                        data = Uri.parse("novapulse://hyper_reactor/$id")
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                views.setOnClickPendingIntent(R.id.chargeAnimRoot, pi)
+                views.setOnClickPendingIntent(R.id.ivChargeStatic, pi)
             if (pwr.isCharging) {
                 views.setViewVisibility(R.id.ivChargeStatic, View.GONE)
                 views.setViewVisibility(R.id.vfChargeLive, View.VISIBLE)
@@ -1422,7 +1430,7 @@ class HyperReactorChargingWidgetProvider : AppWidgetProvider() {
                 views.setImageViewBitmap(R.id.ivChargeStatic, NovaOmegaMaxHub.renderHyperReactorCharging(ctx, wDp, hDp, animPhase = 0f, maxDimPx = 820))
             }
             WidgetRefreshHelper.safeUpdate(mgr, id, views)
-        }
+            }
     }
 }
 
@@ -1445,23 +1453,25 @@ class GoogleSpatialHubWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, GoogleSpatialHubWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            try {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            val views = RemoteViews(ctx.packageName, R.layout.widget_google_spatial_hub)
-            views.setImageViewBitmap(R.id.ivGoogleHubBg, NovaOmegaMaxHub.renderGoogleSpatialHub(ctx, wDp, hDp))
-            val searchPi = NovaOmegaMaxHub.buildUniversalGooglePendingIntent(ctx, "search", 13101 + id)
-            val voicePi = NovaOmegaMaxHub.buildUniversalGooglePendingIntent(ctx, "voice", 13121 + id)
-            val lensPi = NovaOmegaMaxHub.buildUniversalGooglePendingIntent(ctx, "lens", 13141 + id)
-            val weatherPi = WidgetRefreshHelper.buildDirectPhoneWeatherPendingIntent(ctx, 13161 + id)
-            views.setOnClickPendingIntent(R.id.hitHubSearch, searchPi)
-            views.setOnClickPendingIntent(R.id.hitHubVoice, voicePi)
-            views.setOnClickPendingIntent(R.id.hitHubLens, lensPi)
-            views.setOnClickPendingIntent(R.id.hitHubTileSearch, searchPi)
-            views.setOnClickPendingIntent(R.id.hitHubTileVoice, voicePi)
-            views.setOnClickPendingIntent(R.id.hitHubTileLens, lensPi)
-            views.setOnClickPendingIntent(R.id.hitHubTileWeather, weatherPi)
-            WidgetRefreshHelper.safeUpdate(mgr, id, views)
-            } catch (_: Throwable) {}
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_google_hub") {
+                try {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
+                val views = RemoteViews(ctx.packageName, R.layout.widget_google_spatial_hub)
+                views.setImageViewBitmap(R.id.ivGoogleHubBg, NovaOmegaMaxHub.renderGoogleSpatialHub(ctx, wDp, hDp))
+                val searchPi = NovaOmegaMaxHub.buildUniversalGooglePendingIntent(ctx, "search", 13101 + id)
+                val voicePi = NovaOmegaMaxHub.buildUniversalGooglePendingIntent(ctx, "voice", 13121 + id)
+                val lensPi = NovaOmegaMaxHub.buildUniversalGooglePendingIntent(ctx, "lens", 13141 + id)
+                val weatherPi = WidgetRefreshHelper.buildDirectPhoneWeatherPendingIntent(ctx, 13161 + id)
+                views.setOnClickPendingIntent(R.id.hitHubSearch, searchPi)
+                views.setOnClickPendingIntent(R.id.hitHubVoice, voicePi)
+                views.setOnClickPendingIntent(R.id.hitHubLens, lensPi)
+                views.setOnClickPendingIntent(R.id.hitHubTileSearch, searchPi)
+                views.setOnClickPendingIntent(R.id.hitHubTileVoice, voicePi)
+                views.setOnClickPendingIntent(R.id.hitHubTileLens, lensPi)
+                views.setOnClickPendingIntent(R.id.hitHubTileWeather, weatherPi)
+                WidgetRefreshHelper.safeUpdate(mgr, id, views)
+                } catch (_: Throwable) {}
+            }
         }
     }
 }
@@ -1503,16 +1513,18 @@ class CassetteDeckWidgetProvider : AppWidgetProvider() {
             )
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            try {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            val views = RemoteViews(ctx.packageName, R.layout.widget_cassette_deck)
-            views.setImageViewBitmap(R.id.ivCassetteBg, NovaOmegaMaxHub.renderCassetteDeck(ctx, wDp, hDp))
-            views.setOnClickPendingIntent(R.id.hitCassetteOpen, WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_MUSIC, 13201 + id))
-            views.setOnClickPendingIntent(R.id.hitCassettePrev, cmdPi(ctx, WidgetRefreshHelper.ACTION_MUSIC_PREV, 13221 + id))
-            views.setOnClickPendingIntent(R.id.hitCassettePlayPause, cmdPi(ctx, WidgetRefreshHelper.ACTION_MUSIC_PLAY_PAUSE, 13241 + id))
-            views.setOnClickPendingIntent(R.id.hitCassetteNext, cmdPi(ctx, WidgetRefreshHelper.ACTION_MUSIC_NEXT, 13261 + id))
-            WidgetRefreshHelper.safeUpdate(mgr, id, views)
-            } catch (_: Throwable) {}
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_cassette_deck") {
+                try {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
+                val views = RemoteViews(ctx.packageName, R.layout.widget_cassette_deck)
+                views.setImageViewBitmap(R.id.ivCassetteBg, NovaOmegaMaxHub.renderCassetteDeck(ctx, wDp, hDp))
+                views.setOnClickPendingIntent(R.id.hitCassetteOpen, WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_MUSIC, 13201 + id))
+                views.setOnClickPendingIntent(R.id.hitCassettePrev, cmdPi(ctx, WidgetRefreshHelper.ACTION_MUSIC_PREV, 13221 + id))
+                views.setOnClickPendingIntent(R.id.hitCassettePlayPause, cmdPi(ctx, WidgetRefreshHelper.ACTION_MUSIC_PLAY_PAUSE, 13241 + id))
+                views.setOnClickPendingIntent(R.id.hitCassetteNext, cmdPi(ctx, WidgetRefreshHelper.ACTION_MUSIC_NEXT, 13261 + id))
+                WidgetRefreshHelper.safeUpdate(mgr, id, views)
+                } catch (_: Throwable) {}
+            }
         }
     }
 }
@@ -1536,23 +1548,25 @@ class MatrixRadarClockWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, MatrixRadarClockWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            val views = RemoteViews(ctx.packageName, R.layout.widget_matrix_radar)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                views.setImageViewBitmap(R.id.ivMatrixRadarBg, NovaOmegaMaxHub.renderMatrixRadarShell(ctx, wDp, hDp, drawStaticBeam = false))
-                views.setViewVisibility(R.id.matrixRadarClock, View.VISIBLE)
-                val blank = NovaOmegaMaxHub.renderTransparentBlankBitmap(16)
-                val sweep = NovaOmegaMaxHub.renderRadarSweepHandBitmap(ctx, 420)
-                views.setIcon(R.id.matrixRadarClock, "setDial", Icon.createWithBitmap(blank))
-                views.setIcon(R.id.matrixRadarClock, "setHourHand", Icon.createWithBitmap(blank))
-                views.setIcon(R.id.matrixRadarClock, "setMinuteHand", Icon.createWithBitmap(blank))
-                views.setIcon(R.id.matrixRadarClock, "setSecondHand", Icon.createWithBitmap(sweep))
-            } else {
-                views.setViewVisibility(R.id.matrixRadarClock, View.GONE)
-                views.setImageViewBitmap(R.id.ivMatrixRadarBg, NovaOmegaMaxHub.renderMatrixRadarShell(ctx, wDp, hDp, drawStaticBeam = true))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_matrix_radar") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                val views = RemoteViews(ctx.packageName, R.layout.widget_matrix_radar)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    views.setImageViewBitmap(R.id.ivMatrixRadarBg, NovaOmegaMaxHub.renderMatrixRadarShell(ctx, wDp, hDp, drawStaticBeam = false))
+                    views.setViewVisibility(R.id.matrixRadarClock, View.VISIBLE)
+                    val blank = NovaOmegaMaxHub.renderTransparentBlankBitmap(16)
+                    val sweep = NovaOmegaMaxHub.renderRadarSweepHandBitmap(ctx, 420)
+                    views.setIcon(R.id.matrixRadarClock, "setDial", Icon.createWithBitmap(blank))
+                    views.setIcon(R.id.matrixRadarClock, "setHourHand", Icon.createWithBitmap(blank))
+                    views.setIcon(R.id.matrixRadarClock, "setMinuteHand", Icon.createWithBitmap(blank))
+                    views.setIcon(R.id.matrixRadarClock, "setSecondHand", Icon.createWithBitmap(sweep))
+                } else {
+                    views.setViewVisibility(R.id.matrixRadarClock, View.GONE)
+                    views.setImageViewBitmap(R.id.ivMatrixRadarBg, NovaOmegaMaxHub.renderMatrixRadarShell(ctx, wDp, hDp, drawStaticBeam = true))
+                }
+                views.setOnClickPendingIntent(R.id.matrixRadarRoot, WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 13301 + id))
+                WidgetRefreshHelper.safeUpdate(mgr, id, views)
             }
-            views.setOnClickPendingIntent(R.id.matrixRadarRoot, WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 13301 + id))
-            WidgetRefreshHelper.safeUpdate(mgr, id, views)
         }
     }
 }
@@ -1560,19 +1574,19 @@ class MatrixRadarClockWidgetProvider : AppWidgetProvider() {
 class RoutineChecklistWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        when (intent.action) {
+        val act = intent.action ?: return
+        when (act) {
             NovaOmegaMaxHub.ACTION_TOGGLE_ROUTINE_ITEM -> {
-                val list = NovaWidgetEffectsEngine.getRoutineTasks(context)
-                val nextUndone = list.indexOfFirst { !it.done }
-                if (nextUndone >= 0) {
-                    NovaWidgetEffectsEngine.toggleRoutineTaskAt(context, nextUndone)
-                } else {
-                    // All done -> reset all to fresh day!
-                    NovaWidgetEffectsEngine.saveRoutineTasks(context, list.map { it.copy(done = false) })
+                NovaWidgetEffectsEngine.toggleNextVisibleRoutineTask(context)
+                val mgr = AppWidgetManager.getInstance(context)
+                val targetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+                if (targetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    updateSingle(context, mgr, targetId)
                 }
                 updateAll(context)
             }
-            BootReceiver.ACTION_REFRESH_WIDGETS -> updateAll(context)
+            BootReceiver.ACTION_REFRESH_WIDGETS,
+            AppWidgetManager.ACTION_APPWIDGET_UPDATE -> updateAll(context)
         }
     }
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
@@ -1587,15 +1601,24 @@ class RoutineChecklistWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, RoutineChecklistWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            val pi = PendingIntent.getBroadcast(
-                ctx, 13401 + id,
-                Intent(ctx, RoutineChecklistWidgetProvider::class.java).apply { action = NovaOmegaMaxHub.ACTION_TOGGLE_ROUTINE_ITEM },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderRoutineChecklist(ctx, wDp, hDp), pi)
-        }
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_routine_list") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                val toggleIntent = Intent(ctx, RoutineChecklistWidgetProvider::class.java).apply {
+                    action = NovaOmegaMaxHub.ACTION_TOGGLE_ROUTINE_ITEM
+                    setPackage(ctx.packageName)
+                    addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                    data = Uri.parse("novapulse://routine/$id")
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                }
+                val pi = PendingIntent.getBroadcast(
+                    ctx,
+                    13401 + id,
+                    toggleIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderRoutineChecklist(ctx, wDp, hDp), pi)
+            }
     }
 }
 
@@ -1618,8 +1641,10 @@ class YearMatrixWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, YearMatrixWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderYearMatrix(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 13501 + id))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_year_matrix") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderYearMatrix(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 13501 + id))
+            }
         }
     }
 }
@@ -1642,8 +1667,10 @@ class NetSpeedHudWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, NetSpeedHudWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderNetSpeedHud(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 13601 + id))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_net_speed") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderNetSpeedHud(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 13601 + id))
+            }
         }
     }
 }
@@ -1667,8 +1694,10 @@ class FlipDateCubeWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, FlipDateCubeWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderFlipDateCube(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 13701 + id))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_flip_date") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderFlipDateCube(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 13701 + id))
+            }
         }
     }
 }

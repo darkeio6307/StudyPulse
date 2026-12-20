@@ -1962,14 +1962,16 @@ class NovaSpotifyMusicUi(
         aiInfoTopBtn = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            minimumWidth = dp(76)
+            minimumWidth = dp(72)
             minimumHeight = dp(32)
-            background = GradientDrawable().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#302612"), Color.parseColor("#16120A"))
+            ).apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(AI_CARD_BG)
-                setStroke(dp(1), AI_GOLD)
+                setStroke(dp(1), Color.parseColor("#C8D4AF37"))
             }
-            setPadding(dp(14), dp(6), dp(15), dp(6))
+            setPadding(dp(12), dp(6), dp(13), dp(6))
             addView(ivAiTopIcon)
             addView(TextView(activity).apply {
                 text = "AI"
@@ -5482,28 +5484,39 @@ class NovaSpotifyMusicUi(
             row.addView(iv)
             row.addView(tCol)
             if (isAiPick) {
-                // Chokor (rounded square) Glass-Gray button — exact 32dp size as + & ⋮, crisp 1px #D4AF37 golden hairline, ZERO glow!
-                val aiRightBadge = FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(5) }
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(9).toFloat()
-                        setColor(Color.parseColor("#1AFFFFFF"))
-                        setStroke(dp(1), AI_GOLD)
+                // Flagship Champagne-Gold Obsidian Micro-Emblem Pill [✦ AI] — crisp 4-point star + bold AI, zero boxy clutter!
+                val aiRightBadge = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)).apply {
+                        marginEnd = dp(6)
                     }
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(Color.parseColor("#332914"), Color.parseColor("#18130A"))
+                    ).apply {
+                        cornerRadius = dp(13).toFloat()
+                        setStroke(dp(1), Color.parseColor("#C8D4AF37"))
+                    }
+                    setPadding(dp(8), 0, dp(9), 0)
+                    addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(4) }
+                        setImageDrawable(glyph("ai_sparkle", Color.parseColor("#F5D67B")))
+                    })
                     addView(TextView(activity).apply {
                         text = "AI"
-                        setTextColor(AI_GOLD_TEXT)
-                        textSize = 11f
+                        setTextColor(Color.parseColor("#FEF08A"))
+                        textSize = 10.2f
                         setTypeface(null, Typeface.BOLD)
-                        letterSpacing = 0.04f
-                        gravity = Gravity.CENTER
-                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+                        letterSpacing = 0.07f
+                        includeFontPadding = false
                     })
                     setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         openAiInfoSheet()
                     }
                 }
-                applySmoothSpring(aiRightBadge, 0.85f)
+                applySmoothSpring(aiRightBadge, 0.88f)
                 row.addView(aiRightBadge)
             }
             row.addView(btnAddQ)
@@ -8122,8 +8135,11 @@ class NovaSpotifyMusicUi(
         private val playInitialSweep: Boolean
     ) : LinearLayout(ctx) {
         private var hasEntered = false
+        private var hasFinishedLaps = false
+        private var beamAlpha = 255
         private var perimeterFrac = 0f
         private var sweepAnim: ValueAnimator? = null
+        private var fadeAnim: ValueAnimator? = null
         private val borderRect = RectF()
         private val sweepMatrix = Matrix()
 
@@ -8185,17 +8201,47 @@ class NovaSpotifyMusicUi(
         }
 
         private fun syncSweepAnimator() {
-            val shouldRun = playInitialSweep && isAttachedToWindow && visibility == VISIBLE && windowVisibility == VISIBLE
+            val shouldRun = playInitialSweep && !hasFinishedLaps && isAttachedToWindow && visibility == VISIBLE && windowVisibility == VISIBLE
             if (shouldRun) {
                 if (sweepAnim == null) {
+                    beamAlpha = 255
                     sweepAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                        duration = 4000L // Calm luxury 4.0s per lap at exact constant pixel speed!
-                        repeatCount = ValueAnimator.INFINITE
+                        duration = 2600L // Smooth constant-speed golden rotation
+                        repeatCount = 2 // 1 + 2 = EXACTLY 3 complete laps, then stops cleanly (0% ongoing GPU/battery!)
                         interpolator = LinearInterpolator()
                         addUpdateListener { a ->
                             perimeterFrac = a.animatedValue as Float
                             postInvalidateOnAnimation()
                         }
+                        addListener(object : android.animation.AnimatorListenerAdapter() {
+                            private var wasCancelled = false
+                            override fun onAnimationCancel(animation: android.animation.Animator) {
+                                wasCancelled = true
+                            }
+                            override fun onAnimationEnd(animation: android.animation.Animator) {
+                                sweepAnim = null
+                                if (!wasCancelled) {
+                                    hasFinishedLaps = true
+                                    fadeAnim?.cancel()
+                                    fadeAnim = ValueAnimator.ofInt(255, 0).apply {
+                                        duration = 360L
+                                        interpolator = DecelerateInterpolator()
+                                        addUpdateListener { fa ->
+                                            beamAlpha = fa.animatedValue as Int
+                                            postInvalidateOnAnimation()
+                                        }
+                                        addListener(object : android.animation.AnimatorListenerAdapter() {
+                                            override fun onAnimationEnd(a2: android.animation.Animator) {
+                                                beamAlpha = 0
+                                                fadeAnim = null
+                                                postInvalidateOnAnimation()
+                                            }
+                                        })
+                                        start()
+                                    }
+                                }
+                            }
+                        })
                         start()
                     }
                 } else if (sweepAnim?.isRunning == false) {
@@ -8204,6 +8250,8 @@ class NovaSpotifyMusicUi(
             } else {
                 sweepAnim?.cancel()
                 sweepAnim = null
+                fadeAnim?.cancel()
+                fadeAnim = null
             }
         }
 
@@ -8236,6 +8284,8 @@ class NovaSpotifyMusicUi(
         override fun onDetachedFromWindow() {
             sweepAnim?.cancel()
             sweepAnim = null
+            fadeAnim?.cancel()
+            fadeAnim = null
             super.onDetachedFromWindow()
         }
 
@@ -8259,13 +8309,14 @@ class NovaSpotifyMusicUi(
             // 1. Crisp 1px matte golden base hairline
             canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, staticBorderPaint)
 
-            // 2. Pure GPU constant-pixel-speed golden highlight beam around the rounded rect perimeter!
-            if (sweepAnim != null) {
+            // 2. Pure GPU constant-pixel-speed golden highlight beam (3 clean laps then fades smoothly to static rim!)
+            if ((sweepAnim != null || fadeAnim != null) && beamAlpha > 0) {
                 val deg = computeConstantSpeedAngleDeg(perimeterFrac, w, h)
                 sweepMatrix.setRotate(deg)
                 sweepMatrix.postScale(w * 0.5f, h * 0.5f)
                 sweepMatrix.postTranslate(w * 0.5f, h * 0.5f)
                 unitSweepShader.setLocalMatrix(sweepMatrix)
+                sweepBorderPaint.alpha = beamAlpha
                 canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, sweepBorderPaint)
             }
         }

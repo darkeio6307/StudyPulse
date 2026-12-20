@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NovaMusic Premium — Lifetime Audio Pass | NovaPulse</title>
+
+  <!-- Google Fonts: Plus Jakarta Sans + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Plus Jakarta Sans', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Scannable NPCI UPI QR Code Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+  <style>
+    :root {
+      --bg-obsidian: #06080E;
+      --accent: #1ED760;
+      --accent-rgb: 30, 215, 96;
+      --accent-soft: rgba(30, 215, 96, 0.13);
+      --accent-border: rgba(30, 215, 96, 0.38);
+      --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg-obsidian);
+      color: #F8FAFC;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      overflow-x: hidden;
+      scroll-behavior: smooth;
+    }
+
+    /* Ambient Shifting Radial Orbs */
+    .ambient-orb {
+      position: fixed;
+      border-radius: 9999px;
+      filter: blur(115px);
+      pointer-events: none;
+      z-index: 0;
+      transition: background 0.65s ease, opacity 0.65s ease;
+    }
+    .orb-top {
+      width: 460px;
+      height: 460px;
+      top: -190px;
+      right: -130px;
+      background: radial-gradient(circle, rgba(var(--accent-rgb), 0.20) 0%, transparent 70%);
+    }
+    .orb-bottom {
+      width: 420px;
+      height: 420px;
+      bottom: -170px;
+      left: -130px;
+      background: radial-gradient(circle, rgba(var(--accent-rgb), 0.13) 0%, transparent 70%);
+    }
+
+    /* Subtle Nothing OS Dot Matrix */
+    .dot-matrix {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.048) 1px, transparent 1px);
+      background-size: 24px 24px;
+      mask-image: radial-gradient(ellipse at 50% 15%, black 18%, transparent 75%);
+      -webkit-mask-image: radial-gradient(ellipse at 50% 15%, black 18%, transparent 75%);
+    }
+
+    /* Floating Gol Glass Capsule Header */
+    .glass-capsule-header {
+      background: rgba(18, 22, 34, 0.78);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.14),
+        0 14px 36px rgba(0, 0, 0, 0.55);
+    }
+
+    /* Liquid Glass Card Surface */
+    .glass-surface {
+      background: linear-gradient(160deg, rgba(21, 26, 40, 0.78) 0%, rgba(10, 13, 21, 0.90) 100%);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.11),
+        0 18px 42px rgba(0, 0, 0, 0.52);
+    }
+
+    /* Metallic Silver-to-White Apple Hero Text */
+    .hero-metallic {
+      background: linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 58%, #94A3B8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    /* Interactive Plan Card */
+    .plan-card {
+      position: relative;
+      transition: transform 0.34s var(--spring), border-color 0.3s ease, box-shadow 0.35s ease;
+    }
+    .plan-card:hover {
+      transform: translateY(-3px);
+    }
+    .plan-card:active {
+      transform: scale(0.985);
+    }
+    .plan-card.active-plan {
+      border-color: rgba(var(--card-rgb), 0.58);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        0 0 0 1px rgba(var(--card-rgb), 0.24),
+        0 20px 50px rgba(var(--card-rgb), 0.16);
+    }
+
+    /* Tactile Spring Button */
+    .spring-btn {
+      transition: transform 0.26s var(--spring), background-color 0.22s ease, border-color 0.22s ease, opacity 0.2s ease;
+    }
+    .spring-btn:active {
+      transform: scale(0.95);
+    }
+
+    /* Dynamic Accent Utilities */
+    .accent-text { color: var(--accent); transition: color 0.4s ease; }
+    .accent-bg { background-color: var(--accent); transition: background-color 0.4s ease; }
+    .accent-soft { background-color: var(--accent-soft); transition: background-color 0.4s ease; }
+    .accent-border { border-color: var(--accent-border); transition: border-color 0.4s ease; }
+
+    /* Modal / Bottom Sheet Animation */
+    .modal-backdrop {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.26s ease;
+    }
+    .modal-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .modal-sheet {
+      transform: translateY(52px) scale(0.97);
+      opacity: 0;
+      transition: transform 0.4s var(--spring), opacity 0.26s ease;
+    }
+    .modal-backdrop.open .modal-sheet {
+      transform: translateY(0) scale(1);
+      opacity: 1;
+    }
+
+    /* QR Scan Corner Brackets */
+    .qr-bracket {
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      border-color: var(--accent);
+      border-style: solid;
+      transition: border-color 0.35s ease;
+    }
+    .qr-tl { top: 8px; left: 8px; border-width: 2.5px 0 0 2.5px; border-top-left-radius: 9px; }
+    .qr-tr { top: 8px; right: 8px; border-width: 2.5px 2.5px 0 0; border-top-right-radius: 9px; }
+    .qr-bl { bottom: 8px; left: 8px; border-width: 0 0 2.5px 2.5px; border-bottom-left-radius: 9px; }
+    .qr-br { bottom: 8px; right: 8px; border-width: 0 2.5px 2.5px 0; border-bottom-right-radius: 9px; }
+
+    /* Spin Animation for Switch Server Icon */
+    @keyframes spinOnce {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .spin-once {
+      animation: spinOnce 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Ensure qrcodejs renders crisp centered canvas/img */
+    #qrContainer img,
+    #qrContainer canvas {
+      display: block !important;
+      margin: 0 auto;
+      border-radius: 8px;
+    }
+
+    /* Floating Glass Toast */
+    #toastBox {
+      transform: translate(-50%, 24px);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.34s var(--spring), opacity 0.24s ease;
+    }
+    #toastBox.show {
+      transform: translate(-50%, 0);
+      opacity: 1;
+    }
+
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 99px; }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-white/20 selection:text-white">
+
+  <!-- Ambient Shifting Orbs & Subtle Dot Matrix -->
+  <div class="ambient-orb orb-top"></div>
+  <div class="ambient-orb orb-bottom"></div>
+  <div class="dot-matrix"></div>
+
+  <!-- 1. FLOATING ROUNDED GLASS HEADER (Gol Glass Capsule) -->
+  <div class="sticky top-0 z-30 px-3 pt-3">
+    <header class="glass-capsule-header mx-auto flex max-w-[480px] items-center justify-between gap-2 rounded-full px-3.5 py-2">
+      <!-- Left: Brand Emblem + Wordmark -->
+      <div class="flex min-w-0 items-center gap-2.5">
+        <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-gradient-to-br from-[#38BDF8] to-[#0284C7] shadow-md">
+          <svg class="h-4 w-4 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 19V5l12 14V9.5" />
+            <circle cx="18" cy="5.5" r="1.8" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <span class="truncate whitespace-nowrap text-[15px] font-extrabold tracking-tight">
+          <span class="text-white">Nova</span><span class="accent-text">Music</span>
+        </span>
+      </div>
+
+      <!-- Right: Compact Single-Line Glass Pill -->
+      <div id="headerStatusPill" class="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/12 bg-white/[0.06] px-3 py-1">
+        <span class="h-1.5 w-1.5 rounded-full accent-bg"></span>
+        <span id="headerStatusText" class="font-mono text-[10.5px] font-semibold tracking-wide text-slate-200">Lifetime Pass</span>
+      </div>
+    </header>
+  </div>
+
+  <!-- MAIN CONTAINER -->
+  <main class="relative z-10 mx-auto max-w-[500px] px-4 pb-16 pt-7 sm:pt-9">
+
+    <!-- 2. CLEAN MINIMALIST HERO (No Ugly Green NPCI Box) -->
+    <section class="text-center">
+      <!-- Monochrome Frosted Eyebrow Pill -->
+      <div class="mb-4 inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 backdrop-blur-md">
+        <svg class="h-3.5 w-3.5 text-slate-300" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2z" />
+        </svg>
+        <span class="font-mono text-[10.5px] font-semibold uppercase tracking-[0.14em] text-slate-300">
+          Lifetime Audio Pass
+        </span>
+      </div>
+
+      <!-- Apple-Style Metallic Silver-to-White Headline -->
+      <h1 class="hero-metallic text-[30px] font-extrabold leading-[1.12] tracking-tight sm:text-[38px]">
+        Studio Sound.<br />Owned Forever.
+      </h1>
+
+      <p class="mx-auto mt-3 max-w-[360px] text-[13px] leading-relaxed text-slate-400">
+        One-time activation with zero monthly renewals. Pick your NovaMusic tier and unlock your verified pass directly inside NovaPulse.
+      </p>
+
+      <!-- Sleek 3-Column Compact Glass Trust Strip -->
+      <div class="mt-6 grid grid-cols-3 gap-2">
+        <div class="glass-surface flex flex-col items-center justify-center rounded-2xl px-2 py-3">
+          <svg class="mb-1.5 h-4 w-4 text-slate-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+            <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+          </svg>
+          <span class="whitespace-nowrap font-mono text-[10px] font-semibold text-slate-200">320 kbps HD</span>
+        </div>
+
+        <div class="glass-surface flex flex-col items-center justify-center rounded-2xl px-2 py-3">
+          <svg class="mb-1.5 h-4 w-4 text-slate-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span class="whitespace-nowrap font-mono text-[10px] font-semibold text-slate-200">Offline MP3</span>
+        </div>
+
+        <div class="glass-surface flex flex-col items-center justify-center rounded-2xl px-2 py-3">
+          <svg class="mb-1.5 h-4 w-4 text-slate-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 12 20 22 4 22 4 12" />
+            <rect x="2" y="7" width="20" height="5" rx="1" />
+            <line x1="12" y1="22" x2="12" y2="7" />
+            <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
+            <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+          </svg>
+          <span class="whitespace-nowrap font-mono text-[10px] font-semibold text-slate-200">Instant Lifafa</span>
+        </div>
+      </div>
+
+      <!-- Auto-Synced with NovaPulse Pill (Shown only when URL params exist) -->
+      <div id="autoSyncBanner" class="glass-surface mt-4 hidden items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left">
+        <div class="flex min-w-0 items-center gap-2.5">
+          <div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg accent-soft accent-text">
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="m9 12 2 2 4-4" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[11px] font-bold text-white">Auto-Synced with NovaPulse</p>
+            <p id="autoSyncMeta" class="truncate font-mono text-[10px] text-slate-400"></p>
+          </div>
+        </div>
+        <button id="btnQuickCheckout" type="button" class="spring-btn shrink-0 whitespace-nowrap rounded-xl accent-bg px-3 py-1.5 text-[11px] font-bold text-[#06080E]">
+          Continue
+        </button>
+      </div>
+    </section>
+
+    <!-- 3. LUXURY 4-PLAN LIFETIME CARDS -->
+    <section class="mt-7 space-y-3.5" id="plansContainer">
+      <!-- Dynamically rendered by JS -->
+    </section>
+
+    <!-- HOW ACTIVATION WORKS (Compact 3-Step Glass Card) -->
+    <section class="mt-8">
+      <div class="glass-surface rounded-[24px] p-5">
+        <p class="mb-3.5 font-mono text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400">
+          How Activation Works
+        </p>
+        <div class="space-y-3.5">
+          <div class="flex items-start gap-3">
+            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-slate-200">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+                <rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M18 18h3v3h-3z"/>
+              </svg>
+            </div>
+            <div>
+              <p class="text-xs font-bold text-white">1. Scan Auto-Generated QR</p>
+              <p class="mt-0.5 text-[11px] leading-relaxed text-slate-400">Select your tier and pay seamlessly using GPay, PhonePe, Paytm, or BHIM.</p>
+            </div>
+          </div>
+
+          <div class="flex items-start gap-3">
+            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-slate-200">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/>
+              </svg>
+            </div>
+            <div>
+              <p class="text-xs font-bold text-white">2. Submit 12-Digit UTR</p>
+              <p class="mt-0.5 text-[11px] leading-relaxed text-slate-400">Enter your UPI reference number to notify Admin directly inside NovaPulse.</p>
+            </div>
+          </div>
+
+          <div class="flex items-start gap-3">
+            <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.05] text-slate-200">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                <path d="m9 12 2 2 4-4"/>
+              </svg>
+            </div>
+            <div>
+              <p class="text-xs font-bold text-white">3. Instant Lifafa Inside App</p>
+              <p class="mt-0.5 text-[11px] leading-relaxed text-slate-400">Receive your verified Lifetime Seal &amp; Golden Lifafa straight on your UID.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="mt-8 text-center">
+      <p class="font-mono text-[10.5px] text-slate-500">NovaPulse &bull; NovaMusic Lifetime Checkout</p>
+    </footer>
+  </main>
+
+  <!-- ==================== 4. PRIVACY-SAFE CHECKOUT MODAL / BOTTOM SHEET ==================== -->
+  <div id="checkoutBackdrop" class="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-md sm:items-center sm:p-4">
+    <div id="checkoutSheet" class="modal-sheet glass-surface relative flex max-h-[92vh] w-full max-w-[460px] flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px]">
+
+      <!-- Mobile Drag Pill -->
+      <div class="flex justify-center pt-2.5 sm:hidden">
+        <div class="h-1 w-10 rounded-full bg-white/25"></div>
+      </div>
+
+      <!-- Clean Modal Header -->
+      <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+        <div class="flex min-w-0 items-center gap-2.5">
+          <div id="modalSealWrap" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04]"></div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h2 id="modalTitle" class="truncate text-sm font-extrabold text-white">Nova Pro Checkout</h2>
+              <span id="modalPricePill" class="shrink-0 rounded-md accent-soft px-2 py-0.5 font-mono text-[11px] font-bold accent-text">₹499</span>
+            </div>
+            <p class="font-mono text-[10px] text-slate-400">
+              ORDER <span id="modalOrderId" class="text-slate-200">NP-PRO-00000</span>
+            </p>
+          </div>
+        </div>
+
+        <button id="btnCloseModal" type="button" aria-label="Close" class="spring-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.06] text-slate-300 hover:bg-white/15 hover:text-white">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Single-Line Plan Switcher + 2-Step Segmented Tabs -->
+      <div class="border-b border-white/[0.06] bg-white/[0.015] px-5 py-2.5">
+        <div id="modalPlanSwitcher" class="grid grid-cols-4 gap-1.5">
+          <!-- 4 equal-width single-line pills injected by JS -->
+        </div>
+
+        <div class="mt-2.5 grid grid-cols-2 gap-2 font-mono text-[10.5px] uppercase tracking-wider">
+          <button id="stepTab1" type="button" class="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2 py-1.5 font-bold transition-all">
+            <span>01</span><span>Scan &amp; Pay</span>
+          </button>
+          <button id="stepTab2" type="button" class="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2 py-1.5 font-bold transition-all">
+            <span>02</span><span>Confirm UTR</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Scrollable Checkout Content -->
+      <div id="checkoutScrollBody" class="overflow-y-auto px-5 py-4">
+
+        <!-- ===== STEP 1: SCAN & PAY ===== -->
+        <div id="step1View" class="space-y-3.5">
+          <!-- Compact 2-Column Inputs -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label for="inputUid" class="mb-1 block font-mono text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+                5-Digit UID <span class="text-rose-400">*</span>
+              </label>
+              <input id="inputUid" type="text" inputmode="numeric" maxlength="5" placeholder="84333"
+                class="w-full rounded-xl border border-white/10 bg-[#0A0D16] px-3 py-2.5 font-mono text-sm font-bold tracking-widest text-white placeholder-slate-600 outline-none transition focus:border-[var(--accent)]" />
+            </div>
+            <div>
+              <label for="inputName" class="mb-1 block font-mono text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
+                Name (Optional)
+              </label>
+              <input id="inputName" type="text" maxlength="32" placeholder="Your name"
+                class="w-full rounded-xl border border-white/10 bg-[#0A0D16] px-3 py-2.5 text-sm font-medium text-white placeholder-slate-600 outline-none transition focus:border-[var(--accent)]" />
+            </div>
+          </div>
+
+          <!-- Sleek Privacy-Safe Payment Gateway Bar (ZERO raw UPI ID shown!) -->
+          <div class="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#0A0D16]/95 px-3.5 py-3">
+            <div class="flex min-w-0 items-center gap-2.5">
+              <div class="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl accent-soft accent-text">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  <path d="m9 12 2 2 4-4"/>
+                </svg>
+                <span class="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full accent-bg animate-pulse"></span>
+              </div>
+              <div class="min-w-0">
+                <p id="gatewayServerLabel" class="truncate font-mono text-xs font-bold text-white">Gateway Server 01</p>
+                <p class="truncate text-[10.5px] text-slate-400">Encrypted UPI QR Ready</p>
+              </div>
+            </div>
+
+            <button id="btnSwitchServer" type="button"
+              class="spring-btn inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/12 bg-white/[0.06] px-3 py-1.5 font-mono text-[10.5px] font-semibold text-slate-200 hover:bg-white/12 hover:text-white">
+              <svg id="switchServerIcon" class="h-3.5 w-3.5 accent-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+              </svg>
+              <span>Switch Server</span>
+            </button>
+          </div>
+
+          <!-- Scannable QR Stage -->
+          <div class="flex flex-col items-center pt-1">
+            <div class="relative rounded-[24px] border accent-border bg-white/[0.03] p-4 shadow-2xl">
+              <div class="qr-bracket qr-tl"></div>
+              <div class="qr-bracket qr-tr"></div>
+              <div class="qr-bracket qr-bl"></div>
+              <div class="qr-bracket qr-br"></div>
+
+              <div class="overflow-hidden rounded-2xl bg-white p-3 shadow-inner">
+                <div id="qrContainer" class="flex h-[192px] w-[192px] items-center justify-center"></div>
+              </div>
+            </div>
+
+            <div class="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1 font-mono text-[11px] font-semibold text-slate-200">
+              <span id="qrAmountPill">Pay ₹499 &bull; Nova Pro</span>
+            </div>
+          </div>
+
+          <!-- Action Buttons Row -->
+          <div class="grid grid-cols-2 gap-2.5 pt-1">
+            <a id="btnPayUpiApp" href="#"
+              class="spring-btn flex items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl accent-bg px-3 py-3 text-xs font-extrabold text-[#06080E] shadow-lg">
+              <span>Pay via UPI App</span>
+              <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                <polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+              </svg>
+            </a>
+
+            <button id="btnSaveQrPng" type="button"
+              class="spring-btn flex items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl border border-white/12 bg-white/[0.06] px-3 py-3 text-xs font-bold text-white hover:bg-white/10">
+              <svg class="h-3.5 w-3.5 accent-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span>Save QR PNG</span>
+            </button>
+          </div>
+
+          <!-- Bottom Step 2 CTA -->
+          <button id="btnGoStep2" type="button"
+            class="spring-btn flex w-full items-center justify-center gap-2 rounded-2xl border accent-border accent-soft px-4 py-3 text-xs font-bold accent-text hover:bg-white/10">
+            <span>I've Paid &mdash; Confirm UTR</span>
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- ===== STEP 2: CONFIRM UTR & VERIFY ===== -->
+        <div id="step2View" class="hidden space-y-4">
+          <!-- Compact Summary Strip (NO raw UPI ID!) -->
+          <div class="rounded-2xl border border-white/10 bg-[#0A0D16] p-3.5">
+            <div class="flex items-center justify-between">
+              <span id="s2PlanName" class="text-sm font-bold text-white">Nova Pro (Lifetime)</span>
+              <span id="s2Amount" class="font-mono text-sm font-extrabold accent-text">₹499</span>
+            </div>
+            <div class="mt-1.5 flex items-center justify-between font-mono text-[11px] text-slate-400">
+              <span>UID: <strong id="s2UidDisplay" class="text-slate-200">-----</strong></span>
+              <span id="s2GatewayLabel" class="text-slate-300">Gateway Server 01</span>
+            </div>
+          </div>
+
+          <div>
+            <label for="inputUtr" class="mb-1.5 block font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              12-Digit UTR / Ref Number <span class="text-rose-400">*</span>
+            </label>
+            <input id="inputUtr" type="text" inputmode="numeric" maxlength="16" placeholder="e.g. 435512984512"
+              class="w-full rounded-xl border border-white/12 bg-[#0A0D16] px-3.5 py-3 font-mono text-sm font-bold tracking-widest text-white placeholder-slate-600 outline-none transition focus:border-[var(--accent)]" />
+            <p class="mt-1.5 text-[11px] text-slate-400">
+              Copy the 12-digit UTR / UPI Reference number from your payment receipt.
+            </p>
+          </div>
+
+          <div id="utrErrorBox" class="hidden rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-300"></div>
+
+          <div class="flex gap-2.5">
+            <button id="btnBackStep1" type="button"
+              class="spring-btn rounded-2xl border border-white/12 bg-white/[0.05] px-4 py-3 text-xs font-bold text-slate-300 hover:bg-white/10">
+              Back
+            </button>
+            <button id="btnVerifyNotify" type="button"
+              class="spring-btn flex flex-1 items-center justify-center gap-2 rounded-2xl accent-bg px-4 py-3 text-xs font-extrabold text-[#06080E] shadow-lg">
+              <span>Verify &amp; Notify Admin</span>
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Digital Receipt Card (Revealed after submitting UTR — ZERO raw UPI ID!) -->
+          <div id="receiptCard" class="hidden space-y-3 rounded-2xl border accent-border bg-[#0A0D16] p-4">
+            <div class="flex items-center justify-between border-b border-dashed border-white/15 pb-2.5">
+              <div class="flex items-center gap-2">
+                <span class="flex h-6 w-6 items-center justify-center rounded-full accent-soft accent-text">
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12"/>
+                  </svg>
+                </span>
+                <span class="text-xs font-extrabold text-white">Activation Receipt Ready</span>
+              </div>
+              <span id="rcptOrder" class="font-mono text-[10.5px] font-bold accent-text">NP-PRO-00000</span>
+            </div>
+
+            <div class="space-y-1.5 font-mono text-[11px]">
+              <div class="flex justify-between"><span class="text-slate-400">Plan</span><span id="rcptPlan" class="font-semibold text-white"></span></div>
+              <div class="flex justify-between"><span class="text-slate-400">Amount</span><span id="rcptAmount" class="font-semibold text-white"></span></div>
+              <div class="flex justify-between"><span class="text-slate-400">UID</span><span id="rcptUid" class="font-bold accent-text"></span></div>
+              <div class="flex justify-between"><span class="text-slate-400">UTR Ref</span><span id="rcptUtr" class="font-semibold text-white"></span></div>
+              <div class="flex justify-between"><span class="text-slate-400">Gateway</span><span id="rcptGateway" class="text-slate-300"></span></div>
+            </div>
+
+            <div class="space-y-2 pt-1">
+              <a id="btnOpenNovaApp" href="#"
+                class="spring-btn flex w-full items-center justify-center gap-2 rounded-xl accent-bg px-4 py-2.5 text-xs font-extrabold text-[#06080E]">
+                <span>Open NovaPulse App</span>
+              </a>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btnCopyReceipt" type="button"
+                  class="spring-btn flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-[11.5px] font-bold text-white">
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                  <span>Copy Receipt</span>
+                </button>
+                <a id="btnWhatsAppFallback" href="#" target="_blank" rel="noopener"
+                  class="spring-btn flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-[11.5px] font-bold text-slate-200">
+                  <span>WhatsApp Support</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Glass Toast -->
+  <div id="toastBox" class="fixed bottom-6 left-1/2 z-[60] flex items-center gap-2 whitespace-nowrap rounded-full border border-white/15 bg-[#121622]/95 px-4 py-2.5 text-xs font-semibold text-white shadow-2xl backdrop-blur-xl">
+    <svg class="h-3.5 w-3.5 accent-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="20 6 9 17 4 12"/>
+    </svg>
+    <span id="toastText">Ready</span>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Strictly internal — NEVER rendered in DOM, receipts, or downloaded PNGs
+      const UPI_SERVERS = [
+        'mohammad-arshad.io@ptyes',
+        'k.jnha@ptyes'
+      ];
+
+      // Custom crisp inline SVG icons for perks (zero emojis)
+      const ICONS = {
+        audio: '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>',
+        download: '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+        seal: '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>',
+        offline: '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>',
+        profile: '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+        infinity: '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18.178 8c5.096 0 5.096 8 0 8-5.095 0-7.133-8-12.739-8-4.585 0-4.585 8 0 8 5.606 0 7.644-8 12.74-8z"/></svg>',
+        rooms: '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>',
+        crown: '<svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18h18L19 7l-4.5 4.5L12 5l-2.5 6.5L5 7l-2 11z"/></svg>'
+      };
+
+      const PLANS = {
+        lite: {
+          id: 'lite',
+          name: 'Nova Lite',
+          shortName: 'Lite',
+          price: 49,
+          priceFormatted: '₹49',
+          accent: '#38BDF8',
+          accentRgb: '56, 189, 248',
+          sealColor: '#38BDF8',
+          badge: 'STARTER',
+          perks: [
+            { icon: 'audio', text: 'High Audio 160 kbps' },
+            { icon: 'download', text: '5 MP3 downloads / week' },
+            { icon: 'seal', text: 'Blue Verified Seal' },
+            { icon: 'offline', text: 'Offline Playback Ready' }
+          ]
+        },
+        plus: {
+          id: 'plus',
+          name: 'Nova Plus',
+          shortName: 'Plus',
+          price: 99,
+          priceFormatted: '₹99',
+          accent: '#A78BFA',
+          accentRgb: '167, 139, 250',
+          sealColor: '#818CF8',
+          badge: 'CREATOR',
+          perks: [
+            { icon: 'audio', text: 'HD Audio 320 kbps' },
+            { icon: 'download', text: '15 MP3 downloads / week' },
+            { icon: 'profile', text: 'Custom Name & Profile Photo' },
+            { icon: 'infinity', text: 'Lifetime Zero Renewal' }
+          ]
+        },
+        pro: {
+          id: 'pro',
+          name: 'Nova Pro',
+          shortName: 'Pro',
+          price: 499,
+          priceFormatted: '₹499',
+          accent: '#1ED760',
+          accentRgb: '30, 215, 96',
+          sealColor: '#FACC15',
+          badge: 'MOST POPULAR',
+          perks: [
+            { icon: 'audio', text: 'HD Audio 320 kbps' },
+            { icon: 'download', text: '35 MP3 downloads / week' },
+            { icon: 'rooms', text: 'Friend Zone & Live Music Rooms' },
+            { icon: 'seal', text: 'Golden Verified Seal & Special Tags' }
+          ]
+        },
+        ultra: {
+          id: 'ultra',
+          name: 'Nova Ultra',
+          shortName: 'Ultra',
+          price: 9999,
+          priceFormatted: '₹9,999',
+          accent: '#FACC15',
+          accentRgb: '250, 204, 21',
+          sealColor: '#F43F5E',
+          badge: 'VIP LIFETIME',
+          perks: [
+            { icon: 'audio', text: 'Ultra HD 320 kbps Studio Master' },
+            { icon: 'download', text: 'Unlimited Offline MP3 Downloads' },
+            { icon: 'rooms', text: 'Host & Create Live Music Rooms' },
+            { icon: 'crown', text: 'Rare Custom Tags & Priority Access' }
+          ]
+        }
+      };
+
+      // ==================== STATE ====================
+      let selectedPlanId = 'pro';
+      let serverIndex = 0;
+      let currentOrderId = '';
+      let currentStep = 1;
+      let lastReceiptProof = '';
+
+      // ==================== UTILITIES ====================
+      function pickRandomServerIndex() {
+        try {
+          if (window.crypto && window.crypto.getRandomValues) {
+            const buf = new Uint32Array(1);
+            window.crypto.getRandomValues(buf);
+            return buf[0] % UPI_SERVERS.length;
+          }
+        } catch (_) {}
+        return Math.random() < 0.5 ? 0 : 1;
+      }
+
+      function gatewayLabel() {
+        return serverIndex === 0 ? 'Gateway Server 01' : 'Gateway Server 02';
+      }
+
+      function generateOrderId(planId) {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let r = '';
+        for (let i = 0; i < 5; i++) r += chars.charAt(Math.floor(Math.random() * chars.length));
+        return 'NP-' + planId.toUpperCase() + '-' + r;
+      }
+
+      function verifiedSealSvg(colorHex, cls) {
+        return `<svg class="${cls || 'h-4 w-4'}" viewBox="0 0 24 24" fill="none">
+          <path d="M12 2.4L14.6 4.3L17.8 4.1L18.9 7.1L21.5 9L20.7 12.1L21.5 15.2L18.9 17.1L17.8 20.1L14.6 19.9L12 21.8L9.4 19.9L6.2 20.1L5.1 17.1L2.5 15.2L3.3 12.1L2.5 9L5.1 7.1L6.2 4.1L9.4 4.3L12 2.4Z" fill="${colorHex}"/>
+          <path d="M8.7 12.2L11 14.5L15.5 9.8" stroke="#06080E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>`;
+      }
+
+      function showToast(msg) {
+        const box = document.getElementById('toastBox');
+        document.getElementById('toastText').textContent = msg;
+        box.classList.add('show');
+        clearTimeout(showToast._timer);
+        showToast._timer = setTimeout(() => box.classList.remove('show'), 2200);
+      }
+
+      function copyTextSafe(text) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast('Receipt copied to clipboard');
+        } catch (_) {
+          showToast('Unable to copy automatically');
+        }
+      }
+
+      // ==================== DYNAMIC ACCENT THEME ====================
+      function applyPlanAccent(planId) {
+        const plan = PLANS[planId] || PLANS.pro;
+        selectedPlanId = plan.id;
+        const root = document.documentElement;
+        root.style.setProperty('--accent', plan.accent);
+        root.style.setProperty('--accent-rgb', plan.accentRgb);
+        root.style.setProperty('--accent-soft', `rgba(${plan.accentRgb}, 0.13)`);
+        root.style.setProperty('--accent-border', `rgba(${plan.accentRgb}, 0.42)`);
+
+        document.querySelectorAll('.plan-card').forEach(el => {
+          el.classList.toggle('active-plan', el.dataset.plan === plan.id);
+        });
+      }
+
+      // ==================== RENDER 4 LUXURY PLAN CARDS ====================
+      function renderPlanCards() {
+        const container = document.getElementById('plansContainer');
+        container.innerHTML = '';
+
+        Object.values(PLANS).forEach(plan => {
+          const isActive = plan.id === selectedPlanId;
+          const card = document.createElement('div');
+          card.dataset.plan = plan.id;
+          card.style.setProperty('--card-rgb', plan.accentRgb);
+          card.className = `plan-card glass-surface rounded-[24px] p-5 cursor-pointer ${isActive ? 'active-plan' : ''}`;
+
+          const perksHtml = plan.perks.map(p => `
+            <li class="flex items-center gap-2.5 text-[12.5px] text-slate-300">
+              <span style="color: ${plan.accent}">${ICONS[p.icon]}</span>
+              <span>${p.text}</span>
+            </li>
+          `).join('');
+
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-[17px] font-extrabold tracking-tight text-white">${plan.name}</span>
+                ${verifiedSealSvg(plan.sealColor, 'h-[18px] w-[18px]')}
+              </div>
+              <span class="whitespace-nowrap rounded-full px-2.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-wider"
+                style="background: rgba(${plan.accentRgb}, 0.14); color: ${plan.accent}; border: 1px solid rgba(${plan.accentRgb}, 0.34);">
+                ${plan.badge}
+              </span>
+            </div>
+
+            <div class="mt-3.5 flex items-baseline gap-1.5">
+              <span class="font-mono text-[30px] font-bold leading-none tracking-tight text-white">${plan.priceFormatted}</span>
+              <span class="font-mono text-[10.5px] font-medium uppercase tracking-wider text-slate-400">/ Lifetime</span>
+            </div>
+
+            <div class="my-4 h-px w-full bg-white/[0.07]"></div>
+
+            <ul class="space-y-2.5">
+              ${perksHtml}
+            </ul>
+
+            <button type="button" data-buy-plan="${plan.id}"
+              class="spring-btn mt-5 flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-[13px] font-extrabold text-[#06080E] shadow-lg"
+              style="background: ${plan.accent};">
+              <span>Get ${plan.name}</span>
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>
+              </svg>
+            </button>
+          `;
+
+          card.addEventListener('click', (e) => {
+            applyPlanAccent(plan.id);
+            if (e.target.closest('[data-buy-plan]')) {
+              openCheckoutModal(plan.id);
+            }
+          });
+
+          container.appendChild(card);
+        });
+      }
+
+      // ==================== INTERNAL UPI URI & QR RENDERER ====================
+      function buildInternalUpiUri() {
+        const plan = PLANS[selectedPlanId];
+        const hiddenUpi = UPI_SERVERS[serverIndex];
+        const uidDigits = (document.getElementById('inputUid').value || '').replace(/\D/g, '').slice(0, 5);
+        const uidTag = uidDigits.length === 5 ? uidDigits : '00000';
+        const note = `NovaMusic ${plan.name} UID ${uidTag}`;
+        return `upi://pay?pa=${encodeURIComponent(hiddenUpi)}&pn=${encodeURIComponent('NovaPulse Premium')}&am=${plan.price}&cu=INR&tn=${encodeURIComponent(note)}`;
+      }
+
+      function renderLiveQr() {
+        const plan = PLANS[selectedPlanId];
+        const uri = buildInternalUpiUri();
+
+        document.getElementById('btnPayUpiApp').href = uri;
+        document.getElementById('gatewayServerLabel').textContent = gatewayLabel();
+        document.getElementById('qrAmountPill').textContent = `Pay ${plan.priceFormatted} • ${plan.name}`;
+
+        const wrap = document.getElementById('qrContainer');
+        wrap.innerHTML = '';
+
+        if (typeof window.QRCode === 'function') {
+          try {
+            new window.QRCode(wrap, {
+              text: uri,
+              width: 192,
+              height: 192,
+              colorDark: '#06080E',
+              colorLight: '#FFFFFF',
+              correctLevel: window.QRCode.CorrectLevel.M
+            });
+            return;
+          } catch (err) {
+            console.error('QR render error:', err);
+          }
+        }
+        wrap.innerHTML = '<p class="text-center font-mono text-[11px] font-semibold text-slate-900">Tap Pay via UPI App below</p>';
+      }
+
+      // ==================== PRIVACY-SAFE HD QR PNG DOWNLOAD ====================
+      function downloadQrCardPng() {
+        const plan = PLANS[selectedPlanId];
+        const uidDigits = (document.getElementById('inputUid').value || '').replace(/\D/g, '').slice(0, 5) || '-----';
+        const srcCanvas = document.querySelector('#qrContainer canvas');
+        const srcImg = document.querySelector('#qrContainer img');
+
+        if (!srcCanvas && !srcImg) {
+          showToast('QR is still loading');
+          return;
+        }
+
+        const out = document.createElement('canvas');
+        out.width = 640;
+        out.height = 820;
+        const c = out.getContext('2d');
+
+        // Dark Obsidian Card
+        c.fillStyle = '#06080E';
+        c.fillRect(0, 0, out.width, out.height);
+
+        // Subtle Radial Accent Glow
+        const glow = c.createRadialGradient(320, 120, 20, 320, 120, 380);
+        glow.addColorStop(0, `rgba(${plan.accentRgb}, 0.24)`);
+        glow.addColorStop(1, 'rgba(6, 8, 14, 0)');
+        c.fillStyle = glow;
+        c.fillRect(0, 0, out.width, out.height);
+
+        // Brand & Plan Title (ZERO raw UPI ID printed!)
+        c.fillStyle = '#FFFFFF';
+        c.font = '800 30px "Plus Jakarta Sans", sans-serif';
+        c.textAlign = 'center';
+        c.fillText('NovaMusic Premium', 320, 82);
+
+        c.fillStyle = plan.accent;
+        c.font = '700 22px "JetBrains Mono", monospace';
+        c.fillText(`${plan.name.toUpperCase()}  •  ${plan.priceFormatted} LIFETIME`, 320, 124);
+
+        // White QR Frame
+        c.fillStyle = '#FFFFFF';
+        c.beginPath();
+        if (c.roundRect) c.roundRect(120, 168, 400, 400, 26);
+        else c.rect(120, 168, 400, 400);
+        c.fill();
+
+        const drawSource = srcCanvas || srcImg;
+        c.drawImage(drawSource, 148, 196, 344, 344);
+
+        // Footer Telemetry (UID + Gateway Server 01/02 ONLY)
+        c.fillStyle = '#94A3B8';
+        c.font = '600 17px "JetBrains Mono", monospace';
+        c.fillText(`UID: ${uidDigits}   •   ${gatewayLabel().toUpperCase()}`, 320, 634);
+
+        c.fillStyle = '#E2E8F0';
+        c.font = '600 17px "Plus Jakarta Sans", sans-serif';
+        c.fillText('Scan with GPay, PhonePe, Paytm or BHIM', 320, 678);
+
+        c.fillStyle = '#64748B';
+        c.font = '500 15px "JetBrains Mono", monospace';
+        c.fillText(`ORDER ${currentOrderId}`, 320, 734);
+
+        const link = document.createElement('a');
+        link.download = `NovaMusic-${plan.shortName}-QR-${currentOrderId}.png`;
+        link.href = out.toDataURL('image/png');
+        link.click();
+        showToast('QR Card PNG saved');
+      }
+
+      // ==================== CHECKOUT MODAL LOGIC ====================
+      function renderModalPlanSwitcher() {
+        const wrap = document.getElementById('modalPlanSwitcher');
+        wrap.innerHTML = '';
+        Object.values(PLANS).forEach(plan => {
+          const active = plan.id === selectedPlanId;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'spring-btn whitespace-nowrap rounded-xl px-2 py-2 font-mono text-[11.5px] font-bold transition-all';
+          if (active) {
+            btn.style.background = plan.accent;
+            btn.style.color = '#06080E';
+          } else {
+            btn.style.background = 'rgba(255, 255, 255, 0.05)';
+            btn.style.color = '#94A3B8';
+          }
+          btn.textContent = plan.shortName;
+          btn.addEventListener('click', () => {
+            applyPlanAccent(plan.id);
+            currentOrderId = generateOrderId(plan.id);
+            updateModalHeader();
+            renderModalPlanSwitcher();
+            renderLiveQr();
+            if (currentStep === 2) syncStep2Summary();
+          });
+          wrap.appendChild(btn);
+        });
+      }
+
+      function updateModalHeader() {
+        const plan = PLANS[selectedPlanId];
+        document.getElementById('modalTitle').textContent = `${plan.name} Checkout`;
+        document.getElementById('modalPricePill').textContent = plan.priceFormatted;
+        document.getElementById('modalOrderId').textContent = currentOrderId;
+        document.getElementById('modalSealWrap').innerHTML = verifiedSealSvg(plan.sealColor, 'h-5 w-5');
+      }
+
+      function syncStep2Summary() {
+        const plan = PLANS[selectedPlanId];
+        const uidVal = (document.getElementById('inputUid').value || '').replace(/\D/g, '').slice(0, 5);
+        document.getElementById('s2PlanName').textContent = `${plan.name} (Lifetime)`;
+        document.getElementById('s2Amount').textContent = plan.priceFormatted;
+        document.getElementById('s2UidDisplay').textContent = uidVal || '-----';
+        document.getElementById('s2GatewayLabel').textContent = gatewayLabel();
+      }
+
+      function setCheckoutStep(step) {
+        currentStep = step;
+        document.getElementById('step1View').classList.toggle('hidden', step !== 1);
+        document.getElementById('step2View').classList.toggle('hidden', step !== 2);
+
+        const t1 = document.getElementById('stepTab1');
+        const t2 = document.getElementById('stepTab2');
+        const activeCls = 'accent-border accent-soft accent-text';
+        const idleCls = 'border-white/10 bg-white/[0.03] text-slate-400';
+
+        t1.className = `flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2 py-1.5 font-bold transition-all ${step === 1 ? activeCls : idleCls}`;
+        t2.className = `flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2 py-1.5 font-bold transition-all ${step === 2 ? activeCls : idleCls}`;
+
+        if (step === 2) syncStep2Summary();
+        document.getElementById('checkoutScrollBody').scrollTop = 0;
+      }
+
+      function openCheckoutModal(planId) {
+        applyPlanAccent(planId || selectedPlanId);
+        // 50/50 random hidden UPI server assignment
+        serverIndex = pickRandomServerIndex();
+        currentOrderId = generateOrderId(selectedPlanId);
+
+        document.getElementById('receiptCard').classList.add('hidden');
+        document.getElementById('utrErrorBox').classList.add('hidden');
+
+        updateModalHeader();
+        renderModalPlanSwitcher();
+        renderLiveQr();
+        setCheckoutStep(1);
+
+        document.getElementById('checkoutBackdrop').classList.add('open');
+        document.body.style.overflow = 'hidden';
+      }
+
+      function closeCheckoutModal() {
+        document.getElementById('checkoutBackdrop').classList.remove('open');
+        document.body.style.overflow = '';
+      }
+
+      // ==================== STEP 2 VERIFY & DEEP LINK ====================
+      function verifyAndNotifyAdmin() {
+        const uid = (document.getElementById('inputUid').value || '').replace(/\D/g, '').trim();
+        const utr = (document.getElementById('inputUtr').value || '').replace(/\D/g, '').trim();
+        const name = (document.getElementById('inputName').value || '').trim() || 'Student';
+        const errBox = document.getElementById('utrErrorBox');
+
+        if (uid.length !== 5) {
+          errBox.textContent = 'Please go back and enter your exact 5-digit NovaMusic UID.';
+          errBox.classList.remove('hidden');
+          return;
+        }
+        if (utr.length < 8 || utr.length > 16) {
+          errBox.textContent = 'Please enter a valid 12-digit UTR / UPI Reference number.';
+          errBox.classList.remove('hidden');
+          return;
+        }
+        errBox.classList.add('hidden');
+
+        const plan = PLANS[selectedPlanId];
+        const hiddenUpi = UPI_SERVERS[serverIndex];
+        const gwName = gatewayLabel();
+
+        const deepLink = `novapulse://premium_submit?plan=${encodeURIComponent(plan.id)}&uid=${encodeURIComponent(uid)}&utr=${encodeURIComponent(utr)}&upi=${encodeURIComponent(hiddenUpi)}&amount=${plan.price}&name=${encodeURIComponent(name)}`;
+
+        // Privacy-safe receipt text (NO raw UPI ID!)
+        lastReceiptProof = [
+          'NovaMusic Premium — Lifetime Activation Receipt',
+          `Order ID: ${currentOrderId}`,
+          `Plan: ${plan.name} (${plan.priceFormatted} Lifetime)`,
+          `UID: ${uid}`,
+          `Name: ${name}`,
+          `UTR Ref: ${utr}`,
+          `Gateway: ${gwName}`
+        ].join('\n');
+
+        document.getElementById('rcptOrder').textContent = currentOrderId;
+        document.getElementById('rcptPlan').textContent = `${plan.name} (Lifetime)`;
+        document.getElementById('rcptAmount').textContent = plan.priceFormatted;
+        document.getElementById('rcptUid').textContent = uid;
+        document.getElementById('rcptUtr').textContent = utr;
+        document.getElementById('rcptGateway').textContent = gwName;
+
+        document.getElementById('btnOpenNovaApp').href = deepLink;
+        document.getElementById('btnWhatsAppFallback').href = `https://wa.me/?text=${encodeURIComponent(lastReceiptProof)}`;
+        document.getElementById('receiptCard').classList.remove('hidden');
+
+        showToast('Sending verification to NovaPulse Admin...');
+        window.location.href = deepLink;
+      }
+
+      // ==================== EVENT LISTENERS ====================
+      document.getElementById('btnCloseModal').addEventListener('click', closeCheckoutModal);
+      document.getElementById('checkoutBackdrop').addEventListener('click', (e) => {
+        if (e.target.id === 'checkoutBackdrop') closeCheckoutModal();
+      });
+
+      document.getElementById('stepTab1').addEventListener('click', () => setCheckoutStep(1));
+      document.getElementById('stepTab2').addEventListener('click', () => setCheckoutStep(2));
+
+      document.getElementById('inputUid').addEventListener('input', (e) => {
+        e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5);
+        renderLiveQr();
+      });
+      document.getElementById('inputUtr').addEventListener('input', (e) => {
+        e.target.value = e.target.value.replace(/\D/g, '').slice(0, 16);
+      });
+
+      document.getElementById('btnSwitchServer').addEventListener('click', () => {
+        serverIndex = (serverIndex + 1) % UPI_SERVERS.length;
+        const icon = document.getElementById('switchServerIcon');
+        icon.classList.remove('spin-once');
+        void icon.offsetWidth;
+        icon.classList.add('spin-once');
+        renderLiveQr();
+        showToast(`Switched to ${gatewayLabel()}`);
+      });
+
+      document.getElementById('btnSaveQrPng').addEventListener('click', downloadQrCardPng);
+      document.getElementById('btnGoStep2').addEventListener('click', () => setCheckoutStep(2));
+      document.getElementById('btnBackStep1').addEventListener('click', () => setCheckoutStep(1));
+      document.getElementById('btnVerifyNotify').addEventListener('click', verifyAndNotifyAdmin);
+      document.getElementById('btnCopyReceipt').addEventListener('click', () => copyTextSafe(lastReceiptProof));
+
+      // ==================== URL DEEP-LINK INITIALIZATION ====================
+      function initApp() {
+        const params = new URLSearchParams(window.location.search);
+        const planParam = (params.get('plan') || '').toLowerCase().trim();
+        const uidParam = (params.get('uid') || '').replace(/\D/g, '').slice(0, 5);
+        const nameParam = (params.get('name') || '').trim().slice(0, 32);
+
+        if (planParam && PLANS[planParam]) {
+          selectedPlanId = planParam;
+        }
+        if (uidParam) {
+          document.getElementById('inputUid').value = uidParam;
+          document.getElementById('headerStatusText').textContent = `UID • ${uidParam}`;
+        }
+        if (nameParam) {
+          document.getElementById('inputName').value = nameParam;
+        }
+
+        if (uidParam || nameParam || (planParam && PLANS[planParam])) {
+          const parts = [];
+          if (nameParam) parts.push(nameParam);
+          if (uidParam) parts.push(`UID ${uidParam}`);
+          if (planParam && PLANS[planParam]) parts.push(PLANS[planParam].name);
+          document.getElementById('autoSyncMeta').textContent = parts.join(' • ');
+          const banner = document.getElementById('autoSyncBanner');
+          banner.classList.remove('hidden');
+          banner.classList.add('flex');
+          document.getElementById('btnQuickCheckout').addEventListener('click', () => {
+            openCheckoutModal(selectedPlanId);
+          });
+        }
+
+        renderPlanCards();
+        applyPlanAccent(selectedPlanId);
+
+        if (planParam && PLANS[planParam]) {
+          setTimeout(() => openCheckoutModal(planParam), 260);
+        }
+      }
+
+      window.addEventListener('DOMContentLoaded', initApp);
+    })();
+  </script>
+</body>
+</html>

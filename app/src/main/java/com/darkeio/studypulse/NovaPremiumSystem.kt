@@ -12,7 +12,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
 import java.net.URLEncoder
 import java.util.concurrent.CopyOnWriteArrayList
 import android.graphics.drawable.ColorDrawable
@@ -1961,14 +1968,16 @@ object NovaPremiumSystem {
         inMemoryShownGiftIds.clear()
         sentOpenedReceiptIds.clear()
         sentClaimedReceiptIds.clear()
+        primaryPayMap.clear()
+        legacyPayMap.clear()
         cachedPaymentRequests.clear()
         notifyPlanChanged()
     }
 
     // ================= WEB CHECKOUT AUTO-UID + FIREBASE PAYMENT APPROVALS ENGINE =================
 
-    private const val CHANNEL_ADMIN_PAY = "novapulse_admin_payments_v1"
-    private const val CHANNEL_USER_PAY = "novapulse_user_payments_v1"
+    private const val CHANNEL_ADMIN_PAY = "novapulse_admin_payments_v2"
+    private const val CHANNEL_USER_PAY = "novapulse_user_payments_v2"
     private const val DEFAULT_CHECKOUT_URL = "https://getnovapulse.vercel.app/novamusic-premium.html"
 
     data class PaymentRequestItem(
@@ -1990,8 +1999,11 @@ object NovaPremiumSystem {
     @Volatile private var cachedCheckoutUrl: String = DEFAULT_CHECKOUT_URL
     @Volatile private var adminPaymentWatcherAttached: Boolean = false
     @Volatile private var userPaymentWatcherUid: String = ""
+    private val primaryPayMap = ConcurrentHashMap<String, PaymentRequestItem>()
+    private val legacyPayMap = ConcurrentHashMap<String, PaymentRequestItem>()
     private val cachedPaymentRequests = CopyOnWriteArrayList<PaymentRequestItem>()
     private val paymentRequestListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val newAdminPaymentAlertListeners = CopyOnWriteArrayList<(PaymentRequestItem) -> Unit>()
 
     fun addPaymentRequestsListener(listener: () -> Unit) {
         if (!paymentRequestListeners.contains(listener)) paymentRequestListeners.add(listener)
@@ -2001,10 +2013,77 @@ object NovaPremiumSystem {
         paymentRequestListeners.remove(listener)
     }
 
+    fun addNewAdminPaymentAlertListener(listener: (PaymentRequestItem) -> Unit) {
+        if (!newAdminPaymentAlertListeners.contains(listener)) newAdminPaymentAlertListeners.add(listener)
+    }
+
+    fun removeNewAdminPaymentAlertListener(listener: (PaymentRequestItem) -> Unit) {
+        newAdminPaymentAlertListeners.remove(listener)
+    }
+
     private fun notifyPaymentRequestsChanged() {
         mainHandler.post {
             for (l in paymentRequestListeners) {
                 try { l.invoke() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun notifyNewAdminPaymentAlert(req: PaymentRequestItem) {
+        mainHandler.post {
+            for (l in newAdminPaymentAlertListeners) {
+                try { l.invoke(req) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun rebuildMergedPaymentCache(app: Context, isAdminMode: Boolean) {
+        val merged = LinkedHashMap<String, PaymentRequestItem>()
+        for ((k, v) in legacyPayMap) merged[k] = v
+        for ((k, v) in primaryPayMap) merged[k] = v // Primary takes precedence over legacy!
+        val allSorted = merged.values.sortedByDescending { it.createdAt }
+
+        if (isAdminMode) {
+            cachedPaymentRequests.clear()
+            cachedPaymentRequests.addAll(allSorted)
+            notifyPaymentRequestsChanged()
+
+            val seenSet = (sp(app).getStringSet("admin_seen_pay_reqs", emptySet()) ?: emptySet()).toMutableSet()
+            var changed = false
+            for (req in allSorted) {
+                if (req.status == "pending" && seenSet.add(req.reqId)) {
+                    changed = true
+                    postAdminPaymentNotif(app, req)
+                    notifyNewAdminPaymentAlert(req)
+                }
+            }
+            if (changed) {
+                val trimmedSeen = seenSet.toList().takeLast(80).toSet()
+                sp(app).edit().putStringSet("admin_seen_pay_reqs", trimmedSeen).apply()
+            }
+        } else {
+            val myUid = NovaFriendZone.resolveMyUid(app)
+            val myCode = NovaFriendZone.getMyFriendCode(app)
+            val myReqs = allSorted.filter { it.uid == myUid || (myCode.length == 5 && it.friendCode == myCode) }
+            cachedPaymentRequests.clear()
+            cachedPaymentRequests.addAll(myReqs)
+            notifyPaymentRequestsChanged()
+
+            val notified = (sp(app).getStringSet("user_notified_pay_states", emptySet()) ?: emptySet()).toMutableSet()
+            var changed = false
+            for (r in myReqs) {
+                if (r.status == "approved" || r.status == "declined") {
+                    val k = "${r.reqId}:${r.status}"
+                    if (notified.add(k)) {
+                        changed = true
+                        postUserPaymentStatusNotif(app, r)
+                        if (r.status == "approved") syncFromCloud(app)
+                    }
+                }
+            }
+            if (changed) {
+                val trimmedNotif = notified.toList().takeLast(60).toSet()
+                sp(app).edit().putStringSet("user_notified_pay_states", trimmedNotif).apply()
             }
         }
     }
@@ -2040,30 +2119,29 @@ object NovaPremiumSystem {
         val clean = url.trim().ifBlank { DEFAULT_CHECKOUT_URL }
         cachedCheckoutUrl = clean
         sp(ctx).edit().putString("checkout_base_url", clean).apply()
-        ioExec.execute {
-            try {
-                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_config/checkout_url")
-                setVal(ref, clean)
-            } catch (_: Throwable) {}
-        }
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("novapulse_music_premium_v2")
+                .child("checkout_url")
+                .setValue(clean)
+        } catch (_: Throwable) {}
     }
 
     fun syncCheckoutUrlFromCloud(ctx: Context) {
         val app = ctx.applicationContext
-        ioExec.execute {
-            try {
-                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_config/checkout_url")
-                singleListen(ref) { snap ->
-                    val u = snapValue(snap)?.toString()?.trim().orEmpty()
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("novapulse_music_premium_v2")
+                .child("checkout_url")
+                .get()
+                .addOnSuccessListener { snap ->
+                    val u = snap.getValue(String::class.java)?.trim().orEmpty()
                     if (u.startsWith("http")) {
                         cachedCheckoutUrl = u
                         sp(app).edit().putString("checkout_base_url", u).apply()
                     }
                 }
-            } catch (_: Throwable) {}
-        }
+        } catch (_: Throwable) {}
     }
 
     fun buildAutoFilledCheckoutUrl(ctx: Context, planTier: String): String {
@@ -2094,29 +2172,32 @@ object NovaPremiumSystem {
         }
     }
 
-    private fun payRequestsRootRef(): Any? = try {
-        val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-        db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_payment_requests")
-    } catch (_: Throwable) { null }
+    // Proven Firebase RTDB path (under novapulse_music_premium_v2/payment_requests — ZERO permission issues!)
+    private fun primaryPayRef() =
+        FirebaseDatabase.getInstance().getReference("novapulse_music_premium_v2").child("payment_requests")
 
-    private fun parsePayReqMap(m: Map<*, *>): PaymentRequestItem? {
-        val reqId = m["reqId"]?.toString().orEmpty()
+    private fun legacyPayRef() =
+        FirebaseDatabase.getInstance().getReference("novapulse_payment_requests")
+
+    private fun parsePayReqSnap(ch: DataSnapshot): PaymentRequestItem? {
+        val reqId = ch.child("reqId").getValue(String::class.java)?.trim().orEmpty().ifBlank { ch.key.orEmpty() }
         if (reqId.isBlank()) return null
-        val planNorm = normalizeTier(m["plan"]?.toString())
+        val planNorm = normalizeTier(ch.child("plan").getValue(String::class.java))
+        val amt = (ch.child("amount").value as? Number)?.toInt() ?: planPriceInr(planNorm)
         return PaymentRequestItem(
             reqId = reqId,
-            uid = m["uid"]?.toString().orEmpty(),
-            friendCode = m["friendCode"]?.toString().orEmpty(),
-            name = m["name"]?.toString()?.ifBlank { "Student" } ?: "Student",
-            email = m["email"]?.toString().orEmpty(),
+            uid = ch.child("uid").getValue(String::class.java).orEmpty(),
+            friendCode = ch.child("friendCode").getValue(String::class.java).orEmpty(),
+            name = ch.child("name").getValue(String::class.java)?.ifBlank { "Student" } ?: "Student",
+            email = ch.child("email").getValue(String::class.java).orEmpty(),
             plan = planNorm,
-            amount = (m["amount"] as? Number)?.toInt() ?: planPriceInr(planNorm),
-            utr = m["utr"]?.toString().orEmpty(),
-            upiUsed = m["upiUsed"]?.toString().orEmpty(),
-            status = m["status"]?.toString()?.lowercase(Locale.ENGLISH)?.ifBlank { "pending" } ?: "pending",
-            declineReason = m["declineReason"]?.toString().orEmpty(),
-            createdAt = (m["createdAt"] as? Number)?.toLong() ?: 0L,
-            resolvedAt = (m["resolvedAt"] as? Number)?.toLong() ?: 0L
+            amount = amt,
+            utr = ch.child("utr").getValue(String::class.java).orEmpty(),
+            upiUsed = ch.child("upiUsed").getValue(String::class.java).orEmpty(),
+            status = ch.child("status").getValue(String::class.java)?.lowercase(Locale.ENGLISH)?.ifBlank { "pending" } ?: "pending",
+            declineReason = ch.child("declineReason").getValue(String::class.java).orEmpty(),
+            createdAt = (ch.child("createdAt").value as? Number)?.toLong() ?: 0L,
+            resolvedAt = (ch.child("resolvedAt").value as? Number)?.toLong() ?: 0L
         )
     }
 
@@ -2128,6 +2209,9 @@ object NovaPremiumSystem {
                 nm.createNotificationChannel(
                     NotificationChannel(CHANNEL_ADMIN_PAY, "Admin Payment Approvals", NotificationManager.IMPORTANCE_HIGH).apply {
                         description = "Instant Approve/Decline notifications for user Premium payments"
+                        enableLights(true)
+                        lightColor = Color.parseColor("#FACC15")
+                        enableVibration(true)
                     }
                 )
             }
@@ -2135,14 +2219,31 @@ object NovaPremiumSystem {
                 nm.createNotificationChannel(
                     NotificationChannel(CHANNEL_USER_PAY, "Premium Activation Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
                         description = "Instant Approved or Declined notifications for your NovaMusic Premium plan"
+                        enableLights(true)
+                        lightColor = Color.parseColor("#1ED760")
+                        enableVibration(true)
                     }
                 )
             }
         } catch (_: Throwable) {}
     }
 
+    private fun loadNotifLargeLogo(ctx: Context): Bitmap? = try {
+        val d = ContextCompat.getDrawable(ctx, R.drawable.ic_app_logo)
+        if (d != null) {
+            val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            d.setBounds(0, 0, 128, 128)
+            d.draw(c)
+            bmp
+        } else {
+            BitmapFactory.decodeResource(ctx.resources, R.drawable.ic_app_logo)
+        }
+    } catch (_: Throwable) { null }
+
     private fun postAdminPaymentNotif(ctx: Context, req: PaymentRequestItem) {
         try {
+            ensurePaymentNotificationChannels(ctx)
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val openIntent = Intent(ctx, MainActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
@@ -2154,25 +2255,31 @@ object NovaPremiumSystem {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val pName = getPlanDisplayName(req.plan)
-            val notif = NotificationCompat.Builder(ctx, CHANNEL_ADMIN_PAY)
-                .setSmallIcon(R.drawable.ic_app_logo)
+            val builder = NotificationCompat.Builder(ctx, CHANNEL_ADMIN_PAY)
+                .setSmallIcon(R.drawable.ic_clock)
+                .setColor(Color.parseColor("#FACC15"))
+                .setSubText("PAYMENT APPROVAL")
                 .setContentTitle("Approve / Decline • ₹${req.amount} $pName")
                 .setContentText("${req.name} (UID ${req.friendCode}) • UTR ${req.utr}")
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "${req.name} (UID: ${req.friendCode}) submitted ₹${req.amount} for $pName.\nUTR: ${req.utr}\nTap to Approve or Decline now."
+                        "${req.name} (UID: ${req.friendCode}) paid ₹${req.amount} for $pName.\nUTR: ${req.utr}\nTap to Approve or Decline now."
                     )
                 )
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
-                .build()
-            nm.notify(88200 + (req.reqId.hashCode() and 0x0FFF), notif)
+            loadNotifLargeLogo(ctx)?.let { builder.setLargeIcon(it) }
+            nm.notify(88200 + (req.reqId.hashCode() and 0x0FFF), builder.build())
         } catch (_: Throwable) {}
     }
 
     private fun postUserPaymentStatusNotif(ctx: Context, req: PaymentRequestItem) {
         try {
+            ensurePaymentNotificationChannels(ctx)
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val openIntent = Intent(ctx, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -2189,16 +2296,21 @@ object NovaPremiumSystem {
             } else {
                 "UTR ${req.utr} declined: ${req.declineReason.ifBlank { "Please verify UTR or contact Admin." }}"
             }
-            val notif = NotificationCompat.Builder(ctx, CHANNEL_USER_PAY)
-                .setSmallIcon(R.drawable.ic_app_logo)
+            val builder = NotificationCompat.Builder(ctx, CHANNEL_USER_PAY)
+                .setSmallIcon(R.drawable.ic_clock)
+                .setColor(Color.parseColor(if (ok) "#1ED760" else "#EF4444"))
+                .setSubText(if (ok) "APPROVED" else "DECLINED")
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(pi)
-                .build()
-            nm.notify(89200 + (req.reqId.hashCode() and 0x0FFF), notif)
+            loadNotifLargeLogo(ctx)?.let { builder.setLargeIcon(it) }
+            nm.notify(89200 + (req.reqId.hashCode() and 0x0FFF), builder.build())
         } catch (_: Throwable) {}
     }
 
@@ -2233,105 +2345,156 @@ object NovaPremiumSystem {
         val reqId = "pay_${myCode}_${now}"
         val amount = planPriceInr(cleanTier)
 
-        ioExec.execute {
-            val root = payRequestsRootRef()
-            if (root == null) {
-                mainHandler.post { onDone(false, "Network unavailable — try again") }
-                return@execute
-            }
-            val payload = HashMap<String, Any>().apply {
-                put("reqId", reqId)
-                put("uid", myUid)
-                put("friendCode", myCode)
-                put("name", dispName)
-                put("email", email)
-                put("plan", cleanTier)
-                put("amount", amount)
-                put("utr", cleanUtr)
-                put("upiUsed", upiUsed.trim().ifBlank { "Gateway Server" })
-                put("status", "pending")
-                put("declineReason", "")
-                put("createdAt", now)
-                put("resolvedAt", 0L)
-            }
-            setVal(child(root, reqId), payload)
-            mainHandler.post {
-                onDone(true, "Payment sent to Admin! You will get an instant Approve/Decline notification.")
-            }
+        val payload = hashMapOf<String, Any>(
+            "reqId" to reqId,
+            "uid" to myUid,
+            "friendCode" to myCode,
+            "name" to dispName,
+            "email" to email,
+            "plan" to cleanTier,
+            "amount" to amount,
+            "utr" to cleanUtr,
+            "upiUsed" to upiUsed.trim().ifBlank { "Gateway Server" },
+            "status" to "pending",
+            "declineReason" to "",
+            "createdAt" to now,
+            "resolvedAt" to 0L
+        )
+
+        try {
+            primaryPayRef().child(reqId).setValue(payload)
+                .addOnSuccessListener {
+                    // Add immediately to local cache so user sees it right away inside Notifications -> Payments!
+                    val localItem = PaymentRequestItem(
+                        reqId, myUid, myCode, dispName, email, cleanTier, amount, cleanUtr,
+                        upiUsed.trim().ifBlank { "Gateway Server" }, "pending", "", now, 0L
+                    )
+                    primaryPayMap[reqId] = localItem
+                    rebuildMergedPaymentCache(app, isAdminUser())
+                    mainHandler.post {
+                        onDone(true, "Payment sent to Admin! You will get an instant Approve/Decline notification.")
+                    }
+                }
+                .addOnFailureListener { err ->
+                    // Fallback write to legacy node if primary ever rejected
+                    try {
+                        legacyPayRef().child(reqId).setValue(payload)
+                            .addOnSuccessListener {
+                                mainHandler.post {
+                                    onDone(true, "Payment sent to Admin! You will get an instant Approve/Decline notification.")
+                                }
+                            }
+                            .addOnFailureListener { err2 ->
+                                mainHandler.post {
+                                    onDone(false, "Firebase write failed: ${err2.localizedMessage ?: err.localizedMessage ?: "Check internet"}")
+                                }
+                            }
+                    } catch (_: Throwable) {
+                        mainHandler.post {
+                            onDone(false, "Could not send payment: ${err.localizedMessage ?: "Network error"}")
+                        }
+                    }
+                }
+        } catch (t: Throwable) {
+            mainHandler.post { onDone(false, "Network unavailable: ${t.message}") }
         }
+    }
+
+    /**
+     * One-shot force refresh (called on Inbox open, Payment Approvals open, & onResume)
+     * so Admin NEVER misses a request even after sleep/network switch!
+     */
+    fun refreshPaymentsNow(ctx: Context, onDone: (() -> Unit)? = null) {
+        val app = ctx.applicationContext
+        val adminMode = isAdminUser()
+        try {
+            primaryPayRef().get().addOnCompleteListener { t1 ->
+                if (t1.isSuccessful) {
+                    val snap = t1.result
+                    primaryPayMap.clear()
+                    snap?.children?.forEach { ch -> parsePayReqSnap(ch)?.let { primaryPayMap[it.reqId] = it } }
+                }
+                legacyPayRef().get().addOnCompleteListener { t2 ->
+                    if (t2.isSuccessful) {
+                        val snap2 = t2.result
+                        legacyPayMap.clear()
+                        snap2?.children?.forEach { ch -> parsePayReqSnap(ch)?.let { legacyPayMap[it.reqId] = it } }
+                    }
+                    rebuildMergedPaymentCache(app, adminMode)
+                    onDone?.invoke()
+                }
+            }
+        } catch (_: Throwable) {
+            onDone?.invoke()
+        }
+    }
+
+    /**
+     * Background BroadcastReceiver check (runs via CloudNotifSyncReceiver even when Admin's app is CLOSED!)
+     */
+    fun checkPendingPaymentsOnceForBackground(appCtx: Context, onDone: () -> Unit = {}) {
+        if (!isAdminUser()) {
+            onDone()
+            return
+        }
+        refreshPaymentsNow(appCtx) { onDone() }
     }
 
     fun startPaymentWatchers(ctx: Context) {
         val app = ctx.applicationContext
         syncCheckoutUrlFromCloud(app)
         ensurePaymentNotificationChannels(app)
-        if (isAdminUser()) {
+        val adminNow = isAdminUser()
+
+        if (adminNow) {
             if (adminPaymentWatcherAttached) return
             adminPaymentWatcherAttached = true
-            ioExec.execute {
-                val root = payRequestsRootRef() ?: run { adminPaymentWatcherAttached = false; return@execute }
-                liveListen(root) { snap ->
-                    val list = ArrayList<PaymentRequestItem>()
-                    snapChildren(snap)?.forEach { ch ->
-                        val m = snapValue(ch) as? Map<*, *> ?: return@forEach
-                        parsePayReqMap(m)?.let { list.add(it) }
-                    }
-                    cachedPaymentRequests.clear()
-                    cachedPaymentRequests.addAll(list.sortedByDescending { it.createdAt })
-                    notifyPaymentRequestsChanged()
-
-                    val seenSet = (sp(app).getStringSet("admin_seen_pay_reqs", emptySet()) ?: emptySet()).toMutableSet()
-                    var changed = false
-                    for (req in list) {
-                        if (req.status == "pending" && seenSet.add(req.reqId)) {
-                            changed = true
-                            postAdminPaymentNotif(app, req)
+            try {
+                primaryPayRef().addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        ioExec.execute {
+                            primaryPayMap.clear()
+                            for (ch in snapshot.children) {
+                                parsePayReqSnap(ch)?.let { primaryPayMap[it.reqId] = it }
+                            }
+                            rebuildMergedPaymentCache(app, true)
                         }
                     }
-                    if (changed) {
-                        val trimmedSeen = seenSet.toList().takeLast(80).toSet()
-                        sp(app).edit().putStringSet("admin_seen_pay_reqs", trimmedSeen).apply()
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+                legacyPayRef().addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        ioExec.execute {
+                            legacyPayMap.clear()
+                            for (ch in snapshot.children) {
+                                parsePayReqSnap(ch)?.let { legacyPayMap[it.reqId] = it }
+                            }
+                            rebuildMergedPaymentCache(app, true)
+                        }
                     }
-                }
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+            } catch (_: Throwable) {
+                adminPaymentWatcherAttached = false
             }
         } else {
             val myUid = NovaFriendZone.resolveMyUid(app)
-            val myCode = NovaFriendZone.getMyFriendCode(app)
             if (myUid == userPaymentWatcherUid) return
             userPaymentWatcherUid = myUid
-            ioExec.execute {
-                val root = payRequestsRootRef() ?: return@execute
-                liveListen(root) { snap ->
-                    val myReqs = ArrayList<PaymentRequestItem>()
-                    snapChildren(snap)?.forEach { ch ->
-                        val m = snapValue(ch) as? Map<*, *> ?: return@forEach
-                        val item = parsePayReqMap(m) ?: return@forEach
-                        if (item.uid == myUid || (myCode.length == 5 && item.friendCode == myCode)) {
-                            myReqs.add(item)
-                        }
-                    }
-                    cachedPaymentRequests.clear()
-                    cachedPaymentRequests.addAll(myReqs.sortedByDescending { it.createdAt })
-                    notifyPaymentRequestsChanged()
-
-                    val notified = (sp(app).getStringSet("user_notified_pay_states", emptySet()) ?: emptySet()).toMutableSet()
-                    var changed = false
-                    for (r in myReqs) {
-                        if (r.status == "approved" || r.status == "declined") {
-                            val k = "${r.reqId}:${r.status}"
-                            if (notified.add(k)) {
-                                changed = true
-                                postUserPaymentStatusNotif(app, r)
-                                if (r.status == "approved") syncFromCloud(app)
+            try {
+                primaryPayRef().addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        ioExec.execute {
+                            primaryPayMap.clear()
+                            for (ch in snapshot.children) {
+                                parsePayReqSnap(ch)?.let { primaryPayMap[it.reqId] = it }
                             }
+                            rebuildMergedPaymentCache(app, isAdminUser())
                         }
                     }
-                    if (changed) {
-                        val trimmedNotif = notified.toList().takeLast(60).toSet()
-                        sp(app).edit().putStringSet("user_notified_pay_states", trimmedNotif).apply()
-                    }
-                }
-            }
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+            } catch (_: Throwable) {}
         }
     }
 
@@ -2353,15 +2516,17 @@ object NovaPremiumSystem {
                 onDone(false, grantMsg)
                 return@adminGrantPlanToUser
             }
-            ioExec.execute {
-                val root = payRequestsRootRef()
-                if (root != null) {
-                    val node = child(root, req.reqId)
-                    setVal(child(node, "status"), "approved")
-                    setVal(child(node, "resolvedAt"), System.currentTimeMillis())
-                }
-                mainHandler.post { onDone(true, "Approved! ${getPlanDisplayName(req.plan)} granted to ${req.name} (UID ${req.friendCode})") }
-            }
+            val now = System.currentTimeMillis()
+            val upd = mapOf<String, Any>("status" to "approved", "resolvedAt" to now)
+            try { primaryPayRef().child(req.reqId).updateChildren(upd) } catch (_: Throwable) {}
+            try {
+                if (legacyPayMap.containsKey(req.reqId)) legacyPayRef().child(req.reqId).updateChildren(upd)
+            } catch (_: Throwable) {}
+            val resolvedItem = req.copy(status = "approved", resolvedAt = now)
+            primaryPayMap[req.reqId] = resolvedItem
+            if (legacyPayMap.containsKey(req.reqId)) legacyPayMap[req.reqId] = resolvedItem
+            rebuildMergedPaymentCache(ctx.applicationContext, true)
+            mainHandler.post { onDone(true, "Approved! ${getPlanDisplayName(req.plan)} granted to ${req.name} (UID ${req.friendCode})") }
         }
     }
 
@@ -2371,16 +2536,25 @@ object NovaPremiumSystem {
             return
         }
         val cleanReason = reason.trim().ifBlank { "UTR could not be verified — please check and resubmit." }
-        ioExec.execute {
-            val root = payRequestsRootRef() ?: run {
-                mainHandler.post { onDone(false, "Network error") }
-                return@execute
-            }
-            val node = child(root, req.reqId)
-            setVal(child(node, "status"), "declined")
-            setVal(child(node, "declineReason"), cleanReason)
-            setVal(child(node, "resolvedAt"), System.currentTimeMillis())
-            mainHandler.post { onDone(true, "Declined payment request for UID ${req.friendCode}") }
+        val now = System.currentTimeMillis()
+        val upd = mapOf<String, Any>("status" to "declined", "declineReason" to cleanReason, "resolvedAt" to now)
+        try {
+            primaryPayRef().child(req.reqId).updateChildren(upd)
+                .addOnSuccessListener {
+                    try {
+                        if (legacyPayMap.containsKey(req.reqId)) legacyPayRef().child(req.reqId).updateChildren(upd)
+                    } catch (_: Throwable) {}
+                    val resolvedItem = req.copy(status = "declined", declineReason = cleanReason, resolvedAt = now)
+                    primaryPayMap[req.reqId] = resolvedItem
+                    if (legacyPayMap.containsKey(req.reqId)) legacyPayMap[req.reqId] = resolvedItem
+                    rebuildMergedPaymentCache(ctx.applicationContext, true)
+                    mainHandler.post { onDone(true, "Declined payment request for UID ${req.friendCode}") }
+                }
+                .addOnFailureListener { e ->
+                    mainHandler.post { onDone(false, "Failed: ${e.localizedMessage ?: "Network error"}") }
+                }
+        } catch (t: Throwable) {
+            mainHandler.post { onDone(false, "Network error: ${t.message}") }
         }
     }
 
@@ -3626,6 +3800,7 @@ object NovaPremiumSystem {
         rootFrame.addView(overlay, idx)
         return overlay to {
             startPaymentWatchers(activity)
+            refreshPaymentsNow(activity) { mainHandler.post { if (overlay.visibility == View.VISIBLE) renderList() } }
             etUrl.setText(getCheckoutBaseUrl(activity))
             renderList()
         }

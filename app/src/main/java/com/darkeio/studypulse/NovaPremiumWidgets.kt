@@ -543,7 +543,8 @@ object NovaPremiumWidgetsHub {
         val effId = NovaWidgetEffectsEngine.getActiveEffectId(ctx)
         val isWhite = effId == "snow_white_frost"
         val cfg = NovaWidgetEffectsEngine.getWidgetColorConfig(ctx)
-        val proGold = NovaPremiumSystem.isProGoldActive(ctx) && !isWhite
+        val hasPerWidgetCol = NovaWidgetEffectsEngine.hasCustomWidgetColor(ctx, NovaWidgetEffectsEngine.getActiveScopedWidgetKey())
+        val proGold = !hasPerWidgetCol && NovaPremiumSystem.isProGoldActive(ctx) && !isWhite
         if (proGold) {
             return StylePack(
                 c1 = NovaPremiumSystem.GOLD_ACCENT_SOFT,
@@ -723,7 +724,8 @@ object NovaPremiumWidgetsHub {
             c.restore()
         }
 
-        val proGoldShell = NovaPremiumSystem.isProGoldActive(ctx) && !(sp.isWhite && bgPhoto == null)
+        val hasPerWidgetCol = NovaWidgetEffectsEngine.hasCustomWidgetColor(ctx, NovaWidgetEffectsEngine.getActiveScopedWidgetKey())
+        val proGoldShell = !hasPerWidgetCol && NovaPremiumSystem.isProGoldActive(ctx) && !(sp.isWhite && bgPhoto == null)
         val snowyFrostShell = !proGoldShell && !(sp.isWhite && bgPhoto == null) && NovaWidgetEffectsEngine.isSnowyFrostConfig(sp.cfg)
         val hasActiveWm = showWatermark && NovaPremiumSystem.resolveWatermarkText(ctx).isNotBlank()
         if (proGoldShell) {
@@ -922,6 +924,7 @@ object NovaPremiumWidgetsHub {
         val views = RemoteViews(ctx.packageName, R.layout.widget_greetings)
         views.setImageViewBitmap(R.id.ivGreetingsBg, bmp)
         views.setOnClickPendingIntent(R.id.widgetGreetingsRoot, clickPi)
+        views.setOnClickPendingIntent(R.id.ivGreetingsBg, clickPi)
         WidgetRefreshHelper.safeUpdate(mgr, widgetId, views)
     }
 
@@ -991,8 +994,9 @@ object NovaPremiumWidgetsHub {
 
     // ================= 10 NEXT-GEN CANVAS WIDGET RENDERERS (ZERO EMOJIS) =================
 
-    fun renderPreviewOrWidgetBitmap(ctx: Context, widgetIdKey: String): Bitmap {
-        return when (widgetIdKey) {
+    fun renderPreviewOrWidgetBitmap(ctx: Context, widgetIdKey: String): Bitmap =
+        NovaWidgetEffectsEngine.withWidgetScope(ctx, widgetIdKey) {
+            when (widgetIdKey) {
             "wid_cyber_flip" -> renderCyberFlipClock(ctx, 320, 160)
             "wid_orbital_sky" -> renderOrbitalSkyClock(ctx, 320, 160)
             "wid_royal_greeting" -> renderRoyalGreetingBanner(ctx, 320, 160)
@@ -1003,8 +1007,8 @@ object NovaPremiumWidgetsHub {
             "wid_photo_folder" -> renderStackedPhotoFolder(ctx, 168, 168)
             "wid_quote_photo" -> renderQuotePhotoCard(ctx, 168, 168)
             else -> renderProfileRankCard(ctx, 168, 168)
+            }
         }
-    }
 
     // #1: HYPER-DEPTH MAGAZINE CLOCK (4x2)
     fun renderCyberFlipClock(ctx: Context, wDp: Int = 320, hDp: Int = 160): Bitmap {
@@ -2596,12 +2600,14 @@ class CyberFlipClockWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, CyberFlipClockWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            val views = RemoteViews(ctx.packageName, R.layout.widget_cyber_flip_clock)
-            views.setImageViewBitmap(R.id.ivCyberFlipSky, NovaPremiumWidgetsHub.renderCyberFlipSkyLayer(ctx, wDp, hDp))
-            views.setImageViewBitmap(R.id.ivCyberFlipPeaks, NovaPremiumWidgetsHub.renderCyberFlipPeaksLayer(ctx, wDp, hDp))
-            views.setOnClickPendingIntent(R.id.cyberFlipRoot, WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 11001 + id))
-            WidgetRefreshHelper.safeUpdate(mgr, id, views)
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_cyber_flip") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
+                val views = RemoteViews(ctx.packageName, R.layout.widget_cyber_flip_clock)
+                views.setImageViewBitmap(R.id.ivCyberFlipSky, NovaPremiumWidgetsHub.renderCyberFlipSkyLayer(ctx, wDp, hDp))
+                views.setImageViewBitmap(R.id.ivCyberFlipPeaks, NovaPremiumWidgetsHub.renderCyberFlipPeaksLayer(ctx, wDp, hDp))
+                views.setOnClickPendingIntent(R.id.cyberFlipRoot, WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 11001 + id))
+                WidgetRefreshHelper.safeUpdate(mgr, id, views)
+            }
         }
     }
 }
@@ -2628,33 +2634,35 @@ class OrbitalSkyClockWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, OrbitalSkyClockWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            val views = RemoteViews(ctx.packageName, R.layout.widget_dual_pod_chrono)
-            val clockPi = WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 11101 + id)
-            val weatherPi = WidgetRefreshHelper.buildDirectPhoneWeatherPendingIntent(ctx, 11151 + id)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                views.setViewVisibility(R.id.ivDualPodFallback, View.GONE)
-                views.setViewVisibility(R.id.dualPodLiveContainer, View.VISIBLE)
-                val dialBmp = NovaPremiumWidgetsHub.renderNativeAnalogDialBitmap(ctx, 460, tourbillon = false)
-                val hrBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "hour", 460)
-                val minBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "minute", 460)
-                val secBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "second", 460)
-                views.setIcon(R.id.dualPodAnalogClock, "setDial", Icon.createWithBitmap(dialBmp))
-                views.setIcon(R.id.dualPodAnalogClock, "setHourHand", Icon.createWithBitmap(hrBmp))
-                views.setIcon(R.id.dualPodAnalogClock, "setMinuteHand", Icon.createWithBitmap(minBmp))
-                views.setIcon(R.id.dualPodAnalogClock, "setSecondHand", Icon.createWithBitmap(secBmp))
-                val wxBmp = NovaPremiumWidgetsHub.renderDualPodWeatherPodOnly(ctx, ((wDp * 54) / 100).coerceAtLeast(140), hDp)
-                views.setImageViewBitmap(R.id.ivDualPodWeather, wxBmp)
-                views.setOnClickPendingIntent(R.id.dualPodClockSlot, clockPi)
-                views.setOnClickPendingIntent(R.id.ivDualPodWeather, weatherPi)
-            } else {
-                views.setViewVisibility(R.id.dualPodLiveContainer, View.GONE)
-                views.setViewVisibility(R.id.ivDualPodFallback, View.VISIBLE)
-                views.setImageViewBitmap(R.id.ivDualPodFallback, NovaPremiumWidgetsHub.renderOrbitalSkyClock(ctx, wDp, hDp))
-                views.setOnClickPendingIntent(R.id.dualPodRoot, clockPi)
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_orbital_sky") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
+                val views = RemoteViews(ctx.packageName, R.layout.widget_dual_pod_chrono)
+                val clockPi = WidgetRefreshHelper.buildDirectPhoneClockPendingIntent(ctx, 11101 + id)
+                val weatherPi = WidgetRefreshHelper.buildDirectPhoneWeatherPendingIntent(ctx, 11151 + id)
+    
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    views.setViewVisibility(R.id.ivDualPodFallback, View.GONE)
+                    views.setViewVisibility(R.id.dualPodLiveContainer, View.VISIBLE)
+                    val dialBmp = NovaPremiumWidgetsHub.renderNativeAnalogDialBitmap(ctx, 460, tourbillon = false)
+                    val hrBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "hour", 460)
+                    val minBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "minute", 460)
+                    val secBmp = NovaPremiumWidgetsHub.renderNativeAnalogHandBitmap(ctx, "second", 460)
+                    views.setIcon(R.id.dualPodAnalogClock, "setDial", Icon.createWithBitmap(dialBmp))
+                    views.setIcon(R.id.dualPodAnalogClock, "setHourHand", Icon.createWithBitmap(hrBmp))
+                    views.setIcon(R.id.dualPodAnalogClock, "setMinuteHand", Icon.createWithBitmap(minBmp))
+                    views.setIcon(R.id.dualPodAnalogClock, "setSecondHand", Icon.createWithBitmap(secBmp))
+                    val wxBmp = NovaPremiumWidgetsHub.renderDualPodWeatherPodOnly(ctx, ((wDp * 54) / 100).coerceAtLeast(140), hDp)
+                    views.setImageViewBitmap(R.id.ivDualPodWeather, wxBmp)
+                    views.setOnClickPendingIntent(R.id.dualPodClockSlot, clockPi)
+                    views.setOnClickPendingIntent(R.id.ivDualPodWeather, weatherPi)
+                } else {
+                    views.setViewVisibility(R.id.dualPodLiveContainer, View.GONE)
+                    views.setViewVisibility(R.id.ivDualPodFallback, View.VISIBLE)
+                    views.setImageViewBitmap(R.id.ivDualPodFallback, NovaPremiumWidgetsHub.renderOrbitalSkyClock(ctx, wDp, hDp))
+                    views.setOnClickPendingIntent(R.id.dualPodRoot, clockPi)
+                }
+                WidgetRefreshHelper.safeUpdate(mgr, id, views)
             }
-            WidgetRefreshHelper.safeUpdate(mgr, id, views)
         }
     }
 }
@@ -2678,8 +2686,10 @@ class RoyalGreetingBannerWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, RoyalGreetingBannerWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderRoyalGreetingBanner(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11201 + id))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_royal_greeting") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderRoyalGreetingBanner(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11201 + id))
+            }
         }
     }
 }
@@ -2703,8 +2713,10 @@ class WeeklyCalendarStripWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, WeeklyCalendarStripWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 96)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderWeeklyCalendarStrip(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11301 + id))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_weekly_calendar") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 96)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderWeeklyCalendarStrip(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11301 + id))
+            }
         }
     }
 }
@@ -2728,8 +2740,10 @@ class ExamHourglassWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, ExamHourglassWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 96)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderExamHourglassHud(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11401 + id))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_exam_hourglass") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 96)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderExamHourglassHud(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11401 + id))
+            }
         }
     }
 }
@@ -2753,8 +2767,10 @@ class DeviceMonitorHudWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, DeviceMonitorHudWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 96)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderDeviceMonitorHud(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11501 + id))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_device_monitor") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 96)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderDeviceMonitorHud(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11501 + id))
+            }
         }
     }
 }
@@ -2780,33 +2796,35 @@ class BatteryPulseRingWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, BatteryPulseRingWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(ctx)
-            val views = RemoteViews(ctx.packageName, R.layout.widget_live_charging)
-            val pi = PendingIntent.getBroadcast(
-                ctx, 11601 + id,
-                Intent(ctx, BatteryPulseRingWidgetProvider::class.java).apply { action = BootReceiver.ACTION_REFRESH_WIDGETS },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.chargeAnimRoot, pi)
-            if (pwr.isCharging) {
-                views.setViewVisibility(R.id.ivChargeStatic, View.GONE)
-                views.setViewVisibility(R.id.vfChargeLive, View.VISIBLE)
-                views.setInt(R.id.vfChargeLive, "setFlipInterval", 115)
-                val fIds = intArrayOf(
-                    R.id.ivChargeF0, R.id.ivChargeF1, R.id.ivChargeF2, R.id.ivChargeF3,
-                    R.id.ivChargeF4, R.id.ivChargeF5, R.id.ivChargeF6, R.id.ivChargeF7
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_battery_pulse") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                val pwr = NovaOmegaMaxHub.readLivePowerTelemetry(ctx)
+                val views = RemoteViews(ctx.packageName, R.layout.widget_live_charging)
+                val pi = PendingIntent.getBroadcast(
+                    ctx, 11601 + id,
+                    Intent(ctx, BatteryPulseRingWidgetProvider::class.java).apply { action = BootReceiver.ACTION_REFRESH_WIDGETS },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
-                for (i in 0 until 8) {
-                    val bmp = NovaPremiumWidgetsHub.renderBatteryPulseRing(ctx, wDp, hDp, animPhase = i / 8f, maxDimPx = 260)
-                    views.setImageViewBitmap(fIds[i], bmp)
+                views.setOnClickPendingIntent(R.id.chargeAnimRoot, pi)
+                if (pwr.isCharging) {
+                    views.setViewVisibility(R.id.ivChargeStatic, View.GONE)
+                    views.setViewVisibility(R.id.vfChargeLive, View.VISIBLE)
+                    views.setInt(R.id.vfChargeLive, "setFlipInterval", 115)
+                    val fIds = intArrayOf(
+                        R.id.ivChargeF0, R.id.ivChargeF1, R.id.ivChargeF2, R.id.ivChargeF3,
+                        R.id.ivChargeF4, R.id.ivChargeF5, R.id.ivChargeF6, R.id.ivChargeF7
+                    )
+                    for (i in 0 until 8) {
+                        val bmp = NovaPremiumWidgetsHub.renderBatteryPulseRing(ctx, wDp, hDp, animPhase = i / 8f, maxDimPx = 260)
+                        views.setImageViewBitmap(fIds[i], bmp)
+                    }
+                } else {
+                    views.setViewVisibility(R.id.vfChargeLive, View.GONE)
+                    views.setViewVisibility(R.id.ivChargeStatic, View.VISIBLE)
+                    views.setImageViewBitmap(R.id.ivChargeStatic, NovaPremiumWidgetsHub.renderBatteryPulseRing(ctx, wDp, hDp, animPhase = 0f, maxDimPx = 600))
                 }
-            } else {
-                views.setViewVisibility(R.id.vfChargeLive, View.GONE)
-                views.setViewVisibility(R.id.ivChargeStatic, View.VISIBLE)
-                views.setImageViewBitmap(R.id.ivChargeStatic, NovaPremiumWidgetsHub.renderBatteryPulseRing(ctx, wDp, hDp, animPhase = 0f, maxDimPx = 600))
+                WidgetRefreshHelper.safeUpdate(mgr, id, views)
             }
-            WidgetRefreshHelper.safeUpdate(mgr, id, views)
         }
     }
 }
@@ -2831,19 +2849,25 @@ class StackedPhotoFolderWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, StackedPhotoFolderWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            val pi = if (NovaPremiumWidgetsHub.getFolderPhotoUris(ctx).isEmpty()) {
-                WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11701 + id)
-            } else {
-                PendingIntent.getBroadcast(
-                    ctx, 11701 + id,
-                    Intent(ctx, StackedPhotoFolderWidgetProvider::class.java).apply { action = NovaPremiumWidgetsHub.ACTION_CYCLE_PHOTO_FOLDER },
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_photo_folder") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                val pi = if (NovaPremiumWidgetsHub.getFolderPhotoUris(ctx).isEmpty()) {
+                    WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 11701 + id)
+                } else {
+                    PendingIntent.getBroadcast(
+                        ctx, 11701 + id,
+                        Intent(ctx, StackedPhotoFolderWidgetProvider::class.java).apply {
+                            action = NovaPremiumWidgetsHub.ACTION_CYCLE_PHOTO_FOLDER
+                            setPackage(ctx.packageName)
+                            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                            data = Uri.parse("novapulse://photo_folder/$id")
+                        },
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                }
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderStackedPhotoFolder(ctx, wDp, hDp), pi)
             }
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderStackedPhotoFolder(ctx, wDp, hDp), pi)
-        }
     }
 }
 
@@ -2867,15 +2891,21 @@ class QuotePhotoCardWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, QuotePhotoCardWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            val pi = PendingIntent.getBroadcast(
-                ctx, 11801 + id,
-                Intent(ctx, QuotePhotoCardWidgetProvider::class.java).apply { action = NovaPremiumWidgetsHub.ACTION_CYCLE_QUOTE_CARD },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderQuotePhotoCard(ctx, wDp, hDp), pi)
-        }
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_quote_photo") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                val pi = PendingIntent.getBroadcast(
+                    ctx, 11801 + id,
+                    Intent(ctx, QuotePhotoCardWidgetProvider::class.java).apply {
+                        action = NovaPremiumWidgetsHub.ACTION_CYCLE_QUOTE_CARD
+                        setPackage(ctx.packageName)
+                        addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                        data = Uri.parse("novapulse://quote_card/$id")
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderQuotePhotoCard(ctx, wDp, hDp), pi)
+            }
     }
 }
 
@@ -2898,8 +2928,10 @@ class ProfileRankCardWidgetProvider : AppWidgetProvider() {
             for (id in m.getAppWidgetIds(ComponentName(ctx, ProfileRankCardWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
         fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderProfileRankCard(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_ID_EDITOR, 11901 + id))
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_profile_rank") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaPremiumWidgetsHub.renderProfileRankCard(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_ID_EDITOR, 11901 + id))
+            }
         }
     }
 }

@@ -1002,6 +1002,16 @@ object NovaSpotifyTasteEngine {
         notifyUiChanged()
     }
 
+    fun reloadFromPrefs(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        hydrateMemoryFromPrefs(app)
+        hydrateSavedArtMap(app)
+        smartPool.clear()
+        manualQueue.clear()
+        notifyUiChanged()
+    }
+
     // ================= 1-CALL ZERO-LAG VERIFIED STUDIO FEED ENGINE (NO 24-CALL STORM!) =================
 
     private fun pickVerifiedStudioQuery(ctx: Context, lang: String, batchIndex: Int): String {

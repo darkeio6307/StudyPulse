@@ -8114,7 +8114,7 @@ class NovaSpotifyMusicUi(
         }
     }
 
-    // ================= ZERO-LAG MATTE #11141D + CRISP 1PX #D4AF37 GOLDEN BORDER CARD (0% CPU/GPU OVERHEAD!) =================
+    // ================= PURE GPU 144HZ CONSTANT-PIXEL-SPEED GOLDEN BORDER CARD (0% CPU PATH LAG!) =================
 
     private inner class GoldenSweepCardLayout(
         ctx: Context,
@@ -8122,7 +8122,11 @@ class NovaSpotifyMusicUi(
         private val playInitialSweep: Boolean
     ) : LinearLayout(ctx) {
         private var hasEntered = false
+        private var perimeterFrac = 0f
+        private var sweepAnim: ValueAnimator? = null
         private val borderRect = RectF()
+        private val sweepMatrix = Matrix()
+
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = AI_CARD_BG
@@ -8130,27 +8134,109 @@ class NovaSpotifyMusicUi(
         private val staticBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = (1.0f * d).coerceAtLeast(1.4f)
-            color = AI_GOLD
+            color = Color.parseColor("#88D4AF37")
+        }
+        // Single pre-allocated unit-circle GPU shader (ZERO per-frame Path tessellation, ZERO allocations!)
+        private val unitSweepShader = SweepGradient(
+            0f,
+            0f,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.parseColor("#44D4AF37"),
+                Color.parseColor("#E8CC6F"),
+                Color.parseColor("#FFF6D1"),
+                Color.parseColor("#D4AF37"),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0.0f, 0.72f, 0.84f, 0.92f, 0.97f, 1.0f)
+        )
+        private val sweepBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1.45f * d).coerceAtLeast(2.0f)
+            shader = unitSweepShader
         }
 
         init {
             setWillNotDraw(false)
         }
 
+        private fun computeConstantSpeedAngleDeg(frac: Float, w: Float, h: Float): Float {
+            val perim = 2f * (w + h)
+            var s = ((frac % 1f) + 1f) % 1f * perim
+            val x: Float
+            val y: Float
+            when {
+                s < w -> {
+                    x = s; y = 0f
+                }
+                s < w + h -> {
+                    x = w; y = s - w
+                }
+                s < 2f * w + h -> {
+                    x = w - (s - w - h); y = h
+                }
+                else -> {
+                    x = 0f; y = h - (s - 2f * w - h)
+                }
+            }
+            val u = (x - w * 0.5f) / (w * 0.5f).coerceAtLeast(1f)
+            val v = (y - h * 0.5f) / (h * 0.5f).coerceAtLeast(1f)
+            return Math.toDegrees(kotlin.math.atan2(v.toDouble(), u.toDouble())).toFloat()
+        }
+
+        private fun syncSweepAnimator() {
+            val shouldRun = playInitialSweep && isAttachedToWindow && visibility == VISIBLE && windowVisibility == VISIBLE
+            if (shouldRun) {
+                if (sweepAnim == null) {
+                    sweepAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 4000L // Calm luxury 4.0s per lap at exact constant pixel speed!
+                        repeatCount = ValueAnimator.INFINITE
+                        interpolator = LinearInterpolator()
+                        addUpdateListener { a ->
+                            perimeterFrac = a.animatedValue as Float
+                            postInvalidateOnAnimation()
+                        }
+                        start()
+                    }
+                } else if (sweepAnim?.isRunning == false) {
+                    sweepAnim?.start()
+                }
+            } else {
+                sweepAnim?.cancel()
+                sweepAnim = null
+            }
+        }
+
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             if (playInitialSweep && !hasEntered && visibility == VISIBLE) {
                 hasEntered = true
-                // Single pure-GPU fade + gentle lift entrance (0% per-frame redraw lag!)
                 alpha = 0f
-                translationY = dp(6).toFloat()
+                translationY = dp(5).toFloat()
                 animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setDuration(240L)
+                    .setDuration(220L)
                     .setInterpolator(DecelerateInterpolator(1.6f))
                     .start()
             }
+            syncSweepAnimator()
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            syncSweepAnimator()
+        }
+
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            super.onWindowVisibilityChanged(visibility)
+            syncSweepAnimator()
+        }
+
+        override fun onDetachedFromWindow() {
+            sweepAnim?.cancel()
+            sweepAnim = null
+            super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -8164,13 +8250,24 @@ class NovaSpotifyMusicUi(
 
         override fun dispatchDraw(canvas: Canvas) {
             super.dispatchDraw(canvas)
-            val w = width
-            val h = height
-            if (w <= 4 || h <= 4) return
-            val inset = staticBorderPaint.strokeWidth * 0.55f
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 4f || h <= 4f) return
+            val inset = staticBorderPaint.strokeWidth * 0.6f
             borderRect.set(inset, inset, w - inset, h - inset)
-            // Crisp static 1px #D4AF37 golden hairline — ZERO glow, ZERO spinning lag!
+
+            // 1. Crisp 1px matte golden base hairline
             canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, staticBorderPaint)
+
+            // 2. Pure GPU constant-pixel-speed golden highlight beam around the rounded rect perimeter!
+            if (sweepAnim != null) {
+                val deg = computeConstantSpeedAngleDeg(perimeterFrac, w, h)
+                sweepMatrix.setRotate(deg)
+                sweepMatrix.postScale(w * 0.5f, h * 0.5f)
+                sweepMatrix.postTranslate(w * 0.5f, h * 0.5f)
+                unitSweepShader.setLocalMatrix(sweepMatrix)
+                canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, sweepBorderPaint)
+            }
         }
     }
 

@@ -800,13 +800,111 @@ class MainActivity : AppCompatActivity() {
         safeRun("syncAfterLoc") { syncUiState() }
     }
 
+    private fun accountGuardPrefs() = getSharedPreferences("novapulse_account_guard_v1", Context.MODE_PRIVATE)
+
+    private fun resetInMemorySingletonsForAccountSwitch() {
+        // 1. Reset NovaPremiumSystem private cached state safely so previous user's ULTRA/PRO plan NEVER leaks!
+        try {
+            val pCls = NovaPremiumSystem::class.java
+            fun setField(name: String, value: Any?) {
+                try {
+                    val f = pCls.getDeclaredField(name)
+                    f.isAccessible = true
+                    f.set(NovaPremiumSystem, value)
+                } catch (_: Throwable) {}
+            }
+            val baseTier = if (NovaPremiumSystem.isAdminUser()) NovaPremiumSystem.TIER_ULTRA else NovaPremiumSystem.TIER_FREE
+            setField("cachedPlanTier", baseTier)
+            setField("cachedMaxBitrateKbps", NovaPremiumSystem.bitrateForTier(baseTier))
+            setField("attachedUid", "")
+            setField("attachedCode", "")
+            setField("adminReceiptListenerAttached", false)
+        } catch (_: Throwable) {}
+
+        // 2. Reset NovaFriendZone in-memory friend/block/invite caches so new account starts 100% clean!
+        try {
+            val fCls = NovaFriendZone::class.java
+            for (mapName in listOf("friendUids", "friendProfiles", "blockedUsers", "observedFriendProfiles", "incomingRequests", "sentRequests", "roomInvites", "notifiedInviteIds")) {
+                try {
+                    val f = fCls.getDeclaredField(mapName)
+                    f.isAccessible = true
+                    val obj = f.get(NovaFriendZone)
+                    when (obj) {
+                        is MutableCollection<*> -> obj.clear()
+                        is MutableMap<*, *> -> obj.clear()
+                    }
+                } catch (_: Throwable) {}
+            }
+            for ((fName, fVal) in listOf("listenersAttached" to false, "listenersUid" to "", "lastPushedPresenceKey" to "", "directoryCacheTs" to 0L)) {
+                try {
+                    val f = fCls.getDeclaredField(fName)
+                    f.isAccessible = true
+                    f.set(NovaFriendZone, fVal)
+                } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun performFullAccountSwitchReset(newAccountKey: String?, clearMusicPlayback: Boolean = true) {
+        val cleanKey = newAccountKey?.trim()?.lowercase(Locale.ENGLISH).orEmpty()
+        try {
+            if (clearMusicPlayback) NovaMusicEngine.stopAndRelease(this)
+        } catch (_: Throwable) {}
+
+        // Wipe ALL user-scoped SharedPreferences synchronously BEFORE syncing the new account!
+        for (spName in listOf(
+            "novapulse_music_premium_v3",
+            "novapulse_friend_zone_v1",
+            "novapulse_room_id_v1",
+            "novapulse_music_feed_cache_v1",
+            "novapulse_spotify_taste_v1",
+            "novapulse_spotify_search_hist_v1",
+            "novapulse_user_playlists_v1",
+            "novapulse_smart_ttl_v1"
+        )) {
+            try {
+                getSharedPreferences(spName, Context.MODE_PRIVATE).edit().clear().commit()
+            } catch (_: Throwable) {}
+        }
+
+        try { NovaSpotifyTasteEngine.resetForAccountSwitch(this) } catch (_: Throwable) {}
+        try { prefs.clearUserSessionData() } catch (_: Throwable) {}
+        resetInMemorySingletonsForAccountSwitch()
+
+        // Reset cached UI state & rebuild Admin/Inbox overlays freshly for the new account
+        lastDevPhotoUriRendered = null
+        lastCarouselSignature = ""
+        lastExamSheetSignature = ""
+        widgetPreviewCache.evictAll()
+        spotifyMusicUi?.resetUiForAccountSwitch()
+
+        accountGuardPrefs().edit().putString("last_active_account_key", cleanKey).commit()
+    }
+
+    private fun enforceAccountIsolationIfChanged() {
+        val curEmail = NovaCloudHub.getCurrentUser()?.email?.trim()?.lowercase(Locale.ENGLISH).orEmpty()
+        val prevKey = accountGuardPrefs().getString("last_active_account_key", null)
+        if (curEmail.isNotBlank()) {
+            if (prevKey != null && prevKey.isNotBlank() && prevKey != curEmail) {
+                performFullAccountSwitchReset(curEmail, clearMusicPlayback = false)
+            } else if (prevKey.isNullOrBlank()) {
+                accountGuardPrefs().edit().putString("last_active_account_key", curEmail).apply()
+            }
+        }
+    }
+
     private val googleSignInLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val prevKey = accountGuardPrefs().getString("last_active_account_key", "").orEmpty()
         NovaCloudHub.handleGoogleSignInResult(this, result.data) { ok, msg ->
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             if (ok) {
                 loginOverlay?.visibility = View.GONE
+                val newEmail = NovaCloudHub.getCurrentUser()?.email?.trim()?.lowercase(Locale.ENGLISH).orEmpty()
+                if (newEmail.isNotBlank() && prevKey != newEmail) {
+                    performFullAccountSwitchReset(newEmail, clearMusicPlayback = true)
+                }
             }
             safeRun("syncAfterGoogleLogin") {
                 NovaPremiumSystem.bindActiveActivity(this)
@@ -816,6 +914,9 @@ class MainActivity : AppCompatActivity() {
                         if (widgetGalleryBuilt) renderWidgetStudioCards()
                         refreshWidgetsAsync(force = true)
                     }
+                }
+                if (friendZoneInited) {
+                    NovaFriendZone.refreshNow(this)
                 }
                 syncCloudAuthUiState()
                 renderDeveloperProfile()
@@ -1117,6 +1218,7 @@ class MainActivity : AppCompatActivity() {
                 cloudSyncDebounceRunnable = task
                 mainHandler.postDelayed(task, 220L)
             }
+            enforceAccountIsolationIfChanged()
             setupCloudHubUi()
         }
 
@@ -6220,7 +6322,15 @@ class MainActivity : AppCompatActivity() {
                     ).apply { topMargin = dp(6); bottomMargin = dp(12) }
                     setOnClickListener { openAdminPremiumManager() }
                 }
-                adminScrollCol.addView(btnPremMgr, 0)
+                val dateSheetTabBox = (adminScrollCol.getChildAt(5) as? LinearLayout)
+                val apiSyncTabBox = (adminScrollCol.getChildAt(6) as? LinearLayout)
+                val usersTabBox = (adminScrollCol.getChildAt(7) as? LinearLayout)
+                btnPremMgr.text = "★  MANAGE USER PREMIUM  (Give / Revoke)"
+                if (usersTabBox != null) {
+                    usersTabBox.addView(btnPremMgr, 0)
+                } else {
+                    adminScrollCol.addView(btnPremMgr)
+                }
 
                 // Inject Admin Exam Schedule Name & Past-Schedules Archive Manager right below Give Premium!
                 val examAdminCard = LinearLayout(this).apply {
@@ -6309,7 +6419,11 @@ class MainActivity : AppCompatActivity() {
                 admRow2.addView(btnAdmArchive); admRow2.addView(btnAdmViewOld)
                 examAdminCard.addView(admRow2)
 
-                adminScrollCol.addView(examAdminCard, 1)
+                if (dateSheetTabBox != null) {
+                    dateSheetTabBox.addView(examAdminCard, 0)
+                } else {
+                    adminScrollCol.addView(examAdminCard)
+                }
 
                 // Inject Admin AI Lyrics Engine Config Card (Groq / GPT-OSS, All Models Picker, Zero Key Exposure!)
                 val aiCfgInit = NovaMusicEngine.getActiveAiLyricsConfig(this)
@@ -6587,7 +6701,11 @@ class MainActivity : AppCompatActivity() {
                 aiBtnRow.addView(btnTestAi); aiBtnRow.addView(btnPushAi)
                 aiAdminCard.addView(aiBtnRow)
 
-                adminScrollCol.addView(aiAdminCard, 2)
+                if (apiSyncTabBox != null) {
+                    apiSyncTabBox.addView(aiAdminCard, 0)
+                } else {
+                    adminScrollCol.addView(aiAdminCard)
+                }
             }
         } catch (_: Throwable) {
         }
@@ -6613,6 +6731,93 @@ class MainActivity : AppCompatActivity() {
             },
             onClose = { closeAdminPremiumManager() }
         )
+        // Inject dedicated Red "Revoke Premium (Set FREE)" button right below "Send Lifafa + Premium"!
+        try {
+            val mainCol = ov.getChildAt(0) as? LinearLayout
+            if (mainCol != null && mainCol.findViewWithTag<View>("admin_revoke_premium_btn") == null) {
+                var etSearchUidRef: EditText? = null
+                var tvSelectedRef: TextView? = null
+                var ctaInsertIdx = -1
+                for (i in 0 until mainCol.childCount) {
+                    val ch = mainCol.getChildAt(i)
+                    if (ch is EditText && ch.hint?.toString()?.contains("5-digit", ignoreCase = true) == true) {
+                        etSearchUidRef = ch
+                    } else if (ch is TextView && ch.text?.toString()?.contains("Selected:", ignoreCase = true) == true) {
+                        tvSelectedRef = ch
+                    } else if (ch is LinearLayout && ch.orientation == LinearLayout.HORIZONTAL) {
+                        for (j in 0 until ch.childCount) {
+                            val sub = ch.getChildAt(j)
+                            if (sub is TextView && sub.text?.toString()?.contains("Lifafa", ignoreCase = true) == true) {
+                                ctaInsertIdx = i + 1
+                            }
+                        }
+                    }
+                }
+                val btnRevokePrem = TextView(this).apply {
+                    tag = "admin_revoke_premium_btn"
+                    text = "✕  Revoke Premium  (Remove & Set to FREE)"
+                    setTextColor(Color.parseColor("#FCA5A5"))
+                    textSize = 12.2f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(Color.parseColor("#2B7F1D1D"))
+                        setStroke(dp(1), Color.parseColor("#88EF4444"))
+                    }
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(9) }
+                    setOnClickListener {
+                        val typedDigits = etSearchUidRef?.text?.toString()?.filter { it.isDigit() }.orEmpty()
+                        val selTxt = tvSelectedRef?.text?.toString().orEmpty()
+                        val selDigits = Regex("""UID:\s*(\d{5})""").find(selTxt)?.groupValues?.getOrNull(1).orEmpty()
+                        val code5 = when {
+                            selDigits.length == 5 -> selDigits
+                            typedDigits.length == 5 -> typedDigits
+                            else -> ""
+                        }
+                        if (code5.length != 5) {
+                            Toast.makeText(this@MainActivity, "Select a user from the list or type their 5-digit UID to revoke", Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Revoke Premium?")
+                            .setMessage("Remove Premium plan from UID $code5 and reset their account back to FREE?")
+                            .setPositiveButton("Revoke Now") { _, _ ->
+                                NovaPremiumSystem.adminGrantPlanToUser(
+                                    ctx = this@MainActivity,
+                                    targetUid = "",
+                                    targetCode = code5,
+                                    targetName = "",
+                                    planTier = NovaPremiumSystem.TIER_FREE,
+                                    customSpecialTag = "",
+                                    giftNote = ""
+                                ) { ok, _ ->
+                                    if (ok) {
+                                        Toast.makeText(this@MainActivity, "Premium REVOKED for UID $code5 (Reset to FREE)!", Toast.LENGTH_LONG).show()
+                                        syncCloudAuthUiState()
+                                        refreshFn()
+                                    } else {
+                                        Toast.makeText(this@MainActivity, "Could not revoke — check internet", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                }
+                applyTactileSpring(btnRevokePrem, 0.95f)
+                if (ctaInsertIdx in 0..mainCol.childCount) {
+                    mainCol.addView(btnRevokePrem, ctaInsertIdx)
+                } else {
+                    mainCol.addView(btnRevokePrem)
+                }
+            }
+        } catch (_: Throwable) {}
+
         adminPremiumOverlay = ov
         refreshAdminPremiumFn = refreshFn
         return ov
@@ -10265,11 +10470,12 @@ class MainActivity : AppCompatActivity() {
         }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7) })
         accBtnRow.addView(makePastelPillBtn("Log Out", "#24FDA4AF", "#48FDA4AF", "#FDA4AF") {
             NovaCloudHub.signOut(this@MainActivity) {
+                performFullAccountSwitchReset(newAccountKey = "", clearMusicPlayback = true)
                 syncCloudAuthUiState()
                 renderDeveloperProfile()
                 refreshWidgetsAsync(force = true)
                 loginOverlay?.visibility = View.VISIBLE
-                Toast.makeText(this@MainActivity, "Signed out", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "Signed out — Account data cleared", Toast.LENGTH_SHORT).show()
             }
         })
         accountCard.addView(accBtnRow)

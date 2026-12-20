@@ -139,7 +139,12 @@ class NovaSpotifyMusicUi(
     private var homeChip = "ALL"
     private var libChip = "OWNER"
 
-    private lateinit var pageHome: ScrollView
+    private lateinit var pageHome: FrameLayout
+    private lateinit var pageHomeScroll: TactileWaveScrollView
+    private lateinit var pullRefreshOrb: NovaPullRefreshOrbView
+    private var isHomeRefreshing = false
+    private var pullRefreshSafetyRunnable: Runnable? = null
+    private var blockedSubFilter = "ALL"
     private lateinit var pageSearch: FrameLayout
     private lateinit var pageSearchScroll: ScrollView
     private lateinit var pageLibrary: ScrollView
@@ -183,6 +188,9 @@ class NovaSpotifyMusicUi(
     private var homeAlbumsLoaded = false
     private lateinit var jumpBackRow: LinearLayout
     private lateinit var jumpBackSection: LinearLayout
+    private lateinit var replayMixSection: LinearLayout
+    private lateinit var replayMixRow: LinearLayout
+    private lateinit var tvReplayMixSub: TextView
     private lateinit var ownerHeroStrip: LinearLayout
     private lateinit var tvOwnerHeroCount: TextView
     private lateinit var tvFeedHeaderSub: TextView
@@ -339,6 +347,7 @@ class NovaSpotifyMusicUi(
     private var lastOwnerSig = ""
     private var lastQuickSig = ""
     private var lastJumpSig = ""
+    private var lastReplaySig = ""
     private var lastLibSig = ""
     private var lastOwnerDetailSig = ""
     private var lastSearchHistSig = ""
@@ -558,7 +567,7 @@ class NovaSpotifyMusicUi(
                 if (activity.isFinishing || activity.isDestroyed) return@Runnable
                 if (rootOverlay.visibility == View.VISIBLE) {
                     if (subPage == 0) refreshHomeShelvesIfNeeded(force = false)
-                    else if (subPage == 2 && (libActiveCardKey == "QUEUE" || libActiveCardKey == "OWNER")) renderLibraryContent()
+                    else if (subPage == 2 && (libActiveCardKey == null || libActiveCardKey == "QUEUE" || libActiveCardKey == "OWNER" || libActiveCardKey == "BLOCKED" || libActiveCardKey == "REPLAY")) renderLibraryContent()
                     else if (subPage == 3) renderOwnerPlaylistDetail()
                     else if (subPage == 4) renderProfileTastePage()
                 }
@@ -781,6 +790,8 @@ class NovaSpotifyMusicUi(
             "LOCAL" -> { requestLoadLocalSongs(); "LOCAL" }
             "OWNER" -> "OWNER"
             "QUEUE" -> "QUEUE"
+            "BLOCKED" -> "BLOCKED"
+            "REPLAY" -> "REPLAY"
             else -> null
         }
         show(initialSubPage = 2)
@@ -809,6 +820,7 @@ class NovaSpotifyMusicUi(
         lastOwnerSig = ""
         lastQuickSig = ""
         lastJumpSig = ""
+        lastReplaySig = ""
         lastLibSig = ""
         lastOwnerDetailSig = ""
         lastSearchHistSig = ""
@@ -890,7 +902,6 @@ class NovaSpotifyMusicUi(
                 onJoinRoomCode = { code -> onJoinRoomCode(code) },
                 onPlayFriendSong = { friend ->
                     val q = "${friend.nowPlayingTitle} ${friend.nowPlayingArtist}".trim()
-                    Toast.makeText(activity, "Playing ${friend.nowPlayingTitle}...", Toast.LENGTH_SHORT).show()
                     NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, 1) { res ->
                         val match = res.firstOrNull { it.id == friend.nowPlayingId }
                             ?: res.firstOrNull { it.title.equals(friend.nowPlayingTitle, true) }
@@ -991,13 +1002,18 @@ class NovaSpotifyMusicUi(
 
     // ================= SUB-PAGE 0: FLAGSHIP NOVAMUSIC x SPOTIFY HOME =================
 
-    private fun buildHomePage(topSafe: Int): ScrollView {
+    private fun buildHomePage(topSafe: Int): FrameLayout {
+        val homeWrap = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(SP_BG)
+        }
         val sv = TactileWaveScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             setBackgroundColor(SP_BG)
         }
+        pageHomeScroll = sv
 
         homeContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1257,6 +1273,89 @@ class NovaSpotifyMusicUi(
         })
         homeContent.addView(jumpBackSection)
 
+        // YT-Style "Your Replay Mix" (On Repeat + Similar Autoplay, Local Cache + Cloud Synced!)
+        replayMixSection = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(20)
+            }
+        }
+        val replayHead = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                libActiveCardKey = "REPLAY"
+                switchSubPage(2)
+            }
+        }
+        val replayTxtCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val replayTitleRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        replayTitleRow.addView(TextView(activity).apply {
+            text = "Your Replay Mix"
+            setTextColor(Color.WHITE)
+            textSize = 19.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        replayTitleRow.addView(TextView(activity).apply {
+            text = "ON REPEAT"
+            setTextColor(Color.parseColor("#0B0C10"))
+            textSize = 8.5f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+            background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.parseColor("#7DD3FC")) }
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8)
+            }
+        })
+        replayTxtCol.addView(replayTitleRow)
+        tvReplayMixSub = TextView(activity).apply {
+            text = "Your most played + fresh similar mix • Cloud synced"
+            setTextColor(SP_SUB)
+            textSize = 11.2f
+            setPadding(0, dp(2), 0, 0)
+        }
+        replayTxtCol.addView(tvReplayMixSub)
+
+        val btnPlayReplay = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#38BDF8")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                setImageResource(R.drawable.ic_play)
+                setColorFilter(Color.BLACK)
+            })
+            setOnClickListener {
+                NovaSpotifyTasteEngine.playReplayMix(activity) { msg ->
+                    if (!msg.startsWith("Loading", true) && !msg.startsWith("Playing", true)) {
+                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        applySmoothSpring(btnPlayReplay, 0.88f)
+        replayHead.addView(replayTxtCol)
+        replayHead.addView(btnPlayReplay)
+        replayMixSection.addView(replayHead)
+
+        replayMixRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        replayMixSection.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(11)
+            }
+            addView(replayMixRow)
+        })
+        homeContent.addView(replayMixSection)
+
         // Authentic Spotify-Style "Owner Playlist" Shelf (Directly on #121212, Zero Clunky Box!)
         val ownerCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1316,7 +1415,9 @@ class NovaSpotifyMusicUi(
                 val list = NovaSpotifyTasteEngine.getOwnerPlaylist()
                 if (list.isNotEmpty()) {
                     NovaSpotifyTasteEngine.playOwnerPlaylistEntry(activity, list.first()) { msg ->
-                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        if (!msg.startsWith("Loading", true) && !msg.startsWith("Playing", true)) {
+                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 } else {
                     Toast.makeText(activity, "Listen 80%+ to any online song as Owner to add it here!", Toast.LENGTH_SHORT).show()
@@ -1411,7 +1512,103 @@ class NovaSpotifyMusicUi(
 
         applySmoothSpring(tvFeedLoader, 0.96f)
         sv.addView(homeContent)
-        return sv
+
+        pullRefreshOrb = NovaPullRefreshOrbView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = topSafe + dp(6)
+            }
+            visibility = View.GONE
+            alpha = 0f
+            scaleX = 0.55f
+            scaleY = 0.55f
+            translationY = -dp(36).toFloat()
+        }
+
+        sv.enablePullToRefresh(
+            thresholdPx = dp(74).toFloat(),
+            onPull = { progress, ready ->
+                if (!isHomeRefreshing) {
+                    if (progress > 0.04f) {
+                        if (pullRefreshOrb.visibility != View.VISIBLE) pullRefreshOrb.visibility = View.VISIBLE
+                        pullRefreshOrb.animate().cancel()
+                        pullRefreshOrb.setPullState(progress, ready)
+                        pullRefreshOrb.alpha = (progress * 1.4f).coerceIn(0f, 1f)
+                        val sc = 0.62f + 0.38f * progress.coerceIn(0f, 1f)
+                        pullRefreshOrb.scaleX = sc
+                        pullRefreshOrb.scaleY = sc
+                        pullRefreshOrb.translationY = (-dp(28) + dp(46) * progress.coerceIn(0f, 1.25f))
+                    } else if (pullRefreshOrb.visibility == View.VISIBLE) {
+                        pullRefreshOrb.visibility = View.GONE
+                    }
+                }
+            },
+            onTrigger = {
+                triggerHomePullRefresh()
+            },
+            onCancelPull = {
+                if (!isHomeRefreshing && pullRefreshOrb.visibility == View.VISIBLE) {
+                    pullRefreshOrb.animate().cancel()
+                    pullRefreshOrb.animate()
+                        .alpha(0f).scaleX(0.55f).scaleY(0.55f).translationY(-dp(32).toFloat())
+                        .setDuration(190L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction { if (!isHomeRefreshing) pullRefreshOrb.visibility = View.GONE }
+                        .start()
+                }
+            }
+        )
+
+        homeWrap.addView(sv)
+        homeWrap.addView(pullRefreshOrb)
+        return homeWrap
+    }
+
+    private fun triggerHomePullRefresh() {
+        if (isHomeRefreshing) return
+        isHomeRefreshing = true
+        pullRefreshOrb.visibility = View.VISIBLE
+        pullRefreshOrb.setRefreshing(true)
+        pullRefreshOrb.animate().cancel()
+        pullRefreshOrb.animate()
+            .alpha(1f).scaleX(1f).scaleY(1f).translationY(dp(12).toFloat())
+            .setDuration(180L)
+            .setInterpolator(OvershootInterpolator(1.3f))
+            .start()
+
+        NovaSpotifyTasteEngine.bumpRefreshSalt()
+        NovaSpotifyTasteEngine.syncUserTasteFromCloud(activity, force = true)
+        homeAlbumsLoaded = false
+        loadHomeFeaturedAlbumsIfNeeded(force = true)
+        refreshHomeShelvesIfNeeded(force = true)
+        isFetchingFeed = false
+        loadFreshHomeFeed(reset = true, bypassCache = true)
+
+        pullRefreshSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
+        val safety = Runnable { finishHomePullRefresh() }
+        pullRefreshSafetyRunnable = safety
+        mainHandler.postDelayed(safety, 4800L)
+    }
+
+    private fun finishHomePullRefresh() {
+        pullRefreshSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
+        pullRefreshSafetyRunnable = null
+        if (!isHomeRefreshing) return
+        isHomeRefreshing = false
+        if (!::pullRefreshOrb.isInitialized) return
+        pullRefreshOrb.setRefreshing(false)
+        pullRefreshOrb.animate().cancel()
+        pullRefreshOrb.animate()
+            .alpha(0f).scaleX(0.55f).scaleY(0.55f).translationY(-dp(36).toFloat())
+            .setDuration(220L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                pullRefreshOrb.visibility = View.GONE
+            }
+            .start()
     }
 
     private fun styleHomeChips() {
@@ -1449,6 +1646,14 @@ class NovaSpotifyMusicUi(
             renderJumpBackShelf(recent)
         }
 
+        // 2b. YT-Style Your Replay Mix Shelf (signature diffed!)
+        val replayEntries = NovaSpotifyTasteEngine.getReplayMixEntries(activity, 12)
+        val rSig = replayEntries.joinToString(",") { "${it.id}:${it.playCount}" }
+        if (force || rSig != lastReplaySig) {
+            lastReplaySig = rSig
+            renderReplayMixShelf(replayEntries)
+        }
+
         // 3. Owner Playlist Strip (signature diffed!)
         val oSig = ownerSongs.take(10).joinToString(",") { it.id }
         val ownerTag = if (NovaCloudHub.isCurrentUserAdmin()) " • Auto-adds your 80%+ songs" else " • Tap to listen"
@@ -1456,6 +1661,84 @@ class NovaSpotifyMusicUi(
         if (force || oSig != lastOwnerSig) {
             lastOwnerSig = oSig
             renderOwnerHeroStrip(ownerSongs)
+        }
+    }
+
+    private fun renderReplayMixShelf(entries: List<NovaSpotifyTasteEngine.ReplaySongEntry>) {
+        replayMixRow.removeAllViews()
+        if (entries.isEmpty()) {
+            replayMixSection.visibility = View.GONE
+            return
+        }
+        replayMixSection.visibility = View.VISIBLE
+        tvReplayMixSub.text = "${entries.size} favorites + 25% new similar mix • Cloud synced"
+        for (entry in entries) {
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(SP_CARD)
+                    setStroke(dp(1), Color.parseColor("#2438BDF8"))
+                }
+                setPadding(dp(8), dp(8), dp(8), dp(10))
+                layoutParams = LinearLayout.LayoutParams(dp(144), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(11)
+                }
+                setOnClickListener {
+                    NovaSpotifyTasteEngine.playReplayMix(activity, entry) { msg ->
+                        if (!msg.startsWith("Loading", true) && !msg.startsWith("Playing", true)) {
+                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            val artFrame = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(128), dp(128))
+            }
+            val iv = ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            loadThumb(iv, entry.artworkUrl.ifBlank { null }, 190, cornerDp = 11)
+            artFrame.addView(iv)
+            if (entry.playCount >= 2) {
+                artFrame.addView(TextView(activity).apply {
+                    text = "${entry.playCount}x"
+                    setTextColor(Color.BLACK)
+                    textSize = 9.2f
+                    setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(8).toFloat()
+                        setColor(Color.parseColor("#EB7DD3FC"))
+                    }
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                        topMargin = dp(6); marginEnd = dp(6)
+                    }
+                })
+            }
+            card.addView(artFrame)
+            card.addView(TextView(activity).apply {
+                text = entry.title
+                setTextColor(Color.WHITE)
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(8), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            card.addView(TextView(activity).apply {
+                text = entry.artist
+                setTextColor(SP_SUB)
+                textSize = 10.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(2), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            applySmoothSpring(card, 0.93f)
+            replayMixRow.addView(card)
         }
     }
 
@@ -1699,7 +1982,9 @@ class NovaSpotifyMusicUi(
                 }
                 setOnClickListener {
                     NovaSpotifyTasteEngine.playOwnerPlaylistEntry(activity, entry) { msg ->
-                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        if (!msg.startsWith("Loading", true) && !msg.startsWith("Playing", true)) {
+                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -1777,6 +2062,7 @@ class NovaSpotifyMusicUi(
             } else {
                 tvFeedLoader.text = "Tap to load next mix..."
             }
+            if (reset) finishHomePullRefresh()
         }
     }
 
@@ -1784,14 +2070,22 @@ class NovaSpotifyMusicUi(
         if (homeAlbumsLoaded && !force) return
         homeAlbumsLoaded = true
         val lp = NovaSpotifyTasteEngine.getLanguageProfile(activity)
+        val salt = NovaSpotifyTasteEngine.getRefreshSalt()
+        val hindiAlbumSeeds = listOf(
+            "bollywood romantic hits 2024 2025",
+            "shreya ghoshal vishal mishra albums",
+            "atif aslam mohit chauhan albums",
+            "anuv jain aditya rikhari indie albums",
+            "sonu nigam kk evergreen bollywood"
+        )
         val q = when (lp.primaryLanguage) {
-            "Punjabi" -> "punjabi hit albums"
-            "English" -> "top pop albums"
+            "Punjabi" -> listOf("punjabi hit albums", "diljit karan aujla albums")[salt % 2]
+            "English" -> listOf("top pop albums", "billie eilish weeknd albums")[salt % 2]
             "Urdu" -> "coke studio atif albums"
             "Bhojpuri" -> "bhojpuri hit albums"
             "Tamil" -> "anirudh tamil albums"
             "Telugu" -> "telugu hit albums"
-            else -> "bollywood hit movie albums arijit pritam"
+            else -> hindiAlbumSeeds[salt % hindiAlbumSeeds.size]
         }
         if (!force) {
             val cachedAlb = loadCachedAlbumsIfFresh(q)
@@ -1802,16 +2096,31 @@ class NovaSpotifyMusicUi(
                 return
             }
         }
-        NovaMusicEngine.searchOnlineAlbums(activity, q, 1) { albums ->
-            val shown = albums.filter { !it.artworkUrl.isNullOrBlank() }.distinctBy { it.id }.take(8)
+        NovaMusicEngine.searchOnlineAlbums(activity, q, (salt % 2) + 1) { albums ->
+            // Enforce per-artist/composer cap so no single composer (e.g. Pritam) floods Featured Albums!
+            val seenArtists = HashSet<String>()
+            val shown = ArrayList<NovaAlbum>()
+            val overflow = ArrayList<NovaAlbum>()
+            for (alb in albums.filter { !it.artworkUrl.isNullOrBlank() && !NovaSpotifyTasteEngine.isArtistBlocked(it.artist) }.distinctBy { it.id }) {
+                val keys = NovaSpotifyTasteEngine.extractAllArtistKeys(alb.artist)
+                val duplicateArtist = keys.any { it in seenArtists }
+                if (!duplicateArtist) {
+                    shown.add(alb)
+                    keys.forEach { seenArtists.add(it) }
+                } else {
+                    overflow.add(alb)
+                }
+                if (shown.size >= 8) break
+            }
+            val finalAlbums = (shown + overflow).take(8)
             homeAlbumsRow.removeAllViews()
-            if (shown.isEmpty()) {
+            if (finalAlbums.isEmpty()) {
                 homeAlbumsSection.visibility = View.GONE
                 return@searchOnlineAlbums
             }
-            saveCachedAlbums(q, shown)
+            saveCachedAlbums(q, finalAlbums)
             homeAlbumsSection.visibility = View.VISIBLE
-            for (alb in shown) {
+            for (alb in finalAlbums) {
                 homeAlbumsRow.addView(buildStackedAlbumCard(alb, cardWidthDp = 144))
             }
         }
@@ -2544,7 +2853,9 @@ class NovaSpotifyMusicUi(
                 setOnClickListener {
                     // DIRECTLY PLAY THAT EXACT SONG — NEVER open search results!
                     NovaSpotifyTasteEngine.playSearchHistoryEntry(activity, entry) { msg ->
-                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        if (!msg.startsWith("Loading", true) && !msg.startsWith("Playing", true)) {
+                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -3119,7 +3430,9 @@ class NovaSpotifyMusicUi(
     private fun renderLibraryContent(force: Boolean = false) {
         val activeKey = libActiveCardKey
         val uPlSig = NovaSpotifyTasteEngine.getUserPlaylists(activity).joinToString(",") { "${it.id}:${it.name}:${it.tracks.size}" }
-        val sig = "$activeKey|${NovaSpotifyTasteEngine.getOwnerPlaylist().size}|${prefs.getLikedTracks().size}|${NovaSpotifyTasteEngine.getManualQueue().size}|${getLocalSongs().size}|${isOnlyMusicMode()}|$uPlSig"
+        val blkSig = "${NovaSpotifyTasteEngine.getBlockedSongs().size}:${NovaSpotifyTasteEngine.getBlockedArtists().size}:$blockedSubFilter"
+        val repSig = NovaSpotifyTasteEngine.getReplayMixEntries(activity, 20).size
+        val sig = "$activeKey|${NovaSpotifyTasteEngine.getOwnerPlaylist().size}|${prefs.getLikedTracks().size}|${NovaSpotifyTasteEngine.getManualQueue().size}|${getLocalSongs().size}|${isOnlyMusicMode()}|$uPlSig|$blkSig|$repSig"
         if (!force && sig == lastLibSig && libListContainer.childCount > 0) return
         lastLibSig = sig
         libListContainer.removeAllViews()
@@ -3162,24 +3475,28 @@ class NovaSpotifyMusicUi(
         val ownerCnt = NovaSpotifyTasteEngine.getOwnerPlaylist().size
         val likedCnt = prefs.getLikedTracks().size
         val queueCnt = NovaSpotifyTasteEngine.getManualQueue().size
+        val replayCnt = NovaSpotifyTasteEngine.getReplayMixEntries(activity, 20).size
         val offCnt = (prefs.getRecentTracks().filter { NovaMusicEngine.isTrackCachedOffline(activity, it) }.map { it.id } + getLocalSongs().map { it.id }).distinct().size
         val localCnt = getLocalSongs().size
+        val blockedCnt = NovaSpotifyTasteEngine.getTotalBlockedCount()
 
         data class LibCardSpec(val key: String, val title: String, val sub: String, val icon: String, val c1: String, val c2: String, val onTap: () -> Unit)
         val cards = listOf(
             LibCardSpec("OWNER", "Owner Playlist", "$ownerCnt curated picks", "crown", "#1DB954", "#0B3D1D") { libActiveCardKey = "OWNER"; renderLibraryContent() },
             LibCardSpec("LIKED", "Liked Songs", "$likedCnt saved songs", "heart", "#7C3AED", "#2E1065") { libActiveCardKey = "LIKED"; renderLibraryContent() },
-            LibCardSpec("QUEUE", "Up Next Queue", if (queueCnt > 0) "$queueCnt queued" else "Manage queue", "queue", "#0284C7", "#0C2D57") { libActiveCardKey = "QUEUE"; renderLibraryContent() },
+            LibCardSpec("REPLAY", "Your Replay Mix", if (replayCnt > 0) "$replayCnt on repeat" else "Cloud synced mix", "repeat", "#0284C7", "#0C2D57") { libActiveCardKey = "REPLAY"; renderLibraryContent() },
+            LibCardSpec("QUEUE", "Up Next Queue", if (queueCnt > 0) "$queueCnt queued" else "Manage queue", "queue", "#2563EB", "#172554") { libActiveCardKey = "QUEUE"; renderLibraryContent() },
             LibCardSpec("OFFLINE", "Offline Ready", "$offCnt available", "download", "#059669", "#064E3B") { libActiveCardKey = "OFFLINE"; renderLibraryContent() },
             LibCardSpec("LOCAL", "Phone Music", if (localCnt > 0) "$localCnt local files" else "Tap to scan", "headphones", "#EA580C", "#7C2D12") { requestLoadLocalSongs(); libActiveCardKey = "LOCAL"; renderLibraryContent() },
-            LibCardSpec("ROOMS", "Live Rooms", "Listen with friends", "rooms", "#E11D48", "#881337") { onOpenLiveRooms(0) }
+            LibCardSpec("ROOMS", "Live Rooms", "Listen with friends", "rooms", "#E11D48", "#881337") { onOpenLiveRooms(0) },
+            LibCardSpec("BLOCKED", "Blocked", if (blockedCnt > 0) "$blockedCnt blocked" else "Songs & singers", "ban", "#991B1B", "#3B0A0A") { libActiveCardKey = "BLOCKED"; renderLibraryContent() }
         )
 
         val grid = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
         }
-        for (r in 0 until 3) {
+        for (r in 0 until 4) {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(96)).apply {
@@ -3723,8 +4040,10 @@ class NovaSpotifyMusicUi(
         val title = when (key) {
             "OWNER" -> "Owner Playlist"
             "LIKED" -> "Liked Songs"
+            "REPLAY" -> "Your Replay Mix"
             "QUEUE" -> "Up Next Queue"
             "OFFLINE" -> "Offline Ready"
+            "BLOCKED" -> "Blocked Songs & Singers"
             else -> "Phone Music"
         }
 
@@ -3801,6 +4120,321 @@ class NovaSpotifyMusicUi(
                 else appendSpotifyRows(libListContainer, loc, libRowHolders, loc, fromSearch = false)
             }
             key == "QUEUE" -> renderEditableQueueInto(libListContainer)
+            key == "REPLAY" -> renderReplayCollectionInto(libListContainer)
+            key == "BLOCKED" -> renderBlockedCollectionInto(libListContainer)
+        }
+    }
+
+    private fun renderReplayCollectionInto(container: LinearLayout) {
+        val entries = NovaSpotifyTasteEngine.getReplayMixEntries(activity, 25)
+        if (entries.isEmpty()) {
+            addEmptyNote(container, "Listen to songs you love and Your Replay Mix will auto-sync to Cache + Cloud!")
+            return
+        }
+        val playAllBtn = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(SP_GREEN) }
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(8) }
+                setImageResource(R.drawable.ic_play)
+                setColorFilter(Color.BLACK)
+            })
+            addView(TextView(activity).apply {
+                text = "Play Replay Mix (${entries.size} Favorites + New)"
+                setTextColor(Color.BLACK)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+            })
+            setOnClickListener { NovaSpotifyTasteEngine.playReplayMix(activity) }
+        }
+        applySmoothSpring(playAllBtn, 0.95f)
+        container.addView(playAllBtn)
+
+        for (e in entries) {
+            val row = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#12141B"))
+                    setStroke(dp(1), Color.parseColor("#1838BDF8"))
+                }
+                setPadding(dp(8), dp(7), dp(10), dp(7))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7)
+                }
+                setOnClickListener { NovaSpotifyTasteEngine.playReplayMix(activity, e) }
+            }
+            val iv = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(11) }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            loadThumb(iv, e.artworkUrl.ifBlank { null }, 108, cornerDp = 9)
+            val tCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            tCol.addView(TextView(activity).apply {
+                text = e.title
+                setTextColor(if (NovaMusicEngine.currentTrack?.id == e.id) SP_GREEN else Color.WHITE)
+                textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            tCol.addView(TextView(activity).apply {
+                text = "${e.artist} • ${e.language}"
+                setTextColor(SP_SUB); textSize = 11.2f
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            val countPill = TextView(activity).apply {
+                text = "${e.playCount}x"
+                setTextColor(Color.parseColor("#7DD3FC"))
+                textSize = 10.5f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#2038BDF8"))
+                    setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                }
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+            }
+            row.addView(iv); row.addView(tCol); row.addView(countPill)
+            container.addView(row)
+        }
+    }
+
+    private fun renderBlockedCollectionInto(container: LinearLayout) {
+        val blockedSongs = NovaSpotifyTasteEngine.getBlockedSongs()
+        val blockedArtists = NovaSpotifyTasteEngine.getBlockedArtists()
+        val total = blockedSongs.size + blockedArtists.size
+
+        // Filter Chips: All | Songs | Singers + Unblock All button
+        val topCtrl = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        val chips = listOf(
+            "ALL" to "All ($total)",
+            "SONGS" to "Songs (${blockedSongs.size})",
+            "ARTISTS" to "Singers (${blockedArtists.size})"
+        )
+        for ((code, lbl) in chips) {
+            val active = blockedSubFilter == code
+            val chip = TextView(activity).apply {
+                text = lbl
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(if (active) Color.BLACK else Color.WHITE)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(if (active) Color.parseColor("#F87171") else SP_CARD_2)
+                }
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(7)
+                }
+                setOnClickListener {
+                    blockedSubFilter = code
+                    renderLibraryContent(force = true)
+                }
+            }
+            applySmoothSpring(chip, 0.92f)
+            topCtrl.addView(chip)
+        }
+        topCtrl.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        if (total > 0) {
+            val btnClearAll = TextView(activity).apply {
+                text = "Unblock All"
+                setTextColor(SP_GREEN)
+                textSize = 11.2f
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#201ED760"))
+                    setStroke(dp(1), Color.parseColor("#551ED760"))
+                }
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnClickListener {
+                    AlertDialog.Builder(activity)
+                        .setTitle("Unblock Everything?")
+                        .setMessage("All ${blockedSongs.size} songs and ${blockedArtists.size} singers will be unblocked.")
+                        .setPositiveButton("Unblock All") { _, _ ->
+                            NovaSpotifyTasteEngine.clearAllBlocked(activity)
+                            renderLibraryContent(force = true)
+                            loadFreshHomeFeed(reset = true, bypassCache = true)
+                            NovaMotionEngine.showGlassToast(activity, "All blocked items removed", SP_GREEN, bottomClearanceDp = 120)
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            applySmoothSpring(btnClearAll, 0.92f)
+            topCtrl.addView(btnClearAll)
+        }
+        container.addView(topCtrl)
+
+        if (total == 0) {
+            val emptyCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(SP_CARD)
+                    setStroke(dp(1), Color.parseColor("#18FFFFFF"))
+                }
+                setPadding(dp(18), dp(26), dp(18), dp(26))
+            }
+            emptyCard.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(10) }
+                setImageDrawable(glyph("ban", SP_SUB))
+            })
+            emptyCard.addView(TextView(activity).apply {
+                text = "Nothing Blocked Yet"
+                setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
+            })
+            emptyCard.addView(TextView(activity).apply {
+                text = "Tap the 3-dots menu on any song to Block a Song or Block a Singer. Blocked items sync to Cloud and can be unblocked here anytime."
+                setTextColor(SP_SUB); textSize = 12f; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
+            })
+            container.addView(emptyCard)
+            return
+        }
+
+        // 1. Blocked Singers Section
+        if ((blockedSubFilter == "ALL" || blockedSubFilter == "ARTISTS") && blockedArtists.isNotEmpty()) {
+            container.addView(TextView(activity).apply {
+                text = "BLOCKED SINGERS (${blockedArtists.size})"
+                setTextColor(Color.parseColor("#FCA5A5"))
+                textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+                setPadding(dp(4), dp(4), 0, dp(8))
+            })
+            for (art in blockedArtists) {
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(Color.parseColor("#181318"))
+                        setStroke(dp(1), Color.parseColor("#33EF4444"))
+                    }
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                }
+                val ivArt = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(11) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_CARD_2) }
+                    setImageDrawable(glyph("artist", Color.parseColor("#FCA5A5")))
+                }
+                clipCircle(ivArt)
+                if (art.artworkUrl.isNotBlank()) {
+                    loadThumb(ivArt, art.artworkUrl, 100)
+                } else {
+                    NovaMusicEngine.fetchArtistPhotoUrl(activity, art.displayName) { url ->
+                        if (!url.isNullOrBlank() && !activity.isFinishing && !activity.isDestroyed) {
+                            loadThumb(ivArt, url, 100)
+                        }
+                    }
+                }
+                val col = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                }
+                col.addView(TextView(activity).apply {
+                    text = art.displayName
+                    setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                col.addView(TextView(activity).apply {
+                    text = "Blocked Singer • Hidden from feed & radio"
+                    setTextColor(SP_SUB); textSize = 10.8f; maxLines = 1
+                })
+                val btnUnblk = TextView(activity).apply {
+                    text = "Unblock"
+                    setTextColor(Color.BLACK); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(SP_GREEN) }
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    setOnClickListener {
+                        NovaMotionEngine.snapDelete(activity, row, SP_GREEN) {
+                            NovaSpotifyTasteEngine.unblockArtist(activity, art.key)
+                            renderLibraryContent(force = true)
+                            NovaMotionEngine.showGlassToast(activity, "Unblocked ${art.displayName}", SP_GREEN, bottomClearanceDp = 120)
+                        }
+                    }
+                }
+                applySmoothSpring(btnUnblk, 0.90f)
+                row.addView(ivArt); row.addView(col); row.addView(btnUnblk)
+                container.addView(row)
+            }
+        }
+
+        // 2. Blocked Songs Section
+        if ((blockedSubFilter == "ALL" || blockedSubFilter == "SONGS") && blockedSongs.isNotEmpty()) {
+            container.addView(TextView(activity).apply {
+                text = "BLOCKED SONGS (${blockedSongs.size})"
+                setTextColor(Color.parseColor("#FCA5A5"))
+                textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+                setPadding(dp(4), dp(8), 0, dp(8))
+            })
+            for (song in blockedSongs) {
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(Color.parseColor("#14151D"))
+                        setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                    }
+                    setPadding(dp(9), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(7)
+                    }
+                }
+                val iv = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(11) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                loadThumb(iv, song.artworkUrl.ifBlank { null }, 100, cornerDp = 8)
+                val col = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                }
+                col.addView(TextView(activity).apply {
+                    text = song.title
+                    setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                col.addView(TextView(activity).apply {
+                    text = song.artist
+                    setTextColor(SP_SUB); textSize = 11.2f
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                val btnUnblk = TextView(activity).apply {
+                    text = "Unblock"
+                    setTextColor(Color.BLACK); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(SP_GREEN) }
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    setOnClickListener {
+                        NovaMotionEngine.snapDelete(activity, row, SP_GREEN) {
+                            NovaSpotifyTasteEngine.unblockSong(activity, song.id)
+                            renderLibraryContent(force = true)
+                            NovaMotionEngine.showGlassToast(activity, "Unblocked ${song.title}", SP_GREEN, bottomClearanceDp = 120)
+                        }
+                    }
+                }
+                applySmoothSpring(btnUnblk, 0.90f)
+                row.addView(iv); row.addView(col); row.addView(btnUnblk)
+                container.addView(row)
+            }
         }
     }
 
@@ -3890,7 +4524,9 @@ class NovaSpotifyMusicUi(
                 }
                 setOnClickListener {
                     NovaSpotifyTasteEngine.playOwnerPlaylistEntry(activity, e) { msg ->
-                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        if (!msg.startsWith("Loading", true) && !msg.startsWith("Playing", true)) {
+                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -4878,14 +5514,13 @@ class NovaSpotifyMusicUi(
         val blocked = NovaSpotifyTasteEngine.getBlockedCount()
         val ctrlRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         val btnUnblock = TextView(activity).apply {
-            text = "Unblock Hidden ($blocked)"; setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(SP_CARD); setStroke(dp(1), Color.parseColor("#1CFFFFFF")) }
+            text = "Blocked List ($blocked)"; setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(SP_CARD); setStroke(dp(1), Color.parseColor("#33F87171")) }
             setPadding(dp(12), dp(12), dp(12), dp(12))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
             setOnClickListener {
-                NovaSpotifyTasteEngine.clearBlockedTracks(activity)
-                renderProfileTastePage()
-                Toast.makeText(activity, "Hidden songs cleared", Toast.LENGTH_SHORT).show()
+                libActiveCardKey = "BLOCKED"
+                switchSubPage(2)
             }
         }
         val btnReset = TextView(activity).apply {
@@ -5507,6 +6142,8 @@ class NovaSpotifyMusicUi(
                         if (fromSearch) NovaSpotifyTasteEngine.addSearchSongHistory(activity, track)
                         if (NovaMusicEngine.currentTrack?.id == track.id) {
                             NovaMusicEngine.togglePlayPause(activity)
+                        } else if (fromSearch) {
+                            NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, track)
                         } else {
                             NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue)
                         }
@@ -5526,6 +6163,8 @@ class NovaSpotifyMusicUi(
                         if (fromSearch) NovaSpotifyTasteEngine.addSearchSongHistory(activity, track)
                         if (NovaMusicEngine.currentTrack?.id == track.id) {
                             NovaMusicEngine.togglePlayPause(activity)
+                        } else if (fromSearch) {
+                            NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, track)
                         } else {
                             NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue)
                         }
@@ -6676,9 +7315,35 @@ class NovaSpotifyMusicUi(
                 Toast.makeText(activity, "Pinned to Owner Playlist!", Toast.LENGTH_SHORT).show()
             }
         }
-        addMenuAction("ban", "Less Like This", Color.parseColor("#F87171")) {
-            NovaSpotifyTasteEngine.recordLessLikeThis(activity, track)
-            Toast.makeText(activity, "Hidden & Taste tuned!", Toast.LENGTH_SHORT).show()
+        addMenuAction("ban", "Block Song", Color.parseColor("#F87171")) {
+            NovaSpotifyTasteEngine.blockSong(activity, track)
+            NovaMotionEngine.showGlassToast(
+                activity = activity,
+                message = "Blocked: ${track.title}",
+                accentColor = Color.parseColor("#F87171"),
+                bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
+                undoLabel = "Manage"
+            ) {
+                libActiveCardKey = "BLOCKED"
+                switchSubPage(2)
+            }
+        }
+        val primarySingerForBlock = NovaSpotifyTasteEngine.getPrimaryDisplayArtist(track.artist)
+        if (primarySingerForBlock.isNotBlank() && !primarySingerForBlock.equals("Local Audio", true) && !primarySingerForBlock.equals("JioSaavn Stream", true)) {
+            addMenuAction("ban", "Block Singer • $primarySingerForBlock", Color.parseColor("#FB923C")) {
+                NovaSpotifyTasteEngine.blockArtist(activity, primarySingerForBlock, track.artworkUrl ?: "")
+                loadFreshHomeFeed(reset = true, bypassCache = true)
+                NovaMotionEngine.showGlassToast(
+                    activity = activity,
+                    message = "Blocked singer: $primarySingerForBlock",
+                    accentColor = Color.parseColor("#FB923C"),
+                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
+                    undoLabel = "Manage"
+                ) {
+                    libActiveCardKey = "BLOCKED"
+                    switchSubPage(2)
+                }
+            }
         }
         if (!track.isLocal) {
             addMenuAction("download", "Save MP3", Color.parseColor("#7DD3FC")) {
@@ -8118,6 +8783,25 @@ class NovaSpotifyMusicUi(
         private var lastY = 0f
         private var horizontalLocked = false
         private var elasticPullY = 0f
+        private var ptrEnabled = false
+        private var ptrThresholdPx = 0f
+        private var ptrReadyTriggered = false
+        private var ptrOnPull: ((Float, Boolean) -> Unit)? = null
+        private var ptrOnTrigger: (() -> Unit)? = null
+        private var ptrOnCancel: (() -> Unit)? = null
+
+        fun enablePullToRefresh(
+            thresholdPx: Float,
+            onPull: (Float, Boolean) -> Unit,
+            onTrigger: () -> Unit,
+            onCancelPull: () -> Unit
+        ) {
+            ptrEnabled = true
+            ptrThresholdPx = thresholdPx.coerceAtLeast(dp(56).toFloat())
+            ptrOnPull = onPull
+            ptrOnTrigger = onTrigger
+            ptrOnCancel = onCancelPull
+        }
 
         init {
             isSmoothScrollingEnabled = true
@@ -8227,12 +8911,28 @@ class NovaSpotifyMusicUi(
                             if (pullingTop || pullingBottom) {
                                 val nextPull = elasticPullY + dyStep * 0.42f
                                 if ((pullingTop && nextPull >= 0f) || (pullingBottom && nextPull <= 0f)) {
-                                    elasticPullY = nextPull.coerceIn(-maxPullPx * 2.2f, maxPullPx * 2.2f)
+                                    val cap = if (ptrEnabled && pullingTop) maxPullPx * 2.6f else maxPullPx * 2.2f
+                                    elasticPullY = nextPull.coerceIn(-maxPullPx * 2.2f, cap)
                                     val damped = (kotlin.math.atan((elasticPullY / maxPullPx).toDouble()).toFloat() * (2f / Math.PI.toFloat())) * maxPullPx
                                     child.translationY = damped
+                                    if (ptrEnabled && pullingTop) {
+                                        val prog = (elasticPullY / ptrThresholdPx).coerceIn(0f, 1.35f)
+                                        val isReady = elasticPullY >= ptrThresholdPx
+                                        if (isReady && !ptrReadyTriggered) {
+                                            ptrReadyTriggered = true
+                                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                        } else if (!isReady) {
+                                            ptrReadyTriggered = false
+                                        }
+                                        ptrOnPull?.invoke(prog, isReady)
+                                    }
                                 } else {
                                     elasticPullY = 0f
                                     child.translationY = 0f
+                                    if (ptrEnabled) {
+                                        ptrReadyTriggered = false
+                                        ptrOnCancel?.invoke()
+                                    }
                                 }
                             }
                         }
@@ -8244,8 +8944,15 @@ class NovaSpotifyMusicUi(
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     horizontalLocked = false
+                    val shouldTriggerPtr = ptrEnabled && ev.actionMasked == MotionEvent.ACTION_UP && elasticPullY >= ptrThresholdPx
+                    ptrReadyTriggered = false
                     releaseWaveRow()
                     releaseElasticOverscroll()
+                    if (shouldTriggerPtr) {
+                        ptrOnTrigger?.invoke()
+                    } else if (ptrEnabled) {
+                        ptrOnCancel?.invoke()
+                    }
                 }
             }
             return super.dispatchTouchEvent(ev)
@@ -8456,6 +9163,201 @@ class NovaSpotifyMusicUi(
                 unitSweepShader.setLocalMatrix(sweepMatrix)
                 sweepBorderPaint.alpha = beamAlpha
                 canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, sweepBorderPaint)
+            }
+        }
+    }
+
+    // ================= CUSTOM 144HZ ANIMATED PULL-TO-REFRESH ORB (VINYL DISC + SOUNDWAVE PULSE) =================
+
+    private inner class NovaPullRefreshOrbView(ctx: Context) : LinearLayout(ctx) {
+        private val iconView: RefreshPulseIconView
+        private val labelTv: TextView
+        private val cardBg: GradientDrawable
+
+        init {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            cardBg = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#F2141926"), Color.parseColor("#F50C1018"))
+            ).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), Color.parseColor("#551ED760"))
+            }
+            background = cardBg
+            elevation = dp(10).toFloat()
+            setPadding(dp(10), dp(7), dp(14), dp(7))
+
+            iconView = RefreshPulseIconView(ctx).apply {
+                layoutParams = LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(9) }
+            }
+            labelTv = TextView(ctx).apply {
+                text = "Pull to refresh"
+                setTextColor(Color.WHITE)
+                textSize = 11.8f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.03f
+            }
+            addView(iconView)
+            addView(labelTv)
+        }
+
+        fun setPullState(progress: Float, ready: Boolean) {
+            iconView.setPullProgress(progress, ready)
+            labelTv.text = if (ready) "Release for fresh mix" else "Pull to refresh"
+            labelTv.setTextColor(if (ready) SP_GREEN else Color.parseColor("#E2E8F0"))
+            cardBg.setStroke(dp(1), if (ready) SP_GREEN else Color.parseColor("#447DD3FC"))
+        }
+
+        fun setRefreshing(active: Boolean) {
+            iconView.setRefreshing(active)
+            if (active) {
+                labelTv.text = "Refreshing mix..."
+                labelTv.setTextColor(SP_GREEN)
+                cardBg.setStroke(dp(1), SP_GREEN)
+            }
+        }
+
+        private inner class RefreshPulseIconView(c: Context) : View(c) {
+            private var pullProgress = 0f
+            private var isReady = false
+            private var refreshing = false
+            private var spinPhase = 0f
+            private var anim: ValueAnimator? = null
+
+            private val ringTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = dp(2).toFloat()
+                color = Color.argb(44, 255, 255, 255)
+            }
+            private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeWidth = dp(2).toFloat() * 1.15f
+                color = Color.parseColor("#7DD3FC")
+            }
+            private val discFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.parseColor("#1D2333")
+            }
+            private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.WHITE
+            }
+            private val noteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = dp(2).toFloat() * 0.9f
+                color = Color.WHITE
+            }
+            private val arcRect = RectF()
+            private val barRect = RectF()
+            private val notePath = Path()
+
+            fun setPullProgress(progress: Float, ready: Boolean) {
+                if (refreshing) return
+                pullProgress = progress.coerceIn(0f, 1.35f)
+                isReady = ready
+                arcPaint.color = if (ready) SP_GREEN else Color.parseColor("#7DD3FC")
+                invalidate()
+            }
+
+            fun setRefreshing(active: Boolean) {
+                refreshing = active
+                if (active) {
+                    arcPaint.color = SP_GREEN
+                    startSpin()
+                } else {
+                    stopSpin()
+                }
+                invalidate()
+            }
+
+            private fun startSpin() {
+                if (anim != null || !isAttachedToWindow) return
+                anim = ValueAnimator.ofFloat(0f, 360f).apply {
+                    duration = 880L
+                    repeatCount = ValueAnimator.INFINITE
+                    interpolator = LinearInterpolator()
+                    addUpdateListener { a ->
+                        spinPhase = a.animatedValue as Float
+                        postInvalidateOnAnimation()
+                    }
+                    start()
+                }
+            }
+
+            private fun stopSpin() {
+                anim?.cancel()
+                anim = null
+            }
+
+            override fun onAttachedToWindow() {
+                super.onAttachedToWindow()
+                if (refreshing) startSpin()
+            }
+
+            override fun onDetachedFromWindow() {
+                stopSpin()
+                super.onDetachedFromWindow()
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val w = width.toFloat()
+                val h = height.toFloat()
+                val s = minOf(w, h)
+                if (s <= 4f) return
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val pad = dp(2).toFloat() * 1.25f
+                val r = (s * 0.5f) - pad
+
+                canvas.drawCircle(cx, cy, r - dp(2).toFloat(), discFill)
+                canvas.drawCircle(cx, cy, r, ringTrack)
+                arcRect.set(cx - r, cy - r, cx + r, cy + r)
+
+                if (refreshing) {
+                    // Spinning dual emerald-sky orbital arc + live dancing equalizer bars inside!
+                    val wave = kotlin.math.sin(Math.toRadians((spinPhase * 2f).toDouble())).toFloat()
+                    canvas.drawArc(arcRect, spinPhase - 90f, 175f + wave * 35f, false, arcPaint)
+
+                    val barW = s * 0.095f
+                    val gap = s * 0.065f
+                    val totalW = barW * 3f + gap * 2f
+                    val startX = cx - totalW * 0.5f
+                    val maxH = s * 0.40f
+                    glyphPaint.color = SP_GREEN
+                    for (i in 0..2) {
+                        val f = 0.38f + 0.62f * kotlin.math.abs(kotlin.math.sin(Math.toRadians((spinPhase * 1.8f + i * 58f).toDouble()))).toFloat()
+                        val bh = (maxH * f).coerceAtLeast(barW)
+                        val x = startX + i * (barW + gap)
+                        barRect.set(x, cy - bh * 0.5f, x + barW, cy + bh * 0.5f)
+                        canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, glyphPaint)
+                    }
+                } else {
+                    // Interactive pull arc sweep + rotating music note vinyl icon!
+                    val sweep = (pullProgress.coerceIn(0f, 1f) * 355f)
+                    canvas.drawArc(arcRect, -90f + pullProgress * 60f, sweep, false, arcPaint)
+
+                    canvas.save()
+                    canvas.rotate(pullProgress * 300f, cx, cy)
+                    val sc = s / 28f
+                    canvas.translate(cx - 12f * sc, cy - 12f * sc)
+                    canvas.scale(sc, sc)
+                    val fg = if (isReady) SP_GREEN else Color.WHITE
+                    noteStroke.color = fg
+                    glyphPaint.color = fg
+                    notePath.reset()
+                    notePath.moveTo(9.8f, 16.0f)
+                    notePath.lineTo(9.8f, 7.6f)
+                    notePath.lineTo(17.2f, 6.0f)
+                    notePath.lineTo(17.2f, 14.2f)
+                    canvas.drawPath(notePath, noteStroke)
+                    canvas.drawCircle(8.0f, 16.2f, 2.0f, glyphPaint)
+                    canvas.drawCircle(15.4f, 14.4f, 2.0f, glyphPaint)
+                    canvas.restore()
+                }
             }
         }
     }

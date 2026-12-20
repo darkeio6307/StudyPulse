@@ -85,7 +85,8 @@ data class NovaAiLyricsResult(
     val matchedSongLabel: String = "",
     val modelUsed: String = "",
     val fromCache: Boolean = false,
-    val statusNote: String = ""
+    val statusNote: String = "",
+    val matchedSongUnavailable: Boolean = false
 )
 
 data class NovaUnifiedSearchResult(
@@ -95,7 +96,8 @@ data class NovaUnifiedSearchResult(
     val matchedSongLabel: String = "",
     val modelUsed: String = "",
     val fromCache: Boolean = false,
-    val statusNote: String = ""
+    val statusNote: String = "",
+    val matchedSongUnavailable: Boolean = false
 )
 
 /**
@@ -3240,24 +3242,34 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
                 forceStrictOfficial = true
             )
 
-            // STRICT TITLE MATCH GUARD: Only pin tracks whose title ACTUALLY matches the verified song!
-            val targetSongNorm = normalizeTitleKey(songName)
-            val targetSongTokens = extractDistinctiveFoldedTokens(songName)
+            // STRICT TITLE MATCH GUARD: NEVER pin a different/alternative song (like Tum Hi Ho) if the exact matched song isn't in JioSaavn!
+            fun matchesTargetTitleStrictly(trackTitle: String, expectedSong: String): Boolean {
+                val expNorm = normalizeTitleKey(expectedSong)
+                val trkNorm = normalizeTitleKey(trackTitle)
+                if (expNorm.length >= 3 && trkNorm.length >= 3) {
+                    if (trkNorm == expNorm) return true
+                    val minLen = minOf(expNorm.length, trkNorm.length)
+                    if (minLen >= 4 && (trkNorm.contains(expNorm) || expNorm.contains(trkNorm))) return true
+                }
+                val expTokens = extractDistinctiveFoldedTokens(expectedSong)
+                if (expTokens.isEmpty()) return false
+                val (mCnt, mRatio) = computePhoneticTokenOverlap(expTokens, trackTitle)
+                return if (expTokens.size == 1) {
+                    expTokens[0].length >= 4 && mCnt == 1
+                } else {
+                    mCnt >= 2 && mRatio >= 0.70
+                }
+            }
+
             val strictlyMatchedPrimary = rankedPrimary.filter { trk ->
-                val tn = normalizeTitleKey(trk.title)
-                if (targetSongNorm.length >= 3 && (tn == targetSongNorm || tn.contains(targetSongNorm) || targetSongNorm.contains(tn))) {
-                    true
-                } else if (targetSongTokens.isNotEmpty()) {
-                    val (mCnt, mRatio) = computePhoneticTokenOverlap(targetSongTokens, trk.title)
-                    (targetSongTokens.size == 1 && mCnt == 1) || (mCnt >= 2 && mRatio >= 0.60)
-                } else false
+                matchesTargetTitleStrictly(trk.title, songName)
             }
 
             val finalAiTracks = LinkedHashMap<String, NovaTrack>()
-            val topExact = strictlyMatchedPrimary.ifEmpty { rankedPrimary.take(1) }
-            for (t in topExact.take(2)) finalAiTracks[t.id] = t
+            // ZERO fake fallback! Only add genuinely matching tracks of the exact verified song!
+            for (t in strictlyMatchedPrimary.take(2)) finalAiTracks[t.id] = t
 
-            // Optional 2nd AI suggestion if model offered an alternate match
+            // Optional 2nd AI suggestion ONLY if its title ALSO strictly matches the alternate song!
             for ((altSong, altArtist) in resolved.alts.take(1)) {
                 val altHits = searchOnlineSync(mirrors, "$altSong ${extractPrimaryArtist(altArtist)}".trim(), 6, 1)
                 val bestAlt = rankAndFilterTracksForQuality(
@@ -3267,7 +3279,7 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
                     targetSong = altSong,
                     targetArtist = extractPrimaryArtist(altArtist),
                     forceStrictOfficial = true
-                ).firstOrNull()
+                ).firstOrNull { matchesTargetTitleStrictly(it.title, altSong) }
                 if (bestAlt != null && !finalAiTracks.containsKey(bestAlt.id)) {
                     finalAiTracks[bestAlt.id] = bestAlt
                 }
@@ -3278,13 +3290,15 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
                 if (primaryArtist.isNotBlank()) append(" • ").append(primaryArtist)
                 else if (movieName.isNotBlank()) append(" • ").append(movieName)
             }
+            val unavailableFlag = finalAiTracks.isEmpty() && songName.isNotBlank()
             val resultObj = NovaAiLyricsResult(
                 tracks = finalAiTracks.values.toList(),
                 resolvedByAi = usedAiEngine,
                 matchedSongLabel = label,
                 modelUsed = resolved.modelUsed,
                 fromCache = fromCache,
-                statusNote = statusNote
+                statusNote = if (unavailableFlag) "CATALOG_UNAVAILABLE" else statusNote,
+                matchedSongUnavailable = unavailableFlag
             )
             mainHandler.post { onAiLyricsReady(resultObj) }
         }
@@ -3360,21 +3374,25 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
             }
 
             // 2. Remaining JioSaavn Direct Results BELOW (deduplicated!)
-            for (t in directList) {
-                if (merged.containsKey(t.id)) continue
-                val nk = normalizeTitleKey(t.title)
-                if (nk.length >= 3 && aiTitleKeys.contains(nk)) continue
-                merged[t.id] = t
+            // If AI verified the exact song but it's unavailable in catalog, do NOT show unrelated random songs as false results!
+            if (!aiRes.matchedSongUnavailable) {
+                for (t in directList) {
+                    if (merged.containsKey(t.id)) continue
+                    val nk = normalizeTitleKey(t.title)
+                    if (nk.length >= 3 && aiTitleKeys.contains(nk)) continue
+                    merged[t.id] = t
+                }
             }
 
             val finalObj = NovaUnifiedSearchResult(
                 tracks = merged.values.toList(),
                 aiTrackIds = aiIds,
-                resolvedByAi = aiRes.resolvedByAi && aiIds.isNotEmpty(),
+                resolvedByAi = aiRes.resolvedByAi && (aiIds.isNotEmpty() || aiRes.matchedSongUnavailable),
                 matchedSongLabel = aiRes.matchedSongLabel,
                 modelUsed = aiRes.modelUsed,
                 fromCache = aiRes.fromCache,
-                statusNote = aiRes.statusNote
+                statusNote = aiRes.statusNote,
+                matchedSongUnavailable = aiRes.matchedSongUnavailable
             )
             mainHandler.post { onResult(finalObj) }
         }

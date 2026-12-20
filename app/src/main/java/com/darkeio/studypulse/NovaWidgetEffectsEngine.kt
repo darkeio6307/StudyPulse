@@ -133,6 +133,34 @@ object NovaWidgetEffectsEngine {
         val done: Boolean
     )
 
+    data class WidgetColorOverride(
+        val enabled: Boolean = false,
+        val useCustom: Boolean = false,
+        val isGradient: Boolean = true,
+        val primaryHex: String = "#F8FAFC",
+        val secondaryHex: String = "#EF4444",
+        val paletteId: String = "nothing_os",
+        val glassOpacityPct: Int = 99,
+        val glowPct: Int = 70,
+        val borderOpacityPct: Int = 82
+    )
+
+    private val activeWidgetScopeTL = ThreadLocal<String?>()
+
+    fun getActiveScopedWidgetKey(): String? = activeWidgetScopeTL.get()
+
+    fun <T> withWidgetScope(ctx: Context, widgetKey: String?, block: () -> T): T {
+        val prev = activeWidgetScopeTL.get()
+        activeWidgetScopeTL.set(widgetKey)
+        LiquidGlassWidgetPainter.syncWinterFlags(ctx, widgetKey)
+        return try {
+            block()
+        } finally {
+            activeWidgetScopeTL.set(prev)
+            LiquidGlassWidgetPainter.syncWinterFlags(ctx, prev)
+        }
+    }
+
     val COLOR_SWATCHES = listOf(
         "#F8FAFC" to "Nothing White",
         "#EF4444" to "Nothing Red",
@@ -241,7 +269,7 @@ object NovaWidgetEffectsEngine {
         return out
     }
 
-    fun saveRoutineTasks(ctx: Context, list: List<RoutineTaskItem>) {
+    fun saveRoutineTasks(ctx: Context, list: List<RoutineTaskItem>, sync: Boolean = false) {
         val arr = JSONArray()
         list.take(6).forEach {
             arr.put(JSONObject().apply {
@@ -250,16 +278,109 @@ object NovaWidgetEffectsEngine {
                 put("d", it.done)
             })
         }
-        metaPrefs(ctx).edit().putString("routine_tasks_json", arr.toString()).apply()
+        val ed = metaPrefs(ctx).edit().putString("routine_tasks_json", arr.toString())
+        if (sync) ed.commit() else ed.apply()
     }
 
-    fun toggleRoutineTaskAt(ctx: Context, index: Int) {
+    fun toggleRoutineTaskAt(ctx: Context, index: Int, sync: Boolean = false) {
         val list = getRoutineTasks(ctx)
         if (index in list.indices) {
             val old = list[index]
             list[index] = old.copy(done = !old.done)
-            saveRoutineTasks(ctx, list)
+            saveRoutineTasks(ctx, list, sync = sync)
         }
+    }
+
+    /**
+     * Ticks the next undone task among the 4 visible rows on the 2x2 Routine Checklist widget,
+     * and cleanly resets all 4 rows when all are completed. Commits synchronously so instant
+     * Home Screen re-renders NEVER read stale state!
+     */
+    fun toggleNextVisibleRoutineTask(ctx: Context): Int {
+        val list = getRoutineTasks(ctx)
+        if (list.isEmpty()) return -1
+        val visibleLimit = minOf(4, list.size)
+        var targetIdx = -1
+        for (i in 0 until visibleLimit) {
+            if (!list[i].done) {
+                targetIdx = i
+                break
+            }
+        }
+        if (targetIdx >= 0) {
+            list[targetIdx] = list[targetIdx].copy(done = true)
+            saveRoutineTasks(ctx, list, sync = true)
+            return targetIdx
+        } else {
+            val reset = list.mapIndexed { idx, it -> if (idx < visibleLimit) it.copy(done = false) else it }
+            saveRoutineTasks(ctx, reset, sync = true)
+            return -1
+        }
+    }
+
+    // ================= PER-WIDGET INDEPENDENT CUSTOM COLOR STORE =================
+
+    fun getWidgetColorOverride(ctx: Context, widgetKey: String?): WidgetColorOverride {
+        if (widgetKey.isNullOrBlank()) return WidgetColorOverride(enabled = false)
+        val raw = metaPrefs(ctx).getString("wcol_$widgetKey", null) ?: return WidgetColorOverride(enabled = false)
+        return try {
+            val o = JSONObject(raw)
+            WidgetColorOverride(
+                enabled = o.optBoolean("en", false),
+                useCustom = o.optBoolean("uc", false),
+                isGradient = o.optBoolean("gr", true),
+                primaryHex = o.optString("c1", "#F8FAFC"),
+                secondaryHex = o.optString("c2", "#EF4444"),
+                paletteId = o.optString("pal", "nothing_os"),
+                glassOpacityPct = o.optInt("op", 99).coerceIn(45, 100),
+                glowPct = o.optInt("gl", 70).coerceIn(0, 100),
+                borderOpacityPct = o.optInt("bd", 82).coerceIn(0, 100)
+            )
+        } catch (_: Throwable) {
+            WidgetColorOverride(enabled = false)
+        }
+    }
+
+    fun hasCustomWidgetColor(ctx: Context, widgetKey: String?): Boolean {
+        return getWidgetColorOverride(ctx, widgetKey).enabled
+    }
+
+    fun saveWidgetColorOverride(ctx: Context, widgetKey: String, ov: WidgetColorOverride) {
+        if (widgetKey.isBlank()) return
+        val json = JSONObject().apply {
+            put("en", ov.enabled)
+            put("uc", ov.useCustom)
+            put("gr", ov.isGradient)
+            put("c1", ov.primaryHex)
+            put("c2", ov.secondaryHex)
+            put("pal", ov.paletteId)
+            put("op", ov.glassOpacityPct.coerceIn(45, 100))
+            put("gl", ov.glowPct.coerceIn(0, 100))
+            put("bd", ov.borderOpacityPct.coerceIn(0, 100))
+        }.toString()
+        metaPrefs(ctx).edit()
+            .putString("wcol_$widgetKey", json)
+            .putLong("wcol_ver", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun clearWidgetColorOverride(ctx: Context, widgetKey: String) {
+        if (widgetKey.isBlank()) return
+        metaPrefs(ctx).edit()
+            .remove("wcol_$widgetKey")
+            .putLong("wcol_ver", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun getPerWidgetColorVersion(ctx: Context): Long =
+        metaPrefs(ctx).getLong("wcol_ver", 0L)
+
+    fun getWidgetColorPreviewDot(ctx: Context, widgetKey: String): Int? {
+        val ov = getWidgetColorOverride(ctx, widgetKey)
+        if (!ov.enabled) return null
+        val pal = getPaletteById(ov.paletteId)
+        return if (ov.useCustom) parseColorSafe(ov.primaryHex, Color.parseColor("#38BDF8"))
+        else parseColorSafe(pal.c2Hex, Color.parseColor("#EF4444"))
     }
 
     fun getActiveEffectId(ctx: Context): String {
@@ -302,7 +423,7 @@ object NovaWidgetEffectsEngine {
         return PALETTES.firstOrNull { it.id == id } ?: PALETTES.first()
     }
 
-    fun getWidgetColorConfig(ctx: Context): WidgetColorConfig {
+    fun getGlobalWidgetColorConfig(ctx: Context): WidgetColorConfig {
         val p = prefs(ctx)
         val palId = p.getString("palette_id", "nothing_os") ?: "nothing_os"
         val pal = getPaletteById(palId)
@@ -316,6 +437,25 @@ object NovaWidgetEffectsEngine {
             borderOpacityPct = p.getInt("border_opacity_pct", 82).coerceIn(0, 100),
             snowIntensityPct = p.getInt("snow_intensity_pct", 90).coerceIn(25, 100),
             surfaceStyle = p.getString("surface_style", "frosted") ?: "frosted",
+            paletteId = pal.id
+        )
+    }
+
+    fun getWidgetColorConfig(ctx: Context, explicitWidgetKey: String? = null): WidgetColorConfig {
+        val base = getGlobalWidgetColorConfig(ctx)
+        val scopeKey = explicitWidgetKey ?: activeWidgetScopeTL.get()
+        if (scopeKey.isNullOrBlank()) return base
+        val ov = getWidgetColorOverride(ctx, scopeKey)
+        if (!ov.enabled) return base
+        val pal = getPaletteById(ov.paletteId)
+        return base.copy(
+            useCustom = ov.useCustom,
+            isGradient = ov.isGradient,
+            primaryHex = if (ov.useCustom) ov.primaryHex else pal.c1Hex,
+            secondaryHex = if (ov.useCustom) ov.secondaryHex else pal.c2Hex,
+            glassOpacityPct = ov.glassOpacityPct.coerceIn(45, 100),
+            glowPct = ov.glowPct.coerceIn(0, 100),
+            borderOpacityPct = ov.borderOpacityPct.coerceIn(0, 100),
             paletteId = pal.id
         )
     }
@@ -1223,7 +1363,7 @@ object NovaWidgetEffectsEngine {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
 
-        var cfg = getWidgetColorConfig(activity)
+        var cfg = getGlobalWidgetColorConfig(activity)
         var selectedEffectId = getActiveEffectId(activity)
         val userName = WidgetRefreshHelper.resolveFullUserName(activity, PrefsManager(activity))
 
@@ -1690,5 +1830,237 @@ object NovaWidgetEffectsEngine {
 
         refreshStudioUi()
         return card
+    }
+
+    // ================= PER-WIDGET CUSTOM COLOR STUDIO DIALOG (ANY WIDGET, INDEPENDENT COLOR!) =================
+
+    fun showPerWidgetColorDialog(
+        activity: Activity,
+        widgetKey: String,
+        widgetTitle: String,
+        onSaved: () -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+
+        val globalCfg = getGlobalWidgetColorConfig(activity)
+        val existing = getWidgetColorOverride(activity, widgetKey)
+        var ov = if (existing.enabled) existing else WidgetColorOverride(
+            enabled = true,
+            useCustom = globalCfg.useCustom,
+            isGradient = globalCfg.isGradient,
+            primaryHex = globalCfg.primaryHex,
+            secondaryHex = globalCfg.secondaryHex,
+            paletteId = globalCfg.paletteId,
+            glassOpacityPct = globalCfg.glassOpacityPct,
+            glowPct = globalCfg.glowPct,
+            borderOpacityPct = globalCfg.borderOpacityPct
+        )
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B0F19"))
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+        }
+
+        val livePrev = WidgetEffectPreviewView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(112)).apply { bottomMargin = dp(12) }
+            previewEffectId = getActiveEffectId(activity)
+            previewPlayerName = widgetTitle.take(20)
+            previewRankCode = "CLR"
+        }
+        root.addView(livePrev)
+
+        root.addView(TextView(activity).apply {
+            text = "QUICK PALETTES (THIS WIDGET ONLY)"
+            setTextColor(Color.parseColor("#FDE047")); textSize = 9.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(2), 0, 0, dp(6))
+        })
+
+        val palRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val palBtns = LinkedHashMap<String, TextView>()
+        for (pal in PALETTES) {
+            val tv = TextView(activity).apply {
+                text = pal.label; textSize = 10f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(11), dp(7), dp(11), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+            }
+            palBtns[pal.id] = tv
+            palRow.addView(tv)
+        }
+        root.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            addView(palRow)
+        })
+
+        val modeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#141926")); setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+            }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        val btnSolid = TextView(activity).apply {
+            text = "1 COLOUR"; textSize = 10f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            setPadding(dp(8), dp(7), dp(8), dp(7)); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnGrad = TextView(activity).apply {
+            text = "2-COLOUR GRADIENT"; textSize = 10f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            setPadding(dp(8), dp(7), dp(8), dp(7)); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        modeRow.addView(btnSolid); modeRow.addView(btnGrad)
+        root.addView(modeRow)
+
+        val lblC1 = TextView(activity).apply {
+            setTextColor(Color.parseColor("#7DD3FC")); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(2), 0, 0, dp(5))
+        }
+        val rowC1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(lblC1)
+        root.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            addView(rowC1)
+        })
+
+        val lblC2 = TextView(activity).apply {
+            setTextColor(Color.parseColor("#FDE047")); textSize = 9.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(2), 0, 0, dp(5))
+        }
+        val rowC2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val scrollC2 = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            addView(rowC2)
+        }
+        root.addView(lblC2); root.addView(scrollC2)
+
+        val lblDark = TextView(activity).apply { text = "Card Darkness: ${ov.glassOpacityPct}%"; setTextColor(Color.WHITE); textSize = 11f }
+        val sbDark = SeekBar(activity).apply { max = 55; progress = (ov.glassOpacityPct - 45).coerceIn(0, 55) }
+        val lblGlow = TextView(activity).apply { text = "Glow: ${ov.glowPct}%"; setTextColor(Color.parseColor("#CBD5E1")); textSize = 11f; setPadding(0, dp(4), 0, 0) }
+        val sbGlow = SeekBar(activity).apply { max = 100; progress = ov.glowPct.coerceIn(0, 100) }
+        val lblRim = TextView(activity).apply { text = "Border Rim: ${ov.borderOpacityPct}%"; setTextColor(Color.parseColor("#CBD5E1")); textSize = 11f; setPadding(0, dp(4), 0, 0) }
+        val sbRim = SeekBar(activity).apply { max = 100; progress = ov.borderOpacityPct.coerceIn(0, 100) }
+        root.addView(lblDark); root.addView(sbDark); root.addView(lblGlow); root.addView(sbGlow); root.addView(lblRim); root.addView(sbRim)
+
+        lateinit var syncDialogUi: () -> Unit
+
+        fun fillRow(box: LinearLayout, selHex: String, isSecond: Boolean) {
+            box.removeAllViews()
+            box.addView(TextView(activity).apply {
+                text = "WHEEL"; setTextColor(Color.WHITE); textSize = 9.2f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(54), dp(32)).apply { marginEnd = dp(7) }
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#EF4444"), Color.parseColor("#FACC15"), Color.parseColor("#22C55E"), Color.parseColor("#38BDF8"), Color.parseColor("#A855F7"))
+                ).apply { cornerRadius = dp(16).toFloat(); setStroke(dp(1), Color.WHITE) }
+                setOnClickListener {
+                    showColorWheelPickerDialog(activity, if (isSecond) "Pick Accent 2" else "Pick Colour 1", selHex) { hex ->
+                        ov = if (isSecond) ov.copy(enabled = true, useCustom = true, secondaryHex = hex)
+                        else ov.copy(enabled = true, useCustom = true, primaryHex = hex)
+                        syncDialogUi()
+                    }
+                }
+            })
+            for ((hex, _) in COLOR_SWATCHES) {
+                val sel = ov.useCustom && hex.equals(selHex, ignoreCase = true)
+                box.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(7) }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(Color.parseColor(hex))
+                        setStroke(dp(if (sel) 3 else 1), if (sel) Color.WHITE else Color.parseColor("#55FFFFFF"))
+                    }
+                    setOnClickListener {
+                        ov = if (isSecond) ov.copy(enabled = true, useCustom = true, secondaryHex = hex)
+                        else ov.copy(enabled = true, useCustom = true, primaryHex = hex)
+                        syncDialogUi()
+                    }
+                })
+            }
+        }
+
+        syncDialogUi = {
+            for (pal in PALETTES) {
+                val tv = palBtns[pal.id] ?: continue
+                val sel = !ov.useCustom && ov.paletteId == pal.id
+                val c1 = Color.parseColor(pal.c1Hex); val c2 = Color.parseColor(pal.c2Hex)
+                tv.setTextColor(if (sel) contrastTextOn(c1) else Color.WHITE)
+                tv.background = if (sel) {
+                    GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(c1, c2)).apply { cornerRadius = dp(11).toFloat() }
+                } else {
+                    GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#161B28")); setStroke(dp(1), Color.parseColor("#30FFFFFF")) }
+                }
+            }
+            btnSolid.setTextColor(if (!ov.isGradient) Color.parseColor("#04060A") else Color.parseColor("#CBD5E1"))
+            btnSolid.background = if (!ov.isGradient) GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#38BDF8")) } else null
+            btnGrad.setTextColor(if (ov.isGradient) Color.parseColor("#04060A") else Color.parseColor("#CBD5E1"))
+            btnGrad.background = if (ov.isGradient) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#818CF8"))).apply { cornerRadius = dp(9).toFloat() } else null
+
+            lblC1.text = if (ov.isGradient) "COLOUR 1 (${ov.primaryHex})" else "SOLID COLOUR (${ov.primaryHex})"
+            lblC2.text = "COLOUR 2 (${ov.secondaryHex})"
+            lblC2.visibility = if (ov.isGradient) View.VISIBLE else View.GONE
+            scrollC2.visibility = if (ov.isGradient) View.VISIBLE else View.GONE
+            fillRow(rowC1, ov.primaryHex, false)
+            if (ov.isGradient) fillRow(rowC2, ov.secondaryHex, true)
+
+            val pal = getPaletteById(ov.paletteId)
+            livePrev.previewColorConfig = globalCfg.copy(
+                useCustom = ov.useCustom,
+                isGradient = ov.isGradient,
+                primaryHex = if (ov.useCustom) ov.primaryHex else pal.c1Hex,
+                secondaryHex = if (ov.useCustom) ov.secondaryHex else pal.c2Hex,
+                paletteId = pal.id,
+                glassOpacityPct = ov.glassOpacityPct,
+                glowPct = ov.glowPct,
+                borderOpacityPct = ov.borderOpacityPct
+            )
+        }
+
+        for (pal in PALETTES) {
+            palBtns[pal.id]?.setOnClickListener {
+                ov = ov.copy(enabled = true, useCustom = false, isGradient = true, paletteId = pal.id, primaryHex = pal.c1Hex, secondaryHex = pal.c2Hex)
+                syncDialogUi()
+            }
+        }
+        btnSolid.setOnClickListener { ov = ov.copy(enabled = true, useCustom = true, isGradient = false); syncDialogUi() }
+        btnGrad.setOnClickListener { ov = ov.copy(enabled = true, useCustom = true, isGradient = true); syncDialogUi() }
+        sbDark.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { ov = ov.copy(enabled = true, glassOpacityPct = (45 + p).coerceIn(45, 100)); lblDark.text = "Card Darkness: ${ov.glassOpacityPct}%"; syncDialogUi() }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        sbGlow.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { ov = ov.copy(enabled = true, glowPct = p.coerceIn(0, 100)); lblGlow.text = "Glow: ${ov.glowPct}%"; syncDialogUi() }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        sbRim.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { ov = ov.copy(enabled = true, borderOpacityPct = p.coerceIn(0, 100)); lblRim.text = "Border Rim: ${ov.borderOpacityPct}%"; syncDialogUi() }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+
+        syncDialogUi()
+        val scroll = android.widget.ScrollView(activity).apply { addView(root) }
+        AlertDialog.Builder(activity)
+            .setTitle("Color: $widgetTitle")
+            .setView(scroll)
+            .setPositiveButton("Save Custom Color") { _, _ ->
+                saveWidgetColorOverride(activity, widgetKey, ov.copy(enabled = true))
+                onSaved()
+                Toast.makeText(activity, "Custom color saved for $widgetTitle!", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Reset to Global") { _, _ ->
+                clearWidgetColorOverride(activity, widgetKey)
+                onSaved()
+                Toast.makeText(activity, "$widgetTitle now uses Global Theme", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 }

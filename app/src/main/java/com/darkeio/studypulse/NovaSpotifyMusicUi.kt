@@ -14,12 +14,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.SweepGradient
 import android.graphics.Typeface
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.Drawable
@@ -119,6 +121,9 @@ class NovaSpotifyMusicUi(
     private val SP_GREEN = Color.parseColor("#1ED760")
     private val SP_SUB = Color.parseColor("#9DA3B4")
     private val SP_BAR = Color.parseColor("#F70B0C10")
+    private val AI_CARD_BG = Color.parseColor("#11141D")
+    private val AI_GOLD = Color.parseColor("#D4AF37")
+    private val AI_GOLD_TEXT = Color.parseColor("#E8CC6F")
     private val NOVA_WAVE_ROW_TAG = "nova_wave_row"
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -188,8 +193,12 @@ class NovaSpotifyMusicUi(
     private lateinit var btnSearchAction: FrameLayout
     private lateinit var ivSearchActionIcon: ImageView
     private var searchActionIsClear = false
-    private lateinit var lyricsMatchBanner: LinearLayout
+    private lateinit var devanagariHintCard: LinearLayout
+    private var devanagariHintDismissed = false
+    private lateinit var lyricsMatchBanner: GoldenSweepCardLayout
     private lateinit var tvLyricsMatchLabel: TextView
+    private lateinit var aiInfoBackdrop: FrameLayout
+    private lateinit var aiInfoSheetCard: LinearLayout
     private lateinit var voiceBackdrop: FrameLayout
     private lateinit var voiceSheetCard: LinearLayout
     private lateinit var voiceWaveView: NovaVoiceWaveView
@@ -708,6 +717,7 @@ class NovaSpotifyMusicUi(
         buildEditableQueueSheet(topSafe)
         buildSmokedSelectorSheet()
         buildArtistInfoSheet()
+        buildAiInfoSheet()
         buildVoiceSearchSheet()
         buildAnchoredGlassPopupLayer()
 
@@ -715,6 +725,7 @@ class NovaSpotifyMusicUi(
         parentFrame.addView(queueBackdrop)
         parentFrame.addView(selectorBackdrop)
         parentFrame.addView(artistBackdrop)
+        parentFrame.addView(aiInfoBackdrop)
         parentFrame.addView(voiceBackdrop)
         parentFrame.addView(popupBackdrop)
 
@@ -796,6 +807,7 @@ class NovaSpotifyMusicUi(
     fun isAnyLayerOpen(): Boolean {
         if (!::rootOverlay.isInitialized) return false
         return popupBackdrop.visibility == View.VISIBLE ||
+            aiInfoBackdrop.visibility == View.VISIBLE ||
             voiceBackdrop.visibility == View.VISIBLE ||
             selectorBackdrop.visibility == View.VISIBLE ||
             queueBackdrop.visibility == View.VISIBLE ||
@@ -870,6 +882,10 @@ class NovaSpotifyMusicUi(
         if (!::rootOverlay.isInitialized) return false
         if (popupBackdrop.visibility == View.VISIBLE) {
             dismissGlassPopup()
+            return true
+        }
+        if (aiInfoBackdrop.visibility == View.VISIBLE) {
+            closeAiInfoSheet()
             return true
         }
         if (voiceBackdrop.visibility == View.VISIBLE) {
@@ -1910,33 +1926,60 @@ class NovaSpotifyMusicUi(
         val apiBtn = TextView(activity).apply {
             text = "API"
             setTextColor(Color.parseColor("#0B0C10"))
-            textSize = 11f
+            textSize = 10.8f
             setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
                 setColor(Color.parseColor("#FACC15"))
             }
-            setPadding(dp(11), dp(6), dp(11), dp(6))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(8)
+            }
             visibility = if (NovaCloudHub.isCurrentUserAdmin()) View.VISIBLE else View.GONE
             setOnClickListener { onOpenApiDialog() }
         }
         btnSearchApiAdmin = apiBtn
+
+        val aiInfoTopBtn = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(AI_CARD_BG)
+                setStroke(dp(1), AI_GOLD)
+            }
+            setPadding(dp(11), dp(6), dp(12), dp(6))
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) }
+                setImageDrawable(glyph("ai_sparkle", AI_GOLD))
+            })
+            addView(TextView(activity).apply {
+                text = "AI"
+                setTextColor(AI_GOLD_TEXT)
+                textSize = 11.8f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.05f
+            })
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                openAiInfoSheet()
+            }
+        }
+        applySmoothSpring(aiInfoTopBtn, 0.90f)
         headRow.addView(apiBtn)
+        headRow.addView(aiInfoTopBtn)
         col.addView(headRow)
 
-        val searchPillBgIdle = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.parseColor("#1D202A"), Color.parseColor("#161820"))
-        ).apply {
+        val searchPillBgIdle = GradientDrawable().apply {
             cornerRadius = dp(16).toFloat()
-            setStroke(dp(1), Color.parseColor("#30FFFFFF"))
+            setColor(AI_CARD_BG)
+            setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
         }
-        val searchPillBgFocused = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.parseColor("#212633"), Color.parseColor("#181C26"))
-        ).apply {
+        val searchPillBgFocused = GradientDrawable().apply {
             cornerRadius = dp(16).toFloat()
-            setStroke(dp(1), Color.parseColor("#AA1ED760"))
+            setColor(Color.parseColor("#141824"))
+            setStroke(dp(1), AI_GOLD)
         }
         val searchPill = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1949,18 +1992,18 @@ class NovaSpotifyMusicUi(
         }
         searchPill.addView(ImageView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) }
-            setImageDrawable(glyph("search", SP_GREEN))
+            setImageDrawable(glyph("search", SP_SUB))
         })
         ivSearchActionIcon = ImageView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
-            setImageDrawable(glyph("mic", SP_GREEN))
+            setImageDrawable(glyph("mic", AI_GOLD))
         }
         btnSearchAction = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(2) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#201ED760"))
-                setStroke(dp(1), Color.parseColor("#3E1ED760"))
+                setColor(Color.parseColor("#1AFFFFFF"))
+                setStroke(dp(1), AI_GOLD)
             }
             addView(ivSearchActionIcon)
             setOnClickListener {
@@ -1977,8 +2020,8 @@ class NovaSpotifyMusicUi(
         fun morphSearchActionIcon(toClear: Boolean) {
             if (searchActionIsClear == toClear) return
             searchActionIsClear = toClear
-            val targetBgColor = if (toClear) Color.parseColor("#22FFFFFF") else Color.parseColor("#201ED760")
-            val targetStrokeColor = if (toClear) Color.parseColor("#30FFFFFF") else Color.parseColor("#3E1ED760")
+            val targetBgColor = if (toClear) Color.parseColor("#22FFFFFF") else Color.parseColor("#1AFFFFFF")
+            val targetStrokeColor = if (toClear) Color.parseColor("#32FFFFFF") else AI_GOLD
             (btnSearchAction.background as? GradientDrawable)?.apply {
                 setColor(targetBgColor)
                 setStroke(dp(1), targetStrokeColor)
@@ -1992,7 +2035,7 @@ class NovaSpotifyMusicUi(
                 .setInterpolator(DecelerateInterpolator())
                 .withEndAction {
                     ivSearchActionIcon.setImageDrawable(
-                        glyph(if (toClear) "close" else "mic", if (toClear) Color.WHITE else SP_GREEN)
+                        glyph(if (toClear) "close" else "mic", if (toClear) Color.WHITE else AI_GOLD)
                     )
                     ivSearchActionIcon.rotation = if (toClear) -75f else 75f
                     ivSearchActionIcon.animate()
@@ -2009,7 +2052,7 @@ class NovaSpotifyMusicUi(
         etSearch = EditText(activity).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             background = null
-            hint = "Search songs, artists, lyrics..."
+            hint = "Search songs, artists, Hinglish lyrics..."
             setHintTextColor(Color.parseColor("#7D8597"))
             setTextColor(Color.WHITE)
             textSize = 14f
@@ -2028,8 +2071,20 @@ class NovaSpotifyMusicUi(
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
                     val empty = s.isNullOrBlank()
+                    val hasDevanagari = !empty && s!!.any { it in '\u0900'..'\u097F' }
                     morphSearchActionIcon(toClear = !empty)
+                    if (hasDevanagari && !devanagariHintDismissed) {
+                        if (devanagariHintCard.visibility != View.VISIBLE) {
+                            devanagariHintCard.visibility = View.VISIBLE
+                            devanagariHintCard.alpha = 0f
+                            devanagariHintCard.animate().alpha(1f).setDuration(150L).start()
+                        }
+                    } else if (!hasDevanagari) {
+                        devanagariHintCard.visibility = View.GONE
+                    }
                     if (empty) {
+                        devanagariHintDismissed = false
+                        devanagariHintCard.visibility = View.GONE
                         activeSearchQuery = ""
                         hasMoreSearch = false
                         isFetchingSearch = false
@@ -2051,25 +2106,65 @@ class NovaSpotifyMusicUi(
         searchPill.addView(btnSearchAction)
         col.addView(searchPill)
 
-        lyricsMatchBanner = LinearLayout(activity).apply {
+        // Clean Hinglish Tip Box (appears ONLY if user types Devanagari Hindi!)
+        devanagariHintCard = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#241ED760"), Color.parseColor("#E6141822"))
-            ).apply {
+            background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.parseColor("#441ED760"))
+                setColor(AI_CARD_BG)
+                setStroke(dp(1), AI_GOLD)
             }
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setPadding(dp(12), dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+        }
+        devanagariHintCard.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginEnd = dp(10) }
+            setImageDrawable(glyph("info", AI_GOLD))
+        })
+        val hinglishNoticeFull = "बेहतर और सटीक रिज़ल्ट के लिए कृपया Hinglish (जैसे: Tum Hi Ho) में लिखें।"
+        val hinglishNoticeSpan = SpannableString(hinglishNoticeFull).apply {
+            val hIdx = hinglishNoticeFull.indexOf("Hinglish")
+            if (hIdx >= 0) {
+                setSpan(ForegroundColorSpan(AI_GOLD_TEXT), hIdx, hIdx + "Hinglish".length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        devanagariHintCard.addView(TextView(activity).apply {
+            text = hinglishNoticeSpan
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 11.8f
+            setLineSpacing(dp(2).toFloat(), 1.12f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        })
+        devanagariHintCard.addView(FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                setImageDrawable(glyph("close", SP_SUB))
+            })
+            setOnClickListener {
+                devanagariHintDismissed = true
+                devanagariHintCard.visibility = View.GONE
+            }
+        })
+        col.addView(devanagariHintCard)
+
+        // Luxury Matte #11141D + Crisp 1px #D4AF37 Golden Border Banner (NO Glow, 4x Golden Sweep on arrival!)
+        lyricsMatchBanner = GoldenSweepCardLayout(activity, cornerRadiusPx = dp(14).toFloat(), playInitialSweep = true).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(10)
             }
         }
         lyricsMatchBanner.addView(ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(9) }
-            setImageDrawable(glyph("ai_sparkle", Color.parseColor("#6EE7B7")))
+            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(9) }
+            setImageDrawable(glyph("ai_sparkle", AI_GOLD))
         })
         tvLyricsMatchLabel = TextView(activity).apply {
             text = ""
@@ -2350,74 +2445,27 @@ class NovaSpotifyMusicUi(
 
     private fun showSplashSearchLoading(isAiLyricsMode: Boolean, isAlbums: Boolean) {
         searchLoadingBox.removeAllViews()
-        val accent = if (isAiLyricsMode) SP_GREEN else Color.parseColor("#38BDF8")
-        val secondary = if (isAiLyricsMode) Color.parseColor("#7DD3FC") else SP_GREEN
-
-        val splashCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#181D29"), Color.parseColor("#10131C"))
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.parseColor(if (isAiLyricsMode) "#381ED760" else "#26FFFFFF"))
-            }
-            setPadding(dp(20), dp(22), dp(20), dp(20))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4); bottomMargin = dp(10)
-            }
-        }
-
-        val orbWrap = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58)).apply { bottomMargin = dp(12) }
-        }
-        orbWrap.addView(NovaSpiralLoaderView(activity, primaryColor = accent, secondaryColor = secondary).apply {
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        })
-        if (isAiLyricsMode) {
-            orbWrap.addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                setImageDrawable(glyph("ai_sparkle", Color.parseColor("#A7F3D0")))
-            })
-        }
-        splashCard.addView(orbWrap)
-
-        splashCard.addView(TextView(activity).apply {
-            text = when {
-                isAlbums -> "Finding Albums..."
-                isAiLyricsMode -> "Matching Lyrics with AI..."
-                else -> "Finding Best Tracks..."
-            }
-            setTextColor(Color.WHITE)
-            textSize = 14.8f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        })
-        splashCard.addView(TextView(activity).apply {
-            text = when {
-                isAlbums -> "Loading HD album collections"
-                isAiLyricsMode -> "Checking live web lyrics & verifying exact song"
-                else -> "Filtering official studio quality"
-            }
-            setTextColor(SP_SUB)
-            textSize = 11.5f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, 0)
-        })
-
-        searchLoadingBox.addView(splashCard)
+        val accent = if (isAiLyricsMode) AI_GOLD else Color.parseColor("#38BDF8")
+        // Pure Splash Shimmer Skeleton (ZERO spinning circle, 0% lag!)
         searchLoadingBox.addView(
             buildSpiralLoadingScreen(
-                titleText = if (isAiLyricsMode) "AI + Catalog Sync" else "Preparing Results",
-                subtitleText = "Almost ready",
-                skeletonCount = 4,
+                titleText = when {
+                    isAlbums -> "Loading Albums"
+                    isAiLyricsMode -> "AI Lyrics Search"
+                    else -> "Searching Catalog"
+                },
+                subtitleText = when {
+                    isAlbums -> "Fetching HD collections..."
+                    isAiLyricsMode -> "Verifying exact official song..."
+                    else -> "Finding best tracks..."
+                },
+                skeletonCount = 5,
                 accentColor = accent
             )
         )
         searchLoadingBox.visibility = View.VISIBLE
         searchLoadingBox.alpha = 0f
-        searchLoadingBox.animate().alpha(1f).setDuration(140L).start()
+        searchLoadingBox.animate().alpha(1f).setDuration(130L).start()
     }
 
     private fun hideSplashSearchLoading() {
@@ -2506,7 +2554,7 @@ class NovaSpotifyMusicUi(
             return
         }
 
-        val handleSongsResult: (List<NovaTrack>, Set<String>, Boolean, String) -> Unit = { res, aiIds, resolvedByAi, matchedLbl ->
+        val handleSongsResult: (List<NovaTrack>, Set<String>, Boolean, String, Boolean) -> Unit = { res, aiIds, resolvedByAi, matchedLbl, songUnavailable ->
             if (activeSearchQuery == q && !searchModeAlbums) {
                 isFetchingSearch = false
                 if (pageNow == 1) {
@@ -2516,8 +2564,13 @@ class NovaSpotifyMusicUi(
                     searchResultsList.animate().alpha(1f).setDuration(165L).start()
                 }
                 if (pageNow == 1 && resolvedByAi && matchedLbl.isNotBlank()) {
-                    tvLyricsMatchLabel.text = "Verified AI Match  •  $matchedLbl"
+                    tvLyricsMatchLabel.text = if (songUnavailable) {
+                        "AI Match  •  $matchedLbl  (Unavailable)"
+                    } else {
+                        "Verified AI Match  •  $matchedLbl"
+                    }
                     lyricsMatchBanner.visibility = View.VISIBLE
+                    lyricsMatchBanner.restartGoldenSweep()
                 }
                 val existingIds = searchTracks.map { it.id }.toHashSet()
                 val clean = res.filterNot { !aiIds.contains(it.id) && NovaSpotifyTasteEngine.isJunkOrPoetryTrack(it) }
@@ -2543,12 +2596,36 @@ class NovaSpotifyMusicUi(
                     if (searchTracks.isEmpty()) {
                         tvSearchHeading.text = "Top Results (0)"
                         tvSearchLoader.visibility = View.GONE
-                        searchResultsList.addView(TextView(activity).apply {
-                            text = "No songs found. Try another line, song name or artist."
-                            setTextColor(SP_SUB)
-                            textSize = 13f
-                            setPadding(0, dp(14), 0, dp(14))
-                        })
+                        if (pageNow == 1 && songUnavailable && matchedLbl.isNotBlank()) {
+                            val unavailCard = GoldenSweepCardLayout(activity, cornerRadiusPx = dp(16).toFloat(), playInitialSweep = true).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(dp(15), dp(14), dp(15), dp(14))
+                                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                    topMargin = dp(6); bottomMargin = dp(10)
+                                }
+                            }
+                            unavailCard.addView(TextView(activity).apply {
+                                text = matchedLbl
+                                setTextColor(AI_GOLD_TEXT)
+                                textSize = 15f
+                                setTypeface(null, Typeface.BOLD)
+                            })
+                            unavailCard.addView(TextView(activity).apply {
+                                text = "AI ne ye exact gaana pehchan liya, lekin ye song abhi streaming catalog me available nahi hai. Koi galat alternative song nahi dikhaya gaya."
+                                setTextColor(SP_SUB)
+                                textSize = 12f
+                                setLineSpacing(dp(3).toFloat(), 1.15f)
+                                setPadding(0, dp(5), 0, 0)
+                            })
+                            searchResultsList.addView(unavailCard)
+                        } else {
+                            searchResultsList.addView(TextView(activity).apply {
+                                text = "No songs found. Try another Hinglish line, song name or artist."
+                                setTextColor(SP_SUB)
+                                textSize = 13f
+                                setPadding(0, dp(14), 0, dp(14))
+                            })
+                        }
                     } else {
                         tvSearchLoader.visibility = View.VISIBLE
                         tvSearchLoader.text = "All ${searchTracks.size} results loaded"
@@ -2567,13 +2644,14 @@ class NovaSpotifyMusicUi(
                     unified.tracks,
                     unified.aiTrackIds,
                     unified.resolvedByAi,
-                    unified.matchedSongLabel
+                    unified.matchedSongLabel,
+                    unified.matchedSongUnavailable
                 )
             }
         } else {
             NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, pageNow) { res ->
                 val ranked = NovaMusicEngine.rankAndFilterTracksForQuality(activity, res, q)
-                handleSongsResult(ranked, emptySet(), false, "")
+                handleSongsResult(ranked, emptySet(), false, "", false)
             }
         }
     }
@@ -5160,36 +5238,55 @@ class NovaSpotifyMusicUi(
                 setColor(
                     when {
                         isNow -> Color.parseColor("#1D1ED760")
-                        isAiPick -> Color.parseColor("#151C21")
+                        isAiPick -> AI_CARD_BG
                         else -> Color.parseColor("#12141B")
                     }
                 )
                 setStroke(
                     dp(1),
-                    Color.parseColor(
-                        when {
-                            isNow -> "#441ED760"
-                            isAiPick -> "#3C1ED760"
-                            else -> "#12FFFFFF"
-                        }
-                    )
+                    when {
+                        isAiPick -> Color.TRANSPARENT
+                        isNow -> Color.parseColor("#441ED760")
+                        else -> Color.parseColor("#12FFFFFF")
+                    }
                 )
             }
-            val row = LinearLayout(activity).apply {
-                tag = NOVA_WAVE_ROW_TAG
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rowBg
-                setPadding(dp(8), dp(7), dp(6), dp(7))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(6)
+            val row: LinearLayout = if (isAiPick) {
+                GoldenSweepCardLayout(activity, cornerRadiusPx = dp(14).toFloat(), playInitialSweep = true).apply {
+                    tag = NOVA_WAVE_ROW_TAG
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rowBg
+                    setPadding(dp(8), dp(8), dp(6), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(7)
+                    }
+                    setOnClickListener {
+                        if (fromSearch) NovaSpotifyTasteEngine.addSearchSongHistory(activity, track)
+                        if (NovaMusicEngine.currentTrack?.id == track.id) {
+                            NovaMusicEngine.togglePlayPause(activity)
+                        } else {
+                            NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue)
+                        }
+                    }
                 }
-                setOnClickListener {
-                    if (fromSearch) NovaSpotifyTasteEngine.addSearchSongHistory(activity, track)
-                    if (NovaMusicEngine.currentTrack?.id == track.id) {
-                        NovaMusicEngine.togglePlayPause(activity)
-                    } else {
-                        NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue)
+            } else {
+                LinearLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rowBg
+                    setPadding(dp(8), dp(7), dp(6), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(6)
+                    }
+                    setOnClickListener {
+                        if (fromSearch) NovaSpotifyTasteEngine.addSearchSongHistory(activity, track)
+                        if (NovaMusicEngine.currentTrack?.id == track.id) {
+                            NovaMusicEngine.togglePlayPause(activity)
+                        } else {
+                            NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue)
+                        }
                     }
                 }
             }
@@ -5274,26 +5371,25 @@ class NovaSpotifyMusicUi(
             row.addView(iv)
             row.addView(tCol)
             if (isAiPick) {
+                // Chokor (rounded square) Glass-Gray button — exact 32dp size as + & ⋮, crisp 1px #D4AF37 golden hairline, ZERO glow!
                 val aiRightBadge = FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(5) }
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.TL_BR,
-                        intArrayOf(Color.parseColor("#2B1ED760"), Color.parseColor("#2238BDF8"))
-                    ).apply {
-                        shape = GradientDrawable.OVAL
-                        setStroke(dp(1), Color.parseColor("#5C1ED760"))
+                    layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(5) }
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(9).toFloat()
+                        setColor(Color.parseColor("#1AFFFFFF"))
+                        setStroke(dp(1), AI_GOLD)
                     }
-                    addView(ImageView(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
-                        setImageDrawable(glyph("ai_sparkle", Color.parseColor("#86EFAC")))
+                    addView(TextView(activity).apply {
+                        text = "AI"
+                        setTextColor(AI_GOLD_TEXT)
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        letterSpacing = 0.04f
+                        gravity = Gravity.CENTER
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
                     })
                     setOnClickListener {
-                        NovaMotionEngine.showGlassToast(
-                            activity = activity,
-                            message = "AI Pick • Matched from Lyrics",
-                            accentColor = SP_GREEN,
-                            bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112
-                        )
+                        openAiInfoSheet()
                     }
                 }
                 applySmoothSpring(aiRightBadge, 0.85f)
@@ -5330,8 +5426,8 @@ class NovaSpotifyMusicUi(
                 h.titleTv.setTextColor(Color.WHITE)
                 h.eqBars.visibility = View.GONE
                 h.eqBars.isPlayingLive = false
-                h.rowBg.setColor(Color.parseColor(if (h.isAiPick) "#151C21" else "#12141B"))
-                h.rowBg.setStroke(dp(1), Color.parseColor(if (h.isAiPick) "#3C1ED760" else "#12FFFFFF"))
+                h.rowBg.setColor(if (h.isAiPick) AI_CARD_BG else Color.parseColor("#12141B"))
+                h.rowBg.setStroke(dp(1), if (h.isAiPick) Color.TRANSPARENT else Color.parseColor("#12FFFFFF"))
             }
         }
         if (activeId != null) {
@@ -5340,7 +5436,7 @@ class NovaSpotifyMusicUi(
                 h.eqBars.visibility = View.VISIBLE
                 h.eqBars.isPlayingLive = engPlaying
                 h.rowBg.setColor(Color.parseColor("#1D1ED760"))
-                h.rowBg.setStroke(dp(1), Color.parseColor("#441ED760"))
+                h.rowBg.setStroke(dp(1), if (h.isAiPick) Color.TRANSPARENT else Color.parseColor("#441ED760"))
             }
         }
     }
@@ -5557,7 +5653,249 @@ class NovaSpotifyMusicUi(
             artistSheetCard.translationY = 0f
         }.start()
     }
-    // ================= FLAGSHIP NOVAPULSE SMOKED-GLASS VOICE & LYRICS MIC SHEET =================
+    // ================= SMOOTH 60FPS DRAGGABLE UP/DOWN BOTTOM SHEET HELPER (0% LAG!) =================
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachDraggableBottomSheet(
+        sheetCard: View,
+        dragZone: View,
+        maxUpLiftDp: Int = 56,
+        onDismiss: () -> Unit
+    ) {
+        var downRawY = 0f
+        var startTransY = 0f
+        var downMs = 0L
+        var dragging = false
+        val slop = android.view.ViewConfiguration.get(activity).scaledTouchSlop
+        val maxUpPx = -dp(maxUpLiftDp).toFloat()
+        val dismissPx = dp(92).toFloat()
+
+        dragZone.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawY = ev.rawY
+                    startTransY = sheetCard.translationY
+                    downMs = System.currentTimeMillis()
+                    dragging = false
+                    sheetCard.animate().cancel()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.rawY - downRawY
+                    if (!dragging && kotlin.math.abs(dy) > slop * 0.6f) {
+                        dragging = true
+                    }
+                    if (dragging) {
+                        val rawNext = startTransY + dy
+                        sheetCard.translationY = if (rawNext < 0f) {
+                            // Smooth rubber-band upward lift
+                            (rawNext * 0.42f).coerceAtLeast(maxUpPx)
+                        } else {
+                            rawNext
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dy = ev.rawY - downRawY
+                    val dt = (System.currentTimeMillis() - downMs).coerceAtLeast(1L)
+                    val curY = sheetCard.translationY
+                    val fastDown = dy > dp(46) && dt < 240L
+                    if (curY > dismissPx || fastDown) {
+                        onDismiss()
+                    } else if (curY < -dp(26)) {
+                        // Gentle elevated snap-up position (user can pull up or slide back down!)
+                        sheetCard.animate()
+                            .translationY(-dp(28).toFloat())
+                            .setDuration(210L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
+                    } else {
+                        sheetCard.animate()
+                            .translationY(0f)
+                            .setDuration(220L)
+                            .setInterpolator(OvershootInterpolator(1.1f))
+                            .start()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    // ================= DRAGGABLE "ABOUT AI SEARCH" SHEET (OPENED FROM TOP-RIGHT [✦ AI] BUTTON) =================
+
+    private fun buildAiInfoSheet() {
+        aiInfoBackdrop = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.parseColor("#B0000000"))
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { closeAiInfoSheet() }
+        }
+
+        aiInfoSheetCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                val r = dp(26).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setColor(AI_CARD_BG)
+                setStroke(dp(1), AI_GOLD)
+            }
+            setPadding(dp(18), dp(10), dp(18), dp(24))
+            isClickable = true
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        }
+
+        val dragTopZone = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        dragTopZone.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(2); bottomMargin = dp(12)
+            }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#66D4AF37")) }
+        })
+
+        val headRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        headRow.addView(FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#1AFFFFFF"))
+                setStroke(dp(1), AI_GOLD)
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                setImageDrawable(glyph("ai_sparkle", AI_GOLD))
+            })
+        })
+        val titleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(activity).apply {
+            text = "NovaPulse AI Search"
+            setTextColor(Color.WHITE); textSize = 17.5f; setTypeface(null, Typeface.BOLD)
+        })
+        titleCol.addView(TextView(activity).apply {
+            text = "Live Web Verified  •  Lyrics to Exact Song"
+            setTextColor(AI_GOLD_TEXT); textSize = 11f; setTypeface(null, Typeface.BOLD)
+        })
+        val btnCloseAi = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_CARD_2) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                setImageDrawable(glyph("close", Color.WHITE))
+            })
+            setOnClickListener { closeAiInfoSheet() }
+        }
+        applySmoothSpring(btnCloseAi, 0.88f)
+        headRow.addView(titleCol)
+        headRow.addView(btnCloseAi)
+        dragTopZone.addView(headRow)
+        aiInfoSheetCard.addView(dragTopZone)
+
+        val infoPoints = listOf(
+            "1. Lyrics se Exact Gaana (5+ Words)" to "Gaane ki koi bhi line (mukhda ya beech ka antara) Hinglish me likho — AI live web aur lyrics verify karke asli official song sabse upar pin karta hai.",
+            "2. Hinglish = 100% Best Accuracy" to "Devanagari ke bajay Hinglish (jaise: Rang jaaun jo main haath lagaun) me search karne par sabse tez aur bilkul exact match milta hai.",
+            "3. Zero Fake Songs Guarantee" to "Agar AI ne gaana pehchan liya aur wo server par available nahi hai, toh koi galat alternative gaana nahi dikhaya jaata.",
+            "4. Smart Voice Search (Mic)" to "Mic daba kar koi bhi lyric line bolo — voice apne aap Hinglish me convert hokar AI Search chalata hai."
+        )
+        for ((pTitle, pDesc) in infoPoints) {
+            val itemCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(Color.parseColor("#161A26"))
+                    setStroke(dp(1), Color.parseColor("#33D4AF37"))
+                }
+                setPadding(dp(13), dp(10), dp(13), dp(10))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
+                }
+            }
+            itemCard.addView(TextView(activity).apply {
+                text = pTitle
+                setTextColor(AI_GOLD_TEXT); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+            })
+            itemCard.addView(TextView(activity).apply {
+                text = pDesc
+                setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.4f
+                setLineSpacing(dp(2).toFloat(), 1.15f)
+                setPadding(0, dp(3), 0, 0)
+            })
+            aiInfoSheetCard.addView(itemCard)
+        }
+
+        val btnTryExample = TextView(activity).apply {
+            text = "Try Example Hinglish Lyrics"
+            setTextColor(Color.parseColor("#0B0C10")); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(AI_GOLD)
+            }
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
+            }
+            setOnClickListener {
+                closeAiInfoSheet()
+                val demoLine = "Dil mera dekho na meri haisiyat pucho"
+                etSearch.setText(demoLine)
+                etSearch.setSelection(demoLine.length)
+                runSpotifySearch(demoLine)
+            }
+        }
+        applySmoothSpring(btnTryExample, 0.95f)
+        aiInfoSheetCard.addView(btnTryExample)
+
+        attachDraggableBottomSheet(aiInfoSheetCard, dragTopZone, maxUpLiftDp = 52) {
+            closeAiInfoSheet()
+        }
+        aiInfoBackdrop.addView(aiInfoSheetCard)
+    }
+
+    private fun openAiInfoSheet() {
+        aiInfoBackdrop.bringToFront()
+        aiInfoBackdrop.visibility = View.VISIBLE
+        aiInfoBackdrop.alpha = 0f
+        aiInfoBackdrop.animate().alpha(1f).setDuration(150L).start()
+        aiInfoSheetCard.translationY = dp(260).toFloat()
+        aiInfoSheetCard.animate().translationY(0f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    private fun closeAiInfoSheet() {
+        if (!::aiInfoBackdrop.isInitialized || aiInfoBackdrop.visibility != View.VISIBLE) return
+        aiInfoSheetCard.animate().translationY(dp(260).toFloat()).setDuration(155L).start()
+        aiInfoBackdrop.animate().alpha(0f).setDuration(160L).withEndAction {
+            aiInfoBackdrop.visibility = View.GONE
+            aiInfoSheetCard.translationY = 0f
+        }.start()
+    }
+
+    // ================= FLAGSHIP NOVAPULSE DRAGGABLE HINGLISH VOICE & LYRICS MIC SHEET =================
+
+    private fun ensureHinglishVoiceText(raw: String): String {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return ""
+        return if (clean.any { it in '\u0900'..'\u097F' }) {
+            NovaMusicEngine.transliterateDevanagariToLatin(clean).ifBlank { clean }
+        } else clean
+    }
 
     private fun buildVoiceSearchSheet() {
         voiceBackdrop = FrameLayout(activity).apply {
@@ -5572,15 +5910,13 @@ class NovaSpotifyMusicUi(
         voiceSheetCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#F7191E2A"), Color.parseColor("#FC0D1017"))
-            ).apply {
-                val r = dp(28).toFloat()
+            background = GradientDrawable().apply {
+                val r = dp(26).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setStroke(dp(1), Color.parseColor("#32FFFFFF"))
+                setColor(AI_CARD_BG)
+                setStroke(dp(1), AI_GOLD)
             }
-            setPadding(dp(20), dp(12), dp(20), dp(26))
+            setPadding(dp(20), dp(10), dp(20), dp(26))
             isClickable = true
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -5589,11 +5925,16 @@ class NovaSpotifyMusicUi(
             )
         }
 
-        voiceSheetCard.addView(View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12)
+        val voiceDragZone = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        voiceDragZone.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(2); bottomMargin = dp(12)
             }
-            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#44FFFFFF")) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#66D4AF37")) }
         })
 
         val head = LinearLayout(activity).apply {
@@ -5602,11 +5943,11 @@ class NovaSpotifyMusicUi(
         }
         tvVoiceStatusPill = TextView(activity).apply {
             text = "LISTENING"
-            setTextColor(SP_GREEN); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
+            setTextColor(AI_GOLD_TEXT); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#201ED760"))
-                setStroke(dp(1), Color.parseColor("#4D1ED760"))
+                setColor(Color.parseColor("#1AFFFFFF"))
+                setStroke(dp(1), AI_GOLD)
             }
             setPadding(dp(11), dp(5), dp(11), dp(5))
         }
@@ -5623,38 +5964,39 @@ class NovaSpotifyMusicUi(
         head.addView(tvVoiceStatusPill)
         head.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         head.addView(btnCloseV)
-        voiceSheetCard.addView(head)
+        voiceDragZone.addView(head)
 
-        voiceSheetCard.addView(TextView(activity).apply {
-            text = "Voice & Lyrics Search"
-            setTextColor(Color.WHITE); textSize = 20f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+        voiceDragZone.addView(TextView(activity).apply {
+            text = "Hinglish Voice Search"
+            setTextColor(Color.WHITE); textSize = 19.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             setPadding(0, dp(12), 0, dp(3))
         })
+        voiceSheetCard.addView(voiceDragZone)
 
         tvVoiceTranscript = TextView(activity).apply {
             text = "Say a song name, singer, or any lyric line..."
-            setTextColor(SP_SUB); textSize = 14f; gravity = Gravity.CENTER
+            setTextColor(SP_SUB); textSize = 13.8f; gravity = Gravity.CENTER
             maxLines = 3; ellipsize = TextUtils.TruncateAt.END
             setLineSpacing(dp(3).toFloat(), 1.12f)
-            setPadding(dp(10), dp(6), dp(10), dp(16))
+            setPadding(dp(10), dp(6), dp(10), dp(14))
         }
         voiceSheetCard.addView(tvVoiceTranscript)
 
-        voiceWaveView = NovaVoiceWaveView(activity, SP_GREEN).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(176), dp(42)).apply { bottomMargin = dp(18) }
+        voiceWaveView = NovaVoiceWaveView(activity, AI_GOLD).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(176), dp(40)).apply { bottomMargin = dp(16) }
         }
         voiceSheetCard.addView(voiceWaveView)
 
         ivVoiceOrbIcon = ImageView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER)
-            setImageDrawable(glyph("mic", Color.BLACK))
+            layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER)
+            setImageDrawable(glyph("mic", Color.parseColor("#0B0C10")))
         }
         voiceOrbBtn = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(72), dp(72)).apply { bottomMargin = dp(18) }
+            layoutParams = LinearLayout.LayoutParams(dp(68), dp(68)).apply { bottomMargin = dp(16) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(SP_GREEN)
-                setStroke(dp(3), Color.parseColor("#44FFFFFF"))
+                setColor(AI_GOLD)
+                setStroke(dp(2), Color.parseColor("#55FFFFFF"))
             }
             addView(ivVoiceOrbIcon)
             setOnClickListener {
@@ -5665,7 +6007,7 @@ class NovaSpotifyMusicUi(
                     tvVoiceStatusPill.setTextColor(SP_SUB)
                     tvVoiceTranscript.text = "Tap the mic to speak again"
                     (voiceOrbBtn.background as? GradientDrawable)?.setColor(SP_CARD_2)
-                    ivVoiceOrbIcon.setImageDrawable(glyph("mic", SP_GREEN))
+                    ivVoiceOrbIcon.setImageDrawable(glyph("mic", AI_GOLD))
                 } else {
                     startInAppSpeechListening()
                 }
@@ -5678,25 +6020,25 @@ class NovaSpotifyMusicUi(
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        val langSpecs = listOf("en-IN" to "Auto (Hi/En)", "hi-IN" to "Hindi", "en-US" to "English")
+        val langSpecs = listOf("en-IN" to "Hinglish (Best)", "en-US" to "English")
         val langViews = LinkedHashMap<String, TextView>()
         fun styleLangPills() {
             for ((loc, tv) in langViews) {
                 val sel = loc == voiceLangLocale
-                tv.setTextColor(if (sel) Color.BLACK else Color.parseColor("#CBD5E1"))
+                tv.setTextColor(if (sel) Color.parseColor("#0B0C10") else Color.parseColor("#CBD5E1"))
                 tv.background = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat()
-                    setColor(if (sel) SP_GREEN else SP_CARD_2)
-                    if (!sel) setStroke(dp(1), Color.parseColor("#1FFFFFFF"))
+                    setColor(if (sel) AI_GOLD else SP_CARD_2)
+                    if (!sel) setStroke(dp(1), Color.parseColor("#24FFFFFF"))
                 }
             }
         }
         for ((loc, lbl) in langSpecs) {
             val pill = TextView(activity).apply {
                 text = lbl; textSize = 11.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                setPadding(dp(13), dp(7), dp(13), dp(7))
+                setPadding(dp(14), dp(7), dp(14), dp(7))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(7)
+                    marginEnd = dp(8)
                 }
                 setOnClickListener {
                     voiceLangLocale = loc
@@ -5713,6 +6055,9 @@ class NovaSpotifyMusicUi(
         styleLangPills()
         voiceSheetCard.addView(langRow)
 
+        attachDraggableBottomSheet(voiceSheetCard, voiceDragZone, maxUpLiftDp = 48) {
+            closeVoiceSearchSheet()
+        }
         voiceBackdrop.addView(voiceSheetCard)
     }
 
@@ -5755,12 +6100,13 @@ class NovaSpotifyMusicUi(
     private fun startInAppSpeechListening() {
         stopAndReleaseVoiceRecognizer()
         voiceListening = true
+        if (voiceLangLocale == "hi-IN") voiceLangLocale = "en-IN"
         tvVoiceStatusPill.text = "LISTENING"
-        tvVoiceStatusPill.setTextColor(SP_GREEN)
+        tvVoiceStatusPill.setTextColor(AI_GOLD_TEXT)
         tvVoiceTranscript.text = "Say a song name, singer, or any lyric line..."
         tvVoiceTranscript.setTextColor(SP_SUB)
-        (voiceOrbBtn.background as? GradientDrawable)?.setColor(SP_GREEN)
-        ivVoiceOrbIcon.setImageDrawable(glyph("mic", Color.BLACK))
+        (voiceOrbBtn.background as? GradientDrawable)?.setColor(AI_GOLD)
+        ivVoiceOrbIcon.setImageDrawable(glyph("mic", Color.parseColor("#0B0C10")))
         voiceWaveView.setLevel(0.18f)
 
         try {
@@ -5769,7 +6115,7 @@ class NovaSpotifyMusicUi(
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     tvVoiceStatusPill.text = "SPEAK NOW"
-                    tvVoiceStatusPill.setTextColor(SP_GREEN)
+                    tvVoiceStatusPill.setTextColor(AI_GOLD_TEXT)
                 }
                 override fun onBeginningOfSpeech() {
                     tvVoiceStatusPill.text = "HEARING YOU"
@@ -5805,12 +6151,13 @@ class NovaSpotifyMusicUi(
                         else -> "Tap the mic button to speak again"
                     }
                     (voiceOrbBtn.background as? GradientDrawable)?.setColor(SP_CARD_2)
-                    ivVoiceOrbIcon.setImageDrawable(glyph("mic", SP_GREEN))
+                    ivVoiceOrbIcon.setImageDrawable(glyph("mic", AI_GOLD))
                 }
                 override fun onResults(results: Bundle?) {
                     voiceListening = false
-                    val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-                    if (!spoken.isNullOrBlank()) {
+                    val rawSpoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                    val spoken = ensureHinglishVoiceText(rawSpoken.orEmpty())
+                    if (spoken.isNotBlank()) {
                         tvVoiceTranscript.text = "\u201C$spoken\u201D"
                         tvVoiceTranscript.setTextColor(Color.WHITE)
                         mainHandler.postDelayed({
@@ -5823,8 +6170,9 @@ class NovaSpotifyMusicUi(
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
-                    val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-                    if (!part.isNullOrBlank()) {
+                    val rawPart = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                    val part = ensureHinglishVoiceText(rawPart.orEmpty())
+                    if (part.isNotBlank()) {
                         tvVoiceTranscript.text = "\u201C$part\u201D"
                         tvVoiceTranscript.setTextColor(Color.WHITE)
                     }
@@ -5847,7 +6195,7 @@ class NovaSpotifyMusicUi(
     }
 
     private fun applyVoiceResultAndSearch(spoken: String) {
-        val clean = spoken.trim()
+        val clean = ensureHinglishVoiceText(spoken)
         if (clean.isEmpty()) return
         if (subPage != 1) switchSubPage(1)
         etSearch.setText(clean)
@@ -7654,6 +8002,138 @@ class NovaSpotifyMusicUi(
         }
     }
 
+    // ================= CRISP 1PX GOLDEN BORDER CARD + 4-LOOP PERIMETER SWEEP (ZERO GLOW, 0% LAG!) =================
+
+    private inner class GoldenSweepCardLayout(
+        ctx: Context,
+        private val cornerRadiusPx: Float,
+        private val playInitialSweep: Boolean
+    ) : LinearLayout(ctx) {
+        private var sweepAngle = 0f
+        private var sweepActive = false
+        private var hasPlayedSweep = false
+        private var lastSweepFrameMs = 0L
+        private var sweepAnim: ValueAnimator? = null
+        private val borderRect = RectF()
+        private val sweepMatrix = Matrix()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = AI_CARD_BG
+        }
+        private val staticBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1.1f * d).coerceAtLeast(1.5f)
+            color = AI_GOLD
+        }
+        private val sweepBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1.45f * d).coerceAtLeast(2.0f)
+        }
+        private var cachedShaderW = -1
+        private var cachedShaderH = -1
+        private var sweepShader: SweepGradient? = null
+
+        init {
+            setWillNotDraw(false)
+        }
+
+        fun restartGoldenSweep() {
+            hasPlayedSweep = false
+            startGoldenSweepNow()
+        }
+
+        private fun startGoldenSweepNow() {
+            if (!isAttachedToWindow || visibility != VISIBLE) return
+            sweepAnim?.cancel()
+            sweepActive = true
+            hasPlayedSweep = true
+            sweepAnim = ValueAnimator.ofFloat(0f, 360f).apply {
+                duration = 720L
+                repeatCount = 3 // 4 full crisp sweeps around the border, then rests static (0% CPU!)
+                interpolator = LinearInterpolator()
+                addUpdateListener { a ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastSweepFrameMs >= 16L) {
+                        lastSweepFrameMs = now
+                        sweepAngle = a.animatedValue as Float
+                        invalidate()
+                    }
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        sweepActive = false
+                        sweepAnim = null
+                        invalidate()
+                    }
+                    override fun onAnimationCancel(animation: android.animation.Animator) {
+                        sweepActive = false
+                        sweepAnim = null
+                    }
+                })
+                start()
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (playInitialSweep && !hasPlayedSweep && visibility == VISIBLE) {
+                startGoldenSweepNow()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            sweepAnim?.cancel()
+            sweepAnim = null
+            sweepActive = false
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (background == null) {
+                val inset = staticBorderPaint.strokeWidth * 0.5f
+                borderRect.set(inset, inset, width - inset, height - inset)
+                canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, fillPaint)
+            }
+            super.onDraw(canvas)
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            val w = width
+            val h = height
+            if (w <= 4 || h <= 4) return
+            val inset = staticBorderPaint.strokeWidth * 0.55f
+            borderRect.set(inset, inset, w - inset, h - inset)
+
+            // Crisp 1px static golden border (#D4AF37, ZERO glow!)
+            canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, staticBorderPaint)
+
+            // Active travelling golden shimmer line (runs 4 loops on arrival, then turns completely off!)
+            if (sweepActive) {
+                if (sweepShader == null || cachedShaderW != w || cachedShaderH != h) {
+                    cachedShaderW = w
+                    cachedShaderH = h
+                    sweepShader = SweepGradient(
+                        w * 0.5f,
+                        h * 0.5f,
+                        intArrayOf(
+                            Color.TRANSPARENT,
+                            Color.parseColor("#55D4AF37"),
+                            Color.parseColor("#FFF4C2"),
+                            AI_GOLD,
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0.0f, 0.70f, 0.86f, 0.94f, 1.0f)
+                    )
+                    sweepBorderPaint.shader = sweepShader
+                }
+                sweepMatrix.setRotate(sweepAngle, w * 0.5f, h * 0.5f)
+                sweepShader?.setLocalMatrix(sweepMatrix)
+                canvas.drawRoundRect(borderRect, cornerRadiusPx, cornerRadiusPx, sweepBorderPaint)
+            }
+        }
+    }
+
     // ================= DUAL-RING GPU SPIRAL ORBITAL LOADER + SHIMMER SKELETON =================
 
     private class NovaSpiralLoaderView(
@@ -7835,8 +8315,8 @@ class NovaSpotifyMusicUi(
                 gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#13161E"))
-                    setStroke(dp(1), Color.parseColor("#10FFFFFF"))
+                    setColor(AI_CARD_BG)
+                    setStroke(dp(1), if (i == 0 && accentColor == AI_GOLD) Color.parseColor("#55D4AF37") else Color.parseColor("#14FFFFFF"))
                 }
                 setPadding(dp(9), dp(8), dp(10), dp(8))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -7921,6 +8401,11 @@ class NovaSpotifyMusicUi(
                 "close" -> {
                     canvas.drawLine(6.4f, 6.4f, 17.6f, 17.6f, stroke)
                     canvas.drawLine(17.6f, 6.4f, 6.4f, 17.6f, stroke)
+                }
+                "info" -> {
+                    canvas.drawCircle(12f, 12f, 8.6f, stroke)
+                    canvas.drawCircle(12f, 8.2f, 1.15f, fill)
+                    canvas.drawLine(12f, 11.2f, 12f, 16.4f, boldStroke)
                 }
                 "check" -> {
                     canvas.drawPath(path { moveTo(5.2f, 12.6f); lineTo(9.8f, 17.2f); lineTo(18.8f, 7.6f) }, boldStroke)

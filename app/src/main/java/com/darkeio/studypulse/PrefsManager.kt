@@ -403,6 +403,23 @@ class PrefsManager(context: Context) {
         )
     }
 
+    fun clearUserSessionData() {
+        prefs.edit()
+            .remove("liked_tracks_json")
+            .remove("recent_tracks_json")
+            .remove("recent_music_seed")
+            .remove("dev_name")
+            .remove("dev_handle")
+            .remove("dev_bio")
+            .remove("dev_photo_uri")
+            .remove("signature_name")
+            .remove("signature_tagline")
+            .remove("quick_note_text")
+            .remove("photo_widget_uri")
+            .remove("scratchpad_text")
+            .commit()
+    }
+
     companion object {
         const val MODE_BOARD = "BOARD"
         const val MODE_MEDICAL = "MEDICAL"

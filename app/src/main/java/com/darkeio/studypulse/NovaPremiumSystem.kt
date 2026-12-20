@@ -3,9 +3,18 @@ package com.darkeio.studypulse
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import java.net.URLEncoder
+import java.util.concurrent.CopyOnWriteArrayList
 import android.graphics.drawable.ColorDrawable
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -1915,7 +1924,16 @@ object NovaPremiumSystem {
                 attachedUid = uidNow
                 liveListen(child(child(root, "by_uid"), uidNow)) { snap ->
                     val map = snapValue(snap) as? Map<*, *>
-                    if (map != null) applySyncedPlanFromMap(app, map, onUpdated)
+                    if (map != null) {
+                        applySyncedPlanFromMap(app, map, onUpdated)
+                    } else if (!isAdminUser()) {
+                        val curLocal = normalizeTier(sp(app).getString("music_plan_tier", TIER_FREE))
+                        if (curLocal == TIER_FREE && cachedPlanTier != TIER_FREE) {
+                            cachedPlanTier = TIER_FREE
+                            cachedMaxBitrateKbps = bitrateForTier(TIER_FREE)
+                            notifyPlanChanged()
+                        }
+                    }
                 }
             }
             if (codeNow.length == 5 && codeNow != attachedCode) {
@@ -1926,6 +1944,476 @@ object NovaPremiumSystem {
                 }
             }
         }
+    }
+
+    fun resetForAccountSwitch(ctx: Context) {
+        val app = ctx.applicationContext
+        try { sp(app).edit().clear().commit() } catch (_: Throwable) {}
+        val baseTier = if (isAdminUser()) TIER_ULTRA else TIER_FREE
+        cachedPlanTier = baseTier
+        cachedSpecialTag = ""
+        cachedMaxBitrateKbps = bitrateForTier(baseTier)
+        attachedUid = ""
+        attachedCode = ""
+        adminReceiptListenerAttached = false
+        adminPaymentWatcherAttached = false
+        userPaymentWatcherUid = ""
+        inMemoryShownGiftIds.clear()
+        sentOpenedReceiptIds.clear()
+        sentClaimedReceiptIds.clear()
+        cachedPaymentRequests.clear()
+        notifyPlanChanged()
+    }
+
+    // ================= WEB CHECKOUT AUTO-UID + FIREBASE PAYMENT APPROVALS ENGINE =================
+
+    private const val CHANNEL_ADMIN_PAY = "novapulse_admin_payments_v1"
+    private const val CHANNEL_USER_PAY = "novapulse_user_payments_v1"
+    private const val DEFAULT_CHECKOUT_URL = "https://getnovapulse.vercel.app/novamusic-premium.html"
+
+    data class PaymentRequestItem(
+        val reqId: String,
+        val uid: String,
+        val friendCode: String,
+        val name: String,
+        val email: String,
+        val plan: String,
+        val amount: Int,
+        val utr: String,
+        val upiUsed: String,
+        val status: String,
+        val declineReason: String,
+        val createdAt: Long,
+        val resolvedAt: Long
+    )
+
+    @Volatile private var cachedCheckoutUrl: String = DEFAULT_CHECKOUT_URL
+    @Volatile private var adminPaymentWatcherAttached: Boolean = false
+    @Volatile private var userPaymentWatcherUid: String = ""
+    private val cachedPaymentRequests = CopyOnWriteArrayList<PaymentRequestItem>()
+    private val paymentRequestListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    fun addPaymentRequestsListener(listener: () -> Unit) {
+        if (!paymentRequestListeners.contains(listener)) paymentRequestListeners.add(listener)
+    }
+
+    fun removePaymentRequestsListener(listener: () -> Unit) {
+        paymentRequestListeners.remove(listener)
+    }
+
+    private fun notifyPaymentRequestsChanged() {
+        mainHandler.post {
+            for (l in paymentRequestListeners) {
+                try { l.invoke() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    fun getCachedPaymentRequests(): List<PaymentRequestItem> =
+        cachedPaymentRequests.sortedByDescending { it.createdAt }
+
+    fun getPendingPaymentCountForAdmin(): Int =
+        if (isAdminUser()) cachedPaymentRequests.count { it.status == "pending" } else 0
+
+    fun planPriceInr(tier: String?): Int = when (normalizeTier(tier)) {
+        TIER_LITE -> 49
+        TIER_PLUS -> 99
+        TIER_PRO -> 499
+        TIER_ULTRA -> 9999
+        else -> 0
+    }
+
+    fun planPriceLabel(tier: String?): String = when (normalizeTier(tier)) {
+        TIER_LITE -> "₹49"
+        TIER_PLUS -> "₹99"
+        TIER_PRO -> "₹499"
+        TIER_ULTRA -> "₹9,999"
+        else -> "Free"
+    }
+
+    fun getCheckoutBaseUrl(ctx: Context): String {
+        val saved = sp(ctx).getString("checkout_base_url", "")?.trim().orEmpty()
+        return saved.ifBlank { cachedCheckoutUrl.ifBlank { DEFAULT_CHECKOUT_URL } }
+    }
+
+    fun setCheckoutBaseUrl(ctx: Context, url: String) {
+        val clean = url.trim().ifBlank { DEFAULT_CHECKOUT_URL }
+        cachedCheckoutUrl = clean
+        sp(ctx).edit().putString("checkout_base_url", clean).apply()
+        ioExec.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_config/checkout_url")
+                setVal(ref, clean)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun syncCheckoutUrlFromCloud(ctx: Context) {
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_config/checkout_url")
+                singleListen(ref) { snap ->
+                    val u = snapValue(snap)?.toString()?.trim().orEmpty()
+                    if (u.startsWith("http")) {
+                        cachedCheckoutUrl = u
+                        sp(app).edit().putString("checkout_base_url", u).apply()
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun buildAutoFilledCheckoutUrl(ctx: Context, planTier: String): String {
+        val base = getCheckoutBaseUrl(ctx)
+        val cleanTier = normalizeTier(planTier).let { if (it == TIER_FREE) TIER_PRO else it }
+        val uid5 = NovaFriendZone.getMyFriendCode(ctx)
+        val appUid = NovaFriendZone.resolveMyUid(ctx)
+        val user = NovaCloudHub.getCurrentUser()
+        val name = try {
+            WidgetRefreshHelper.resolveFullUserName(ctx, PrefsManager(ctx)).ifBlank { user?.displayName ?: "Student" }
+        } catch (_: Throwable) {
+            user?.displayName ?: "Student"
+        }
+        val email = user?.email.orEmpty()
+        val sep = if (base.contains("?")) "&" else "?"
+        fun enc(v: String): String = try { URLEncoder.encode(v, "UTF-8") } catch (_: Throwable) { v }
+        return "${base}${sep}plan=${enc(cleanTier)}&uid=${enc(uid5)}&name=${enc(name)}&email=${enc(email)}&app_uid=${enc(appUid)}"
+    }
+
+    fun launchWebCheckout(activity: Activity, planTier: String) {
+        val url = buildAutoFilledCheckoutUrl(activity, planTier)
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: Throwable) {
+            Toast.makeText(activity, "Could not open browser for checkout", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun payRequestsRootRef(): Any? = try {
+        val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+        db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_payment_requests")
+    } catch (_: Throwable) { null }
+
+    private fun parsePayReqMap(m: Map<*, *>): PaymentRequestItem? {
+        val reqId = m["reqId"]?.toString().orEmpty()
+        if (reqId.isBlank()) return null
+        val planNorm = normalizeTier(m["plan"]?.toString())
+        return PaymentRequestItem(
+            reqId = reqId,
+            uid = m["uid"]?.toString().orEmpty(),
+            friendCode = m["friendCode"]?.toString().orEmpty(),
+            name = m["name"]?.toString()?.ifBlank { "Student" } ?: "Student",
+            email = m["email"]?.toString().orEmpty(),
+            plan = planNorm,
+            amount = (m["amount"] as? Number)?.toInt() ?: planPriceInr(planNorm),
+            utr = m["utr"]?.toString().orEmpty(),
+            upiUsed = m["upiUsed"]?.toString().orEmpty(),
+            status = m["status"]?.toString()?.lowercase(Locale.ENGLISH)?.ifBlank { "pending" } ?: "pending",
+            declineReason = m["declineReason"]?.toString().orEmpty(),
+            createdAt = (m["createdAt"] as? Number)?.toLong() ?: 0L,
+            resolvedAt = (m["resolvedAt"] as? Number)?.toLong() ?: 0L
+        )
+    }
+
+    private fun ensurePaymentNotificationChannels(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CHANNEL_ADMIN_PAY) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL_ADMIN_PAY, "Admin Payment Approvals", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "Instant Approve/Decline notifications for user Premium payments"
+                    }
+                )
+            }
+            if (nm.getNotificationChannel(CHANNEL_USER_PAY) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL_USER_PAY, "Premium Activation Alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "Instant Approved or Declined notifications for your NovaMusic Premium plan"
+                    }
+                )
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun postAdminPaymentNotif(ctx: Context, req: PaymentRequestItem) {
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val openIntent = Intent(ctx, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = Uri.parse("novapulse://admin_payments?req=${req.reqId}")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val pi = PendingIntent.getActivity(
+                ctx, (req.reqId.hashCode() and 0x7FFF), openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val pName = getPlanDisplayName(req.plan)
+            val notif = NotificationCompat.Builder(ctx, CHANNEL_ADMIN_PAY)
+                .setSmallIcon(R.drawable.ic_app_logo)
+                .setContentTitle("Approve / Decline • ₹${req.amount} $pName")
+                .setContentText("${req.name} (UID ${req.friendCode}) • UTR ${req.utr}")
+                .setStyle(
+                    NotificationCompat.BigTextStyle().bigText(
+                        "${req.name} (UID: ${req.friendCode}) submitted ₹${req.amount} for $pName.\nUTR: ${req.utr}\nTap to Approve or Decline now."
+                    )
+                )
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(88200 + (req.reqId.hashCode() and 0x0FFF), notif)
+        } catch (_: Throwable) {}
+    }
+
+    private fun postUserPaymentStatusNotif(ctx: Context, req: PaymentRequestItem) {
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val openIntent = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            val pi = PendingIntent.getActivity(
+                ctx, (req.reqId.hashCode() and 0x7FFF) + 9, openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val pName = getPlanDisplayName(req.plan)
+            val ok = req.status == "approved"
+            val title = if (ok) "Payment Approved • $pName Live!" else "Payment Declined • $pName"
+            val body = if (ok) {
+                "Your $pName Lifetime plan is active for UID ${req.friendCode}! Open NovaMusic to unbox your Golden Lifafa."
+            } else {
+                "UTR ${req.utr} declined: ${req.declineReason.ifBlank { "Please verify UTR or contact Admin." }}"
+            }
+            val notif = NotificationCompat.Builder(ctx, CHANNEL_USER_PAY)
+                .setSmallIcon(R.drawable.ic_app_logo)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            nm.notify(89200 + (req.reqId.hashCode() and 0x0FFF), notif)
+        } catch (_: Throwable) {}
+    }
+
+    fun submitPaymentRequest(
+        ctx: Context,
+        planTier: String,
+        utrRaw: String,
+        upiUsed: String = "",
+        explicitCode5: String = "",
+        explicitName: String = "",
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val cleanTier = normalizeTier(planTier)
+        if (cleanTier == TIER_FREE) {
+            onDone(false, "Choose a valid Premium plan")
+            return
+        }
+        val cleanUtr = utrRaw.filter { it.isDigit() }
+        if (cleanUtr.length < 8) {
+            onDone(false, "Enter a valid 12-digit UTR / Reference number")
+            return
+        }
+        val app = ctx.applicationContext
+        val myUid = NovaFriendZone.resolveMyUid(app)
+        val myCode = explicitCode5.filter { it.isDigit() }.takeIf { it.length == 5 } ?: NovaFriendZone.getMyFriendCode(app)
+        val user = NovaCloudHub.getCurrentUser()
+        val dispName = explicitName.trim().ifBlank {
+            try { WidgetRefreshHelper.resolveFullUserName(app, PrefsManager(app)) } catch (_: Throwable) { user?.displayName ?: "Student" }
+        }
+        val email = user?.email.orEmpty()
+        val now = System.currentTimeMillis()
+        val reqId = "pay_${myCode}_${now}"
+        val amount = planPriceInr(cleanTier)
+
+        ioExec.execute {
+            val root = payRequestsRootRef()
+            if (root == null) {
+                mainHandler.post { onDone(false, "Network unavailable — try again") }
+                return@execute
+            }
+            val payload = HashMap<String, Any>().apply {
+                put("reqId", reqId)
+                put("uid", myUid)
+                put("friendCode", myCode)
+                put("name", dispName)
+                put("email", email)
+                put("plan", cleanTier)
+                put("amount", amount)
+                put("utr", cleanUtr)
+                put("upiUsed", upiUsed.trim().ifBlank { "Gateway Server" })
+                put("status", "pending")
+                put("declineReason", "")
+                put("createdAt", now)
+                put("resolvedAt", 0L)
+            }
+            setVal(child(root, reqId), payload)
+            mainHandler.post {
+                onDone(true, "Payment sent to Admin! You will get an instant Approve/Decline notification.")
+            }
+        }
+    }
+
+    fun startPaymentWatchers(ctx: Context) {
+        val app = ctx.applicationContext
+        syncCheckoutUrlFromCloud(app)
+        ensurePaymentNotificationChannels(app)
+        if (isAdminUser()) {
+            if (adminPaymentWatcherAttached) return
+            adminPaymentWatcherAttached = true
+            ioExec.execute {
+                val root = payRequestsRootRef() ?: run { adminPaymentWatcherAttached = false; return@execute }
+                liveListen(root) { snap ->
+                    val list = ArrayList<PaymentRequestItem>()
+                    snapChildren(snap)?.forEach { ch ->
+                        val m = snapValue(ch) as? Map<*, *> ?: return@forEach
+                        parsePayReqMap(m)?.let { list.add(it) }
+                    }
+                    cachedPaymentRequests.clear()
+                    cachedPaymentRequests.addAll(list.sortedByDescending { it.createdAt })
+                    notifyPaymentRequestsChanged()
+
+                    val seenSet = (sp(app).getStringSet("admin_seen_pay_reqs", emptySet()) ?: emptySet()).toMutableSet()
+                    var changed = false
+                    for (req in list) {
+                        if (req.status == "pending" && seenSet.add(req.reqId)) {
+                            changed = true
+                            postAdminPaymentNotif(app, req)
+                        }
+                    }
+                    if (changed) {
+                        sp(app).edit().putStringSet("admin_seen_pay_reqs", seenSet.takeLast(80).toSet()).apply()
+                    }
+                }
+            }
+        } else {
+            val myUid = NovaFriendZone.resolveMyUid(app)
+            val myCode = NovaFriendZone.getMyFriendCode(app)
+            if (myUid == userPaymentWatcherUid) return
+            userPaymentWatcherUid = myUid
+            ioExec.execute {
+                val root = payRequestsRootRef() ?: return@execute
+                liveListen(root) { snap ->
+                    val myReqs = ArrayList<PaymentRequestItem>()
+                    snapChildren(snap)?.forEach { ch ->
+                        val m = snapValue(ch) as? Map<*, *> ?: return@forEach
+                        val item = parsePayReqMap(m) ?: return@forEach
+                        if (item.uid == myUid || (myCode.length == 5 && item.friendCode == myCode)) {
+                            myReqs.add(item)
+                        }
+                    }
+                    cachedPaymentRequests.clear()
+                    cachedPaymentRequests.addAll(myReqs.sortedByDescending { it.createdAt })
+                    notifyPaymentRequestsChanged()
+
+                    val notified = (sp(app).getStringSet("user_notified_pay_states", emptySet()) ?: emptySet()).toMutableSet()
+                    var changed = false
+                    for (r in myReqs) {
+                        if (r.status == "approved" || r.status == "declined") {
+                            val k = "${r.reqId}:${r.status}"
+                            if (notified.add(k)) {
+                                changed = true
+                                postUserPaymentStatusNotif(app, r)
+                                if (r.status == "approved") syncFromCloud(app)
+                            }
+                        }
+                    }
+                    if (changed) {
+                        sp(app).edit().putStringSet("user_notified_pay_states", notified.takeLast(60).toSet()).apply()
+                    }
+                }
+            }
+        }
+    }
+
+    fun approvePaymentRequest(ctx: Context, req: PaymentRequestItem, onDone: (Boolean, String) -> Unit) {
+        if (!isAdminUser()) {
+            onDone(false, "Admin permission required")
+            return
+        }
+        adminGrantPlanToUser(
+            ctx = ctx,
+            targetUid = req.uid,
+            targetCode = req.friendCode,
+            targetName = req.name,
+            planTier = req.plan,
+            customSpecialTag = "",
+            giftNote = "Payment Approved (UTR ${req.utr})! Welcome to ${getPlanDisplayName(req.plan)} Lifetime!"
+        ) { ok, grantMsg ->
+            if (!ok) {
+                onDone(false, grantMsg)
+                return@adminGrantPlanToUser
+            }
+            ioExec.execute {
+                val root = payRequestsRootRef()
+                if (root != null) {
+                    val node = child(root, req.reqId)
+                    setVal(child(node, "status"), "approved")
+                    setVal(child(node, "resolvedAt"), System.currentTimeMillis())
+                }
+                mainHandler.post { onDone(true, "Approved! ${getPlanDisplayName(req.plan)} granted to ${req.name} (UID ${req.friendCode})") }
+            }
+        }
+    }
+
+    fun declinePaymentRequest(ctx: Context, req: PaymentRequestItem, reason: String, onDone: (Boolean, String) -> Unit) {
+        if (!isAdminUser()) {
+            onDone(false, "Admin permission required")
+            return
+        }
+        val cleanReason = reason.trim().ifBlank { "UTR could not be verified — please check and resubmit." }
+        ioExec.execute {
+            val root = payRequestsRootRef() ?: run {
+                mainHandler.post { onDone(false, "Network error") }
+                return@execute
+            }
+            val node = child(root, req.reqId)
+            setVal(child(node, "status"), "declined")
+            setVal(child(node, "declineReason"), cleanReason)
+            setVal(child(node, "resolvedAt"), System.currentTimeMillis())
+            mainHandler.post { onDone(true, "Declined payment request for UID ${req.friendCode}") }
+        }
+    }
+
+    fun showInAppUtrSubmitDialog(activity: Activity, planTier: String) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val cleanTier = normalizeTier(planTier).let { if (it == TIER_FREE) TIER_PRO else it }
+        val myCode = NovaFriendZone.getMyFriendCode(activity)
+        val pName = getPlanDisplayName(cleanTier)
+        val priceLbl = planPriceLabel(cleanTier)
+
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(6))
+        }
+        box.addView(TextView(activity).apply {
+            text = "Plan: $pName ($priceLbl Lifetime)\nAuto-Fetched UID: $myCode"
+            textSize = 12.5f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(10))
+        })
+        val etUtr = EditText(activity).apply {
+            hint = "Enter 12-digit UPI UTR / Ref Number"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        box.addView(etUtr)
+        AlertDialog.Builder(activity)
+            .setTitle("Submit Payment UTR")
+            .setView(box)
+            .setPositiveButton("Send to Admin") { _, _ ->
+                submitPaymentRequest(activity, cleanTier, etUtr.text.toString()) { _, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     // ================= ADMIN: GRANT LIFETIME PLAN & MERGE GIFT STATUS =================
@@ -2116,13 +2604,117 @@ object NovaPremiumSystem {
         recommendedTier: String = TIER_LITE,
         onViewPlans: () -> Unit
     ) {
-        val recName = getPlanDisplayName(recommendedTier)
-        AlertDialog.Builder(activity)
-            .setTitle("$featureTitle  •  $recName")
-            .setMessage(reason)
-            .setPositiveButton("View Plans") { _, _ -> onViewPlans() }
-            .setNegativeButton("Not Now", null)
-            .show()
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val normTier = normalizeTier(recommendedTier).let { if (it == TIER_FREE) TIER_PLUS else it }
+        val planSpec = ALL_MUSIC_PLANS.firstOrNull { it.id == normTier } ?: ALL_MUSIC_PLANS[1]
+        val acc = getPlanAccentColor(normTier)
+        val priceTag = planPriceLabel(normTier)
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val sheet = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FC151B28"), Color.parseColor("#FE090B12"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.argb(135, Color.red(acc), Color.green(acc), Color.blue(acc)))
+            }
+            setPadding(dp(20), dp(12), dp(20), dp(24))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(16) }
+            background = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+        })
+
+        val badgeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        val sealBox = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(12) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.argb(38, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                setStroke(dp(1), Color.argb(120, Color.red(acc), Color.green(acc), Color.blue(acc)))
+            }
+            createVerifiedBadgeDrawable(normTier)?.let { dr ->
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+                    setImageDrawable(dr)
+                })
+            }
+        }
+        val headCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        headCol.addView(TextView(activity).apply {
+            text = "${planSpec.name.uppercase(Locale.ENGLISH)}  •  $priceTag LIFETIME"
+            setTextColor(acc); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+        })
+        headCol.addView(TextView(activity).apply {
+            text = featureTitle
+            setTextColor(Color.WHITE); textSize = 20f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(2), 0, 0)
+        })
+        badgeRow.addView(sealBox); badgeRow.addView(headCol)
+        sheet.addView(badgeRow)
+
+        sheet.addView(TextView(activity).apply {
+            text = reason
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 13.2f
+            setLineSpacing(dp(3).toFloat(), 1.15f); setPadding(0, 0, 0, dp(14))
+        })
+
+        val hlBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#14FFFFFF")); setStroke(dp(1), Color.parseColor("#22FFFFFF")) }
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(16) }
+        }
+        for (h in planSpec.features.take(4)) {
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(3), 0, dp(3)) }
+            row.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(9) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(acc) }
+            })
+            row.addView(TextView(activity).apply { text = h; setTextColor(Color.WHITE); textSize = 12f })
+            hlBox.addView(row)
+        }
+        sheet.addView(hlBox)
+
+        val btnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnLater = TextView(activity).apply {
+            text = "Not Now"; setTextColor(Color.parseColor("#9DA3B4")); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#24FFFFFF")) }
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = dp(10) }
+            setOnClickListener { dlg.dismiss() }
+        }
+        val btnUpgrade = TextView(activity).apply {
+            text = "Buy ${planSpec.name} ($priceTag)"
+            setTextColor(Color.parseColor("#080A10")); textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(acc, Color.WHITE)).apply { cornerRadius = dp(16).toFloat() }
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f)
+            setOnClickListener { dlg.dismiss(); onViewPlans() }
+        }
+        applySpring(btnLater, 0.94f); applySpring(btnUpgrade, 0.94f)
+        btnRow.addView(btnLater); btnRow.addView(btnUpgrade)
+        sheet.addView(btnRow)
+
+        dlg.setContentView(sheet)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.72f)
+        }
+        dlg.show()
+        sheet.translationY = dp(220).toFloat()
+        sheet.animate().translationY(0f).setDuration(210L).setInterpolator(DecelerateInterpolator()).start()
     }
 
     @SuppressLint("SetTextI18n")
@@ -2341,22 +2933,73 @@ object NovaPremiumSystem {
         body.addView(cmpCard)
 
         body.addView(TextView(activity).apply {
-            text = "Lifetime plans are granted by Admin via your 5-digit UID ($myCode). Weekly download counts reset automatically every Monday."
+            text = "Your 5-digit UID ($myCode) auto-fills on UPI Checkout. Weekly downloads reset every Monday."
             setTextColor(Color.parseColor("#8A91A3")); textSize = 10.5f; gravity = Gravity.CENTER; setPadding(dp(4), dp(12), dp(4), dp(4))
         })
 
         scroll.addView(body); sheet.addView(scroll)
 
+        val buyDock = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+        }
+        val btnBuyFocused = TextView(activity).apply {
+            textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        fun syncBuyCta() {
+            val acc = getPlanAccentColor(focusedPlanId)
+            val pName = getPlanDisplayName(focusedPlanId)
+            val pPrice = planPriceLabel(focusedPlanId)
+            btnBuyFocused.text = "Buy $pName • $pPrice (Auto UPI QR)"
+            btnBuyFocused.setTextColor(Color.parseColor("#080A10"))
+            btnBuyFocused.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(acc, Color.WHITE)).apply { cornerRadius = dp(16).toFloat() }
+        }
+        syncBuyCta()
+        for ((pid, tabTv) in tabViews) {
+            tabTv.setOnClickListener {
+                focusedPlanId = pid
+                renderFocusedPlanCard()
+                syncBuyCta()
+            }
+        }
+        btnBuyFocused.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            launchWebCheckout(activity, focusedPlanId)
+        }
+        applySpring(btnBuyFocused, 0.95f)
+        buyDock.addView(btnBuyFocused)
+
+        val secRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val btnSubmitUtr = TextView(activity).apply {
+            text = "Already Paid? Submit UTR"
+            setTextColor(Color.parseColor("#BAE6FD")); textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#1D38BDF8")); setStroke(dp(1), Color.parseColor("#4438BDF8")) }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showInAppUtrSubmitDialog(activity, focusedPlanId) }
+        }
+        applySpring(btnSubmitUtr, 0.95f)
+        secRow.addView(btnSubmitUtr)
+
         if (isAdminUser() && onOpenAdminGrant != null) {
             val btnAdmin = TextView(activity).apply {
-                text = "Give Premium (Admin Panel)"; setTextColor(Color.parseColor("#0B0C10")); textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#1ED760"), Color.parseColor("#FACC15"))).apply { cornerRadius = dp(16).toFloat() }
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                text = "Admin Give / Revoke"
+                setTextColor(Color.parseColor("#0B0C10")); textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#FACC15")) }
+                setPadding(dp(11), dp(9), dp(11), dp(9))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
                 setOnClickListener { dlg.dismiss(); onOpenAdminGrant() }
             }
-            sheet.addView(btnAdmin)
+            applySpring(btnAdmin, 0.94f)
+            secRow.addView(btnAdmin)
         }
+        buyDock.addView(secRow)
+        sheet.addView(buyDock)
 
         dlg.setContentView(sheet)
         dlg.window?.apply {
@@ -2564,6 +3207,49 @@ object NovaPremiumSystem {
         ctaRow.addView(btnGrant); ctaRow.addView(btnPreviewCard)
         col.addView(ctaRow)
 
+        val btnRevoke = TextView(activity).apply {
+            text = "Revoke Premium (Remove & Set to FREE)"
+            setTextColor(Color.parseColor("#FCA5A5")); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#2B7F1D1D"))
+                setStroke(dp(1), Color.parseColor("#88EF4444"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) }
+            setOnClickListener {
+                val typedDigits = etSearchUser.text.toString().filter { it.isDigit() }
+                val u = selectedUser
+                val tUid = u?.uid ?: ""
+                val tCode = u?.friendCode?.takeIf { it.length == 5 } ?: if (typedDigits.length == 5) typedDigits else ""
+                if (tUid.isBlank() && tCode.length != 5) {
+                    Toast.makeText(activity, "Select a user or type their 5-digit UID to revoke", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                AlertDialog.Builder(activity)
+                    .setTitle("Revoke Premium?")
+                    .setMessage("Remove Premium plan from ${u?.name ?: "UID $tCode"} and reset to FREE?")
+                    .setPositiveButton("Revoke Now") { _, _ ->
+                        adminGrantPlanToUser(activity, tUid, tCode, u?.name ?: "", TIER_FREE, "", "") { ok, _ ->
+                            if (ok) {
+                                Toast.makeText(activity, "Premium REVOKED — account reset to FREE!", Toast.LENGTH_LONG).show()
+                                onPremiumChanged()
+                                fetchAllUsersForAdmin { list ->
+                                    allUsersCache = list
+                                    adminReceiptRefreshCallback?.invoke()
+                                }
+                            } else {
+                                Toast.makeText(activity, "Could not revoke — check internet", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+        applySpring(btnRevoke, 0.95f)
+        col.addView(btnRevoke)
+
         val tvGiftStatsBar = TextView(activity).apply {
             text = "Gifts Sent: 0  •  Claimed: 0  •  Pending: 0"
             setTextColor(Color.parseColor("#CBD5E1")); textSize = 10.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
@@ -2729,5 +3415,217 @@ object NovaPremiumSystem {
         val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
         rootFrame.addView(overlay, idx)
         return overlay to { reloadUsers() }
+    }
+
+    @SuppressLint("SetTextI18n")
+    fun buildAdminPaymentApprovalsOverlay(
+        activity: Activity,
+        rootFrame: FrameLayout,
+        insertBefore: View,
+        makeBackBtn: (() -> Unit) -> View,
+        onPremiumChanged: () -> Unit,
+        onClose: () -> Unit
+    ): Pair<FrameLayout, () -> Unit> {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val timeFmt = SimpleDateFormat("d MMM • hh:mm a", Locale.ENGLISH)
+        var filterStatus = "pending"
+
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.parseColor("#FF060912"))
+            visibility = View.GONE
+            isClickable = true; isFocusable = true
+        }
+        val col = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(26), dp(14), dp(18))
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
+        }
+        topRow.addView(makeBackBtn { onClose() })
+        val hCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(10) }
+        }
+        hCol.addView(TextView(activity).apply { text = "PAYMENT APPROVALS"; setTextColor(Color.parseColor("#FACC15")); textSize = 14f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.09f })
+        hCol.addView(TextView(activity).apply { text = "Approve (Auto-Grant) or Decline User UPI Proofs"; setTextColor(Color.parseColor("#9DA3B4")); textSize = 10.5f })
+        topRow.addView(hCol)
+        col.addView(topRow)
+
+        val urlRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10); bottomMargin = dp(10) }
+        }
+        val etUrl = EditText(activity).apply {
+            setText(getCheckoutBaseUrl(activity))
+            hint = "Hosted novamusic-premium.html URL"
+            setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#64748B")); textSize = 11.5f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#161A26")); setStroke(dp(1), Color.parseColor("#28FFFFFF")) }
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(7) }
+        }
+        val btnSaveUrl = TextView(activity).apply {
+            text = "Save URL"; setTextColor(Color.parseColor("#080A10")); textSize = 11f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#38BDF8")) }
+            setPadding(dp(11), dp(9), dp(11), dp(9))
+            setOnClickListener {
+                setCheckoutBaseUrl(activity, etUrl.text.toString())
+                Toast.makeText(activity, "Checkout URL synced globally!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        urlRow.addView(etUrl); urlRow.addView(btnSaveUrl)
+        col.addView(urlRow)
+
+        val chipRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        val chipBtns = LinkedHashMap<String, TextView>()
+        val listScroll = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val listCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        listScroll.addView(listCol)
+
+        lateinit var renderList: () -> Unit
+        renderList = {
+            for ((k, tv) in chipBtns) {
+                val sel = k == filterStatus
+                tv.setTextColor(if (sel) Color.parseColor("#080A10") else Color.parseColor("#CBD5E1"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (sel) Color.parseColor("#FACC15") else Color.parseColor("#161A26"))
+                    if (!sel) setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+                }
+            }
+            listCol.removeAllViews()
+            val items = getCachedPaymentRequests().filter { it.status == filterStatus }
+            if (items.isEmpty()) {
+                listCol.addView(TextView(activity).apply {
+                    text = "No $filterStatus payment requests right now."
+                    setTextColor(Color.parseColor("#9DA3B4")); textSize = 13f; gravity = Gravity.CENTER; setPadding(dp(12), dp(28), dp(12), dp(28))
+                })
+            } else {
+                for (req in items) {
+                    val acc = getPlanAccentColor(req.plan)
+                    val card = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(18).toFloat()
+                            setColor(Color.parseColor("#141824"))
+                            setStroke(dp(1), Color.argb(95, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                        }
+                        setPadding(dp(14), dp(12), dp(14), dp(12))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+                    }
+                    card.addView(TextView(activity).apply {
+                        text = "${req.name}  •  UID ${req.friendCode}"
+                        setTextColor(Color.WHITE); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+                    })
+                    card.addView(TextView(activity).apply {
+                        text = "${getPlanDisplayName(req.plan)} (₹${req.amount})  •  ${if (req.createdAt > 0L) timeFmt.format(Date(req.createdAt)) else "Now"}"
+                        setTextColor(acc); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+                    })
+                    val utrRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#1AFFFFFF")) }
+                        setPadding(dp(10), dp(7), dp(10), dp(7))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+                        setOnClickListener {
+                            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("UTR", req.utr))
+                            Toast.makeText(activity, "Copied UTR: ${req.utr}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    utrRow.addView(TextView(activity).apply {
+                        text = "UTR: ${req.utr}"
+                        setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.2f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    utrRow.addView(TextView(activity).apply { text = "COPY"; setTextColor(Color.parseColor("#38BDF8")); textSize = 9.5f; setTypeface(null, Typeface.BOLD) })
+                    card.addView(utrRow)
+
+                    if (req.status == "pending") {
+                        val actRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                        }
+                        val btnApp = TextView(activity).apply {
+                            text = "Approve & Grant"; setTextColor(Color.parseColor("#080A10")); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#1ED760")) }
+                            setPadding(dp(10), dp(10), dp(10), dp(10))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
+                            setOnClickListener {
+                                approvePaymentRequest(activity, req) { ok, msg ->
+                                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                    if (ok) { onPremiumChanged(); renderList() }
+                                }
+                            }
+                        }
+                        val btnDec = TextView(activity).apply {
+                            text = "Decline"; setTextColor(Color.parseColor("#FCA5A5")); textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#2B7F1D1D")); setStroke(dp(1), Color.parseColor("#77EF4444")) }
+                            setPadding(dp(10), dp(10), dp(10), dp(10))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
+                            setOnClickListener {
+                                val etR = EditText(activity).apply { hint = "Reason (e.g. UTR not found)"; setSingleLine(true) }
+                                AlertDialog.Builder(activity)
+                                    .setTitle("Decline Payment?")
+                                    .setView(etR)
+                                    .setPositiveButton("Decline") { _, _ ->
+                                        declinePaymentRequest(activity, req, etR.text.toString()) { ok, msg ->
+                                            Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                            if (ok) renderList()
+                                        }
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            }
+                        }
+                        applySpring(btnApp, 0.94f); applySpring(btnDec, 0.94f)
+                        actRow.addView(btnApp); actRow.addView(btnDec)
+                        card.addView(actRow)
+                    } else if (req.status == "declined" && req.declineReason.isNotBlank()) {
+                        card.addView(TextView(activity).apply {
+                            text = "Reason: ${req.declineReason}"
+                            setTextColor(Color.parseColor("#FCA5A5")); textSize = 11f; setPadding(0, dp(6), 0, 0)
+                        })
+                    }
+                    listCol.addView(card)
+                }
+            }
+        }
+
+        for ((k, lbl) in listOf("pending" to "Pending", "approved" to "Approved", "declined" to "Declined")) {
+            val tv = TextView(activity).apply {
+                text = lbl; textSize = 11.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (k != "declined") marginEnd = dp(7)
+                }
+                setOnClickListener { filterStatus = k; renderList() }
+            }
+            chipBtns[k] = tv
+            chipRow.addView(tv)
+        }
+        col.addView(chipRow); col.addView(listScroll)
+        overlay.addView(col)
+
+        addPaymentRequestsListener {
+            if (overlay.visibility == View.VISIBLE) renderList()
+        }
+
+        val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
+        rootFrame.addView(overlay, idx)
+        return overlay to {
+            startPaymentWatchers(activity)
+            etUrl.setText(getCheckoutBaseUrl(activity))
+            renderList()
+        }
     }
 }

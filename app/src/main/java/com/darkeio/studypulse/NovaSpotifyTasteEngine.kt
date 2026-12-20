@@ -964,10 +964,41 @@ object NovaSpotifyTasteEngine {
         synchronized(sessionMoodsMem) { sessionMoodsMem.clear() }
         cachedQualifiedListens = 0
         cachedSecondaryLang = ""
+        cachedSecondaryLangs = emptyList()
         cachedSecondaryPct = 0
         cachedManualMood = ""
         smartPool.clear()
         persistTasteAsync(ctx)
+        notifyUiChanged()
+    }
+
+    fun resetForAccountSwitch(ctx: Context) {
+        val app = ctx.applicationContext
+        artistScoresMem.clear()
+        moodScoresMem.clear()
+        trackScoresMem.clear()
+        blockedTracksMem.clear()
+        langCountsMem.clear()
+        synchronized(sessionMoodsMem) { sessionMoodsMem.clear() }
+        manualQueue.clear()
+        smartPool.clear()
+        trackedTrack = null
+        trackedMaxRatio = 0f
+        trackedMaxPosMs = 0L
+        trackedPositiveDone = false
+        trackedDeepDone = false
+        trackedOwnerDone = false
+        cachedPrimaryLang = "Hindi"
+        cachedSecondaryLang = ""
+        cachedSecondaryLangs = emptyList()
+        cachedSecondaryPct = 0
+        cachedLangChosen = false
+        cachedManualMood = ""
+        cachedQualifiedListens = 0
+        try { prefs(app).edit().clear().commit() } catch (_: Throwable) {}
+        try { searchHistPrefs(app).edit().clear().commit() } catch (_: Throwable) {}
+        try { app.getSharedPreferences(USER_PLAYLISTS_PREFS, Context.MODE_PRIVATE).edit().clear().commit() } catch (_: Throwable) {}
+        try { app.getSharedPreferences("novapulse_music_feed_cache_v1", Context.MODE_PRIVATE).edit().clear().commit() } catch (_: Throwable) {}
         notifyUiChanged()
     }
 

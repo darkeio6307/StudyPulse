@@ -796,6 +796,46 @@ class NovaSpotifyMusicUi(
         if (subPage == 4) renderProfileTastePage()
     }
 
+    fun resetUiForAccountSwitch() {
+        if (!::rootOverlay.isInitialized) return
+        hasLoadedInitialFeed = false
+        homeAlbumsLoaded = false
+        feedBatchIdx = 0
+        feedTracks.clear()
+        searchTracks.clear()
+        searchAlbums.clear()
+        activeSearchQuery = ""
+        libActiveCardKey = null
+        lastOwnerSig = ""
+        lastQuickSig = ""
+        lastJumpSig = ""
+        lastLibSig = ""
+        lastOwnerDetailSig = ""
+        lastSearchHistSig = ""
+        lastPatchedActiveId = null
+        homeRowHolders.clear()
+        searchRowHolders.clear()
+        libRowHolders.clear()
+        albumRowHolders.clear()
+        if (::homeFeedList.isInitialized) homeFeedList.removeAllViews()
+        if (::searchResultsList.isInitialized) {
+            searchResultsList.removeAllViews()
+            searchResultsList.visibility = View.GONE
+        }
+        if (::searchHistoryList.isInitialized) searchHistoryList.removeAllViews()
+        if (::searchHistorySection.isInitialized) searchHistorySection.visibility = View.GONE
+        if (::searchBrowseGrid.isInitialized) searchBrowseGrid.visibility = View.VISIBLE
+        if (::etSearch.isInitialized) {
+            isProgrammaticSearchTextSwap = true
+            etSearch.setText("")
+            isProgrammaticSearchTextSwap = false
+        }
+        if (::libListContainer.isInitialized) libListContainer.removeAllViews()
+        friendBadgeDot.visibility = View.GONE
+        updateMiniPlayer(null, false)
+        refreshProfileUi()
+    }
+
     fun importAndOpenSharedPlaylist(codeOrUrl: String) {
         show(initialSubPage = 2)
         Toast.makeText(activity, "Importing shared playlist...", Toast.LENGTH_SHORT).show()

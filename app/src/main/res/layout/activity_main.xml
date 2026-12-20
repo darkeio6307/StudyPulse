@@ -563,12 +563,13 @@
                 </LinearLayout>
             </ScrollView>
 
-            <!-- ================= TAB 2: WIDGETS GALLERY & STYLE ================= -->
+            <!-- ================= TAB 2: MODERN WIDGETS STUDIO & STYLE ================= -->
             <ScrollView
                 android:id="@+id/tabWidgets"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:fillViewport="true"
+                android:overScrollMode="never"
                 android:scrollbars="none"
                 android:visibility="gone">
 
@@ -578,471 +579,515 @@
                     android:layout_height="wrap_content"
                     android:clipToPadding="false"
                     android:orientation="vertical"
-                    android:paddingHorizontal="14dp"
+                    android:paddingHorizontal="12dp"
                     android:paddingTop="84dp"
-                    android:paddingBottom="112dp">
+                    android:paddingBottom="116dp">
 
+                    <!-- Legacy Theme Accent IDs retained hidden so existing bindings remain 100% safe -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_neon_card_glow"
-                        android:orientation="vertical"
-                        android:padding="16dp">
+                        android:orientation="horizontal"
+                        android:visibility="gone">
 
                         <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Widget Neon Theme Accent"
-                            android:textColor="#7DD3FC"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
+                            android:id="@+id/btnThemeBlueGold"
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/btnThemeEmerald"
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/btnThemeRose"
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+                    </LinearLayout>
+
+                    <!-- Clean Edge-to-Edge Modern Widget Studio Container (Zero Double Borders!) -->
+                    <LinearLayout
+                        android:id="@+id/widgetGalleryContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <!-- Collapsible Drawer 1: Classic Widget Text, Signature & Labels -->
+                    <LinearLayout
+                        android:id="@+id/classicEditorsCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
 
                         <LinearLayout
+                            android:id="@+id/btnToggleClassicEditors"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
+                            android:gravity="center_vertical"
                             android:orientation="horizontal">
 
-                            <TextView
-                                android:id="@+id/btnThemeBlueGold"
+                            <LinearLayout
                                 android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_marginEnd="6dp"
+                                android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="Blue-Gold"
-                                android:textColor="#38BDF8"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Classic Widget Text &amp; Labels"
+                                    android:textColor="#F8FAFC"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="Signature banner, Sticky note, Photo frame &amp; Our Vibes"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="10.5sp" />
+                            </LinearLayout>
 
                             <TextView
-                                android:id="@+id/btnThemeEmerald"
-                                android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="Emerald"
-                                android:textColor="#F8FAFC"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnThemeRose"
-                                android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="Rose-Violet"
-                                android:textColor="#F8FAFC"
-                                android:textSize="11.5sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:background="@drawable/bg_neon_card_glow"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="1-Tap 3D Textured Widgets (10 Pack)"
-                            android:textColor="#FBBF24"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
-                            android:text="Tap 'Add' to pin any widget directly to your Home Screen."
-                            android:textColor="#94A3B8"
-                            android:textSize="11sp" />
-
-                        <LinearLayout
-                            android:id="@+id/widgetGalleryContainer"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="vertical" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:background="@drawable/bg_neon_card_glow"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Royal Signature Name Banner"
-                            android:textColor="#7DD3FC"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <EditText
-                            android:id="@+id/etSigName"
-                            android:layout_width="match_parent"
-                            android:layout_height="40dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_glass_card"
-                            android:hint="Display Name (e.g. Mohammad Arshad)"
-                            android:paddingHorizontal="12dp"
-                            android:singleLine="true"
-                            android:textColor="#FFFFFF"
-                            android:textColorHint="#94A3B8"
-                            android:textSize="12.5sp" />
-
-                        <EditText
-                            android:id="@+id/etSigTagline"
-                            android:layout_width="match_parent"
-                            android:layout_height="40dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_glass_card"
-                            android:hint="Tagline (e.g. DREAM • CODE • ACHIEVE)"
-                            android:paddingHorizontal="12dp"
-                            android:singleLine="true"
-                            android:textColor="#FFFFFF"
-                            android:textColorHint="#94A3B8"
-                            android:textSize="12sp" />
-
-                        <TextView
-                            android:id="@+id/btnSaveSignature"
-                            android:layout_width="match_parent"
-                            android:layout_height="40dp"
-                            android:layout_marginTop="10dp"
-                            android:background="#0EA5E9"
-                            android:gravity="center"
-                            android:text="Update Signature Banner"
-                            android:textColor="#FFFFFF"
-                            android:textSize="12.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:background="@drawable/bg_neon_card_glow"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Quick Notes, Photo Frame &amp; Our Vibes"
-                            android:textColor="#7DD3FC"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <EditText
-                            android:id="@+id/etQuickNote"
-                            android:layout_width="match_parent"
-                            android:layout_height="74dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_glass_card"
-                            android:gravity="top|start"
-                            android:hint="Note displayed on My Notes (2x2) widget..."
-                            android:padding="10dp"
-                            android:textColor="#FFFFFF"
-                            android:textColorHint="#94A3B8"
-                            android:textSize="12sp" />
-
-                        <TextView
-                            android:id="@+id/btnSaveQuickNote"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_glass_card"
-                            android:gravity="center"
-                            android:text="Save Quick Note Widget"
-                            android:textColor="#FFFFFF"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/btnPickWidgetPhoto"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="Set Frame Photo"
-                                android:textColor="#FFFFFF"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnClearWidgetPhoto"
+                                android:id="@+id/tvToggleClassicEditorsTag"
                                 android:layout_width="wrap_content"
-                                android:layout_height="38dp"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:paddingHorizontal="16dp"
-                                android:text="Reset"
-                                android:textColor="#94A3B8"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:orientation="horizontal">
-
-                            <EditText
-                                android:id="@+id/etSocialChatLabel"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:hint="Our Chats"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
                                 android:paddingHorizontal="10dp"
-                                android:singleLine="true"
-                                android:textColor="#FFFFFF"
-                                android:textColorHint="#94A3B8"
-                                android:textSize="12sp" />
-
-                            <EditText
-                                android:id="@+id/etSocialReelsLabel"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:hint="Reels Vibes"
-                                android:paddingHorizontal="10dp"
-                                android:singleLine="true"
-                                android:textColor="#FFFFFF"
-                                android:textColorHint="#94A3B8"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/btnSaveSocialLabels"
-                            android:layout_width="match_parent"
-                            android:layout_height="38dp"
-                            android:layout_marginTop="8dp"
-                            android:background="@drawable/bg_glass_card"
-                            android:gravity="center"
-                            android:text="Save Our Vibes Labels"
-                            android:textColor="#7DD3FC"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:background="@drawable/bg_neon_card_glow"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Floating Pill Controls"
-                            android:textColor="#7DD3FC"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchSmartGlow"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:checked="true"
-                            android:text="Smart Glow (Music / Timer / Charging)"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:thumb="@drawable/bg_neon_switch_thumb"
-                            app:showText="false"
-                            app:track="@drawable/bg_neon_switch_track" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchAutoShrink"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:checked="true"
-                            android:text="Auto-Shrink to Mini Badge"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:thumb="@drawable/bg_neon_switch_thumb"
-                            app:showText="false"
-                            app:track="@drawable/bg_neon_switch_track" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:id="@+id/btnShrink5"
-                                android:layout_width="0dp"
-                                android:layout_height="32dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="5 sec"
-                                android:textColor="#FFFFFF"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnShrink10"
-                                android:layout_width="0dp"
-                                android:layout_height="32dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="10 sec"
-                                android:textColor="#38BDF8"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnShrink20"
-                                android:layout_width="0dp"
-                                android:layout_height="32dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="20 sec"
-                                android:textColor="#FFFFFF"
-                                android:textSize="12sp"
+                                android:paddingVertical="5dp"
+                                android:text="OPEN"
+                                android:textColor="#7DD3FC"
+                                android:textSize="10sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
 
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchGhostMode"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:checked="false"
-                            android:text="Ghost Mode (Transparent over text)"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:thumb="@drawable/bg_neon_switch_thumb"
-                            app:showText="false"
-                            app:track="@drawable/bg_neon_switch_track" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchNightShield"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:checked="false"
-                            android:text="Night Reading Shield (Warm Eye Filter)"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:thumb="@drawable/bg_neon_switch_thumb"
-                            app:showText="false"
-                            app:track="@drawable/bg_neon_switch_track" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchShowAnime"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:checked="true"
-                            android:text="Show Anime Companion"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:thumb="@drawable/bg_neon_switch_thumb"
-                            app:showText="false"
-                            app:track="@drawable/bg_neon_switch_track" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchShowTime"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:checked="true"
-                            android:text="Show Digital Time Row"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:thumb="@drawable/bg_neon_switch_thumb"
-                            app:showText="false"
-                            app:track="@drawable/bg_neon_switch_track" />
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchKeepAwake"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:checked="false"
-                            android:text="Keep Screen Always ON"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:thumb="@drawable/bg_neon_switch_thumb"
-                            app:showText="false"
-                            app:track="@drawable/bg_neon_switch_track" />
-
                         <LinearLayout
+                            android:id="@+id/classicEditorsBody"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
+                                android:text="SIGNATURE BANNER"
+                                android:textColor="#94A3B8"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/etSigName"
+                                android:layout_width="match_parent"
+                                android:layout_height="40dp"
+                                android:layout_marginTop="6dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:hint="Display Name (e.g. Mohammad Arshad)"
+                                android:paddingHorizontal="12dp"
+                                android:singleLine="true"
+                                android:textColor="#FFFFFF"
+                                android:textColorHint="#64748B"
+                                android:textSize="12.5sp" />
+
+                            <EditText
+                                android:id="@+id/etSigTagline"
+                                android:layout_width="match_parent"
+                                android:layout_height="40dp"
+                                android:layout_marginTop="6dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:hint="Tagline (e.g. DREAM • CODE • ACHIEVE)"
+                                android:paddingHorizontal="12dp"
+                                android:singleLine="true"
+                                android:textColor="#FFFFFF"
+                                android:textColorHint="#64748B"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/btnSaveSignature"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:gravity="center"
+                                android:text="Save Signature Banner"
+                                android:textColor="#38BDF8"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="14dp"
+                                android:fontFamily="monospace"
+                                android:text="STICKY NOTE &amp; PHOTO FRAME"
+                                android:textColor="#94A3B8"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/etQuickNote"
+                                android:layout_width="match_parent"
+                                android:layout_height="70dp"
+                                android:layout_marginTop="6dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:gravity="top|start"
+                                android:hint="Note displayed on My Notes (2x2) widget..."
+                                android:padding="10dp"
+                                android:textColor="#FFFFFF"
+                                android:textColorHint="#64748B"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/btnSaveQuickNote"
+                                android:layout_width="match_parent"
+                                android:layout_height="38dp"
+                                android:layout_marginTop="6dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:gravity="center"
+                                android:text="Save Sticky Note"
+                                android:textColor="#F8FAFC"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/btnPickWidgetPhoto"
+                                    android:layout_width="0dp"
+                                    android:layout_height="36dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:gravity="center"
+                                    android:text="Set Frame Photo"
+                                    android:textColor="#F8FAFC"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnClearWidgetPhoto"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="36dp"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:gravity="center"
+                                    android:paddingHorizontal="16dp"
+                                    android:text="Reset"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="11.5sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="14dp"
+                                android:fontFamily="monospace"
+                                android:text="OUR VIBES LABELS"
+                                android:textColor="#94A3B8"
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:orientation="horizontal">
+
+                                <EditText
+                                    android:id="@+id/etSocialChatLabel"
+                                    android:layout_width="0dp"
+                                    android:layout_height="38dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:hint="Our Chats"
+                                    android:paddingHorizontal="10dp"
+                                    android:singleLine="true"
+                                    android:textColor="#FFFFFF"
+                                    android:textColorHint="#64748B"
+                                    android:textSize="12sp" />
+
+                                <EditText
+                                    android:id="@+id/etSocialReelsLabel"
+                                    android:layout_width="0dp"
+                                    android:layout_height="38dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:hint="Reels Vibes"
+                                    android:paddingHorizontal="10dp"
+                                    android:singleLine="true"
+                                    android:textColor="#FFFFFF"
+                                    android:textColorHint="#64748B"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/btnSaveSocialLabels"
+                                android:layout_width="match_parent"
+                                android:layout_height="36dp"
+                                android:layout_marginTop="6dp"
+                                android:background="@drawable/bg_glass_card"
+                                android:gravity="center"
+                                android:text="Save Our Vibes Labels"
+                                android:textColor="#7DD3FC"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Collapsible Drawer 2: Floating Pill Overlay Controls -->
+                    <LinearLayout
+                        android:id="@+id/floatingPillDrawerCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <LinearLayout
+                            android:id="@+id/btnToggleFloatingPillDrawer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
                             android:orientation="horizontal">
 
-                            <TextView
-                                android:id="@+id/btnPickStudyGif"
+                            <LinearLayout
                                 android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_marginEnd="6dp"
+                                android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="Study GIF"
-                                android:textColor="#FFFFFF"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Floating Pill Overlay Controls"
+                                    android:textColor="#F8FAFC"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="Smart glow, auto-shrink timer, ghost mode &amp; companion GIFs"
+                                    android:textColor="#94A3B8"
+                                    android:textSize="10.5sp" />
+                            </LinearLayout>
 
                             <TextView
-                                android:id="@+id/btnPickMusicGif"
-                                android:layout_width="0dp"
-                                android:layout_height="36dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:text="Music GIF"
-                                android:textColor="#FFFFFF"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnResetGif"
+                                android:id="@+id/tvToggleFloatingPillTag"
                                 android:layout_width="wrap_content"
-                                android:layout_height="36dp"
-                                android:background="@drawable/bg_glass_card"
-                                android:gravity="center"
-                                android:paddingHorizontal="14dp"
-                                android:text="Reset"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="monospace"
+                                android:paddingHorizontal="10dp"
+                                android:paddingVertical="5dp"
+                                android:text="OPEN"
                                 android:textColor="#7DD3FC"
-                                android:textSize="12sp" />
+                                android:textSize="10sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/floatingPillDrawerBody"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/switchSmartGlow"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:checked="true"
+                                android:text="Smart Glow (Music / Timer / Charging)"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12.5sp"
+                                android:thumb="@drawable/bg_neon_switch_thumb"
+                                app:showText="false"
+                                app:track="@drawable/bg_neon_switch_track" />
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/switchAutoShrink"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="true"
+                                android:text="Auto-Shrink to Mini Badge"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12.5sp"
+                                android:thumb="@drawable/bg_neon_switch_thumb"
+                                app:showText="false"
+                                app:track="@drawable/bg_neon_switch_track" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/btnShrink5"
+                                    android:layout_width="0dp"
+                                    android:layout_height="32dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:gravity="center"
+                                    android:text="5 sec"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnShrink10"
+                                    android:layout_width="0dp"
+                                    android:layout_height="32dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:gravity="center"
+                                    android:text="10 sec"
+                                    android:textColor="#38BDF8"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnShrink20"
+                                    android:layout_width="0dp"
+                                    android:layout_height="32dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:gravity="center"
+                                    android:text="20 sec"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/switchGhostMode"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="false"
+                                android:text="Ghost Mode (Transparent over text)"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12.5sp"
+                                android:thumb="@drawable/bg_neon_switch_thumb"
+                                app:showText="false"
+                                app:track="@drawable/bg_neon_switch_track" />
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/switchNightShield"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="false"
+                                android:text="Night Reading Shield (Warm Eye Filter)"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12.5sp"
+                                android:thumb="@drawable/bg_neon_switch_thumb"
+                                app:showText="false"
+                                app:track="@drawable/bg_neon_switch_track" />
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/switchShowAnime"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="true"
+                                android:text="Show Anime Companion"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12.5sp"
+                                android:thumb="@drawable/bg_neon_switch_thumb"
+                                app:showText="false"
+                                app:track="@drawable/bg_neon_switch_track" />
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/switchShowTime"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="true"
+                                android:text="Show Digital Time Row"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12.5sp"
+                                android:thumb="@drawable/bg_neon_switch_thumb"
+                                app:showText="false"
+                                app:track="@drawable/bg_neon_switch_track" />
+
+                            <androidx.appcompat.widget.SwitchCompat
+                                android:id="@+id/switchKeepAwake"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:checked="false"
+                                android:text="Keep Screen Always ON"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12.5sp"
+                                android:thumb="@drawable/bg_neon_switch_thumb"
+                                app:showText="false"
+                                app:track="@drawable/bg_neon_switch_track" />
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:id="@+id/btnPickStudyGif"
+                                    android:layout_width="0dp"
+                                    android:layout_height="34dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:gravity="center"
+                                    android:text="Study GIF"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnPickMusicGif"
+                                    android:layout_width="0dp"
+                                    android:layout_height="34dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:layout_weight="1"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:gravity="center"
+                                    android:text="Music GIF"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/btnResetGif"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="34dp"
+                                    android:background="@drawable/bg_glass_card"
+                                    android:gravity="center"
+                                    android:paddingHorizontal="14dp"
+                                    android:text="Reset"
+                                    android:textColor="#7DD3FC"
+                                    android:textSize="11.5sp" />
+                            </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>

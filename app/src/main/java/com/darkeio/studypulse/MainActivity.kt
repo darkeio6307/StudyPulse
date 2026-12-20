@@ -6334,9 +6334,11 @@ class MainActivity : AppCompatActivity() {
                     text = "AI LYRICS SEARCH ENGINE"
                     setTextColor(Color.parseColor("#E9D5FF")); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
                 })
+                val adminFallbackList = aiCfgInit.fallbackApis.toMutableList()
                 val tvAiAdminStatus = TextView(this).apply {
-                    text = if (aiCfgInit.apiKey.isNotBlank() && aiCfgInit.enabled) {
-                        "LIVE • ${aiCfgInit.model}"
+                    val totalInit = (if (aiCfgInit.apiKey.isNotBlank()) 1 else 0) + adminFallbackList.size
+                    text = if (totalInit > 0 && aiCfgInit.enabled) {
+                        if (adminFallbackList.isNotEmpty()) "LIVE • $totalInit APIs (Fallback ON)" else "LIVE • ${aiCfgInit.model}"
                     } else if (!aiCfgInit.enabled) {
                         "DISABLED GLOBALLY"
                     } else {
@@ -6467,6 +6469,75 @@ class MainActivity : AppCompatActivity() {
                 modelRow.addView(tvSelectedModel); modelRow.addView(btnPickAllModels)
                 aiAdminCard.addView(modelRow)
 
+                // Multi-API Fallback Manager inside Admin Card
+                val fbHeaderRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(2); bottomMargin = dp(6)
+                    }
+                }
+                val tvFbTitle = TextView(this).apply {
+                    text = "Fallback APIs (${adminFallbackList.size})"
+                    setTextColor(Color.parseColor("#E8CC6F")); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val adminFbContainer = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(7)
+                    }
+                }
+                fun renderAdminFbRows() {
+                    tvFbTitle.text = "Fallback APIs (${adminFallbackList.size})"
+                    adminFbContainer.removeAllViews()
+                    adminFallbackList.forEachIndexed { idx, ep ->
+                        val row = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(10).toFloat()
+                                setColor(Color.parseColor("#1DFFFFFF"))
+                                setStroke(dp(1), Color.parseColor("#44D4AF37"))
+                            }
+                            setPadding(dp(10), dp(7), dp(8), dp(7))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                bottomMargin = dp(5)
+                            }
+                        }
+                        val hostTag = try { java.net.URL(ep.baseUrl).host.removePrefix("api.") } catch (_: Throwable) { "api" }
+                        val masked = if (ep.apiKey.length >= 6) "...${ep.apiKey.takeLast(4)}" else "set"
+                        row.addView(TextView(this@MainActivity).apply {
+                            text = "#${idx + 2} • ${ep.label.ifBlank { hostTag }} • ${ep.model} ($masked)"
+                            setTextColor(Color.WHITE); textSize = 10.8f; maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                        })
+                        row.addView(TextView(this@MainActivity).apply {
+                            text = "✕"; setTextColor(Color.parseColor("#FCA5A5")); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                            setPadding(dp(6), dp(2), dp(4), dp(2))
+                            setOnClickListener {
+                                adminFallbackList.removeAt(idx)
+                                renderAdminFbRows()
+                            }
+                        })
+                        adminFbContainer.addView(row)
+                    }
+                }
+                val btnAddFbAdmin = TextView(this).apply {
+                    text = "+ Add Fallback"; setTextColor(Color.parseColor("#0B0C10")); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#D4AF37")) }
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    setOnClickListener {
+                        openAddFallbackAiApiDialog { newEp ->
+                            adminFallbackList.add(newEp)
+                            renderAdminFbRows()
+                        }
+                    }
+                }
+                fbHeaderRow.addView(tvFbTitle); fbHeaderRow.addView(btnAddFbAdmin)
+                aiAdminCard.addView(fbHeaderRow)
+                aiAdminCard.addView(adminFbContainer)
+                renderAdminFbRows()
+
                 val aiBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 val btnTestAi = TextView(this).apply {
                     text = "Test (Khairiyat)"; setTextColor(Color.parseColor("#E9D5FF")); textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
@@ -6478,7 +6549,8 @@ class MainActivity : AppCompatActivity() {
                         NovaMusicEngine.testAiLyricsConfig(
                             etAdminAiKey.text.toString(),
                             selectedAiModel,
-                            etAdminAiBaseUrl.text.toString()
+                            etAdminAiBaseUrl.text.toString(),
+                            adminFallbackList.toList()
                         ) { ok, msg ->
                             tvAiAdminStatus.text = msg
                             tvAiAdminStatus.setTextColor(Color.parseColor(if (ok) "#4ADE80" else "#FCA5A5"))
@@ -6501,7 +6573,8 @@ class MainActivity : AppCompatActivity() {
                             apiKey = etAdminAiKey.text.toString(),
                             model = selectedAiModel,
                             baseUrl = etAdminAiBaseUrl.text.toString(),
-                            enabled = swAiEnabled.isChecked
+                            enabled = swAiEnabled.isChecked,
+                            fallbackApis = adminFallbackList.toList()
                         ) { ok, msg ->
                             tvAiAdminStatus.text = msg
                             tvAiAdminStatus.setTextColor(Color.parseColor(if (ok) "#4ADE80" else "#FCA5A5"))
@@ -11183,10 +11256,15 @@ class MainActivity : AppCompatActivity() {
         }
         val btnOpenAiCfg = TextView(this).apply {
             val aiNow = NovaMusicEngine.getActiveAiLyricsConfig(this@MainActivity)
-            text = if (aiNow.apiKey.isNotBlank() && aiNow.enabled) {
-                "✦ AI Lyrics Engine: ${aiNow.model}  (Tap to Edit)"
+            val totalAiApis = (if (aiNow.apiKey.isNotBlank()) 1 else 0) + aiNow.fallbackApis.size
+            text = if (totalAiApis > 0 && aiNow.enabled) {
+                if (aiNow.fallbackApis.isNotEmpty()) {
+                    "✦ AI Lyrics: $totalAiApis APIs (Fallback ON)  •  Edit"
+                } else {
+                    "✦ AI Lyrics Engine: ${aiNow.model}  (Tap to Edit)"
+                }
             } else {
-                "✦ Configure AI Lyrics Engine (Groq / GPT-OSS)"
+                "✦ Configure AI Lyrics Engine (Multi-API Fallback)"
             }
             setTextColor(Color.parseColor("#E9D5FF"))
             textSize = 12f
@@ -11245,6 +11323,123 @@ class MainActivity : AppCompatActivity() {
         dlg.show()
     }
 
+    private fun openAddFallbackAiApiDialog(onAdded: (NovaAiApiEndpoint) -> Unit) {
+        var pickedFbModel = "openai/gpt-oss-120b"
+        val wrap = ScrollView(this)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        col.addView(TextView(this).apply {
+            text = "Quick Provider Presets:"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(6))
+        })
+        val etLabel = EditText(this).apply {
+            hint = "Label (e.g. Groq #2 / OpenRouter / Cerebras)"
+            setSingleLine(true)
+        }
+        val etFbKey = EditText(this).apply {
+            hint = "Paste Backup API Key (gsk_... / sk-...)"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val etFbUrl = EditText(this).apply {
+            hint = "Base URL (OpenAI-compatible /v1)"
+            setText("https://api.groq.com/openai/v1")
+            setSingleLine(true)
+        }
+        val etFbModel = EditText(this).apply {
+            hint = "Model ID (e.g. openai/gpt-oss-120b)"
+            setText(pickedFbModel)
+            setSingleLine(true)
+        }
+        val presetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        val presets = listOf(
+            Triple("Groq", "https://api.groq.com/openai/v1", "openai/gpt-oss-120b"),
+            Triple("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-oss-120b:free"),
+            Triple("Cerebras", "https://api.cerebras.ai/v1", "llama-3.3-70b"),
+            Triple("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini")
+        )
+        for ((pName, pUrl, pMod) in presets) {
+            presetRow.addView(TextView(this).apply {
+                text = pName
+                setTextColor(Color.parseColor("#0B0C10"))
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#D4AF37")) }
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
+                setOnClickListener {
+                    etLabel.setText(pName)
+                    etFbUrl.setText(pUrl)
+                    etFbModel.setText(pMod)
+                    pickedFbModel = pMod
+                }
+            })
+        }
+        val btnFetchFbModels = TextView(this).apply {
+            text = "Load Live Models For This API ▾"
+            setTextColor(Color.parseColor("#0B0C10"))
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#C084FC")) }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            setOnClickListener {
+                NovaMusicEngine.fetchAvailableAiModels(etFbKey.text.toString(), etFbUrl.text.toString()) { models, _ ->
+                    val arr = models.toTypedArray()
+                    val idx = models.indexOf(etFbModel.text.toString().trim()).coerceAtLeast(0)
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Pick Model (${models.size})")
+                        .setSingleChoiceItems(arr, idx) { d2, w ->
+                            pickedFbModel = models[w]
+                            etFbModel.setText(pickedFbModel)
+                            d2.dismiss()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+        }
+        col.addView(presetRow); col.addView(etLabel); col.addView(etFbKey); col.addView(etFbUrl); col.addView(etFbModel); col.addView(btnFetchFbModels)
+        wrap.addView(col)
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Add Fallback AI API")
+            .setView(wrap)
+            .setPositiveButton("Add Fallback", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val k = etFbKey.text.toString().trim()
+                val u = etFbUrl.text.toString().trim().trimEnd('/')
+                val m = etFbModel.text.toString().trim().ifBlank { "openai/gpt-oss-120b" }
+                val lbl = etLabel.text.toString().trim()
+                if (k.isBlank()) {
+                    Toast.makeText(this, "API key is required", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                if (!u.startsWith("http")) {
+                    Toast.makeText(this, "Base URL must start with https://", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                onAdded(NovaAiApiEndpoint(apiKey = k, baseUrl = u, model = m, label = lbl))
+                dlg.dismiss()
+            }
+        }
+        dlg.show()
+    }
+
     private fun showAdminAiLyricsDialog() {
         if (!NovaCloudHub.isCurrentUserAdmin()) {
             Toast.makeText(this, "Admin access required", Toast.LENGTH_SHORT).show()
@@ -11252,14 +11447,16 @@ class MainActivity : AppCompatActivity() {
         }
         val cur = NovaMusicEngine.getActiveAiLyricsConfig(this)
         var pickedModel = cur.model.ifBlank { "openai/gpt-oss-120b" }
+        val fallbackList = cur.fallbackApis.toMutableList()
 
+        val scroll = ScrollView(this)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
         val tvNote = TextView(this).apply {
-            text = "Stored securely in Firebase (never in APK). Syncs globally to all users for 5+ word AI Lyrics Search."
-            textSize = 11.8f
+            text = "Stored securely in Firebase (never in APK). Add multiple backup APIs — if API #1 hits rate limit (429) or fails, NovaPulse auto-switches to API #2, #3..."
+            textSize = 11.5f
         }
         val swOn = SwitchCompat(this).apply {
             text = "Enable AI Lyrics Search Globally"
@@ -11267,7 +11464,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(8), 0, dp(8))
         }
         val etKey = EditText(this).apply {
-            hint = "Groq / OpenAI API Key (gsk_...)"
+            hint = "Primary API Key (gsk_...)"
             setText(cur.apiKey)
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -11278,18 +11475,19 @@ class MainActivity : AppCompatActivity() {
             setSingleLine(true)
         }
         val tvModelNow = TextView(this).apply {
-            text = "Selected Model: $pickedModel"
-            textSize = 12.5f
+            text = "Primary Model: $pickedModel"
+            textSize = 12.2f
             setTypeface(null, Typeface.BOLD)
             setPadding(0, dp(8), 0, dp(4))
         }
         val tvStatus = TextView(this).apply {
-            text = if (cur.apiKey.isNotBlank()) "Status: Ready ($pickedModel)" else "Status: API key not set"
+            val cnt = (if (cur.apiKey.isNotBlank()) 1 else 0) + fallbackList.size
+            text = if (cnt > 0) "Status: Ready ($cnt APIs configured)" else "Status: API key not set"
             textSize = 11.8f
-            setPadding(0, dp(6), 0, dp(4))
+            setPadding(0, dp(8), 0, dp(4))
         }
         val btnModels = TextView(this).apply {
-            text = "Load & Pick From All Available Models ▾"
+            text = "Load & Pick Primary Model ▾"
             setTextColor(Color.parseColor("#0B0C10"))
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
@@ -11307,7 +11505,7 @@ class MainActivity : AppCompatActivity() {
                         .setTitle("Choose AI Model (${models.size})")
                         .setSingleChoiceItems(arr, idx) { d2, w ->
                             pickedModel = models[w]
-                            tvModelNow.text = "Selected Model: $pickedModel"
+                            tvModelNow.text = "Primary Model: $pickedModel"
                             d2.dismiss()
                         }
                         .setNegativeButton("Cancel", null)
@@ -11315,12 +11513,93 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        // Fallback APIs section
+        val fbHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(14); bottomMargin = dp(6)
+            }
+        }
+        val tvFbHead = TextView(this).apply {
+            text = "Fallback APIs (${fallbackList.size})"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val fbListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun renderDlgFallbacks() {
+            tvFbHead.text = "Fallback APIs (${fallbackList.size})"
+            fbListBox.removeAllViews()
+            if (fallbackList.isEmpty()) {
+                fbListBox.addView(TextView(this@MainActivity).apply {
+                    text = "No backup APIs added yet. Tap '+ Add API' to add a second Groq/OpenRouter/Cerebras key."
+                    textSize = 11.2f
+                    setPadding(0, dp(2), 0, dp(4))
+                })
+            } else {
+                fallbackList.forEachIndexed { idx, ep ->
+                    val row = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(Color.parseColor("#18D4AF37"))
+                            setStroke(dp(1), Color.parseColor("#66D4AF37"))
+                        }
+                        setPadding(dp(10), dp(8), dp(8), dp(8))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(6)
+                        }
+                    }
+                    val hostTag = try { java.net.URL(ep.baseUrl).host.removePrefix("api.") } catch (_: Throwable) { "api" }
+                    val masked = if (ep.apiKey.length >= 6) "...${ep.apiKey.takeLast(4)}" else "set"
+                    row.addView(TextView(this@MainActivity).apply {
+                        text = "#${idx + 2} • ${ep.label.ifBlank { hostTag }} • ${ep.model} ($masked)"
+                        textSize = 11.4f
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                    })
+                    row.addView(TextView(this@MainActivity).apply {
+                        text = "✕"
+                        setTextColor(Color.parseColor("#EF4444"))
+                        textSize = 14f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(8), dp(2), dp(4), dp(2))
+                        setOnClickListener {
+                            fallbackList.removeAt(idx)
+                            renderDlgFallbacks()
+                        }
+                    })
+                    fbListBox.addView(row)
+                }
+            }
+        }
+        val btnAddFb = TextView(this).apply {
+            text = "+ Add API"
+            setTextColor(Color.parseColor("#0B0C10"))
+            textSize = 11.2f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#D4AF37")) }
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            setOnClickListener {
+                openAddFallbackAiApiDialog { newEp ->
+                    fallbackList.add(newEp)
+                    renderDlgFallbacks()
+                }
+            }
+        }
+        fbHead.addView(tvFbHead); fbHead.addView(btnAddFb)
+        renderDlgFallbacks()
+
         col.addView(tvNote); col.addView(swOn); col.addView(etKey); col.addView(etBase)
-        col.addView(tvModelNow); col.addView(btnModels); col.addView(tvStatus)
+        col.addView(tvModelNow); col.addView(btnModels)
+        col.addView(fbHead); col.addView(fbListBox); col.addView(tvStatus)
+        scroll.addView(col)
 
         val d = AlertDialog.Builder(this)
-            .setTitle("AI Lyrics Engine (Admin)")
-            .setView(col)
+            .setTitle("AI Lyrics Engine (Multi-API Admin)")
+            .setView(scroll)
             .setPositiveButton("Save & Push Live", null)
             .setNeutralButton("Test (Khairiyat)", null)
             .setNegativeButton("Close", null)
@@ -11328,20 +11607,26 @@ class MainActivity : AppCompatActivity() {
 
         d.setOnShowListener {
             d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                tvStatus.text = "Testing AI on Khairiyat lyrics..."
-                NovaMusicEngine.testAiLyricsConfig(etKey.text.toString(), pickedModel, etBase.text.toString()) { _, msg ->
+                tvStatus.text = "Testing AI chain on Khairiyat lyrics..."
+                NovaMusicEngine.testAiLyricsConfig(
+                    etKey.text.toString(),
+                    pickedModel,
+                    etBase.text.toString(),
+                    fallbackList.toList()
+                ) { _, msg ->
                     tvStatus.text = msg
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 }
             }
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                tvStatus.text = "Pushing to Firebase..."
+                tvStatus.text = "Pushing ${1 + fallbackList.size} API(s) to Firebase..."
                 NovaMusicEngine.publishGlobalAiLyricsConfig(
                     this,
                     etKey.text.toString(),
                     pickedModel,
                     etBase.text.toString(),
-                    swOn.isChecked
+                    swOn.isChecked,
+                    fallbackList.toList()
                 ) { ok, msg ->
                     tvStatus.text = msg
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()

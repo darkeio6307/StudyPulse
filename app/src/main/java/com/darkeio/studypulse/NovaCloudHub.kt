@@ -139,8 +139,10 @@ class CloudNotifSyncReceiver : BroadcastReceiver() {
         Handler(Looper.getMainLooper()).postDelayed({ finishSafely() }, 9500L)
         val appCtx = context.applicationContext
         NovaCloudHub.checkDatabaseNotificationsOnce(appCtx) {
-            NovaCloudHub.checkBackgroundWeatherAlertOnce(appCtx) {
-                finishSafely()
+            NovaPremiumSystem.checkPendingPaymentsOnceForBackground(appCtx) {
+                NovaCloudHub.checkBackgroundWeatherAlertOnce(appCtx) {
+                    finishSafely()
+                }
             }
         }
     }
@@ -596,6 +598,7 @@ object NovaCloudHub {
     }
 
     fun signOut(context: Context, onDone: () -> Unit) {
+        listenersAttached = false
         resetLoginButtonState()
         try {
             FirebaseAuth.getInstance().signOut()
@@ -721,22 +724,28 @@ object NovaCloudHub {
                 .putStringSet("panel_posted_ids", trimmedPosted)
                 .apply()
 
-            for (item in toDeliver) {
-                postBrandedAnnouncementNotification(
-                    appCtx,
-                    item.heading,
-                    item.body,
-                    item.badge,
-                    notifId = (item.id.hashCode() and 0x7FFF) + 720
-                )
+            bgExecutor.execute {
+                for (item in toDeliver) {
+                    postBrandedAnnouncementNotification(
+                        appCtx,
+                        item.heading,
+                        item.body,
+                        item.badge,
+                        notifId = (item.id.hashCode() and 0x7FFF) + 720
+                    )
+                }
             }
         }
 
         if (updateUiCache) {
             val sorted = list.sortedByDescending { it.createdAtMs }
+            val prevSig = notificationsList.joinToString(",") { "${it.id}:${it.pollVotes.values.sum()}" }
+            val newSig = sorted.joinToString(",") { "${it.id}:${it.pollVotes.values.sum()}" }
             notificationsList = sorted
-            saveCachedNotifications(appCtx, sorted)
-            notifyUiChanged()
+            if (prevSig != newSig) {
+                bgExecutor.execute { saveCachedNotifications(appCtx, sorted) }
+                notifyUiChanged()
+            }
         }
     }
 
@@ -780,16 +789,18 @@ object NovaCloudHub {
                             )
                         }
                         val sortedExams = exams.sortedBy { it.dateMillis }
+                        val prevExamSig = globalExamList.joinToString(",") { "${it.id}:${it.subject}:${it.dateMillis}" }
+                        val newExamSig = sortedExams.joinToString(",") { "${it.id}:${it.subject}:${it.dateMillis}" }
                         globalExamList = sortedExams
-                        if (snapshot.exists()) {
-                            val prefs = PrefsManager(appCtx)
-                            prefs.saveExamSheetList(sortedExams)
-                            try {
-                                ExamReminderManager.rescheduleAll(appCtx)
-                            } catch (_: Throwable) {
+                        if (snapshot.exists() && prevExamSig != newExamSig) {
+                            bgExecutor.execute {
+                                try {
+                                    PrefsManager(appCtx).saveExamSheetList(sortedExams)
+                                    ExamReminderManager.rescheduleAll(appCtx)
+                                } catch (_: Throwable) {}
                             }
+                            notifyUiChanged()
                         }
-                        notifyUiChanged()
                     }
 
                     override fun onCancelled(error: DatabaseError) {}
@@ -827,56 +838,68 @@ object NovaCloudHub {
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
-            // 4. Registered Users Listener (for Admin Panel)
-            db.getReference("users").limitToLast(200)
-                .addValueEventListener(object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val users = mutableListOf<CloudUser>()
-                        for (child in snapshot.children) {
-                            val uid = child.key ?: continue
-                            val name = child.child("name").getValue(String::class.java) ?: "Student"
-                            val email = child.child("email").getValue(String::class.java) ?: ""
-                            val photo = child.child("photoUrl").getValue(String::class.java) ?: ""
-                            val lastSeen = child.child("lastSeenMs").getValue(Long::class.java) ?: 0L
-                            val adminFlag = child.child("isAdmin").getValue(Boolean::class.java) ?: isAdminEmail(email)
-                            val appVer = child.child("appVersion").getValue(String::class.java)?.trim() ?: ""
-                            val devModel = child.child("deviceModel").getValue(String::class.java)?.trim() ?: ""
-                            users.add(CloudUser(uid, name, email, photo, lastSeen, adminFlag, appVer, devModel))
+            // 4. Registered Users Listener (ADMIN ONLY + background parse — ZERO main-thread Home rebuild lag!)
+            if (isCurrentUserAdmin()) {
+                db.getReference("users").limitToLast(200)
+                    .addValueEventListener(object : ValueEventListener {
+                        override fun onDataChange(snapshot: DataSnapshot) {
+                            bgExecutor.execute {
+                                val users = mutableListOf<CloudUser>()
+                                for (child in snapshot.children) {
+                                    val uid = child.key ?: continue
+                                    val name = child.child("name").getValue(String::class.java) ?: "Student"
+                                    val email = child.child("email").getValue(String::class.java) ?: ""
+                                    val photo = child.child("photoUrl").getValue(String::class.java) ?: ""
+                                    val lastSeen = child.child("lastSeenMs").getValue(Long::class.java) ?: 0L
+                                    val adminFlag = child.child("isAdmin").getValue(Boolean::class.java) ?: isAdminEmail(email)
+                                    val appVer = child.child("appVersion").getValue(String::class.java)?.trim() ?: ""
+                                    val devModel = child.child("deviceModel").getValue(String::class.java)?.trim() ?: ""
+                                    users.add(CloudUser(uid, name, email, photo, lastSeen, adminFlag, appVer, devModel))
+                                }
+                                usersList = users.sortedByDescending { it.lastSeenMs }
+                            }
                         }
-                        usersList = users.sortedByDescending { it.lastSeenMs }
-                        notifyUiChanged()
-                    }
 
-                    override fun onCancelled(error: DatabaseError) {}
-                })
+                        override fun onCancelled(error: DatabaseError) {}
+                    })
+            }
 
-            // 5. Live News / Spotlight Ad Slots Listener (Popup + Inline Banners, zero empty slots!)
+            // 5. Live News / Spotlight Ad Slots Listener (background JSON save + diff check -> 0% lag!)
             db.getReference("app_news_ads").limitToLast(40)
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
-                        val ads = mutableListOf<CloudNewsAd>()
-                        for (child in snapshot.children) {
-                            val id = child.key ?: continue
-                            val title = child.child("title").getValue(String::class.java)?.trim() ?: continue
-                            if (title.isEmpty()) continue
-                            val sub = child.child("subtitle").getValue(String::class.java)?.trim() ?: ""
-                            val badge = child.child("badge").getValue(String::class.java)?.trim()?.ifBlank { "NEWS" } ?: "NEWS"
-                            val slot = child.child("slot").getValue(String::class.java)?.trim()?.ifBlank { "POPUP" } ?: "POPUP"
-                            val imgB64 = child.child("imageBase64").getValue(String::class.java)?.trim() ?: ""
-                            val imgUrl = child.child("imageUrl").getValue(String::class.java)?.trim() ?: ""
-                            val link = child.child("linkUrl").getValue(String::class.java)?.trim() ?: ""
-                            val active = child.child("active").getValue(Boolean::class.java) ?: true
-                            val created = child.child("createdAtMs").getValue(Long::class.java) ?: 0L
-                            ads.add(CloudNewsAd(id, title, sub, badge, slot, imgB64, imgUrl, link, active, created))
+                        bgExecutor.execute {
+                            val ads = mutableListOf<CloudNewsAd>()
+                            for (child in snapshot.children) {
+                                val id = child.key ?: continue
+                                val title = child.child("title").getValue(String::class.java)?.trim() ?: continue
+                                if (title.isEmpty()) continue
+                                val sub = child.child("subtitle").getValue(String::class.java)?.trim() ?: ""
+                                val badge = child.child("badge").getValue(String::class.java)?.trim()?.ifBlank { "NEWS" } ?: "NEWS"
+                                val slot = child.child("slot").getValue(String::class.java)?.trim()?.ifBlank { "POPUP" } ?: "POPUP"
+                                val imgB64 = child.child("imageBase64").getValue(String::class.java)?.trim() ?: ""
+                                val imgUrl = child.child("imageUrl").getValue(String::class.java)?.trim() ?: ""
+                                val link = child.child("linkUrl").getValue(String::class.java)?.trim() ?: ""
+                                val active = child.child("active").getValue(Boolean::class.java) ?: true
+                                val created = child.child("createdAtMs").getValue(Long::class.java) ?: 0L
+                                ads.add(CloudNewsAd(id, title, sub, badge, slot, imgB64, imgUrl, link, active, created))
+                            }
+                            val sorted = ads.sortedByDescending { it.createdAtMs }
+                            val prevSig = newsAdsList.joinToString(",") { "${it.id}:${it.active}:${it.title}" }
+                            val newSig = sorted.joinToString(",") { "${it.id}:${it.active}:${it.title}" }
+                            newsAdsList = sorted
+                            if (prevSig != newSig) {
+                                saveCachedNewsAds(appCtx, sorted)
+                                notifyUiChanged()
+                            }
                         }
-                        val sorted = ads.sortedByDescending { it.createdAtMs }
-                        newsAdsList = sorted
-                        saveCachedNewsAds(appCtx, sorted)
-                        notifyUiChanged()
                     }
 
                     override fun onCancelled(error: DatabaseError) {}
                 })
+
+            // 6. Start Payment Request Watchers automatically once Auth & Firebase are active!
+            try { NovaPremiumSystem.startPaymentWatchers(appCtx) } catch (_: Throwable) {}
         } catch (_: Throwable) {
         }
     }

@@ -447,6 +447,64 @@ class MainActivity : AppCompatActivity() {
     private var pdfVisibleLimit = 20
     private var cachedStatusBarTop = 0
     private var fullAppBooted = false
+    private val footerGlyphCache = HashMap<String, VectorGlyphDrawable>()
+    private var lastRenderedDevProfileSig = ""
+    private val paymentBellRefreshListener: () -> Unit = {
+        if (uiInitialized && !isFinishing && !isDestroyed) {
+            syncCloudAuthUiState()
+            if (inboxOverlay?.visibility == View.VISIBLE) refreshInboxFn?.invoke()
+            if (adminPayApprovalsOverlay?.visibility == View.VISIBLE) refreshAdminPayApprovalsFn?.invoke()
+        }
+    }
+    private val newAdminPaymentToastListener: (NovaPremiumSystem.PaymentRequestItem) -> Unit = { req ->
+        if (uiInitialized && !isFinishing && !isDestroyed && NovaPremiumSystem.isAdminUser()) {
+            val pName = NovaPremiumSystem.getPlanDisplayName(req.plan)
+            NovaMotionEngine.showGlassToast(
+                activity = this,
+                message = "New Payment: ₹${req.amount} $pName (UID ${req.friendCode})",
+                accentColor = Color.parseColor("#FACC15"),
+                bottomClearanceDp = 96,
+                undoLabel = "Approve"
+            ) {
+                openAdminPaymentApprovals()
+            }
+        }
+    }
+
+    /**
+     * 100% Touch-Freeze-Proof & Zero-FBO-Lag Overlay Open/Close Helpers:
+     * - ALWAYS cancels stale animators, forces alpha=1f, resets translations
+     * - Disables clickability & hides immediately on close so an invisible overlay can NEVER trap touches!
+     */
+    private fun showOverlayClean(ov: View) {
+        ov.animate().cancel()
+        ov.alpha = 1f
+        ov.scaleX = 1f
+        ov.scaleY = 1f
+        ov.translationX = 0f
+        ov.translationY = dp(18).toFloat()
+        ov.isClickable = true
+        ov.isFocusable = true
+        ov.visibility = View.VISIBLE
+        ov.animate()
+            .translationY(0f)
+            .setDuration(155L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    private fun hideOverlayClean(ov: View?) {
+        if (ov == null) return
+        ov.animate().cancel()
+        ov.isClickable = false
+        ov.isFocusable = false
+        ov.visibility = View.GONE
+        ov.alpha = 1f
+        ov.scaleX = 1f
+        ov.scaleY = 1f
+        ov.translationX = 0f
+        ov.translationY = 0f
+    }
 
     private fun onlyMusicPrefs() = getSharedPreferences("novapulse_only_music_v1", Context.MODE_PRIVATE)
     private fun isOnlyMusicModeEnabled(): Boolean = onlyMusicPrefs().getBoolean("only_music_enabled", false)
@@ -1030,7 +1088,9 @@ class MainActivity : AppCompatActivity() {
             if (!uiInitialized) return
             if (inboxOverlay?.visibility == View.VISIBLE) {
                 refreshInboxFn?.invoke()
-                mainHandler.postDelayed(this, 1000L)
+                val now = System.currentTimeMillis()
+                val hasActiveDeadline = NovaCloudHub.getNotifications().any { it.targetAtMs > now }
+                mainHandler.postDelayed(this, if (hasActiveDeadline) 1000L else 10_000L)
             }
         }
     }
@@ -1353,15 +1413,25 @@ class MainActivity : AppCompatActivity() {
             // NovaFriendZone deferred lazily until user opens Music tab -> ZERO idle Firebase connections!
         }
 
+        NovaPremiumSystem.addPaymentRequestsListener(paymentBellRefreshListener)
+        NovaPremiumSystem.addNewAdminPaymentAlertListener(newAdminPaymentToastListener)
+
         if (onlyMusicBoot) {
             safeRun("syncMusicPremium") {
                 NovaPremiumSystem.bindActiveActivity(this)
+                NovaPremiumSystem.startPaymentWatchers(this)
                 NovaPremiumSystem.syncFromCloud(this)
             }
             safeRun("switchTabMusic") { switchTab(2) }
             safeRun("onlyMusicDeepLinks") {
                 val u = intent?.data
-                if (u != null && (u.host.equals("room", true) || u.host.equals("playlist", true) || !u.getQueryParameter("room").isNullOrBlank() || !u.getQueryParameter("playlist").isNullOrBlank())) {
+                if (u != null && (
+                        u.host.equals("room", true) || u.host.equals("playlist", true) ||
+                        u.host.equals("premium_submit", true) || u.host.equals("premium", true) ||
+                        u.host.equals("admin_payments", true) || u.host.equals("quiz", true) ||
+                        !u.getQueryParameter("room").isNullOrBlank() || !u.getQueryParameter("playlist").isNullOrBlank()
+                    )
+                ) {
                     handleWidgetLaunchIntent(intent)
                 }
             }
@@ -1433,7 +1503,11 @@ class MainActivity : AppCompatActivity() {
         unlockHighRefreshRate()
         safeRun("bindPremiumResume") {
             NovaPremiumSystem.bindActiveActivity(this)
+            NovaPremiumSystem.startPaymentWatchers(this)
             NovaPremiumSystem.syncFromCloud(this)
+            if (NovaPremiumSystem.isAdminUser()) {
+                NovaPremiumSystem.refreshPaymentsNow(this)
+            }
         }
         if (isOnlyMusicModeEnabled()) {
             if (currentTab != 2) switchTab(2)
@@ -1448,7 +1522,11 @@ class MainActivity : AppCompatActivity() {
             syncCloudAuthUiState()
         }
         safeRun("syncUiState") { syncUiState() }
-        refreshWidgetsAsync(force = false)
+        mainHandler.postDelayed({
+            if (uiInitialized && !isFinishing && !isDestroyed && !mainAppSuspendedForMusic) {
+                refreshWidgetsAsync(force = false)
+            }
+        }, 600L)
         if (!powerReceiverRegistered) {
             try {
                 val pFilter = IntentFilter().apply {
@@ -1482,6 +1560,8 @@ class MainActivity : AppCompatActivity() {
         if (uiInitialized) {
             NovaMusicEngine.removeListener(novaMusicListener)
             NovaSpotifyTasteEngine.removeUiListener(ownerHomeSyncListener)
+            NovaPremiumSystem.removePaymentRequestsListener(paymentBellRefreshListener)
+            NovaPremiumSystem.removeNewAdminPaymentAlertListener(newAdminPaymentToastListener)
             spotifyMusicUi?.destroy()
             NovaLiveHub.shutdown()
         }
@@ -2247,14 +2327,14 @@ class MainActivity : AppCompatActivity() {
         for (v in scrolls) {
             if (v is ScrollView) {
                 v.isSmoothScrollingEnabled = true
-                v.overScrollMode = View.OVER_SCROLL_NEVER
+                // Native Android 12-15 GPU Stretch Overscroll (0% touch-listener overhead, 144Hz silky!)
+                v.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
                 v.isVerticalFadingEdgeEnabled = false
                 v.isDrawingCacheEnabled = false
                 v.isNestedScrollingEnabled = true
                 (v.getChildAt(0) as? ViewGroup)?.let { inner ->
                     inner.clipToPadding = false
                 }
-                attachElasticOverscroll(v)
             }
             optimizeHorizontalChildren(v)
         }
@@ -6456,18 +6536,11 @@ class MainActivity : AppCompatActivity() {
         }
         val ov = ensureAdminPayApprovalsOverlay() ?: return
         refreshAdminPayApprovalsFn?.invoke()
-        ov.visibility = View.VISIBLE
-        ov.translationY = dp(24).toFloat()
-        ov.animate().translationY(0f).setDuration(190L).setInterpolator(DecelerateInterpolator()).start()
+        showOverlayClean(ov)
     }
 
     private fun closeAdminPaymentApprovals() {
-        val ov = adminPayApprovalsOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
-        ov.animate().translationY(dp(24).toFloat()).setDuration(140L).withEndAction {
-            ov.visibility = View.GONE
-            ov.translationY = 0f
-        }.start()
+        hideOverlayClean(adminPayApprovalsOverlay)
     }
 
     /**
@@ -6980,15 +7053,11 @@ class MainActivity : AppCompatActivity() {
         }
         val ov = ensureAdminPremiumOverlay() ?: return
         refreshAdminPremiumFn?.invoke()
-        ov.visibility = View.VISIBLE
-        ov.alpha = 0f
-        ov.animate().alpha(1f).setDuration(180L).start()
+        showOverlayClean(ov)
     }
 
     private fun closeAdminPremiumManager() {
-        val ov = adminPremiumOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
-        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+        hideOverlayClean(adminPremiumOverlay)
     }
 
     private fun ensureHelpOverlay(): FrameLayout? {
@@ -7033,19 +7102,16 @@ class MainActivity : AppCompatActivity() {
         hideSoftKeyboard()
         val ov = ensureInboxOverlay() ?: return
         NovaCloudHub.markAllNotificationsRead(this)
+        NovaPremiumSystem.refreshPaymentsNow(this)
         refreshInboxFn?.invoke()
-        ov.visibility = View.VISIBLE
-        ov.translationY = dp(24).toFloat()
-        ov.animate().translationY(0f).setDuration(185L).setInterpolator(DecelerateInterpolator()).start()
+        showOverlayClean(ov)
         mainHandler.removeCallbacks(inboxTimerTicker)
-        mainHandler.post(inboxTimerTicker)
+        mainHandler.postDelayed(inboxTimerTicker, 1000L)
     }
 
     private fun closeNotificationInbox() {
         mainHandler.removeCallbacks(inboxTimerTicker)
-        val ov = inboxOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
-        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+        hideOverlayClean(inboxOverlay)
     }
 
     private fun openAdminPanel() {
@@ -7055,31 +7121,24 @@ class MainActivity : AppCompatActivity() {
             return
         }
         ensurePyqCloudSyncedOnce()
+        NovaPremiumSystem.refreshPaymentsNow(this)
         val ov = ensureAdminOverlay() ?: return
         refreshAdminFn?.invoke()
-        ov.visibility = View.VISIBLE
-        ov.alpha = 0f
-        ov.animate().alpha(1f).setDuration(180L).start()
+        showOverlayClean(ov)
     }
 
     private fun closeAdminPanel() {
-        val ov = adminOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
-        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+        hideOverlayClean(adminOverlay)
     }
 
     private fun openHelpSection() {
         hideSoftKeyboard()
         val ov = ensureHelpOverlay() ?: return
-        ov.visibility = View.VISIBLE
-        ov.alpha = 0f
-        ov.animate().alpha(1f).setDuration(180L).start()
+        showOverlayClean(ov)
     }
 
     private fun closeHelpSection() {
-        val ov = helpOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
-        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+        hideOverlayClean(helpOverlay)
     }
 
     private fun openLiveRoomsAndRadio(sectionIndex: Int) {
@@ -7104,38 +7163,39 @@ class MainActivity : AppCompatActivity() {
         NovaLiveHub.attachDirectoryListeners()
         selectLiveHubSectionFn?.invoke(sectionIndex)
         refreshLiveHubFn?.invoke()
+        ov.animate().cancel()
+        ov.alpha = 1f
+        ov.isClickable = true
+        ov.isFocusable = true
         ov.visibility = View.VISIBLE
-        ov.alpha = 0f
-        ov.animate().alpha(1f).setDuration(170L).start()
         liveRoomsSheetCard?.let { sheet ->
-            sheet.translationY = dp(280).toFloat()
+            sheet.animate().cancel()
+            sheet.translationY = dp(240).toFloat()
             sheet.animate()
                 .translationY(0f)
-                .setDuration(235L)
+                .setDuration(200L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
         }
     }
 
     private fun closeLiveRoomsAndRadio() {
-        val ov = liveRoomsOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
-        liveRoomsSheetCard?.animate()?.translationY(dp(280).toFloat())?.setDuration(165L)?.start()
-        ov.animate()
-            .alpha(0f)
-            .setDuration(170L)
-            .withEndAction {
-                ov.visibility = View.GONE
-                liveRoomsSheetCard?.translationY = 0f
-            }
-            .start()
+        liveRoomsSheetCard?.animate()?.cancel()
+        liveRoomsSheetCard?.translationY = 0f
+        hideOverlayClean(liveRoomsOverlay)
     }
 
     private fun syncCloudAuthUiState() {
         val user = NovaCloudHub.getCurrentUser()
         val isAdmin = NovaCloudHub.isCurrentUserAdmin()
 
-        loginOverlay?.visibility = if (user != null) View.GONE else View.VISIBLE
+        loginOverlay?.let { lov ->
+            if (user != null) {
+                hideOverlayClean(lov)
+            } else if (lov.visibility != View.VISIBLE) {
+                showOverlayClean(lov)
+            }
+        }
         btnTopAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         btnSideAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
         btnSideAdminPremium?.visibility = if (isAdmin) View.VISIBLE else View.GONE
@@ -7342,22 +7402,12 @@ class MainActivity : AppCompatActivity() {
             buildFormulaBankOverlay(rootFrame)
         }
         refreshFormulaBankFn?.invoke(initialSubject)
-        formulaBankOverlay?.let { ov ->
-            ov.visibility = View.VISIBLE
-            ov.alpha = 0f
-            ov.translationY = dp(22).toFloat()
-            ov.animate().alpha(1f).translationY(0f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
-        }
+        formulaBankOverlay?.let { ov -> showOverlayClean(ov) }
     }
 
     private fun closeFormulaBankOverlay() {
-        val ov = formulaBankOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
         hideSoftKeyboard()
-        ov.animate().alpha(0f).translationY(dp(18).toFloat()).setDuration(155L).withEndAction {
-            ov.visibility = View.GONE
-            ov.translationY = 0f
-        }.start()
+        hideOverlayClean(formulaBankOverlay)
     }
 
     private fun buildFormulaBankOverlay(rootFrame: FrameLayout) {
@@ -7750,22 +7800,12 @@ class MainActivity : AppCompatActivity() {
             buildScratchpadOverlay(rootFrame)
         }
         refreshScratchpadFn?.invoke()
-        scratchpadOverlay?.let { ov ->
-            ov.visibility = View.VISIBLE
-            ov.alpha = 0f
-            ov.translationY = dp(22).toFloat()
-            ov.animate().alpha(1f).translationY(0f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
-        }
+        scratchpadOverlay?.let { ov -> showOverlayClean(ov) }
     }
 
     private fun closeScratchpadOverlay() {
-        val ov = scratchpadOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
         hideSoftKeyboard()
-        ov.animate().alpha(0f).translationY(dp(18).toFloat()).setDuration(155L).withEndAction {
-            ov.visibility = View.GONE
-            ov.translationY = 0f
-        }.start()
+        hideOverlayClean(scratchpadOverlay)
     }
 
     private fun buildScratchpadOverlay(rootFrame: FrameLayout) {
@@ -10618,22 +10658,16 @@ class MainActivity : AppCompatActivity() {
             NovaCloudHub.checkForAppUpdate(this@MainActivity, silentOnLatest = false)
         }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7) })
         accBtnRow.addView(makePastelPillBtn("Log Out", "#24FDA4AF", "#48FDA4AF", "#FDA4AF") {
-            tabSettings.animate().alpha(0.35f).scaleX(0.96f).scaleY(0.96f).setDuration(170L).withEndAction {
-                NovaCloudHub.signOut(this@MainActivity) {
-                    performFullAccountSwitchReset(newAccountKey = "", clearMusicPlayback = true)
-                    tabSettings.alpha = 1f; tabSettings.scaleX = 1f; tabSettings.scaleY = 1f
-                    syncCloudAuthUiState()
-                    renderDeveloperProfile()
-                    refreshWidgetsAsync(force = true)
-                    loginOverlay?.let { lov ->
-                        lov.visibility = View.VISIBLE
-                        lov.alpha = 0f
-                        lov.translationY = dp(34).toFloat()
-                        lov.animate().alpha(1f).translationY(0f).setDuration(240L).setInterpolator(DecelerateInterpolator()).start()
-                    }
-                    Toast.makeText(this@MainActivity, "Signed out — Your data is safely vaulted!", Toast.LENGTH_SHORT).show()
-                }
-            }.start()
+            NovaCloudHub.signOut(this@MainActivity) {
+                performFullAccountSwitchReset(newAccountKey = "", clearMusicPlayback = true)
+                tabSettings.animate().cancel()
+                tabSettings.alpha = 1f; tabSettings.scaleX = 1f; tabSettings.scaleY = 1f
+                syncCloudAuthUiState()
+                renderDeveloperProfile()
+                refreshWidgetsAsync(force = true)
+                loginOverlay?.let { lov -> showOverlayClean(lov) }
+                Toast.makeText(this@MainActivity, "Signed out — Your data is safely vaulted!", Toast.LENGTH_SHORT).show()
+            }
         })
         accountCard.addView(accBtnRow)
         settingsInner.addView(accountCard)
@@ -11127,7 +11161,12 @@ class MainActivity : AppCompatActivity() {
             findViewById<View>(viewId)?.background = null // ZERO giant chunky selection box!
             val iconCol = if (selected) activeColor else Color.parseColor("#8B92A5")
             iv.clearColorFilter()
-            iv.setImageDrawable(VectorGlyphDrawable(if (selected) activeGlyph else idleGlyph, iconCol, if (selected) 2.2f else 1.95f))
+            val gKind = if (selected) activeGlyph else idleGlyph
+            val gKey = "$gKind|$iconCol|$selected"
+            val cachedGlyph = footerGlyphCache.getOrPut(gKey) {
+                VectorGlyphDrawable(gKind, iconCol, if (selected) 2.2f else 1.95f)
+            }
+            if (iv.drawable !== cachedGlyph) iv.setImageDrawable(cachedGlyph)
             tv?.setTextColor(if (selected) Color.WHITE else Color.parseColor("#8B92A5"))
             tv?.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
             findViewById<View>(indId)?.alpha = 0f
@@ -11202,7 +11241,7 @@ class MainActivity : AppCompatActivity() {
             1 -> {
                 ensurePyqTabBuilt()
                 tabPyq?.visibility = View.VISIBLE
-                refreshPyqFn?.invoke()
+                mainHandler.post { if (currentTab == 1) refreshPyqFn?.invoke() }
             }
             2 -> {
                 ensureFriendZoneInitialized()
@@ -11214,8 +11253,12 @@ class MainActivity : AppCompatActivity() {
             }
             3 -> {
                 ensureStudyPdfUiBuilt()
-                if (devicePdfsCache.isEmpty()) scanDevicePdfsAsync(forceRefresh = true)
-                renderPdfLibraryList()
+                mainHandler.post {
+                    if (currentTab == 3) {
+                        if (devicePdfsCache.isEmpty()) scanDevicePdfsAsync(forceRefresh = true)
+                        renderPdfLibraryList(force = false)
+                    }
+                }
             }
             4 -> {
                 ensureSettingsEnhancedBuilt()
@@ -11224,7 +11267,6 @@ class MainActivity : AppCompatActivity() {
             5 -> {
                 ensureWidgetGalleryBuilt()
             }
-
         }
         if (index != 2) {
             spotifyMusicUi?.hide()
@@ -11337,30 +11379,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openSidebar() {
-        if (sidebarBackdrop.visibility == View.VISIBLE) return
+        sidebarBackdrop.animate().cancel()
+        sidebarPanel.animate().cancel()
         ensureSidebarEnhancedBuilt()
         renderDeveloperProfile()
         tvSideStatDays?.text = prefs.getDaysUntilExam().toString()
         tvSideStatLiked?.text = prefs.getLikedTracks().size.toString()
         tvSideStatLocal?.text = localSongsCache.size.toString()
+        sidebarBackdrop.alpha = 1f
+        sidebarBackdrop.isClickable = true
         sidebarBackdrop.visibility = View.VISIBLE
-        sidebarBackdrop.alpha = 0f
-        sidebarBackdrop.animate().alpha(1f).setDuration(200L).start()
-        sidebarPanel.translationX = -resources.displayMetrics.density * 310f
-        sidebarPanel.animate().translationX(0f).setDuration(235L).setInterpolator(DecelerateInterpolator()).start()
+        sidebarPanel.translationX = -resources.displayMetrics.density * 300f
+        sidebarPanel.animate().translationX(0f).setDuration(185L).setInterpolator(DecelerateInterpolator()).start()
     }
 
     private fun closeSidebar() {
-        if (sidebarBackdrop.visibility != View.VISIBLE) return
-        sidebarBackdrop.animate().alpha(0f).setDuration(165L).start()
-        sidebarPanel.animate()
-            .translationX(-resources.displayMetrics.density * 310f)
-            .setDuration(175L)
-            .withEndAction {
-                sidebarBackdrop.visibility = View.GONE
-                sidebarBackdrop.alpha = 1f
-            }
-            .start()
+        sidebarBackdrop.animate().cancel()
+        sidebarPanel.animate().cancel()
+        sidebarBackdrop.isClickable = false
+        sidebarBackdrop.visibility = View.GONE
+        sidebarBackdrop.alpha = 1f
+        sidebarPanel.translationX = 0f
     }
 
     private fun setupBackNavigation() {
@@ -13631,15 +13670,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeTermsOverlay() {
-        val ov = termsOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
-        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+        hideOverlayClean(termsOverlay)
     }
 
     private fun closeAboutOverlay() {
-        val ov = aboutOverlay ?: return
-        if (ov.visibility != View.VISIBLE) return
-        ov.animate().alpha(0f).setDuration(150L).withEndAction { ov.visibility = View.GONE }.start()
+        hideOverlayClean(aboutOverlay)
     }
 
     private fun showAboutDeveloperDialog() {
@@ -13657,11 +13692,7 @@ class MainActivity : AppCompatActivity() {
                 onClose = { closeAboutOverlay() }
             )
         }
-        aboutOverlay?.let { ov ->
-            ov.visibility = View.VISIBLE
-            ov.alpha = 0f
-            ov.animate().alpha(1f).setDuration(190L).start()
-        }
+        aboutOverlay?.let { ov -> showOverlayClean(ov) }
     }
 
     private fun showTermsDialog(mandatory: Boolean) {
@@ -13685,11 +13716,7 @@ class MainActivity : AppCompatActivity() {
             setTermsMandatoryFn = cfgFn
         }
         setTermsMandatoryFn?.invoke(mandatory)
-        termsOverlay?.let { ov ->
-            ov.visibility = View.VISIBLE
-            ov.alpha = 0f
-            ov.animate().alpha(1f).setDuration(190L).start()
-        }
+        termsOverlay?.let { ov -> showOverlayClean(ov) }
     }
 
     private fun renderDeveloperProfile() {
@@ -13826,31 +13853,34 @@ class MainActivity : AppCompatActivity() {
         switchShowTime.isChecked = prefs.showTime
         switchKeepAwake.isChecked = prefs.keepScreenAwake
 
-        // Ultra-Opt: Only query heavy Binder permission checks when Settings tab is active (or every 15s)!
-        if (currentTab == 4 || (nowMs - lastPermissionsSyncMs) > 15_000L) {
+        // Ultra-Opt: Offload ALL 7 Binder permission checks to bgUiExecutor -> ZERO Main-Thread stall!
+        if (currentTab == 4 && (nowMs - lastPermissionsSyncMs) > 6_000L) {
             lastPermissionsSyncMs = nowMs
-            val hasOverlay = Settings.canDrawOverlays(this)
-            val hasUsage = UsageTrackerManager.hasUsageAccessPermission(this)
-            val hasLoc = hasLocationPermission()
-            val hasMusic = isNotificationServiceEnabled()
-            val hasAudio = hasAudioPermission()
-            val hasAllFiles = hasAllFilesPermission()
-            val hasBattery = isIgnoringBatteryOptimizations()
-
-            val activeCount = listOf(hasOverlay, hasUsage, hasLoc, hasMusic, hasAudio, hasAllFiles, hasBattery).count { it }
-            tvPermStatus.text = "$activeCount/7 Active"
-            val pCol = Color.parseColor(if (activeCount >= 6) "#A7F3D0" else "#FDE68A")
-            tvPermStatus.setTextColor(pCol)
-            (tvPermStatus.background as? GradientDrawable)?.setColor(Color.argb(34, Color.red(pCol), Color.green(pCol), Color.blue(pCol)))
-
-            updatePermissionBadge("overlay", hasOverlay)
-            updatePermissionBadge("usage", hasUsage)
-            updatePermissionBadge("location", hasLoc, softOptionalLabel = "AUTO-IP")
-            updatePermissionBadge("media", hasMusic)
-            updatePermissionBadge("audio", hasAudio)
-            updatePermissionBadge("all_files", hasAllFiles)
-            updatePermissionBadge("battery", hasBattery)
-            switchAutoBoot.isChecked = prefs.autoStartOnBoot
+            bgUiExecutor.execute {
+                val hasOverlay = try { Settings.canDrawOverlays(this) } catch (_: Throwable) { false }
+                val hasUsage = try { UsageTrackerManager.hasUsageAccessPermission(this) } catch (_: Throwable) { false }
+                val hasLoc = try { hasLocationPermission() } catch (_: Throwable) { false }
+                val hasMusic = try { isNotificationServiceEnabled() } catch (_: Throwable) { false }
+                val hasAudio = try { hasAudioPermission() } catch (_: Throwable) { false }
+                val hasAllFiles = try { hasAllFilesPermission() } catch (_: Throwable) { false }
+                val hasBattery = try { isIgnoringBatteryOptimizations() } catch (_: Throwable) { false }
+                val activeCount = listOf(hasOverlay, hasUsage, hasLoc, hasMusic, hasAudio, hasAllFiles, hasBattery).count { it }
+                runOnUiThread {
+                    if (!uiInitialized || isFinishing || isDestroyed) return@runOnUiThread
+                    tvPermStatus.text = "$activeCount/7 Active"
+                    val pCol = Color.parseColor(if (activeCount >= 6) "#A7F3D0" else "#FDE68A")
+                    tvPermStatus.setTextColor(pCol)
+                    (tvPermStatus.background as? GradientDrawable)?.setColor(Color.argb(34, Color.red(pCol), Color.green(pCol), Color.blue(pCol)))
+                    updatePermissionBadge("overlay", hasOverlay)
+                    updatePermissionBadge("usage", hasUsage)
+                    updatePermissionBadge("location", hasLoc, softOptionalLabel = "AUTO-IP")
+                    updatePermissionBadge("media", hasMusic)
+                    updatePermissionBadge("audio", hasAudio)
+                    updatePermissionBadge("all_files", hasAllFiles)
+                    updatePermissionBadge("battery", hasBattery)
+                    switchAutoBoot.isChecked = prefs.autoStartOnBoot
+                }
+            }
         }
         syncSettingsQuickSwitches()
 

@@ -3170,11 +3170,10 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
             var fromCache = (cached != null)
             var usedAiEngine = (cached != null)
             var statusNote = ""
-            var webEvidence: LiveInternetEvidenceBundle? = null
 
             if (resolved == null) {
                 // Step 1: Fetch live internet lyrics evidence from Genius + DuckDuckGo + YouTube + LRCLIB in parallel!
-                webEvidence = gatherLiveInternetEvidenceParallelSync(cleanedRaw, primaryQuery)
+                val webEvidence = gatherLiveInternetEvidenceParallelSync(cleanedRaw, primaryQuery)
 
                 // Step 2: Evidence-Grounded AI reasoning + Post-AI Anti-Hallucination Verification
                 if (cfg.enabled && cfg.apiKey.isNotBlank()) {
@@ -3189,9 +3188,10 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
                 }
 
                 // Step 3: Exact verified internet lyrics fallback (ONLY high-confidence verbatim web matches, NEVER random guesses!)
-                if (resolved == null && webEvidence.exactLyricsHit != null) {
-                    val (exSong, exArtist) = webEvidence.exactLyricsHit
-                    resolved = AiResolvedSong(
+                val exactHit = webEvidence.exactLyricsHit
+                if (resolved == null && exactHit != null) {
+                    val (exSong, exArtist) = exactHit
+                    val webResolved = AiResolvedSong(
                         song = exSong,
                         artist = exArtist,
                         movie = "",
@@ -3201,8 +3201,9 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
                         confidence = 95,
                         verifiedByInternet = true
                     )
+                    resolved = webResolved
                     usedAiEngine = true
-                    savePersistedAiLyricsCache(appCtx, cacheKey, resolved)
+                    savePersistedAiLyricsCache(appCtx, cacheKey, webResolved)
                 }
             }
 

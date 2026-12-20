@@ -165,8 +165,16 @@ object NovaCloudHub {
         val createdAtMs: Long,
         val targetAtMs: Long = 0L,
         val senderEmail: String = "",
-        val badge: String = "NOTICE"
+        val badge: String = "NOTICE",
+        val format: String = "NOTICE",
+        val imageUrl: String = "",
+        val ctaLabel: String = "",
+        val ctaLink: String = "",
+        val pollOptions: List<String> = emptyList(),
+        val pollVotes: Map<String, Int> = emptyMap()
     )
+
+    val NOTIFICATION_FORMATS = listOf("NOTICE", "DEADLINE", "BANNER", "POLL", "ACTION")
 
     data class BadgeStyle(
         val tag: String,
@@ -357,7 +365,22 @@ object NovaCloudHub {
 
     fun getUnreadNotificationCount(context: Context): Int {
         val lastRead = cloudPrefs(context).getLong("last_read_notif_ms", 0L)
-        return getVisibleNotifications(context).count { it.createdAtMs > lastRead }
+        val notifUnread = getVisibleNotifications(context).count { it.createdAtMs > lastRead }
+        val payPending = try { NovaPremiumSystem.getPendingPaymentCountForAdmin() } catch (_: Throwable) { 0 }
+        return notifUnread + payPending
+    }
+
+    fun voteInNotificationPoll(context: Context, notifId: String, optionIndex: Int) {
+        val uid = try { NovaFriendZone.resolveMyUid(context) } catch (_: Throwable) { getCurrentUser()?.uid ?: "anon" }
+        cloudPrefs(context).edit().putInt("poll_vote_$notifId", optionIndex).apply()
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("notifications")
+                .child(notifId)
+                .child("votes")
+                .child(uid)
+                .setValue(optionIndex.toString())
+        } catch (_: Throwable) {}
     }
 
     fun markAllNotificationsRead(context: Context) {
@@ -659,7 +682,25 @@ object NovaCloudHub {
             val targetAt = child.child("targetAtMs").getValue(Long::class.java) ?: 0L
             val sender = child.child("senderEmail").getValue(String::class.java) ?: ""
             val badge = child.child("badge").getValue(String::class.java)?.trim()?.ifBlank { "NOTICE" } ?: "NOTICE"
-            val item = CloudNotification(id, heading, body, createdAt, targetAt, sender, badge)
+            val format = child.child("format").getValue(String::class.java)?.trim()?.uppercase(Locale.ENGLISH)?.ifBlank { "NOTICE" } ?: "NOTICE"
+            val imageUrl = child.child("imageUrl").getValue(String::class.java)?.trim() ?: ""
+            val ctaLabel = child.child("ctaLabel").getValue(String::class.java)?.trim() ?: ""
+            val ctaLink = child.child("ctaLink").getValue(String::class.java)?.trim() ?: ""
+            val pollOpts = mutableListOf<String>()
+            for (optSnap in child.child("pollOptions").children) {
+                optSnap.getValue(String::class.java)?.trim()?.takeIf { it.isNotEmpty() }?.let { pollOpts.add(it) }
+            }
+            val pollVotes = HashMap<String, Int>()
+            for (vSnap in child.child("votes").children) {
+                val choice = vSnap.getValue(String::class.java)?.trim().orEmpty()
+                if (choice.isNotEmpty()) pollVotes[choice] = (pollVotes[choice] ?: 0) + 1
+            }
+            val item = CloudNotification(
+                id = id, heading = heading, body = body, createdAtMs = createdAt,
+                targetAtMs = targetAt, senderEmail = sender, badge = badge,
+                format = format, imageUrl = imageUrl, ctaLabel = ctaLabel, ctaLink = ctaLink,
+                pollOptions = pollOpts, pollVotes = pollVotes
+            )
             list.add(item)
 
             if (createdAt > lastPanelMs && !postedSet.contains(id) && alreadyNotifiedIds.add(id)) {
@@ -847,6 +888,12 @@ object NovaCloudHub {
         heading: String,
         body: String,
         badge: String = "NOTICE",
+        format: String = "NOTICE",
+        targetAtMs: Long = 0L,
+        imageUrl: String = "",
+        ctaLabel: String = "",
+        ctaLink: String = "",
+        pollOptions: List<String> = emptyList(),
         onResult: (Boolean, String) -> Unit
     ) {
         if (!isCurrentUserAdmin()) {
@@ -856,6 +903,7 @@ object NovaCloudHub {
         val cleanHead = heading.trim()
         val cleanBody = body.trim()
         val cleanBadge = resolveBadgeStyle(badge).tag
+        val cleanFormat = format.trim().uppercase(Locale.ENGLISH).ifBlank { "NOTICE" }
         if (cleanHead.isEmpty()) {
             onResult(false, "Enter a Bold Main Heading first")
             return
@@ -873,8 +921,13 @@ object NovaCloudHub {
                 "heading" to cleanHead,
                 "body" to cleanBody,
                 "badge" to cleanBadge,
+                "format" to cleanFormat,
+                "imageUrl" to imageUrl.trim(),
+                "ctaLabel" to ctaLabel.trim(),
+                "ctaLink" to ctaLink.trim(),
+                "pollOptions" to pollOptions,
                 "createdAtMs" to now,
-                "targetAtMs" to 0L,
+                "targetAtMs" to targetAtMs,
                 "senderEmail" to sender
             )
             ref.setValue(payload)
@@ -3305,6 +3358,13 @@ object NovaCloudHub {
                         put("targetAtMs", n.targetAtMs)
                         put("senderEmail", n.senderEmail)
                         put("badge", n.badge)
+                        put("format", n.format)
+                        put("imageUrl", n.imageUrl)
+                        put("ctaLabel", n.ctaLabel)
+                        put("ctaLink", n.ctaLink)
+                        val pArr = JSONArray()
+                        n.pollOptions.forEach { pArr.put(it) }
+                        put("pollOptions", pArr)
                     }
                 )
             }
@@ -3328,7 +3388,14 @@ object NovaCloudHub {
                         createdAtMs = o.optLong("createdAtMs"),
                         targetAtMs = o.optLong("targetAtMs"),
                         senderEmail = o.optString("senderEmail"),
-                        badge = o.optString("badge", "NOTICE").ifBlank { "NOTICE" }
+                        badge = o.optString("badge", "NOTICE").ifBlank { "NOTICE" },
+                        format = o.optString("format", "NOTICE").ifBlank { "NOTICE" },
+                        imageUrl = o.optString("imageUrl", ""),
+                        ctaLabel = o.optString("ctaLabel", ""),
+                        ctaLink = o.optString("ctaLink", ""),
+                        pollOptions = (o.optJSONArray("pollOptions")?.let { pa ->
+                            (0 until pa.length()).map { pa.optString(it) }.filter { it.isNotBlank() }
+                        } ?: emptyList())
                     )
                 )
             }
@@ -3962,6 +4029,8 @@ object NovaCloudHub {
         rootFrame: FrameLayout,
         insertBefore: View,
         makeBackBtn: (() -> Unit) -> View,
+        onActionLink: (String) -> Unit = {},
+        onPremiumChanged: () -> Unit = {},
         onClose: () -> Unit
     ): Pair<FrameLayout, () -> Unit> {
         val density = activity.resources.displayMetrics.density
@@ -3972,7 +4041,7 @@ object NovaCloudHub {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#FF030917"))
+            setBackgroundColor(Color.parseColor("#FF050812"))
             visibility = View.GONE
             isClickable = true
             isFocusable = true
@@ -3993,7 +4062,7 @@ object NovaCloudHub {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            setPadding(dp(14), dp(22), dp(14), dp(30))
+            setPadding(dp(14), dp(22), dp(14), dp(34))
         }
 
         val topRow = LinearLayout(activity).apply {
@@ -4004,8 +4073,8 @@ object NovaCloudHub {
         val btnBack = makeBackBtn { onClose() }
         val tvTitle = TextView(activity).apply {
             text = "NOTIFICATIONS"
-            setTextColor(Color.parseColor("#7DD3FC"))
-            textSize = 13.5f
+            setTextColor(Color.parseColor("#BAE6FD"))
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             letterSpacing = 0.14f
             gravity = Gravity.CENTER
@@ -4019,7 +4088,7 @@ object NovaCloudHub {
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#33EF4444"))
+                setColor(Color.parseColor("#2B7F1D1D"))
                 setStroke(dp(1), Color.parseColor("#77F87171"))
             }
             setPadding(dp(10), dp(6), dp(10), dp(6))
@@ -4029,7 +4098,6 @@ object NovaCloudHub {
         topRow.addView(btnClearAll)
         inner.addView(topRow)
 
-        // Category Filter Chips (All / Important / Update / Notice / Exam)
         var selectedInboxFilter = "ALL"
         val filterChipsMap = mutableMapOf<String, TextView>()
         val filterScroll = HorizontalScrollView(activity).apply {
@@ -4061,26 +4129,62 @@ object NovaCloudHub {
         val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
         rootFrame.addView(overlay, idx)
 
+        var lastInboxSignature = ""
+        data class LiveTimerBinding(val tv: TextView, val createdAtMs: Long, val targetAtMs: Long, val isDeadlineStrip: Boolean)
+        val liveTimerBindings = ArrayList<LiveTimerBinding>()
+
+        fun updateLiveTimersInPlace() {
+            val now = System.currentTimeMillis()
+            for (b in liveTimerBindings) {
+                if (b.isDeadlineStrip) {
+                    val rem = (b.targetAtMs - now).coerceAtLeast(0L)
+                    if (rem <= 0L) {
+                        b.tv.text = "DEADLINE REACHED"
+                        b.tv.setTextColor(Color.parseColor("#FCA5A5"))
+                    } else {
+                        val dL = rem / 86_400_000L
+                        val hL = (rem % 86_400_000L) / 3_600_000L
+                        val mL = (rem % 3_600_000L) / 60_000L
+                        val sL = (rem % 60_000L) / 1000L
+                        b.tv.text = String.format(Locale.ENGLISH, "TIME LEFT   %02dd : %02dh : %02dm : %02ds", dL, hL, mL, sL)
+                    }
+                } else {
+                    b.tv.text = formatRelativeOrTargetTimer(now, b.createdAtMs, b.targetAtMs)
+                }
+            }
+        }
+
         lateinit var renderFn: () -> Unit
 
         fun updateFilterChipStyles() {
             for ((key, tv) in filterChipsMap) {
                 val active = key == selectedInboxFilter
-                val accent = if (key == "ALL") "#38BDF8" else resolveBadgeStyle(key).primaryHex
+                val accent = when (key) {
+                    "ALL" -> "#38BDF8"
+                    "PAYMENTS" -> "#1ED760"
+                    else -> resolveBadgeStyle(key).primaryHex
+                }
                 tv.background = GradientDrawable().apply {
                     cornerRadius = dp(16).toFloat()
-                    if (active) {
-                        setColor(Color.parseColor(accent))
-                    } else {
-                        setColor(Color.parseColor("#CC08152C"))
-                        setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                    if (active) setColor(Color.parseColor(accent))
+                    else {
+                        setColor(Color.parseColor("#CC0C1526"))
+                        setStroke(dp(1), Color.parseColor("#3838BDF8"))
                     }
                 }
-                tv.setTextColor(if (active) Color.parseColor("#030917") else Color.parseColor("#CBD5E1"))
+                tv.setTextColor(if (active) Color.parseColor("#050812") else Color.parseColor("#CBD5E1"))
             }
         }
 
-        val inboxFilters = listOf("ALL" to "All", "IMPORTANT" to "Important", "UPDATE" to "Update", "NOTICE" to "Notice", "EXAM" to "Exam")
+        val inboxFilters = listOf(
+            "ALL" to "All",
+            "IMPORTANT" to "Important",
+            "PAYMENTS" to "Payments",
+            "EXAM" to "Exam",
+            "UPDATE" to "Update",
+            "NOTICE" to "Notice",
+            "EVENT" to "Event"
+        )
         for ((key, label) in inboxFilters) {
             val chip = TextView(activity).apply {
                 text = label
@@ -4094,6 +4198,7 @@ object NovaCloudHub {
                 ).apply { marginEnd = dp(7) }
                 setOnClickListener {
                     selectedInboxFilter = key
+                    lastInboxSignature = ""
                     updateFilterChipStyles()
                     renderFn()
                 }
@@ -4110,6 +4215,7 @@ object NovaCloudHub {
                 .setMessage("All notifications will be removed from your inbox.")
                 .setPositiveButton("Clear All") { _, _ ->
                     clearAllNotificationsLocally(activity)
+                    lastInboxSignature = ""
                     renderFn()
                     Toast.makeText(activity, "Inbox cleared", Toast.LENGTH_SHORT).show()
                 }
@@ -4118,56 +4224,130 @@ object NovaCloudHub {
         }
 
         renderFn = {
-            listContainer.removeAllViews()
             val allVisible = getVisibleNotifications(activity)
-            btnClearAll.visibility = if (allVisible.isNotEmpty()) View.VISIBLE else View.INVISIBLE
-            val items = if (selectedInboxFilter == "ALL") {
-                allVisible
-            } else {
-                allVisible.filter { it.badge.equals(selectedInboxFilter, ignoreCase = true) }
+            val isAdminNow = isCurrentUserAdmin()
+            val payList = if (selectedInboxFilter == "ALL" || selectedInboxFilter == "PAYMENTS" || selectedInboxFilter == "IMPORTANT") {
+                try {
+                    NovaPremiumSystem.getCachedPaymentRequests()
+                        .filter { if (isAdminNow) it.status == "pending" else true }
+                        .take(if (isAdminNow) 10 else 4)
+                } catch (_: Throwable) { emptyList() }
+            } else emptyList()
+
+            val items = when (selectedInboxFilter) {
+                "ALL" -> allVisible
+                "PAYMENTS" -> emptyList()
+                else -> allVisible.filter { it.badge.equals(selectedInboxFilter, ignoreCase = true) }
             }
 
-            if (items.isEmpty()) {
-                val emptyBox = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    background = GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        intArrayOf(Color.parseColor("#CC081832"), Color.parseColor("#CC040D1E"))
-                    ).apply {
-                        cornerRadius = dp(20).toFloat()
-                        setStroke(dp(1), Color.parseColor("#4438BDF8"))
-                    }
-                    setPadding(dp(20), dp(28), dp(20), dp(28))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(14) }
+            val sig = buildString {
+                append(selectedInboxFilter).append("|").append(isAdminNow).append("|")
+                for (p in payList) append(p.reqId).append(":").append(p.status).append(",")
+                append("|")
+                for (n in items) {
+                    append(n.id).append(":").append(n.format).append(":").append(n.pollVotes.values.sum()).append(",")
                 }
-                emptyBox.addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(10) }
-                    setImageResource(R.drawable.ic_app_logo)
-                })
-                emptyBox.addView(TextView(activity).apply {
-                    text = if (selectedInboxFilter == "ALL") "All Caught Up" else "No $selectedInboxFilter Alerts"
-                    setTextColor(Color.WHITE)
-                    textSize = 15.5f
-                    setTypeface(null, Typeface.BOLD)
-                })
-                emptyBox.addView(TextView(activity).apply {
-                    text = "New announcements and live alerts from Admin will appear here."
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    textSize = 12f
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(5), 0, 0)
-                })
-                listContainer.addView(emptyBox)
+            }
+
+            if (sig == lastInboxSignature && listContainer.childCount > 0) {
+                updateLiveTimersInPlace()
             } else {
+                lastInboxSignature = sig
+                liveTimerBindings.clear()
+                listContainer.removeAllViews()
+                btnClearAll.visibility = if (allVisible.isNotEmpty()) View.VISIBLE else View.INVISIBLE
+
+                var renderedCount = 0
+
+                for (req in payList) {
+                    renderedCount++
+                    val acc = when (req.status) {
+                        "approved" -> Color.parseColor("#1ED760")
+                        "declined" -> Color.parseColor("#F87171")
+                        else -> Color.parseColor("#FACC15")
+                    }
+                    val card = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(Color.argb(42, Color.red(acc), Color.green(acc), Color.blue(acc)), Color.parseColor("#EE0E1422"))
+                        ).apply {
+                            cornerRadius = dp(20).toFloat()
+                            setStroke(dp(1), Color.argb(125, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                        }
+                        setPadding(dp(15), dp(13), dp(15), dp(13))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                    }
+                    card.addView(TextView(activity).apply {
+                        text = when {
+                            isAdminNow -> "PAYMENT APPROVAL  •  ₹${req.amount}"
+                            req.status == "approved" -> "PAYMENT APPROVED  •  LIFETIME ACTIVE"
+                            req.status == "declined" -> "PAYMENT DECLINED"
+                            else -> "PAYMENT PENDING VERIFICATION"
+                        }
+                        setTextColor(acc); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+                    })
+                    card.addView(TextView(activity).apply {
+                        val pName = NovaPremiumSystem.getPlanDisplayName(req.plan)
+                        text = if (isAdminNow) "${req.name} (UID ${req.friendCode}) • $pName" else "$pName • ₹${req.amount} (UTR ${req.utr})"
+                        setTextColor(Color.WHITE); textSize = 15.2f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(4), 0, dp(3))
+                    })
+                    card.addView(TextView(activity).apply {
+                        text = when {
+                            isAdminNow -> "UTR: ${req.utr}  •  Tap Approve to auto-grant Lifetime plan + Lifafa"
+                            req.status == "declined" && req.declineReason.isNotBlank() -> "Reason: ${req.declineReason}"
+                            req.status == "approved" -> "Your Lifetime plan is active! Open NovaMusic to unbox your Golden Lifafa."
+                            else -> "Waiting for Admin verification • UID ${req.friendCode}"
+                        }
+                        setTextColor(Color.parseColor("#CBD5E1")); textSize = 12f
+                    })
+                    if (isAdminNow && req.status == "pending") {
+                        val bRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+                        }
+                        val bApp = TextView(activity).apply {
+                            text = "Approve & Grant"; setTextColor(Color.parseColor("#050812")); textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#1ED760")) }
+                            setPadding(dp(10), dp(9), dp(10), dp(9))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
+                            setOnClickListener {
+                                NovaPremiumSystem.approvePaymentRequest(activity, req) { ok, msg ->
+                                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                    if (ok) { lastInboxSignature = ""; onPremiumChanged(); renderFn() }
+                                }
+                            }
+                        }
+                        val bDec = TextView(activity).apply {
+                            text = "Decline"; setTextColor(Color.parseColor("#FCA5A5")); textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#2B7F1D1D")); setStroke(dp(1), Color.parseColor("#77EF4444")) }
+                            setPadding(dp(10), dp(9), dp(10), dp(9))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
+                            setOnClickListener {
+                                val etR = EditText(activity).apply { hint = "Reason (optional)"; setSingleLine(true) }
+                                AlertDialog.Builder(activity)
+                                    .setTitle("Decline Payment?")
+                                    .setView(etR)
+                                    .setPositiveButton("Decline") { _, _ ->
+                                        NovaPremiumSystem.declinePaymentRequest(activity, req, etR.text.toString()) { ok, msg ->
+                                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                                            if (ok) { lastInboxSignature = ""; renderFn() }
+                                        }
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            }
+                        }
+                        bRow.addView(bApp); bRow.addView(bDec)
+                        card.addView(bRow)
+                    }
+                    listContainer.addView(card)
+                }
+
                 val dateTimeFmt = SimpleDateFormat("d MMM • h:mm a", Locale.ENGLISH)
                 val now = System.currentTimeMillis()
-                val isAdminNow = isCurrentUserAdmin()
-
                 for (n in items) {
+                    renderedCount++
                     val bStyle = resolveBadgeStyle(n.badge)
                     val accentInt = Color.parseColor(bStyle.primaryHex)
 
@@ -4175,10 +4355,10 @@ object NovaCloudHub {
                         orientation = LinearLayout.HORIZONTAL
                         background = GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
-                            intArrayOf(Color.parseColor("#E60B1D3B"), Color.parseColor("#E6050E20"))
+                            intArrayOf(Color.parseColor("#F2121B2E"), Color.parseColor("#F50A101E"))
                         ).apply {
-                            cornerRadius = dp(18).toFloat()
-                            setStroke(dp(1), Color.argb(145, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
+                            cornerRadius = dp(20).toFloat()
+                            setStroke(dp(1), Color.argb(125, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt)))
                         }
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -4186,7 +4366,6 @@ object NovaCloudHub {
                         ).apply { topMargin = dp(10) }
                     }
 
-                    // Badge-Colored Left Neon Accent Bar
                     val accentBar = View(activity).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT).apply {
                             setMargins(dp(8), dp(12), dp(10), dp(12))
@@ -4194,9 +4373,7 @@ object NovaCloudHub {
                         background = GradientDrawable(
                             GradientDrawable.Orientation.TOP_BOTTOM,
                             intArrayOf(accentInt, Color.parseColor("#38BDF8"))
-                        ).apply {
-                            cornerRadius = dp(4).toFloat()
-                        }
+                        ).apply { cornerRadius = dp(4).toFloat() }
                     }
 
                     val contentCol = LinearLayout(activity).apply {
@@ -4205,153 +4382,182 @@ object NovaCloudHub {
                         setPadding(0, dp(12), dp(12), dp(13))
                     }
 
-                    // Top Branded Header Row: NovaPulse Logo + Glowing Category Badge Pill + Timer + Delete
                     val topMetaRow = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        )
                     }
-
-                    val logoWrap = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) }
-                        background = GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(Color.parseColor("#040B1B"))
-                            setStroke(dp(1), accentInt)
-                        }
-                        addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                            setImageResource(R.drawable.ic_app_logo)
-                        })
-                    }
-
                     val tvBadgePill = TextView(activity).apply {
-                        text = "● ${bStyle.tag}"
-                        setTextColor(if (bStyle.tag == "NOTICE") Color.parseColor("#030917") else Color.WHITE)
-                        textSize = 9.5f
+                        val fmtSuffix = if (n.format != "NOTICE") " • ${n.format}" else ""
+                        text = "${bStyle.tag}$fmtSuffix"
+                        setTextColor(if (bStyle.tag == "NOTICE") Color.parseColor("#050812") else Color.WHITE)
+                        textSize = 9.2f
                         setTypeface(null, Typeface.BOLD)
-                        letterSpacing = 0.07f
+                        letterSpacing = 0.06f
                         background = GradientDrawable(
                             GradientDrawable.Orientation.LEFT_RIGHT,
                             intArrayOf(accentInt, Color.parseColor(bStyle.secondaryHex))
-                        ).apply {
-                            cornerRadius = dp(10).toFloat()
-                            setStroke(dp(1), Color.argb(140, 255, 255, 255))
-                        }
+                        ).apply { cornerRadius = dp(10).toFloat() }
                         setPadding(dp(8), dp(3), dp(8), dp(3))
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { marginEnd = dp(6) }
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                     }
-
-                    val spacer = View(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f)
-                    }
-
-                    val timerText = formatRelativeOrTargetTimer(now, n.createdAtMs, n.targetAtMs)
+                    val spacer = View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f) }
                     val tvTimer = TextView(activity).apply {
-                        text = "⏱ $timerText"
+                        text = formatRelativeOrTargetTimer(now, n.createdAtMs, n.targetAtMs)
                         setTextColor(Color.parseColor("#FDE047"))
                         textSize = 9.5f
-                        setTypeface(null, Typeface.BOLD)
+                        setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
                         background = GradientDrawable().apply {
                             cornerRadius = dp(10).toFloat()
-                            setColor(Color.parseColor("#26FBBF24"))
-                            setStroke(dp(1), Color.parseColor("#66FBBF24"))
+                            setColor(Color.parseColor("#24FBBF24"))
+                            setStroke(dp(1), Color.parseColor("#55FBBF24"))
                         }
                         setPadding(dp(7), dp(3), dp(7), dp(3))
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { marginEnd = dp(6) }
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                     }
+                    liveTimerBindings.add(LiveTimerBinding(tvTimer, n.createdAtMs, n.targetAtMs, isDeadlineStrip = false))
 
                     val btnDelete = TextView(activity).apply {
-                        text = "✕"
+                        text = "X"
                         setTextColor(Color.parseColor("#FCA5A5"))
-                        textSize = 11f
+                        textSize = 10f
                         setTypeface(null, Typeface.BOLD)
                         gravity = Gravity.CENTER
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.OVAL
-                            setColor(Color.parseColor("#33EF4444"))
-                            setStroke(dp(1), Color.parseColor("#77F87171"))
+                            setColor(Color.parseColor("#2B7F1D1D"))
+                            setStroke(dp(1), Color.parseColor("#66F87171"))
                         }
-                        layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                        layoutParams = LinearLayout.LayoutParams(dp(23), dp(23))
                         setOnClickListener {
                             if (isAdminNow) {
                                 AlertDialog.Builder(activity)
                                     .setTitle("Delete Notification")
-                                    .setMessage("Choose whether to remove this from your phone only or delete it for all users.")
+                                    .setMessage("Remove from your phone only or delete globally for all users?")
                                     .setPositiveButton("Delete for All") { _, _ ->
                                         dismissNotificationLocally(activity, n.id)
-                                        deleteNotificationGlobally(n.id) { _, msg ->
-                                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                                        }
-                                        renderFn()
+                                        deleteNotificationGlobally(n.id) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+                                        lastInboxSignature = ""; renderFn()
                                     }
                                     .setNeutralButton("Delete for Me") { _, _ ->
                                         dismissNotificationLocally(activity, n.id)
-                                        renderFn()
-                                        Toast.makeText(activity, "Removed from your inbox", Toast.LENGTH_SHORT).show()
+                                        lastInboxSignature = ""; renderFn()
                                     }
                                     .setNegativeButton("Cancel", null)
                                     .show()
                             } else {
                                 dismissNotificationLocally(activity, n.id)
-                                renderFn()
-                                Toast.makeText(activity, "Notification deleted", Toast.LENGTH_SHORT).show()
+                                lastInboxSignature = ""; renderFn()
                             }
                         }
                     }
 
-                    topMetaRow.addView(logoWrap)
-                    topMetaRow.addView(tvBadgePill)
-                    topMetaRow.addView(spacer)
-                    topMetaRow.addView(tvTimer)
-                    topMetaRow.addView(btnDelete)
+                    topMetaRow.addView(tvBadgePill); topMetaRow.addView(spacer); topMetaRow.addView(tvTimer); topMetaRow.addView(btnDelete)
                     contentCol.addView(topMetaRow)
 
-                    // Subtle glowing divider
-                    contentCol.addView(View(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            dp(1)
-                        ).apply { topMargin = dp(8); bottomMargin = dp(7) }
-                        background = GradientDrawable(
-                            GradientDrawable.Orientation.LEFT_RIGHT,
-                            intArrayOf(accentInt, Color.parseColor("#2238BDF8"), Color.TRANSPARENT)
-                        )
-                    })
+                    if (n.imageUrl.startsWith("http")) {
+                        val ivBanner = ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(142)).apply { topMargin = dp(9) }
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#182236")) }
+                            outlineProvider = object : ViewOutlineProvider() {
+                                override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(0, 0, view.width, view.height, dp(13).toFloat()) }
+                            }
+                            clipToOutline = true
+                        }
+                        try { Glide.with(activity).load(n.imageUrl).diskCacheStrategy(DiskCacheStrategy.AUTOMATIC).centerCrop().into(ivBanner) } catch (_: Throwable) {}
+                        contentCol.addView(ivBanner)
+                    }
 
-                    // Bold Main Heading
                     contentCol.addView(TextView(activity).apply {
                         text = n.heading.replace("**", "")
                         setTextColor(Color.WHITE)
-                        textSize = 16.5f
+                        textSize = 16f
                         setTypeface(null, Typeface.BOLD)
+                        setPadding(0, dp(8), 0, 0)
                     })
 
-                    // Rich Body Text (supports **bold** words)
                     if (n.body.isNotBlank()) {
                         contentCol.addView(TextView(activity).apply {
                             text = formatRichInboxBody(n.body)
                             setTextColor(Color.parseColor("#CBD5E1"))
-                            textSize = 13f
-                            setLineSpacing(dp(2).toFloat(), 1.08f)
+                            textSize = 12.8f
+                            setLineSpacing(dp(2).toFloat(), 1.12f)
                             setPadding(0, dp(4), 0, 0)
                         })
                     }
 
-                    // Footer Date & Time stamp
+                    if ((n.format == "DEADLINE" || n.targetAtMs > 0L) && n.targetAtMs > 0L) {
+                        val tvDeadline = TextView(activity).apply {
+                            setTextColor(Color.parseColor("#FDE047"))
+                            textSize = 11.8f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(12).toFloat()
+                                setColor(Color.parseColor("#22FACC15"))
+                                setStroke(dp(1), Color.parseColor("#66FACC15"))
+                            }
+                            setPadding(dp(10), dp(8), dp(10), dp(8))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(9) }
+                        }
+                        liveTimerBindings.add(LiveTimerBinding(tvDeadline, n.createdAtMs, n.targetAtMs, isDeadlineStrip = true))
+                        contentCol.addView(tvDeadline)
+                    }
+
+                    if (n.format == "POLL" && n.pollOptions.isNotEmpty()) {
+                        val myVote = cloudPrefs(activity).getInt("poll_vote_${n.id}", -1)
+                        val totalVotes = n.pollVotes.values.sum().coerceAtLeast(0)
+                        val pollBox = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(9) }
+                        }
+                        n.pollOptions.forEachIndexed { oIdx, optLabel ->
+                            val vCnt = n.pollVotes[oIdx.toString()] ?: 0
+                            val pct = if (totalVotes > 0) ((vCnt * 100) / totalVotes) else 0
+                            val chosen = myVote == oIdx
+                            val optRow = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                background = GradientDrawable().apply {
+                                    cornerRadius = dp(11).toFloat()
+                                    setColor(if (chosen) Color.parseColor("#2A38BDF8") else Color.parseColor("#18FFFFFF"))
+                                    setStroke(dp(1), Color.parseColor(if (chosen) "#8838BDF8" else "#22FFFFFF"))
+                                }
+                                setPadding(dp(11), dp(8), dp(11), dp(8))
+                                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
+                                setOnClickListener {
+                                    voteInNotificationPoll(activity, n.id, oIdx)
+                                    Toast.makeText(activity, "Voted: $optLabel", Toast.LENGTH_SHORT).show()
+                                    lastInboxSignature = ""; renderFn()
+                                }
+                            }
+                            optRow.addView(TextView(activity).apply {
+                                text = optLabel; setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, if (chosen) Typeface.BOLD else Typeface.NORMAL)
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                            })
+                            optRow.addView(TextView(activity).apply {
+                                text = if (totalVotes > 0) "$pct% ($vCnt)" else "Vote"
+                                setTextColor(if (chosen) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8"))
+                                textSize = 11f; setTypeface(null, Typeface.BOLD)
+                            })
+                            pollBox.addView(optRow)
+                        }
+                        contentCol.addView(pollBox)
+                    }
+
+                    if (n.ctaLink.isNotBlank()) {
+                        val btnCta = TextView(activity).apply {
+                            text = n.ctaLabel.ifBlank { "Open Now" }
+                            setTextColor(Color.parseColor("#050812")); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(accentInt) }
+                            setPadding(dp(12), dp(9), dp(12), dp(9))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(9) }
+                            setOnClickListener { onActionLink(n.ctaLink) }
+                        }
+                        contentCol.addView(btnCta)
+                    }
+
                     contentCol.addView(TextView(activity).apply {
                         text = if (n.createdAtMs > 0L) dateTimeFmt.format(Date(n.createdAtMs)) else "Just now"
                         setTextColor(Color.parseColor("#64748B"))
-                        textSize = 10.5f
+                        textSize = 10.2f
                         setPadding(0, dp(6), 0, 0)
                     })
 
@@ -4359,6 +4565,44 @@ object NovaCloudHub {
                     outerCard.addView(contentCol)
                     listContainer.addView(outerCard)
                 }
+
+                updateLiveTimersInPlace()
+
+                if (renderedCount == 0) {
+                    val emptyBox = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TOP_BOTTOM,
+                            intArrayOf(Color.parseColor("#CC0D182E"), Color.parseColor("#CC080E1C"))
+                        ).apply {
+                            cornerRadius = dp(20).toFloat()
+                            setStroke(dp(1), Color.parseColor("#3838BDF8"))
+                        }
+                        setPadding(dp(20), dp(28), dp(20), dp(28))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+                    }
+                    emptyBox.addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(10) }
+                        setImageResource(R.drawable.ic_app_logo)
+                    })
+                    emptyBox.addView(TextView(activity).apply {
+                        text = if (selectedInboxFilter == "ALL") "All Caught Up" else "No $selectedInboxFilter Alerts"
+                        setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
+                    })
+                    emptyBox.addView(TextView(activity).apply {
+                        text = "Live deadlines, polls, banners, exam alerts & payment updates appear right here."
+                        setTextColor(Color.parseColor("#94A3B8")); textSize = 12f; gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0)
+                    })
+                    listContainer.addView(emptyBox)
+                }
+            }
+        }
+
+        NovaPremiumSystem.addPaymentRequestsListener {
+            if (overlay.visibility == View.VISIBLE) {
+                lastInboxSignature = ""
+                renderFn()
             }
         }
 
@@ -4695,16 +4939,27 @@ object NovaCloudHub {
             }
             setOnClickListener {
                 saveOneSignalRestKey(activity, etRestKey.text.toString())
+                val opts = etPollOpts.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }
                 publishCustomNotification(
-                    activity,
-                    etHeading.text.toString(),
-                    etBody.text.toString(),
-                    selectedBadge
+                    context = activity,
+                    heading = etHeading.text.toString(),
+                    body = etBody.text.toString(),
+                    badge = selectedBadge,
+                    format = selectedNotifFormat,
+                    targetAtMs = if (selectedNotifFormat == "DEADLINE") chosenDeadlineMs else 0L,
+                    imageUrl = etBannerUrl.text.toString(),
+                    ctaLabel = etCtaLbl.text.toString(),
+                    ctaLink = etCtaLink.text.toString(),
+                    pollOptions = opts
                 ) { ok, msg ->
                     Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                     if (ok) {
                         etHeading.setText("")
                         etBody.setText("")
+                        etBannerUrl.setText("")
+                        etPollOpts.setText("")
+                        etCtaLbl.setText("")
+                        etCtaLink.setText("")
                     }
                 }
             }
@@ -4712,8 +4967,98 @@ object NovaCloudHub {
         btnRowNotify.addView(btnTestNotif)
         btnRowNotify.addView(btnSendAll)
 
+        var selectedNotifFormat = "NOTICE"
+        var chosenDeadlineMs = System.currentTimeMillis() + 24L * 3_600_000L
+        val fmtScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        }
+        val fmtRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val fmtMap = LinkedHashMap<String, TextView>()
+
+        val etBannerUrl = EditText(activity).apply {
+            hint = "Banner Photo URL (https://...)"
+            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 12f; setSingleLine(true)
+            visibility = View.GONE
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#99040C1C")); setStroke(dp(1), Color.parseColor("#5538BDF8")) }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val etPollOpts = EditText(activity).apply {
+            hint = "Poll Options comma-separated (e.g. Physics, Maths, Chem)"
+            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 12f; setSingleLine(true)
+            visibility = View.GONE
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#99040C1C")); setStroke(dp(1), Color.parseColor("#5538BDF8")) }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val btnPickDeadline = TextView(activity).apply {
+            text = "Pick Deadline Date & Time (Default: +24h)"
+            setTextColor(Color.parseColor("#FDE047")); textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            visibility = View.GONE
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#24FACC15")); setStroke(dp(1), Color.parseColor("#66FACC15")) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            setOnClickListener {
+                val c = Calendar.getInstance().apply { timeInMillis = chosenDeadlineMs }
+                DatePickerDialog(activity, { _, y, m, d ->
+                    TimePickerDialog(activity, { _, hr, min ->
+                        val picked = Calendar.getInstance().apply { set(y, m, d, hr, min, 0) }
+                        chosenDeadlineMs = picked.timeInMillis
+                        text = "Deadline: ${SimpleDateFormat("d MMM yyyy • h:mm a", Locale.ENGLISH).format(Date(chosenDeadlineMs))}"
+                    }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), false).show()
+                }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+            }
+        }
+        val etCtaLbl = EditText(activity).apply {
+            hint = "Optional Button Text (e.g. Open Quiz / Buy Pro)"
+            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 12f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#99040C1C")); setStroke(dp(1), Color.parseColor("#4438BDF8")) }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val etCtaLink = EditText(activity).apply {
+            hint = "Optional Link (https://... or novapulse://quiz or novapulse://premium)"
+            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.parseColor("#7DD3FC")); textSize = 11.8f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#99040C1C")); setStroke(dp(1), Color.parseColor("#4438BDF8")) }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+        }
+
+        fun refreshFmtStyles() {
+            for ((fk, tv) in fmtMap) {
+                val sel = fk == selectedNotifFormat
+                tv.setTextColor(if (sel) Color.parseColor("#050812") else Color.parseColor("#CBD5E1"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (sel) Color.parseColor("#38BDF8") else Color.parseColor("#99040C1C"))
+                    if (!sel) setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                }
+            }
+            etBannerUrl.visibility = if (selectedNotifFormat == "BANNER") View.VISIBLE else View.GONE
+            etPollOpts.visibility = if (selectedNotifFormat == "POLL") View.VISIBLE else View.GONE
+            btnPickDeadline.visibility = if (selectedNotifFormat == "DEADLINE") View.VISIBLE else View.GONE
+        }
+        for (fk in NOTIFICATION_FORMATS) {
+            val tv = TextView(activity).apply {
+                text = fk; textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(11), dp(6), dp(11), dp(6))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                setOnClickListener { selectedNotifFormat = fk; refreshFmtStyles() }
+            }
+            fmtMap[fk] = tv; fmtRow.addView(tv)
+        }
+        refreshFmtStyles()
+        fmtScroll.addView(fmtRow)
+
+        notifyBox.addView(fmtScroll)
         notifyBox.addView(etHeading)
         notifyBox.addView(etBody)
+        notifyBox.addView(etBannerUrl)
+        notifyBox.addView(etPollOpts)
+        notifyBox.addView(btnPickDeadline)
+        notifyBox.addView(etCtaLbl)
+        notifyBox.addView(etCtaLink)
         notifyBox.addView(etRestKey)
         notifyBox.addView(btnRowNotify)
         tabContainers.add(notifyBox)

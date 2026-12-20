@@ -72,11 +72,19 @@ data class NovaSmartSearchResult(
     val resolverSource: String = "saavn"
 )
 
+data class NovaAiApiEndpoint(
+    val apiKey: String,
+    val baseUrl: String = "https://api.groq.com/openai/v1",
+    val model: String = "openai/gpt-oss-120b",
+    val label: String = ""
+)
+
 data class NovaAiLyricsConfig(
     val apiKey: String = "",
     val model: String = "openai/gpt-oss-120b",
     val baseUrl: String = "https://api.groq.com/openai/v1",
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val fallbackApis: List<NovaAiApiEndpoint> = emptyList()
 )
 
 data class NovaAiLyricsResult(
@@ -156,7 +164,7 @@ object NovaMusicEngine {
     @Volatile private var geniusCooldownUntil: Long = 0L
     @Volatile private var ddgCooldownUntil: Long = 0L
     @Volatile private var ytSuggestCooldownUntil: Long = 0L
-    @Volatile private var aiRateLimitUntilMs: Long = 0L
+    private val aiEndpointCooldownUntil = ConcurrentHashMap<String, Long>()
     @Volatile private var globalCloudApiUrl: String = ""
     @Volatile private var globalApiListenerAttached: Boolean = false
     @Volatile private var globalAiConfig: NovaAiLyricsConfig = NovaAiLyricsConfig()
@@ -1573,18 +1581,72 @@ object NovaMusicEngine {
         else -> "Balanced"
     }
 
-    // ================= ADMIN-CONFIGURED AI LYRICS ENGINE (CLOUD SYNCED, ZERO HARDCODED KEY) =================
+    // ================= ADMIN-CONFIGURED MULTI-API AI LYRICS ENGINE (CLOUD SYNCED + AUTO FALLBACK) =================
+
+    private fun serializeFallbackApis(list: List<NovaAiApiEndpoint>): String {
+        val arr = JSONArray()
+        for (ep in list.take(8)) {
+            val k = ep.apiKey.trim()
+            val u = ep.baseUrl.trim().trimEnd('/')
+            if (k.isBlank() || !u.startsWith("http")) continue
+            arr.put(JSONObject().apply {
+                put("key", k)
+                put("url", u)
+                put("model", ep.model.trim().ifBlank { "openai/gpt-oss-120b" })
+                put("label", ep.label.trim())
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseFallbackApisJson(raw: String?): List<NovaAiApiEndpoint> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = mutableListOf<NovaAiApiEndpoint>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val k = o.optString("key", "").trim()
+                val u = o.optString("url", "https://api.groq.com/openai/v1").trim().trimEnd('/')
+                val m = o.optString("model", "openai/gpt-oss-120b").trim().ifBlank { "openai/gpt-oss-120b" }
+                val lbl = o.optString("label", "").trim()
+                if (k.isNotBlank() && u.startsWith("http")) {
+                    out.add(NovaAiApiEndpoint(apiKey = k, baseUrl = u, model = m, label = lbl))
+                }
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun getAllOrderedAiEndpoints(cfg: NovaAiLyricsConfig): List<NovaAiApiEndpoint> {
+        val out = mutableListOf<NovaAiApiEndpoint>()
+        val seen = HashSet<String>()
+        fun addIfValid(ep: NovaAiApiEndpoint) {
+            val k = ep.apiKey.trim()
+            val u = ep.baseUrl.trim().trimEnd('/')
+            val m = ep.model.trim().ifBlank { "openai/gpt-oss-120b" }
+            if (k.isBlank() || !u.startsWith("http")) return
+            val sig = "$u|$k|$m"
+            if (seen.add(sig)) {
+                out.add(NovaAiApiEndpoint(apiKey = k, baseUrl = u, model = m, label = ep.label.trim()))
+            }
+        }
+        addIfValid(NovaAiApiEndpoint(cfg.apiKey, cfg.baseUrl, cfg.model, "Primary"))
+        for (fb in cfg.fallbackApis) addIfValid(fb)
+        return out
+    }
 
     fun getActiveAiLyricsConfig(context: Context): NovaAiLyricsConfig {
         val cur = globalAiConfig
-        if (cur.apiKey.isNotBlank()) return cur
+        if (cur.apiKey.isNotBlank() || cur.fallbackApis.isNotEmpty()) return cur
         val sp = context.applicationContext.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE)
         val k = sp.getString("ai_api_key", "")?.trim().orEmpty()
         val m = sp.getString("ai_model", "openai/gpt-oss-120b")?.trim().orEmpty().ifBlank { "openai/gpt-oss-120b" }
         val u = sp.getString("ai_base_url", "https://api.groq.com/openai/v1")?.trim().orEmpty().ifBlank { "https://api.groq.com/openai/v1" }
         val en = sp.getBoolean("ai_enabled", true)
-        val loaded = NovaAiLyricsConfig(apiKey = k, model = m, baseUrl = u.trimEnd('/'), enabled = en)
-        if (k.isNotBlank()) globalAiConfig = loaded
+        val fbs = parseFallbackApisJson(sp.getString("ai_fallback_apis_json", null))
+        val loaded = NovaAiLyricsConfig(apiKey = k, model = m, baseUrl = u.trimEnd('/'), enabled = en, fallbackApis = fbs)
+        if (k.isNotBlank() || fbs.isNotEmpty()) globalAiConfig = loaded
         return loaded
     }
 
@@ -1595,8 +1657,9 @@ object NovaMusicEngine {
         val cachedModel = sp.getString("ai_model", "openai/gpt-oss-120b")?.trim().orEmpty().ifBlank { "openai/gpt-oss-120b" }
         val cachedUrl = sp.getString("ai_base_url", "https://api.groq.com/openai/v1")?.trim().orEmpty().ifBlank { "https://api.groq.com/openai/v1" }
         val cachedEn = sp.getBoolean("ai_enabled", true)
-        if (globalAiConfig.apiKey.isBlank() && cachedKey.isNotBlank()) {
-            globalAiConfig = NovaAiLyricsConfig(cachedKey, cachedModel, cachedUrl.trimEnd('/'), cachedEn)
+        val cachedFbs = parseFallbackApisJson(sp.getString("ai_fallback_apis_json", null))
+        if (globalAiConfig.apiKey.isBlank() && (cachedKey.isNotBlank() || cachedFbs.isNotEmpty())) {
+            globalAiConfig = NovaAiLyricsConfig(cachedKey, cachedModel, cachedUrl.trimEnd('/'), cachedEn, cachedFbs)
         }
         if (globalAiListenerAttached) return
         globalAiListenerAttached = true
@@ -1619,12 +1682,15 @@ object NovaMusicEngine {
                                 val mod = map["model"]?.toString()?.trim().orEmpty().ifBlank { "openai/gpt-oss-120b" }
                                 val burl = map["base_url"]?.toString()?.trim().orEmpty().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/')
                                 val en = (map["enabled"] as? Boolean) ?: true
-                                globalAiConfig = NovaAiLyricsConfig(k, mod, burl, en)
+                                val fbJson = map["fallback_apis_json"]?.toString().orEmpty()
+                                val fbs = parseFallbackApisJson(fbJson)
+                                globalAiConfig = NovaAiLyricsConfig(k, mod, burl, en, fbs)
                                 sp.edit()
                                     .putString("ai_api_key", k)
                                     .putString("ai_model", mod)
                                     .putString("ai_base_url", burl)
                                     .putBoolean("ai_enabled", en)
+                                    .putString("ai_fallback_apis_json", fbJson)
                                     .apply()
                             }
                         } catch (_: Throwable) {}
@@ -1644,6 +1710,7 @@ object NovaMusicEngine {
         model: String,
         baseUrl: String,
         enabled: Boolean,
+        fallbackApis: List<NovaAiApiEndpoint> = emptyList(),
         onDone: (Boolean, String) -> Unit
     ) {
         val app = context.applicationContext
@@ -1654,6 +1721,19 @@ object NovaMusicEngine {
             onDone(false, "Base URL must start with https://")
             return
         }
+        val cleanFallbacks = fallbackApis
+            .map {
+                NovaAiApiEndpoint(
+                    apiKey = it.apiKey.trim(),
+                    baseUrl = it.baseUrl.trim().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/'),
+                    model = it.model.trim().ifBlank { "openai/gpt-oss-120b" },
+                    label = it.label.trim()
+                )
+            }
+            .filter { it.apiKey.isNotBlank() && it.baseUrl.startsWith("http") }
+            .take(8)
+        val fbJson = serializeFallbackApis(cleanFallbacks)
+
         aiExecutor.execute {
             try {
                 val db = Class.forName("com.google.firebase.database.FirebaseDatabase")
@@ -1667,19 +1747,23 @@ object NovaMusicEngine {
                     "model" to cleanModel,
                     "base_url" to cleanUrl,
                     "enabled" to enabled,
+                    "fallback_apis_json" to fbJson,
                     "updated_at" to System.currentTimeMillis()
                 )
                 childRef.javaClass.getMethod("setValue", Any::class.java).invoke(childRef, payload)
-                globalAiConfig = NovaAiLyricsConfig(cleanKey, cleanModel, cleanUrl, enabled)
-                aiRateLimitUntilMs = 0L
+                globalAiConfig = NovaAiLyricsConfig(cleanKey, cleanModel, cleanUrl, enabled, cleanFallbacks)
+                aiEndpointCooldownUntil.clear()
                 app.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE).edit()
                     .putString("ai_api_key", cleanKey)
                     .putString("ai_model", cleanModel)
                     .putString("ai_base_url", cleanUrl)
                     .putBoolean("ai_enabled", enabled)
+                    .putString("ai_fallback_apis_json", fbJson)
                     .apply()
+                val totalApis = (if (cleanKey.isNotBlank()) 1 else 0) + cleanFallbacks.size
                 val msg = if (!enabled) "AI Lyrics Engine disabled globally."
-                else if (cleanKey.isBlank()) "AI API key cleared globally."
+                else if (totalApis == 0) "AI API keys cleared globally."
+                else if (cleanFallbacks.isNotEmpty()) "Live globally: $totalApis AI APIs (Auto-Fallback ON)!"
                 else "AI Lyrics live globally ($cleanModel)!"
                 mainHandler.post { onDone(true, msg) }
             } catch (t: Throwable) {
@@ -1754,17 +1838,18 @@ object NovaMusicEngine {
         apiKey: String,
         model: String,
         baseUrl: String,
+        fallbackApis: List<NovaAiApiEndpoint> = emptyList(),
         onResult: (Boolean, String) -> Unit
     ) {
         val cleanKey = apiKey.trim()
-        if (cleanKey.isBlank()) {
+        if (cleanKey.isBlank() && fallbackApis.none { it.apiKey.isNotBlank() }) {
             onResult(false, "API key is empty")
             return
         }
         val cleanModel = model.trim().ifBlank { "openai/gpt-oss-120b" }
         val cleanUrl = baseUrl.trim().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/')
         aiExecutor.execute {
-            val testCfg = NovaAiLyricsConfig(cleanKey, cleanModel, cleanUrl, true)
+            val testCfg = NovaAiLyricsConfig(cleanKey, cleanModel, cleanUrl, true, fallbackApis)
             val testLine = "रंग जाऊँ जो मैं हाथ लगाऊँ, दिन बीते सारा तेरी फ़िक्र में"
             val roman = transliterateDevanagariToLatin(stripLyricsPunctuation(testLine))
             val ev = gatherLiveInternetEvidenceParallelSync(testLine, roman)
@@ -3062,49 +3147,68 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
         lyricInput: String,
         webEvidence: LiveInternetEvidenceBundle? = null
     ): Pair<AiResolvedSong?, String?> {
-        if (!cfg.enabled || cfg.apiKey.isBlank()) return null to "AI not configured"
+        if (!cfg.enabled) return null to "AI disabled"
+        val allEndpoints = getAllOrderedAiEndpoints(cfg)
+        if (allEndpoints.isEmpty()) return null to "AI not configured"
+
         val now = System.currentTimeMillis()
-        if (now < aiRateLimitUntilMs) return null to "AI cooling down to protect rate limit"
+        val readyEndpoints = allEndpoints.filter { ep ->
+            val coolKey = "${ep.baseUrl}|${ep.apiKey.takeLast(8)}"
+            (aiEndpointCooldownUntil[coolKey] ?: 0L) <= now
+        }
+        if (readyEndpoints.isEmpty()) return null to "All AI APIs cooling down (rate limit)"
 
         val cleanedLine = cleanInputForAiLyrics(lyricInput)
-        val primaryModel = cfg.model.ifBlank { "openai/gpt-oss-120b" }
-        val tryModels = linkedSetOf(primaryModel)
-        if (cfg.baseUrl.contains("groq.com", ignoreCase = true)) {
-            if (!primaryModel.equals("llama-3.3-70b-versatile", ignoreCase = true)) {
-                tryModels.add("llama-3.3-70b-versatile")
-            }
-            if (!primaryModel.equals("openai/gpt-oss-120b", ignoreCase = true)) {
-                tryModels.add("openai/gpt-oss-120b")
-            }
-            tryModels.add("openai/gpt-oss-20b")
-        }
-
         var lastErr: String? = null
-        var attempts = 0
-        for (m in tryModels) {
-            if (attempts >= 2) break
-            attempts++
-            val (res, code, err) = callSingleChatCompletionSync(cfg.apiKey, cfg.baseUrl, m, cleanedLine, webEvidence)
-            if (res != null) {
-                val (passed, webVerified) = verifyAiCandidateAgainstInternetSync(res, cleanedLine, webEvidence)
-                if (passed) {
-                    return res.copy(verifiedByInternet = webVerified) to null
+        var totalNetworkCalls = 0
+
+        for ((epIdx, ep) in readyEndpoints.withIndex()) {
+            if (totalNetworkCalls >= 5) break
+            val coolKey = "${ep.baseUrl}|${ep.apiKey.takeLast(8)}"
+            val primaryModel = ep.model.ifBlank { "openai/gpt-oss-120b" }
+            val tryModels = linkedSetOf(primaryModel)
+            // If only 1 API endpoint exists on Groq, also keep a backup model on that same key
+            if (readyEndpoints.size == 1 && ep.baseUrl.contains("groq.com", ignoreCase = true)) {
+                if (!primaryModel.equals("llama-3.3-70b-versatile", ignoreCase = true)) {
+                    tryModels.add("llama-3.3-70b-versatile")
+                } else {
+                    tryModels.add("openai/gpt-oss-120b")
                 }
-                lastErr = "Rejected unverified AI guess (${res.song})"
-                continue
             }
-            lastErr = err
-            when (code) {
-                429 -> {
-                    if (attempts >= 2) aiRateLimitUntilMs = System.currentTimeMillis() + 45_000L
+
+            var epAttempts = 0
+            val maxEpAttempts = if (readyEndpoints.size > 1) 1 else 2
+            for (m in tryModels) {
+                if (epAttempts >= maxEpAttempts || totalNetworkCalls >= 5) break
+                epAttempts++
+                totalNetworkCalls++
+                val (res, code, err) = callSingleChatCompletionSync(ep.apiKey, ep.baseUrl, m, cleanedLine, webEvidence)
+                if (res != null) {
+                    aiEndpointCooldownUntil.remove(coolKey)
+                    val (passed, webVerified) = verifyAiCandidateAgainstInternetSync(res, cleanedLine, webEvidence)
+                    if (passed) {
+                        val apiTag = if (epIdx == 0) res.modelUsed else "${res.modelUsed} [FB#${epIdx + 1}]"
+                        return res.copy(modelUsed = apiTag, verifiedByInternet = webVerified) to null
+                    }
+                    lastErr = "Rejected unverified AI guess (${res.song})"
                     continue
                 }
-                401, 403 -> {
-                    aiRateLimitUntilMs = System.currentTimeMillis() + 120_000L
-                    break
-                }
-                206, 204 -> {
-                    continue
+                lastErr = err
+                when (code) {
+                    429 -> {
+                        aiEndpointCooldownUntil[coolKey] = System.currentTimeMillis() + 60_000L
+                        break // Instantly fall back to next API endpoint!
+                    }
+                    401, 403 -> {
+                        aiEndpointCooldownUntil[coolKey] = System.currentTimeMillis() + 180_000L
+                        break // Instantly fall back to next API endpoint!
+                    }
+                    -1 -> {
+                        break // Network/timeout error -> try next fallback API immediately!
+                    }
+                    206, 204 -> {
+                        continue
+                    }
                 }
             }
         }
@@ -3178,7 +3282,7 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
                 val webEvidence = gatherLiveInternetEvidenceParallelSync(cleanedRaw, primaryQuery)
 
                 // Step 2: Evidence-Grounded AI reasoning + Post-AI Anti-Hallucination Verification
-                if (cfg.enabled && cfg.apiKey.isNotBlank()) {
+                if (cfg.enabled && (cfg.apiKey.isNotBlank() || cfg.fallbackApis.any { it.apiKey.isNotBlank() })) {
                     val (aiHit, err) = callAiLyricsModelSync(cfg, cleanedRaw, webEvidence)
                     if (aiHit != null) {
                         resolved = aiHit

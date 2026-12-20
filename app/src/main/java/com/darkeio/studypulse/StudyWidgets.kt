@@ -484,19 +484,38 @@ internal object LiquidGlassWidgetPainter {
     var activeColorConfig: NovaWidgetEffectsEngine.WidgetColorConfig = NovaWidgetEffectsEngine.WidgetColorConfig(
         useCustom = false, isGradient = true, primaryHex = "#00E5FF", secondaryHex = "#FDE047", glassOpacityPct = 88, glowPct = 75
     )
+    private val scopedColorConfigTL = ThreadLocal<NovaWidgetEffectsEngine.WidgetColorConfig?>()
+    private val scopedHasCustomOverrideTL = ThreadLocal<Boolean?>()
 
-    fun syncWinterFlags(context: Context) {
+    fun currentColorConfig(): NovaWidgetEffectsEngine.WidgetColorConfig =
+        scopedColorConfigTL.get() ?: activeColorConfig
+
+    fun isCurrentProGoldActive(): Boolean {
+        if (scopedHasCustomOverrideTL.get() == true) return false
+        return activeProGold
+    }
+
+    fun syncWinterFlags(context: Context, widgetKey: String? = null) {
         activeEffectId = NovaWidgetEffectsEngine.getActiveEffectId(context)
         activeExtraSnowy = activeEffectId == "extra_snow_drifts"
         activeSnowWhite = activeEffectId == "snow_white_frost"
-        activeColorConfig = try { NovaWidgetEffectsEngine.getWidgetColorConfig(context) } catch (_: Throwable) { activeColorConfig }
+        val resolvedKey = widgetKey ?: NovaWidgetEffectsEngine.getActiveScopedWidgetKey()
+        val cfg = try { NovaWidgetEffectsEngine.getWidgetColorConfig(context, resolvedKey) } catch (_: Throwable) { activeColorConfig }
+        if (resolvedKey != null) {
+            scopedColorConfigTL.set(cfg)
+            scopedHasCustomOverrideTL.set(NovaWidgetEffectsEngine.hasCustomWidgetColor(context, resolvedKey))
+        } else {
+            scopedColorConfigTL.set(null)
+            scopedHasCustomOverrideTL.set(null)
+            activeColorConfig = cfg
+        }
         activeWatermarkText = try { NovaPremiumSystem.resolveWatermarkText(context) } catch (_: Throwable) { "NOVAPULSE" }
         activeProGold = try { NovaPremiumSystem.isProGoldActive(context) } catch (_: Throwable) { false }
     }
 
     fun palette(themeStyle: String): GlassPalette {
-        val cfg = activeColorConfig
-        if (activeProGold && !activeSnowWhite) {
+        val cfg = currentColorConfig()
+        if (isCurrentProGoldActive() && !activeSnowWhite) {
             return GlassPalette(
                 accent1 = NovaPremiumSystem.GOLD_ACCENT_SOFT,
                 accent2 = NovaPremiumSystem.GOLD_MID,
@@ -702,8 +721,8 @@ internal object LiquidGlassWidgetPainter {
         c.save()
         c.clipPath(path)
 
-        val cfgNow = activeColorConfig
-        val proGoldCard = activeProGold && !useSnowWhite
+        val cfgNow = currentColorConfig()
+        val proGoldCard = isCurrentProGoldActive() && !useSnowWhite
         val snowyFrostCard = !proGoldCard && !useSnowWhite && NovaWidgetEffectsEngine.isSnowyFrostConfig(cfgNow)
         val isNothing = !proGoldCard && !snowyFrostCard && cfgNow.paletteId == "nothing_os" && !cfgNow.useCustom && !useSnowWhite
         val willDrawWm = activeWatermarkText.isNotBlank() && rect.width() >= 260f && rect.height() >= 210f
@@ -1528,7 +1547,7 @@ internal object LiquidGlassWidgetPainter {
         }
         c.restore()
 
-        if (activeProGold) {
+        if (isCurrentProGoldActive()) {
             c.drawCircle(cx, cy, outerR - 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 1.8f
@@ -1544,7 +1563,7 @@ internal object LiquidGlassWidgetPainter {
                     Shader.TileMode.CLAMP
                 )
             })
-        } else if (NovaWidgetEffectsEngine.isSnowyFrostConfig(activeColorConfig)) {
+        } else if (NovaWidgetEffectsEngine.isSnowyFrostConfig(currentColorConfig())) {
             c.drawCircle(cx, cy, outerR - 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 1.6f
@@ -1930,9 +1949,9 @@ class ClockWeatherWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int, weather: WeatherData?) {
+        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int, weather: WeatherData?) =
+            NovaWidgetEffectsEngine.withWidgetScope(context, "classic_clock_weather") {
             val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
 
             views.setImageViewBitmap(R.id.ivClockRingBg, LiquidGlassWidgetPainter.renderLiquidClockRing(prefs.themeStyle))
@@ -2028,10 +2047,9 @@ class SquareWatchWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             widgetId: Int,
             overrideOpts: Bundle? = null
-        ) {
+        ) = NovaWidgetEffectsEngine.withWidgetScope(context, "classic_square_watch") {
             try {
                 val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
                 val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
                 val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160).coerceIn(110, 380)
                 val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160).coerceIn(110, 380)
@@ -2110,9 +2128,8 @@ class BoardCountdownWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             widgetId: Int,
             overrideOpts: Bundle? = null
-        ) {
+        ) = NovaWidgetEffectsEngine.withWidgetScope(context, "classic_countdown") {
             val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_board_countdown)
 
             val daysLeft = prefs.getDaysUntilExam()
@@ -2201,9 +2218,9 @@ class StudyFocusWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) =
+            NovaWidgetEffectsEngine.withWidgetScope(context, "classic_focus") {
             val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_study_focus)
 
@@ -2263,9 +2280,9 @@ class SignatureNameWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) =
+            NovaWidgetEffectsEngine.withWidgetScope(context, "classic_signature") {
             val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_signature_name)
 
             val fullBmp = LiquidGlassWidgetPainter.renderLiquidSignatureBanner(
@@ -2309,8 +2326,8 @@ class AnalogWatchWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
-            LiquidGlassWidgetPainter.syncWinterFlags(context)
+        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) =
+            NovaWidgetEffectsEngine.withWidgetScope(context, "classic_tourbillon") {
             val views = RemoteViews(context.packageName, R.layout.widget_analog_watch)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 views.setViewVisibility(R.id.ivAnalogWatchFallback, View.GONE)
@@ -2425,9 +2442,8 @@ class MusicBarWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             widgetId: Int,
             overrideOpts: Bundle? = null
-        ) {
+        ) = NovaWidgetEffectsEngine.withWidgetScope(context, "classic_music") {
             val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
             val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(240, 440)
             val views = RemoteViews(context.packageName, R.layout.widget_music_bar)
@@ -2518,9 +2534,9 @@ class SocialVibesWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) =
+            NovaWidgetEffectsEngine.withWidgetScope(context, "classic_vibes") {
             val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val stats = UsageTrackerManager.getTodayStats(context)
             val views = RemoteViews(context.packageName, R.layout.widget_social_vibes)
 
@@ -2571,9 +2587,9 @@ class QuickNotesWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
-        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) {
+        fun updateSingle(context: Context, manager: AppWidgetManager, widgetId: Int) =
+            NovaWidgetEffectsEngine.withWidgetScope(context, "classic_notes") {
             val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_quick_notes)
 
             val nMeta = NovaWidgetEffectsEngine.getWidgetMeta(context, "wid_quick_notes")
@@ -2630,9 +2646,8 @@ class PhotoFrameWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             widgetId: Int,
             overrideOpts: Bundle? = null
-        ) {
+        ) = NovaWidgetEffectsEngine.withWidgetScope(context, "classic_photo") {
             val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
             val views = RemoteViews(context.packageName, R.layout.widget_photo_frame)
 
             val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
@@ -2716,10 +2731,9 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             widgetId: Int,
             overrideOpts: Bundle? = null
-        ) {
+        ) = NovaWidgetEffectsEngine.withWidgetScope(context, "classic_greetings") {
             try {
                 val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
                 val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
                 val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160).coerceIn(110, 400)
                 val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160).coerceIn(110, 400)
@@ -2736,10 +2750,14 @@ class GreetingsWidgetProvider : AppWidgetProvider() {
                     9501 + widgetId,
                     Intent(context, GreetingsWidgetProvider::class.java).apply {
                         action = WidgetRefreshHelper.ACTION_CYCLE_GREETING
+                        setPackage(context.packageName)
+                        addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                        data = Uri.parse("novapulse://greetings/$widgetId")
                     },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 views.setOnClickPendingIntent(R.id.widgetGreetingsRoot, cyclePi)
+                views.setOnClickPendingIntent(R.id.ivGreetingsBg, cyclePi)
                 WidgetRefreshHelper.safeUpdate(manager, widgetId, views)
             } catch (_: Throwable) {
             }
@@ -3161,10 +3179,9 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             manager: AppWidgetManager,
             widgetId: Int,
             overrideOpts: Bundle? = null
-        ) {
+        ) = NovaWidgetEffectsEngine.withWidgetScope(context, "classic_google") {
             try {
                 val prefs = PrefsManager(context)
-        LiquidGlassWidgetPainter.syncWinterFlags(context)
                 val opts = overrideOpts ?: manager.getAppWidgetOptions(widgetId)
                 val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 324).coerceIn(220, 440)
                 val gCfg = NovaWidgetEffectsEngine.getGoogleWidgetConfig(context)
@@ -3191,13 +3208,13 @@ class GoogleSearchWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        fun renderGoogleBarPreviewBitmap(context: Context): Bitmap {
-            val prefs = PrefsManager(context)
-            LiquidGlassWidgetPainter.syncWinterFlags(context)
-            val gCfg = NovaWidgetEffectsEngine.getGoogleWidgetConfig(context)
-            val promptText = gCfg.promptText.ifBlank { buildFriendlySearchPrompt(context, prefs) }
-            return renderLuxuryGlassPillBitmap(context, prefs.themeStyle, 324, promptText)
-        }
+        fun renderGoogleBarPreviewBitmap(context: Context): Bitmap =
+            NovaWidgetEffectsEngine.withWidgetScope(context, "classic_google") {
+                val prefs = PrefsManager(context)
+                val gCfg = NovaWidgetEffectsEngine.getGoogleWidgetConfig(context)
+                val promptText = gCfg.promptText.ifBlank { buildFriendlySearchPrompt(context, prefs) }
+                renderLuxuryGlassPillBitmap(context, prefs.themeStyle, 324, promptText)
+            }
 
         private fun renderLuxuryGlassPillBitmap(context: Context, themeStyle: String, widgetWidthDp: Int, promptText: String): Bitmap {
             val w = 1080

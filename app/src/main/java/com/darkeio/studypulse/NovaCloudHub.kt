@@ -4888,85 +4888,7 @@ object NovaCloudHub {
             ).apply { topMargin = dp(8) }
         }
 
-        val btnRowNotify = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(12) }
-        }
-        val btnTestNotif = TextView(activity).apply {
-            text = "Test (Only Me)"
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#33FBBF24"))
-                setStroke(dp(1), Color.parseColor("#BBFBBF24"))
-            }
-            setPadding(dp(10), dp(11), dp(10), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(6)
-            }
-            setOnClickListener {
-                saveOneSignalRestKey(activity, etRestKey.text.toString())
-                triggerLocalAdminTestNotification(
-                    activity,
-                    etHeading.text.toString(),
-                    etBody.text.toString(),
-                    selectedBadge
-                )
-                Toast.makeText(activity, "Test notification triggered on your device!", Toast.LENGTH_SHORT).show()
-            }
-        }
-        val btnSendAll = TextView(activity).apply {
-            text = "Send to All Users"
-            setTextColor(Color.WHITE)
-            textSize = 12.5f
-            setTypeface(null, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
-            ).apply {
-                cornerRadius = dp(14).toFloat()
-            }
-            setPadding(dp(10), dp(11), dp(10), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply {
-                marginStart = dp(6)
-            }
-            setOnClickListener {
-                saveOneSignalRestKey(activity, etRestKey.text.toString())
-                val opts = etPollOpts.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }
-                publishCustomNotification(
-                    context = activity,
-                    heading = etHeading.text.toString(),
-                    body = etBody.text.toString(),
-                    badge = selectedBadge,
-                    format = selectedNotifFormat,
-                    targetAtMs = if (selectedNotifFormat == "DEADLINE") chosenDeadlineMs else 0L,
-                    imageUrl = etBannerUrl.text.toString(),
-                    ctaLabel = etCtaLbl.text.toString(),
-                    ctaLink = etCtaLink.text.toString(),
-                    pollOptions = opts
-                ) { ok, msg ->
-                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                    if (ok) {
-                        etHeading.setText("")
-                        etBody.setText("")
-                        etBannerUrl.setText("")
-                        etPollOpts.setText("")
-                        etCtaLbl.setText("")
-                        etCtaLink.setText("")
-                    }
-                }
-            }
-        }
-        btnRowNotify.addView(btnTestNotif)
-        btnRowNotify.addView(btnSendAll)
-
+        // Rich Format Selector Chips & Inputs declared BEFORE btnSendAll (100% Kotlin scope safe!)
         var selectedNotifFormat = "NOTICE"
         var chosenDeadlineMs = System.currentTimeMillis() + 24L * 3_600_000L
         val fmtScroll = HorizontalScrollView(activity).apply {
@@ -5050,6 +4972,85 @@ object NovaCloudHub {
         }
         refreshFmtStyles()
         fmtScroll.addView(fmtRow)
+
+        val btnRowNotify = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val btnTestNotif = TextView(activity).apply {
+            text = "Test (Only Me)"
+            setTextColor(Color.parseColor("#FDE047"))
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#33FBBF24"))
+                setStroke(dp(1), Color.parseColor("#BBFBBF24"))
+            }
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener {
+                saveOneSignalRestKey(activity, etRestKey.text.toString())
+                triggerLocalAdminTestNotification(
+                    activity,
+                    etHeading.text.toString(),
+                    etBody.text.toString(),
+                    selectedBadge
+                )
+                Toast.makeText(activity, "Test notification triggered on your device!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val btnSendAll = TextView(activity).apply {
+            text = "Send to All Users"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#0284C7"))
+            ).apply {
+                cornerRadius = dp(14).toFloat()
+            }
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener {
+                saveOneSignalRestKey(activity, etRestKey.text.toString())
+                val opts = etPollOpts.text.toString().split(",").map { it.trim() }.filter { it.isNotBlank() }
+                publishCustomNotification(
+                    context = activity,
+                    heading = etHeading.text.toString(),
+                    body = etBody.text.toString(),
+                    badge = selectedBadge,
+                    format = selectedNotifFormat,
+                    targetAtMs = if (selectedNotifFormat == "DEADLINE") chosenDeadlineMs else 0L,
+                    imageUrl = etBannerUrl.text.toString(),
+                    ctaLabel = etCtaLbl.text.toString(),
+                    ctaLink = etCtaLink.text.toString(),
+                    pollOptions = opts
+                ) { ok, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        etHeading.setText("")
+                        etBody.setText("")
+                        etBannerUrl.setText("")
+                        etPollOpts.setText("")
+                        etCtaLbl.setText("")
+                        etCtaLink.setText("")
+                    }
+                }
+            }
+        }
+        btnRowNotify.addView(btnTestNotif)
+        btnRowNotify.addView(btnSendAll)
 
         notifyBox.addView(fmtScroll)
         notifyBox.addView(etHeading)

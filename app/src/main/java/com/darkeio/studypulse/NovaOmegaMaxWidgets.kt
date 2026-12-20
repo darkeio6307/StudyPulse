@@ -303,19 +303,20 @@ object NovaOmegaMaxHub {
             "lens" -> WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS
             else -> WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH
         }
+        val extFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         return when (mode) {
             "search" -> {
                 val directSearch = listOfNotNull(
                     Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
                         setPackage(GOOGLE_PKG)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        addFlags(extFlags)
                     },
                     Intent(Intent.ACTION_SEARCH_LONG_PRESS).apply {
                         setPackage(GOOGLE_PKG)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(extFlags)
                     },
                     ctx.packageManager.getLaunchIntentForPackage(GOOGLE_PKG)?.apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(extFlags)
                     }
                 ).firstOrNull { isExportedActivity(ctx, it) }
 
@@ -326,22 +327,73 @@ object NovaOmegaMaxHub {
                 }
             }
             "lens" -> {
-                // Standalone Google Lens app is reliably exported if installed; otherwise use MainActivity's universal Lens relay!
-                val lensApp = try {
-                    ctx.packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // Direct Google Lens launch (Zero NovaPulse foreground/background clash on Android 14/15 HiOS!)
+                val directLens = listOfNotNull(
+                    try {
+                        ctx.packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply {
+                            addFlags(extFlags)
+                        }
+                    } catch (_: Throwable) { null },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("googleapp://lens")).apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(extFlags)
+                    },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(extFlags)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "com.google.android.apps.search.lens.LensExportedActivity")
+                        addFlags(extFlags)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "com.google.android.apps.lens.MainActivity")
+                        addFlags(extFlags)
+                    },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
+                        addFlags(extFlags)
                     }
-                } catch (_: Throwable) { null }
+                ).firstOrNull { isExportedActivity(ctx, it) }
 
-                if (lensApp != null && isExportedActivity(ctx, lensApp)) {
-                    PendingIntent.getActivity(ctx, reqCode, lensApp, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                if (directLens != null) {
+                    PendingIntent.getActivity(ctx, reqCode, directLens, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 } else {
                     WidgetRefreshHelper.buildMainPendingIntent(ctx, fallbackAction, reqCode)
                 }
             }
             else -> {
-                // Route Voice Mic through MainActivity's universal multi-chain voice relay (handles Google Voice + native SpeechRecognizer!)
-                WidgetRefreshHelper.buildMainPendingIntent(ctx, fallbackAction, reqCode)
+                // Direct Google Voice Search launch (Zero NovaPulse dual-open or background Recents freeze!)
+                val directVoice = listOf(
+                    Intent(android.speech.RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                        setPackage(GOOGLE_PKG)
+                        putExtra(
+                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH
+                        )
+                        addFlags(extFlags)
+                    },
+                    Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(extFlags)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "$GOOGLE_PKG.VoiceSearchActivity")
+                        addFlags(extFlags)
+                    },
+                    Intent(android.speech.RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                        putExtra(
+                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH
+                        )
+                        addFlags(extFlags)
+                    }
+                ).firstOrNull { isExportedActivity(ctx, it) }
+
+                if (directVoice != null) {
+                    PendingIntent.getActivity(ctx, reqCode, directVoice, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                } else {
+                    WidgetRefreshHelper.buildMainPendingIntent(ctx, fallbackAction, reqCode)
+                }
             }
         }
     }

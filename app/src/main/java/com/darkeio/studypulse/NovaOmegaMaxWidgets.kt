@@ -278,124 +278,57 @@ object NovaOmegaMaxHub {
 
     // ================= UNIVERSAL BULLETPROOF GOOGLE VOICE & LENS LAUNCHER =================
 
-    private fun isExportedActivity(ctx: Context, intent: Intent): Boolean {
+    internal fun isPublicLaunchableActivity(ctx: Context, intent: Intent): Boolean {
         return try {
             val info = ctx.packageManager.resolveActivity(intent, 0) ?: return false
-            info.activityInfo?.exported == true
+            val ai = info.activityInfo ?: return false
+            ai.exported && ai.permission.isNullOrBlank()
         } catch (_: Throwable) {
             false
         }
     }
 
     /**
-     * Fixes Mic & Lens not opening on Tecno HiOS, MIUI, Realme, Samsung & Android 14/15:
-     * - For Search: uses verified exported Google Search activity or falls back via MainActivity relay.
-     * - For Voice & Lens: always routes cleanly through MainActivity relay if direct exported app activity
-     *   isn't guaranteed, so our multi-stage SpeechRecognizer / Lens App / Web Lens fallback ALWAYS works!
+     * 100% Bulletproof Google Search / Mic / Lens launcher for Android 14/15 & HiOS:
+     * - Search: launches public exported Google Search directly (0ms instant).
+     * - Mic & Lens: routes via isolated transparent GoogleWidgetRelayActivity
+     *   (excludeFromRecents=true, noHistory=true, taskAffinity="", singleInstance)
+     *   so NovaPulse NEVER opens, NEVER appears in Recents, and Android 15 BAL NEVER blocks Voice/Lens!
      */
     fun buildUniversalGooglePendingIntent(
         ctx: Context,
         mode: String,
         reqCode: Int
     ): PendingIntent {
-        val fallbackAction = when (mode) {
-            "voice" -> WidgetRefreshHelper.ACTION_OPEN_GOOGLE_VOICE
-            "lens" -> WidgetRefreshHelper.ACTION_OPEN_GOOGLE_LENS
-            else -> WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH
-        }
         val extFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        return when (mode) {
-            "search" -> {
-                val directSearch = listOfNotNull(
-                    Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
-                        setPackage(GOOGLE_PKG)
-                        addFlags(extFlags)
-                    },
-                    Intent(Intent.ACTION_SEARCH_LONG_PRESS).apply {
-                        setPackage(GOOGLE_PKG)
-                        addFlags(extFlags)
-                    },
-                    ctx.packageManager.getLaunchIntentForPackage(GOOGLE_PKG)?.apply {
-                        addFlags(extFlags)
-                    }
-                ).firstOrNull { isExportedActivity(ctx, it) }
-
-                if (directSearch != null) {
-                    PendingIntent.getActivity(ctx, reqCode, directSearch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                } else {
-                    WidgetRefreshHelper.buildMainPendingIntent(ctx, fallbackAction, reqCode)
+        if (mode == "search") {
+            val directSearch = listOfNotNull(
+                Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
+                    setPackage(GOOGLE_PKG)
+                    addFlags(extFlags)
+                },
+                ctx.packageManager.getLaunchIntentForPackage(GOOGLE_PKG)?.apply {
+                    addFlags(extFlags)
                 }
-            }
-            "lens" -> {
-                // Direct Google Lens launch (Zero NovaPulse foreground/background clash on Android 14/15 HiOS!)
-                val directLens = listOfNotNull(
-                    try {
-                        ctx.packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply {
-                            addFlags(extFlags)
-                        }
-                    } catch (_: Throwable) { null },
-                    Intent(Intent.ACTION_VIEW, Uri.parse("googleapp://lens")).apply {
-                        setPackage(GOOGLE_PKG)
-                        addFlags(extFlags)
-                    },
-                    Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
-                        setPackage(GOOGLE_PKG)
-                        addFlags(extFlags)
-                    },
-                    Intent(Intent.ACTION_MAIN).apply {
-                        component = ComponentName(GOOGLE_PKG, "com.google.android.apps.search.lens.LensExportedActivity")
-                        addFlags(extFlags)
-                    },
-                    Intent(Intent.ACTION_MAIN).apply {
-                        component = ComponentName(GOOGLE_PKG, "com.google.android.apps.lens.MainActivity")
-                        addFlags(extFlags)
-                    },
-                    Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
-                        addFlags(extFlags)
-                    }
-                ).firstOrNull { isExportedActivity(ctx, it) }
-
-                if (directLens != null) {
-                    PendingIntent.getActivity(ctx, reqCode, directLens, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                } else {
-                    WidgetRefreshHelper.buildMainPendingIntent(ctx, fallbackAction, reqCode)
-                }
-            }
-            else -> {
-                // Direct Google Voice Search launch (Zero NovaPulse dual-open or background Recents freeze!)
-                val directVoice = listOf(
-                    Intent(android.speech.RecognizerIntent.ACTION_WEB_SEARCH).apply {
-                        setPackage(GOOGLE_PKG)
-                        putExtra(
-                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                            android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH
-                        )
-                        addFlags(extFlags)
-                    },
-                    Intent(Intent.ACTION_VOICE_COMMAND).apply {
-                        setPackage(GOOGLE_PKG)
-                        addFlags(extFlags)
-                    },
-                    Intent(Intent.ACTION_MAIN).apply {
-                        component = ComponentName(GOOGLE_PKG, "$GOOGLE_PKG.VoiceSearchActivity")
-                        addFlags(extFlags)
-                    },
-                    Intent(android.speech.RecognizerIntent.ACTION_WEB_SEARCH).apply {
-                        putExtra(
-                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                            android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH
-                        )
-                        addFlags(extFlags)
-                    }
-                ).firstOrNull { isExportedActivity(ctx, it) }
-
-                if (directVoice != null) {
-                    PendingIntent.getActivity(ctx, reqCode, directVoice, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                } else {
-                    WidgetRefreshHelper.buildMainPendingIntent(ctx, fallbackAction, reqCode)
-                }
+            ).firstOrNull { isPublicLaunchableActivity(ctx, it) }
+            if (directSearch != null) {
+                return PendingIntent.getActivity(
+                    ctx, reqCode, directSearch,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
             }
         }
+
+        val relay = Intent(ctx, GoogleWidgetRelayActivity::class.java).apply {
+            action = "com.darkeio.studypulse.GOOGLE_RELAY_$mode"
+            data = Uri.parse("novapulse://google_relay/$mode/$reqCode")
+            putExtra(GoogleWidgetRelayActivity.EXTRA_MODE, mode)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        }
+        return PendingIntent.getActivity(
+            ctx, reqCode, relay,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     // ================= EDITABLE GOOGLE LOGO RENDERER (5 MODES: 4C / NOTHING / NEON / MONOGRAM / PHOTO) =================
@@ -1751,5 +1684,192 @@ class FlipDateCubeWidgetProvider : AppWidgetProvider() {
                 NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaOmegaMaxHub.renderFlipDateCube(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 13701 + id))
             }
         }
+    }
+}
+
+
+/**
+ * Isolated Transparent Zero-Recents Relay Activity for Google Widget Mic & Lens!
+ * - NEVER opens NovaPulse MainActivity
+ * - NEVER shows in Android Recents (excludeFromRecents + noHistory + empty taskAffinity)
+ * - Runs as a foreground Activity so Android 14/15 & HiOS NEVER silently block Voice Search or Google Lens!
+ */
+class GoogleWidgetRelayActivity : android.app.Activity() {
+
+    companion object {
+        const val EXTRA_MODE = "google_relay_mode"
+        private const val GOOGLE_PKG = "com.google.android.googlequicksearchbox"
+        private const val REQ_SPEECH_FALLBACK = 7741
+    }
+
+    private var dispatched = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
+        dispatchTarget(intent?.getStringExtra(EXTRA_MODE) ?: "search")
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        dispatched = false
+        dispatchTarget(intent?.getStringExtra(EXTRA_MODE) ?: "search")
+    }
+
+    private fun tryLaunch(intent: Intent): Boolean {
+        return try {
+            val info = packageManager.resolveActivity(intent, 0) ?: return false
+            val ai = info.activityInfo ?: return false
+            if (!ai.exported || !ai.permission.isNullOrBlank()) return false
+            startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun dispatchTarget(mode: String) {
+        if (dispatched) return
+        dispatched = true
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+
+        when (mode) {
+            "voice" -> {
+                val candidates = listOf(
+                    Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                        setPackage(GOOGLE_PKG)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                        addFlags(flags)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "$GOOGLE_PKG.VoiceSearchActivity")
+                        addFlags(flags)
+                    },
+                    Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(flags)
+                    },
+                    Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                        addFlags(flags)
+                    }
+                )
+                for (c in candidates) {
+                    if (tryLaunch(c)) {
+                        finishCleanly()
+                        return
+                    }
+                }
+                // Guaranteed Native Speech Recognizer Sheet -> opens Google Search with spoken words!
+                try {
+                    val rec = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search Google...")
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(rec, REQ_SPEECH_FALLBACK)
+                    return
+                } catch (_: Throwable) {
+                }
+                openGoogleAppOrWeb(flags)
+                finishCleanly()
+            }
+            "lens" -> {
+                val candidates = listOfNotNull(
+                    try {
+                        packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply { addFlags(flags) }
+                    } catch (_: Throwable) { null },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("googleapp://lens")).apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(flags)
+                    },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(flags)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "com.google.android.apps.search.lens.LensExportedActivity")
+                        addFlags(flags)
+                    },
+                    Intent(Intent.ACTION_MAIN).apply {
+                        component = ComponentName(GOOGLE_PKG, "com.google.android.apps.lens.MainActivity")
+                        addFlags(flags)
+                    },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
+                        addFlags(flags)
+                    },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/")).apply {
+                        setPackage("com.android.chrome")
+                        addFlags(flags)
+                    },
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/upload")).apply {
+                        addFlags(flags)
+                    }
+                )
+                for (c in candidates) {
+                    if (tryLaunch(c)) {
+                        finishCleanly()
+                        return
+                    }
+                }
+                openGoogleAppOrWeb(flags)
+                finishCleanly()
+            }
+            else -> {
+                val candidates = listOfNotNull(
+                    Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
+                        setPackage(GOOGLE_PKG)
+                        addFlags(flags)
+                    },
+                    packageManager.getLaunchIntentForPackage(GOOGLE_PKG)?.apply { addFlags(flags) }
+                )
+                for (c in candidates) {
+                    if (tryLaunch(c)) {
+                        finishCleanly()
+                        return
+                    }
+                }
+                openGoogleAppOrWeb(flags)
+                finishCleanly()
+            }
+        }
+    }
+
+    @Deprecated("Handled safely for zero-dependency Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SPEECH_FALLBACK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrBlank()) {
+                try {
+                    val url = "https://www.google.com/search?q=" + Uri.encode(spoken)
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (_: Throwable) {
+                }
+            }
+            finishCleanly()
+        }
+    }
+
+    private fun openGoogleAppOrWeb(flags: Int) {
+        try {
+            val gApp = packageManager.getLaunchIntentForPackage(GOOGLE_PKG)?.apply { addFlags(flags) }
+            if (gApp != null) startActivity(gApp)
+            else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")).apply { addFlags(flags) })
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun finishCleanly() {
+        try {
+            finishAndRemoveTask()
+        } catch (_: Throwable) {
+            try { finish() } catch (_: Throwable) {}
+        }
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 }

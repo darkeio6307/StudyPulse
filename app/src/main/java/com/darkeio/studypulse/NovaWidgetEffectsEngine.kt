@@ -1358,7 +1358,8 @@ object NovaWidgetEffectsEngine {
     fun buildColorStudioCard(
         activity: Activity,
         onOpenEffectsSection: () -> Unit,
-        onConfigApplied: () -> Unit
+        onConfigApplied: () -> Unit,
+        quickActionsBar: View? = null
     ): LinearLayout {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
@@ -1371,45 +1372,45 @@ object NovaWidgetEffectsEngine {
             tag = "widget_color_studio_card"
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F50B1120"), Color.parseColor("#FA04050A"))
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#F4141926"), Color.parseColor("#F80A0D15"))
             ).apply {
                 cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), Color.parseColor("#88EF4444"))
+                setStroke(dp(1), Color.parseColor("#26FFFFFF"))
             }
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(15), dp(14), dp(15), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
+            ).apply { bottomMargin = dp(10) }
         }
 
         val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val hCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
         hCol.addView(TextView(activity).apply {
-            text = "OMEGA-MAX Studio (36 Widgets)"
-            setTextColor(Color.WHITE); textSize = 15.6f; setTypeface(null, Typeface.BOLD)
+            text = "Widget Studio"
+            setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
         })
         hCol.addView(TextView(activity).apply {
-            text = "360° Color Wheel  |  Nothing OS  |  Ultra-Fast Preview"
-            setTextColor(Color.parseColor("#94A3B8")); textSize = 10.2f
+            text = "36 Widgets  •  Global Theme & Per-Widget Color"
+            setTextColor(Color.parseColor("#8B95AC")); textSize = 10.5f
         })
         val btnResetDef = TextView(activity).apply {
-            text = "NOTHING 99%"
-            setTextColor(Color.WHITE); textSize = 9.5f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            text = "Reset"
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 10.2f
+            setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(Color.parseColor("#33EF4444"))
-                setStroke(dp(1), Color.parseColor("#AAEF4444"))
+                cornerRadius = dp(13).toFloat()
+                setColor(Color.parseColor("#18FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#28FFFFFF"))
             }
-            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setPadding(dp(11), dp(6), dp(11), dp(6))
         }
         headRow.addView(hCol); headRow.addView(btnResetDef)
         card.addView(headRow)
 
         val livePreview = WidgetEffectPreviewView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(126)).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(122)).apply {
                 topMargin = dp(10); bottomMargin = dp(10)
             }
             previewEffectId = selectedEffectId
@@ -1419,12 +1420,18 @@ object NovaWidgetEffectsEngine {
         }
         card.addView(livePreview)
 
-        // 5 PRO PALETTES
+        // Integrated Quick Pills Row (Watermark / VIP Gold / VIP Plan — seamless inside Studio Card!)
+        if (quickActionsBar != null) {
+            card.addView(quickActionsBar)
+        }
+
+        // PRO PALETTES
         card.addView(TextView(activity).apply {
-            text = "PRO WIDGET PALETTES (1-TAP)"
-            setTextColor(Color.parseColor("#FDE047")); textSize = 9.5f
+            text = "PALETTES"
+            setTextColor(Color.parseColor("#8B95AC")); textSize = 9.5f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setPadding(dp(2), dp(2), 0, dp(5))
+            letterSpacing = 0.08f
+            setPadding(dp(2), dp(2), 0, dp(6))
         })
         val palRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         val palBtns = LinkedHashMap<String, TextView>()
@@ -1447,15 +1454,15 @@ object NovaWidgetEffectsEngine {
         // COLLAPSIBLE ADVANCED CUSTOMIZE PANEL (Keeps Widgets Tab ultra-clean & fast!)
         var advExpanded = false
         val btnToggleAdv = TextView(activity).apply {
-            text = "COLOR WHEEL, DARKNESS & FX  [OPEN]"
-            setTextColor(Color.parseColor("#7DD3FC")); textSize = 10.2f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            text = "Color Wheel, Darkness & Snow FX  ▾"
+            setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.4f
+            setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#CC081326"))
-                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                setColor(Color.parseColor("#16FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#24FFFFFF"))
             }
-            setPadding(dp(10), dp(9), dp(10), dp(9))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         card.addView(btnToggleAdv)
@@ -1472,7 +1479,7 @@ object NovaWidgetEffectsEngine {
         btnToggleAdv.setOnClickListener {
             advExpanded = !advExpanded
             advPanel.visibility = if (advExpanded) View.VISIBLE else View.GONE
-            btnToggleAdv.text = if (advExpanded) "COLOR WHEEL, DARKNESS & FX  [HIDE]" else "COLOR WHEEL, DARKNESS & FX  [OPEN]"
+            btnToggleAdv.text = if (advExpanded) "Color Wheel, Darkness & Snow FX  ▴" else "Color Wheel, Darkness & Snow FX  ▾"
         }
 
         // SNOW & ICICLES BAR
@@ -1785,15 +1792,15 @@ object NovaWidgetEffectsEngine {
         }
         val canCust = NovaPremiumSystem.canCustomizeWidgets(activity)
         val btnApply = TextView(activity).apply {
-            text = if (canCust) "APPLY TO ALL 36 WIDGETS" else "UNLOCK CUSTOMIZATION"
-            setTextColor(Color.parseColor("#04060A")); textSize = 11.0f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            text = if (canCust) "Apply to All 36" else "Unlock Studio"
+            setTextColor(Color.parseColor("#090D16")); textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                if (canCust) intArrayOf(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"))
-                else intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"))
-            ).apply { cornerRadius = dp(16).toFloat() }
-            setPadding(dp(10), dp(11), dp(10), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
+                if (canCust) intArrayOf(Color.parseColor("#F8FAFC"), Color.parseColor("#E0F2FE"))
+                else intArrayOf(Color.parseColor("#BAE6FD"), Color.parseColor("#FDE68A"))
+            ).apply { cornerRadius = dp(15).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { marginEnd = dp(8) }
             setOnClickListener {
                 if (!ensureStudioCustomization("360° Color Studio & Custom Glass")) return@setOnClickListener
                 if (NovaPremiumSystem.isProGoldEditionEnabled(activity)) {
@@ -1802,19 +1809,19 @@ object NovaWidgetEffectsEngine {
                 saveWidgetColorConfig(activity, cfg)
                 setActiveEffectId(activity, selectedEffectId)
                 onConfigApplied()
-                Toast.makeText(activity, "OMEGA-MAX settings applied!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "Widget Studio theme applied!", Toast.LENGTH_SHORT).show()
             }
         }
         val btnEffects = TextView(activity).apply {
-            text = if (canCust) "ALL FX" else "FX LOCKED"
-            setTextColor(Color.parseColor("#FDE047")); textSize = 10.4f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); gravity = Gravity.CENTER
+            text = if (canCust) "FX Library" else "FX Locked"
+            setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(Color.parseColor("#2AF59E0B"))
-                setStroke(dp(1), Color.parseColor("#99FDE047"))
+                cornerRadius = dp(15).toFloat()
+                setColor(Color.parseColor("#18FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
             }
-            setPadding(dp(8), dp(11), dp(8), dp(11))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f)
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.75f)
             setOnClickListener {
                 if (!ensureStudioCustomization("All Visual FX Library")) return@setOnClickListener
                 showEffectsPickerDialog(activity) {

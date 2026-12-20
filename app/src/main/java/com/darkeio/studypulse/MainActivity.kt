@@ -7788,7 +7788,8 @@ class MainActivity : AppCompatActivity() {
         val wm = NovaPremiumSystem.resolveWatermarkText(this)
         val tier = NovaPremiumSystem.getEffectiveTier(this)
         val goldOn = NovaPremiumSystem.isProGoldActive(this)
-        return "${c.paletteId}|${c.useCustom}|${c.isGradient}|${c.primaryHex}|${c.secondaryHex}|${c.glassOpacityPct}|${c.glowPct}|${c.borderOpacityPct}|$eff|${g.logoMode}|${g.monogram}|${g.bgPhotoUri.hashCode()}|$chg|$ms|${pol.mediaUri.hashCode()}|${pol.mediaType}|${pol.caption}|$typo|$fp|$wm|$tier|$goldOn"
+        val perWidgetVer = NovaWidgetEffectsEngine.getPerWidgetColorVersion(this)
+        return "${c.paletteId}|${c.useCustom}|${c.isGradient}|${c.primaryHex}|${c.secondaryHex}|${c.glassOpacityPct}|${c.glowPct}|${c.borderOpacityPct}|$eff|${g.logoMode}|${g.monogram}|${g.bgPhotoUri.hashCode()}|$chg|$ms|${pol.mediaUri.hashCode()}|${pol.mediaType}|${pol.caption}|$typo|$fp|$wm|$tier|$goldOn|$perWidgetVer"
     }
 
     private fun renderAccuratePreviewBitmapBg(ctx: Context, item: StudioWidgetCardItem): Bitmap {
@@ -7806,8 +7807,9 @@ class MainActivity : AppCompatActivity() {
         if (NovaPremiumWidgetsHub.ALL_SPECS.any { it.id == item.id }) {
             return NovaPremiumWidgetsHub.renderPreviewOrWidgetBitmap(ctx, item.id)
         }
-        // 3. Classic Reborn 12 Widgets (True WYSIWYG accurate previews!)
-        return when (item.id) {
+        // 3. Classic Reborn 12 Widgets (True WYSIWYG accurate previews with Per-Widget Color Scope!)
+        return NovaWidgetEffectsEngine.withWidgetScope(ctx, item.id) {
+            when (item.id) {
             "classic_clock_weather" -> {
                 val out = Bitmap.createBitmap(860, 360, Bitmap.Config.ARGB_8888)
                 val cc = Canvas(out)
@@ -7947,6 +7949,7 @@ class MainActivity : AppCompatActivity() {
                 cc.drawText(prefsLocal.socialChatLabel, 44f, 210f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); textSize = 30f })
                 cc.drawText(prefsLocal.socialReelsLabel, 44f, 320f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CBD5E1"); textSize = 30f })
                 bmp
+            }
             }
         }
     }
@@ -8829,27 +8832,38 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun expandClassicEditorsDrawerAndFocus(target: EditText) {
+        val body = findViewById<View>(R.id.classicEditorsBody)
+        val tag = findViewById<TextView>(R.id.tvToggleClassicEditorsTag)
+        body?.visibility = View.VISIBLE
+        tag?.text = "HIDE"
+        target.post {
+            target.requestFocus()
+            target.parent?.requestChildFocus(target, target)
+        }
+    }
+
     private fun buildWidgetGallery() {
         widgetGalleryContainer.removeAllViews()
-        // 0. Premium Plan Status + Active Widget Slots + Custom Watermark Control Strip
+        // 0. Sleek Modern Matte-Carbon Studio Status Strip (Clean Hairline Rim, Zero Loud Yellow Box!)
         val planBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#EE101C34"), Color.parseColor("#EE050912"))
+                intArrayOf(Color.parseColor("#F2121622"), Color.parseColor("#F50A0C12"))
             ).apply {
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#88FACC15"))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#28FFFFFF"))
             }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10) }
         }
         val tvPlanStat = TextView(this).apply {
-            setTextColor(Color.parseColor("#FDE047"))
-            textSize = 11f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            textSize = 10.6f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         }
         tvStudioPlanBanner = tvPlanStat
@@ -8955,7 +8969,7 @@ class MainActivity : AppCompatActivity() {
         planBar.addView(planActRow)
         widgetGalleryContainer.addView(planBar)
 
-        // 1. OMEGA-MAX Studio Card with 360-degree Color Wheel & Palettes
+        // 1. OMEGA-MAX Global Studio Card (harmonized matte-carbon hairline surface)
         val studioCard = NovaWidgetEffectsEngine.buildColorStudioCard(
             activity = this,
             onOpenEffectsSection = { },
@@ -8964,12 +8978,22 @@ class MainActivity : AppCompatActivity() {
                 refreshWidgetsAsync(force = true)
                 buildWidgetGallery()
             }
-        )
+        ).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#F2121622"), Color.parseColor("#F6090B11"))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.parseColor("#26FFFFFF"))
+            }
+        }
         widgetGalleryContainer.addView(studioCard)
 
-        // 2. Category Filter Pill Bar (ALL 30 | NEW 8 | CLOCK | POWER | GOOGLE | MUSIC | STUDY | CLASSIC)
+        // 2. Sleek Category Filter Pill Bar (ALL 36 | CUSTOM | NEW | CLOCK | POWER | GOOGLE | MUSIC | STUDY | CLASSIC)
+        val customCount = buildAll30StudioWidgets().count { NovaWidgetEffectsEngine.hasCustomWidgetColor(this, it.id) }
         val cats = listOf(
             "ALL" to "ALL (36)",
+            "CUSTOM" to if (customCount > 0) "CUSTOM ($customCount)" else "CUSTOM",
             "NEW" to "NEW (6)",
             "CLOCK" to "CLOCK",
             "POWER" to "POWER",
@@ -8983,14 +9007,23 @@ class MainActivity : AppCompatActivity() {
         fun styleCatBtns() {
             for ((k, tv) in catBtns) {
                 val sel = activeWidgetCategory == k
-                tv.setTextColor(if (sel) Color.parseColor("#04060A") else Color.parseColor("#CBD5E1"))
+                tv.setTextColor(if (sel) Color.parseColor("#090B10") else Color.parseColor("#CBD5E1"))
                 tv.background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
+                    cornerRadius = dp(16).toFloat()
                     if (sel) {
                         setColor(Color.parseColor("#F8FAFC"))
                     } else {
-                        setColor(Color.parseColor("#CC0A111E"))
-                        setStroke(dp(1), Color.parseColor(if (k == "NEW") "#88EF4444" else "#4438BDF8"))
+                        setColor(Color.parseColor("#E610141F"))
+                        setStroke(
+                            dp(1),
+                            Color.parseColor(
+                                when (k) {
+                                    "CUSTOM" -> "#6638BDF8"
+                                    "NEW" -> "#66EF4444"
+                                    else -> "#24FFFFFF"
+                                }
+                            )
+                        )
                     }
                 }
             }
@@ -9037,8 +9070,28 @@ class MainActivity : AppCompatActivity() {
         val all = buildAll30StudioWidgets()
         val filtered = when (activeWidgetCategory) {
             "ALL" -> all
+            "CUSTOM" -> all.filter { NovaWidgetEffectsEngine.hasCustomWidgetColor(this, it.id) }
             "NEW" -> all.filter { it.isNewOmega }
             else -> all.filter { it.category == activeWidgetCategory }
+        }
+        if (filtered.isEmpty() && activeWidgetCategory == "CUSTOM") {
+            listBox.addView(TextView(this).apply {
+                text = "No custom-colored widgets yet.\nTap \"Color\" on any widget card to set its own independent color!"
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 12f
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#E610141F"))
+                    setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+                }
+                setPadding(dp(18), dp(22), dp(18), dp(22))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4); bottomMargin = dp(12) }
+            })
+            return
         }
         val styleSig = computeWidgetStyleCacheSig()
         val appCtx = applicationContext
@@ -9050,16 +9103,22 @@ class MainActivity : AppCompatActivity() {
             val endIdx = minOf(startIdx + 6, filtered.size)
             for (wIdx in startIdx until endIdx) {
                 val item = filtered[wIdx]
+            val customDotCol = NovaWidgetEffectsEngine.getWidgetColorPreviewDot(this, item.id)
+            val cardStrokeCol = when {
+                customDotCol != null -> Color.argb(128, Color.red(customDotCol), Color.green(customDotCol), Color.blue(customDotCol))
+                item.isNewOmega -> Color.parseColor("#55EF4444")
+                else -> Color.parseColor("#22FFFFFF")
+            }
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(Color.parseColor("#F00A101E"), Color.parseColor("#F504060B"))
+                    intArrayOf(Color.parseColor("#F2121622"), Color.parseColor("#F6090B11"))
                 ).apply {
-                    cornerRadius = dp(20).toFloat()
-                    setStroke(dp(1), Color.parseColor(if (item.isNewOmega) "#77EF4444" else "#4438BDF8"))
+                    cornerRadius = dp(22).toFloat()
+                    setStroke(dp(1), cardStrokeCol)
                 }
-                setPadding(dp(12), dp(11), dp(12), dp(11))
+                setPadding(dp(13), dp(12), dp(13), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -9093,6 +9152,17 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(Color.WHITE); textSize = 8.5f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.parseColor("#DC2626")) }
                     setPadding(dp(6), dp(2), dp(6), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5) }
+                })
+            }
+            if (customDotCol != null) {
+                badgeRow.addView(TextView(this).apply {
+                    text = "CUSTOM COLOR"
+                    setTextColor(NovaWidgetEffectsEngine.contrastTextOn(customDotCol))
+                    textSize = 8.2f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(customDotCol) }
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5) }
                 })
             }
             infoCol.addView(badgeRow)
@@ -9194,7 +9264,21 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { onTap() }
             }
 
-            actRow.addView(makeChip("Zoom Preview", "#7DD3FC") { showFullStudioPreviewDialog(item) })
+            val colorChipLbl = if (customDotCol != null) "Color ●" else "Color"
+            val colorChipHex = if (customDotCol != null) NovaWidgetEffectsEngine.colorToHex(customDotCol) else "#38BDF8"
+            actRow.addView(makeChip(colorChipLbl, colorChipHex) {
+                if (!requireWidgetCustomization("Custom Color: ${item.title}")) return@makeChip
+                NovaWidgetEffectsEngine.showPerWidgetColorDialog(
+                    activity = this@MainActivity,
+                    widgetKey = item.id,
+                    widgetTitle = item.title
+                ) {
+                    widgetPreviewCache.evictAll()
+                    refreshWidgetsAsync(force = true)
+                    buildWidgetGallery()
+                }
+            })
+            actRow.addView(makeChip("Preview", "#CBD5E1") { showFullStudioPreviewDialog(item) })
 
             when (item.editKind) {
                 "reborn_polaroid" -> {
@@ -9406,7 +9490,7 @@ class MainActivity : AppCompatActivity() {
                     val m = NovaWidgetEffectsEngine.getWidgetMeta(this, "wid_quick_notes")
                     actRow.addView(makeChip("Edit Note", "#C084FC") {
                         if (!requireWidgetCustomization("Sticky Note Text Editor")) return@makeChip
-                        etQuickNote.requestFocus()
+                        expandClassicEditorsDrawerAndFocus(etQuickNote)
                     })
                     actRow.addView(makeChip("Custom BG", "#FDE047") {
                         showMetaBgTextEditorDialog("wid_quick_notes", "Cyber Sticky Notes", showTextField = false)
@@ -9422,7 +9506,7 @@ class MainActivity : AppCompatActivity() {
                 "classic_sig" -> {
                     actRow.addView(makeChip("Edit Name", "#FDE047") {
                         if (!requireWidgetCustomization("VIP Signature Name Editor")) return@makeChip
-                        etSigName.requestFocus()
+                        expandClassicEditorsDrawerAndFocus(etSigName)
                     })
                 }
                 "classic_photo" -> {
@@ -9466,6 +9550,22 @@ class MainActivity : AppCompatActivity() {
             if (premSpec != null) {
                 return NovaPremiumWidgetsHub.buildLivePreviewRemoteViews(this, premSpec.id)
             }
+            val classicScopeKey = when (providerClass) {
+                ClockWeatherWidgetProvider::class.java -> "classic_clock_weather"
+                GoogleSearchWidgetProvider::class.java -> "classic_google"
+                MusicBarWidgetProvider::class.java -> "classic_music"
+                BoardCountdownWidgetProvider::class.java -> "classic_countdown"
+                AnalogWatchWidgetProvider::class.java -> "classic_tourbillon"
+                SquareWatchWidgetProvider::class.java -> "classic_square_watch"
+                StudyFocusWidgetProvider::class.java -> "classic_focus"
+                QuickNotesWidgetProvider::class.java -> "classic_notes"
+                SignatureNameWidgetProvider::class.java -> "classic_signature"
+                PhotoFrameWidgetProvider::class.java -> "classic_photo"
+                GreetingsWidgetProvider::class.java -> "classic_greetings"
+                SocialVibesWidgetProvider::class.java -> "classic_vibes"
+                else -> null
+            }
+            NovaWidgetEffectsEngine.withWidgetScope(this, classicScopeKey) {
             when (providerClass) {
                 AnalogWatchWidgetProvider::class.java -> {
                     android.widget.RemoteViews(packageName, R.layout.widget_greetings).apply {
@@ -9550,6 +9650,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 else -> null
+            }
             }
         } catch (_: Throwable) {
             null
@@ -10888,16 +10989,36 @@ class MainActivity : AppCompatActivity() {
         btnThemeEmerald.setOnClickListener { setWidgetTheme(PrefsManager.THEME_EMERALD_CYAN) }
         btnThemeRose.setOnClickListener { setWidgetTheme(PrefsManager.THEME_ROSE_VIOLET) }
 
+        findViewById<View>(R.id.btnToggleClassicEditors)?.setOnClickListener {
+            val body = findViewById<View>(R.id.classicEditorsBody) ?: return@setOnClickListener
+            val tag = findViewById<TextView>(R.id.tvToggleClassicEditorsTag)
+            val nextVis = body.visibility != View.VISIBLE
+            body.visibility = if (nextVis) View.VISIBLE else View.GONE
+            tag?.text = if (nextVis) "HIDE" else "OPEN"
+        }
+
+        findViewById<View>(R.id.btnToggleFloatingPillDrawer)?.setOnClickListener {
+            val body = findViewById<View>(R.id.floatingPillDrawerBody) ?: return@setOnClickListener
+            val tag = findViewById<TextView>(R.id.tvToggleFloatingPillTag)
+            val nextVis = body.visibility != View.VISIBLE
+            body.visibility = if (nextVis) View.VISIBLE else View.GONE
+            tag?.text = if (nextVis) "HIDE" else "OPEN"
+        }
+
         findViewById<View>(R.id.btnSaveSignature)?.setOnClickListener {
             prefs.signatureName = etSigName.text.toString()
             prefs.signatureTagline = etSigTagline.text.toString()
-            refreshWidgetsAsync()
+            widgetPreviewCache.evictAll()
+            refreshWidgetsAsync(force = true)
+            if (widgetGalleryBuilt) renderWidgetStudioCards()
             Toast.makeText(this, "Royal Signature Banner updated", Toast.LENGTH_SHORT).show()
         }
 
         findViewById<View>(R.id.btnSaveQuickNote)?.setOnClickListener {
             prefs.quickNoteText = etQuickNote.text.toString()
-            refreshWidgetsAsync()
+            widgetPreviewCache.evictAll()
+            refreshWidgetsAsync(force = true)
+            if (widgetGalleryBuilt) renderWidgetStudioCards()
             Toast.makeText(this, "Quick Note widget updated", Toast.LENGTH_SHORT).show()
         }
 
@@ -10907,14 +11028,18 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btnClearWidgetPhoto)?.setOnClickListener {
             prefs.photoWidgetUri = null
-            refreshWidgetsAsync()
+            widgetPreviewCache.evictAll()
+            refreshWidgetsAsync(force = true)
+            if (widgetGalleryBuilt) renderWidgetStudioCards()
             Toast.makeText(this, "Photo Frame reset", Toast.LENGTH_SHORT).show()
         }
 
         findViewById<View>(R.id.btnSaveSocialLabels)?.setOnClickListener {
             prefs.socialChatLabel = etSocialChatLabel.text.toString().trim().ifEmpty { "Our Chats" }
             prefs.socialReelsLabel = etSocialReelsLabel.text.toString().trim().ifEmpty { "Reels Vibes" }
-            refreshWidgetsAsync()
+            widgetPreviewCache.evictAll()
+            refreshWidgetsAsync(force = true)
+            if (widgetGalleryBuilt) renderWidgetStudioCards()
             Toast.makeText(this, "Our Vibes widget labels saved", Toast.LENGTH_SHORT).show()
         }
 
@@ -11973,11 +12098,11 @@ class MainActivity : AppCompatActivity() {
             WidgetRefreshHelper.ACTION_OPEN_MUSIC -> switchTab(2)
             WidgetRefreshHelper.ACTION_OPEN_NOTES -> {
                 switchTab(5)
-                etQuickNote.requestFocus()
+                expandClassicEditorsDrawerAndFocus(etQuickNote)
             }
             WidgetRefreshHelper.ACTION_OPEN_SIGNATURE -> {
                 switchTab(5)
-                etSigName.requestFocus()
+                expandClassicEditorsDrawerAndFocus(etSigName)
             }
             WidgetRefreshHelper.ACTION_OPEN_PHOTO -> {
                 switchTab(5)
@@ -11989,7 +12114,7 @@ class MainActivity : AppCompatActivity() {
                     openUsageAccessSettings()
                 } else {
                     switchTab(5)
-                    etSocialChatLabel.requestFocus()
+                    expandClassicEditorsDrawerAndFocus(etSocialChatLabel)
                 }
             }
             WidgetRefreshHelper.ACTION_OPEN_GOOGLE_SEARCH -> openGoogleAction("search")

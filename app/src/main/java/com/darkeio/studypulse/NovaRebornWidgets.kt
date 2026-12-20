@@ -953,16 +953,17 @@ object NovaRebornHub {
 
     // ================= PREVIEW & GLOBAL REFRESH HELPERS =================
 
-    fun renderRebornPreviewBitmap(ctx: Context, id: String): Bitmap {
-        return when (id) {
-            "wid_reborn_island" -> renderDynamicIslandNowBar(ctx, 324, 78)
-            "wid_reborn_typo" -> renderEditorialTypoClock(ctx, 168, 168)
-            "wid_reborn_folder" -> renderCarbonAppFolder(ctx, 168, 168)
-            "wid_reborn_timeline" -> renderDayTimeline(ctx, 320, 160)
-            "wid_reborn_polaroid" -> renderPolaroidPreviewBitmap(ctx)
-            else -> renderCountdownMonolith(ctx, 168, 168)
+    fun renderRebornPreviewBitmap(ctx: Context, id: String): Bitmap =
+        NovaWidgetEffectsEngine.withWidgetScope(ctx, id) {
+            when (id) {
+                "wid_reborn_island" -> renderDynamicIslandNowBar(ctx, 324, 78)
+                "wid_reborn_typo" -> renderEditorialTypoClock(ctx, 168, 168)
+                "wid_reborn_folder" -> renderCarbonAppFolder(ctx, 168, 168)
+                "wid_reborn_timeline" -> renderDayTimeline(ctx, 320, 160)
+                "wid_reborn_polaroid" -> renderPolaroidPreviewBitmap(ctx)
+                else -> renderCountdownMonolith(ctx, 168, 168)
+            }
         }
-    }
 
     fun buildRebornPreviewRemoteViews(ctx: Context, id: String): RemoteViews {
         val bmp = renderRebornPreviewBitmap(ctx, id)
@@ -1029,15 +1030,21 @@ class DynamicIslandNowBarWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, DynamicIslandNowBarWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 324, 78)
-            val pi = PendingIntent.getBroadcast(
-                ctx, 14001 + id,
-                Intent(ctx, DynamicIslandNowBarWidgetProvider::class.java).apply { action = NovaRebornHub.ACTION_CYCLE_ISLAND_PILL },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaRebornHub.renderDynamicIslandNowBar(ctx, wDp, hDp), pi)
-        }
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_reborn_island") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 324, 78)
+                val pi = PendingIntent.getBroadcast(
+                    ctx, 14001 + id,
+                    Intent(ctx, DynamicIslandNowBarWidgetProvider::class.java).apply {
+                        action = NovaRebornHub.ACTION_CYCLE_ISLAND_PILL
+                        setPackage(ctx.packageName)
+                        addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                        data = Uri.parse("novapulse://reborn_island/$id")
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaRebornHub.renderDynamicIslandNowBar(ctx, wDp, hDp), pi)
+            }
     }
 }
 
@@ -1066,15 +1073,21 @@ class EditorialTypoClockWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, EditorialTypoClockWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            val pi = PendingIntent.getBroadcast(
-                ctx, 14101 + id,
-                Intent(ctx, EditorialTypoClockWidgetProvider::class.java).apply { action = NovaRebornHub.ACTION_CYCLE_TYPO_STYLE },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaRebornHub.renderEditorialTypoClock(ctx, wDp, hDp), pi)
-        }
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_reborn_typo") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                val pi = PendingIntent.getBroadcast(
+                    ctx, 14101 + id,
+                    Intent(ctx, EditorialTypoClockWidgetProvider::class.java).apply {
+                        action = NovaRebornHub.ACTION_CYCLE_TYPO_STYLE
+                        setPackage(ctx.packageName)
+                        addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                        data = Uri.parse("novapulse://reborn_typo/$id")
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaRebornHub.renderEditorialTypoClock(ctx, wDp, hDp), pi)
+            }
     }
 }
 
@@ -1101,28 +1114,34 @@ class CarbonAppFolderWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, CarbonAppFolderWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            try {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            val views = RemoteViews(ctx.packageName, R.layout.widget_carbon_folder)
-            views.setImageViewBitmap(R.id.ivCarbonFolderBg, NovaRebornHub.renderCarbonAppFolder(ctx, wDp, hDp))
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_reborn_folder") {
+                try {
+                    val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                    val views = RemoteViews(ctx.packageName, R.layout.widget_carbon_folder)
+                    views.setImageViewBitmap(R.id.ivCarbonFolderBg, NovaRebornHub.renderCarbonAppFolder(ctx, wDp, hDp))
 
-            val cyclePi = PendingIntent.getBroadcast(
-                ctx, 14201 + id,
-                Intent(ctx, CarbonAppFolderWidgetProvider::class.java).apply { action = NovaRebornHub.ACTION_CYCLE_FOLDER_PACK },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            views.setOnClickPendingIntent(R.id.hitFolderHeader, cyclePi)
+                    val cyclePi = PendingIntent.getBroadcast(
+                        ctx, 14201 + id,
+                        Intent(ctx, CarbonAppFolderWidgetProvider::class.java).apply {
+                            action = NovaRebornHub.ACTION_CYCLE_FOLDER_PACK
+                            setPackage(ctx.packageName)
+                            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                            data = Uri.parse("novapulse://reborn_folder/$id")
+                        },
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    views.setOnClickPendingIntent(R.id.hitFolderHeader, cyclePi)
 
-            val tiles = NovaRebornHub.getFolderTilesForPack(NovaRebornHub.getFolderPack(ctx))
-            val hitIds = intArrayOf(R.id.hitFolderApp0, R.id.hitFolderApp1, R.id.hitFolderApp2, R.id.hitFolderApp3)
-            for (i in 0 until 4) {
-                val tile = tiles.getOrNull(i) ?: continue
-                views.setOnClickPendingIntent(hitIds[i], NovaRebornHub.buildAppLaunchPendingIntent(ctx, tile, 14220 + i * 20 + id))
+                    val tiles = NovaRebornHub.getFolderTilesForPack(NovaRebornHub.getFolderPack(ctx))
+                    val hitIds = intArrayOf(R.id.hitFolderApp0, R.id.hitFolderApp1, R.id.hitFolderApp2, R.id.hitFolderApp3)
+                    for (i in 0 until 4) {
+                        val tile = tiles.getOrNull(i) ?: continue
+                        views.setOnClickPendingIntent(hitIds[i], NovaRebornHub.buildAppLaunchPendingIntent(ctx, tile, 14220 + i * 20 + id))
+                    }
+                    WidgetRefreshHelper.safeUpdate(mgr, id, views)
+                } catch (_: Throwable) {}
             }
-            WidgetRefreshHelper.safeUpdate(mgr, id, views)
-            } catch (_: Throwable) {}
-        }
     }
 }
 
@@ -1144,10 +1163,11 @@ class DayTimelineWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, DayTimelineWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaRebornHub.renderDayTimeline(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 14301 + id))
-        }
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_reborn_timeline") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 320, 160)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaRebornHub.renderDayTimeline(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 14301 + id))
+            }
     }
 }
 
@@ -1193,7 +1213,8 @@ class PolaroidMotionWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, PolaroidMotionWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int) {
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_reborn_polaroid") {
             try {
                 val cfg = NovaRebornHub.getPolaroidConfig(ctx)
                 val views = RemoteViews(ctx.packageName, R.layout.widget_polaroid_motion)
@@ -1249,7 +1270,7 @@ class PolaroidMotionWidgetProvider : AppWidgetProvider() {
                 WidgetRefreshHelper.safeUpdate(mgr, id, views)
             } catch (_: Throwable) {
             }
-        }
+            }
     }
 }
 
@@ -1271,9 +1292,10 @@ class CountdownMonolithWidgetProvider : AppWidgetProvider() {
             val m = AppWidgetManager.getInstance(ctx)
             for (id in m.getAppWidgetIds(ComponentName(ctx, CountdownMonolithWidgetProvider::class.java))) updateSingle(ctx, m, id)
         }
-        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) {
-            val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
-            NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaRebornHub.renderCountdownMonolith(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 14501 + id))
-        }
+        fun updateSingle(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle? = null) =
+            NovaWidgetEffectsEngine.withWidgetScope(ctx, "wid_reborn_monolith") {
+                val (wDp, hDp) = NovaPremiumWidgetsHub.resolveWidgetDims(mgr, id, opts, 168, 168)
+                NovaPremiumWidgetsHub.pushBitmapWidget(ctx, mgr, id, NovaRebornHub.renderCountdownMonolith(ctx, wDp, hDp), WidgetRefreshHelper.buildMainPendingIntent(ctx, WidgetRefreshHelper.ACTION_OPEN_HOME, 14501 + id))
+            }
     }
 }

@@ -959,16 +959,16 @@ class MainActivity : AppCompatActivity() {
 
         if (launchedDirectly) {
             if (isColdLaunch) {
-                try {
-                    finish()
-                    @Suppress("DEPRECATION")
-                    overridePendingTransition(0, 0)
-                } catch (_: Throwable) {}
-            } else {
-                try {
-                    moveTaskToBack(true)
-                } catch (_: Throwable) {}
+                // Let Google / external app cleanly take foreground focus first before removing relay from Recents!
+                mainHandler.postDelayed({
+                    try {
+                        if (!isDestroyed) finishAndRemoveTask()
+                        @Suppress("DEPRECATION")
+                        overridePendingTransition(0, 0)
+                    } catch (_: Throwable) {}
+                }, 380L)
             }
+            // NEVER call moveTaskToBack(true) — on Android 14/15 HiOS it pushes the newly launched Google window into Background!
             return true
         }
         return isColdLaunch
@@ -976,7 +976,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchGoogleExternalDirect(mode: String): Boolean {
         val gPkg = "com.google.android.googlequicksearchbox"
-        val extFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        val extFlags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         return try {
             when (mode) {
                 "voice" -> {
@@ -1022,11 +1022,12 @@ class MainActivity : AppCompatActivity() {
                 "lens" -> {
                     val lensCandidates = listOfNotNull(
                         packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply { addFlags(extFlags) },
+                        Intent(Intent.ACTION_VIEW, Uri.parse("googleapp://lens")).apply { setPackage(gPkg); addFlags(extFlags) },
+                        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply { setPackage(gPkg); addFlags(extFlags) },
                         Intent(Intent.ACTION_MAIN).apply {
                             component = ComponentName(gPkg, "com.google.android.apps.search.lens.LensExportedActivity")
                             addFlags(extFlags)
                         },
-                        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply { setPackage(gPkg); addFlags(extFlags) },
                         Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply { addFlags(extFlags) },
                         Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/")).apply { setPackage("com.android.chrome"); addFlags(extFlags) }
                     )
@@ -8836,55 +8837,127 @@ class MainActivity : AppCompatActivity() {
         val body = findViewById<View>(R.id.classicEditorsBody)
         val tag = findViewById<TextView>(R.id.tvToggleClassicEditorsTag)
         body?.visibility = View.VISIBLE
-        tag?.text = "HIDE"
+        tag?.text = "Hide ▴"
         target.post {
             target.requestFocus()
             target.parent?.requestChildFocus(target, target)
         }
     }
 
-    private fun buildWidgetGallery() {
-        widgetGalleryContainer.removeAllViews()
-        // 0. Sleek Modern Matte-Carbon Studio Status Strip (Clean Hairline Rim, Zero Loud Yellow Box!)
-        val planBar = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F2121622"), Color.parseColor("#F50A0C12"))
-            ).apply {
-                cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#28FFFFFF"))
+    private fun styleWidgetQuickSettingsCard() {
+        findViewById<View>(R.id.widgetQuickSettingsGroup)?.let { grp ->
+            grp.background = makeBentoGlassBg(22, "#24FFFFFF", "#12FFFFFF")
+        }
+        fun setupDrawerIcon(id: Int, kind: String, tintHex: String) {
+            val host = findViewById<FrameLayout>(id) ?: return
+            val acc = Color.parseColor(tintHex)
+            host.removeAllViews()
+            host.background = GradientDrawable().apply {
+                cornerRadius = dp(11).toFloat()
+                setColor(Color.argb(34, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                setStroke(dp(1), Color.argb(75, Color.red(acc), Color.green(acc), Color.blue(acc)))
             }
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+            host.addView(ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                setImageDrawable(VectorGlyphDrawable(kind, acc, 2.0f))
+            })
         }
-        val tvPlanStat = TextView(this).apply {
-            setTextColor(Color.parseColor("#E2E8F0"))
-            textSize = 10.6f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        }
-        tvStudioPlanBanner = tvPlanStat
-        updateStudioPlanBannerText()
-        planBar.addView(tvPlanStat)
+        setupDrawerIcon(R.id.icClassicEditorsBadge, "notes_clean", "#BAE6FD")
+        setupDrawerIcon(R.id.icFloatingPillBadge, "floating_pill", "#DDD6FE")
 
-        val planActRow = LinearLayout(this).apply {
+        fun styleTagPill(id: Int, colorHex: String) {
+            findViewById<TextView>(id)?.let { tv ->
+                val acc = Color.parseColor(colorHex)
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.argb(26, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                    setStroke(dp(1), Color.argb(65, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                }
+            }
+        }
+        styleTagPill(R.id.tvToggleClassicEditorsTag, "#BAE6FD")
+        styleTagPill(R.id.tvToggleFloatingPillTag, "#DDD6FE")
+
+        fun makeDarkFieldBg() = GradientDrawable().apply {
+            cornerRadius = dp(13).toFloat()
+            setColor(Color.parseColor("#12FFFFFF"))
+            setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+        }
+        fun makeDarkBtnBg(strokeHex: String = "#26FFFFFF") = GradientDrawable().apply {
+            cornerRadius = dp(13).toFloat()
+            setColor(Color.parseColor("#18FFFFFF"))
+            setStroke(dp(1), Color.parseColor(strokeHex))
+        }
+        for (et in listOf(etSigName, etSigTagline, etQuickNote, etSocialChatLabel, etSocialReelsLabel)) {
+            et.background = makeDarkFieldBg()
+        }
+        findViewById<View>(R.id.btnSaveSignature)?.background = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#BAE6FD"))
+        ).apply { cornerRadius = dp(13).toFloat() }
+        for (btnId in listOf(
+            R.id.btnSaveQuickNote, R.id.btnPickWidgetPhoto, R.id.btnClearWidgetPhoto,
+            R.id.btnSaveSocialLabels, R.id.btnPickStudyGif, R.id.btnPickMusicGif, R.id.btnResetGif
+        )) {
+            findViewById<View>(btnId)?.let { v ->
+                v.background = makeDarkBtnBg()
+                applyTactileSpring(v, 0.96f)
+            }
+        }
+        updateShrinkChips()
+    }
+
+    private fun buildWidgetGallery() {
+        val topHost = findViewById<LinearLayout>(R.id.widgetStudioTopHost)
+        topHost?.removeAllViews()
+        widgetGalleryContainer.removeAllViews()
+        styleWidgetQuickSettingsCard()
+
+        // 0. Unified Cohesive Quick-Pills Strip (Embedded directly inside Widget Studio — ZERO loud separate box!)
+        val quickPillsWrap = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { bottomMargin = dp(11) }
         }
-        val btnWm = TextView(this).apply {
-            text = "Watermark / Brand"
-            setTextColor(Color.WHITE); textSize = 11f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#CC0A182E")); setStroke(dp(1), Color.parseColor("#6638BDF8"))
+        val tvPlanHidden = TextView(this).apply { visibility = View.GONE }
+        tvStudioPlanBanner = tvPlanHidden
+        updateStudioPlanBannerText()
+
+        fun makeStudioPill(label: String, textColor: Int, bgTop: Int, bgBot: Int, strokeCol: Int, weight: Float, marginEndDp: Int): TextView {
+            return TextView(this).apply {
+                text = label
+                setTextColor(textColor)
+                textSize = 10.8f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(bgTop, bgBot)
+                ).apply {
+                    cornerRadius = dp(13).toFloat()
+                    setStroke(dp(1), strokeCol)
+                }
+                setPadding(dp(8), dp(9), dp(8), dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
+                    if (marginEndDp > 0) marginEnd = dp(marginEndDp)
+                }
+                applyTactileSpring(this, 0.94f)
             }
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+
+        val btnWm = makeStudioPill(
+            label = "Watermark",
+            textColor = Color.parseColor("#E2E8F0"),
+            bgTop = Color.parseColor("#1D2231"),
+            bgBot = Color.parseColor("#131722"),
+            strokeCol = Color.parseColor("#2AFFFFFF"),
+            weight = 1f,
+            marginEndDp = 7
+        ).apply {
             setOnClickListener {
                 NovaPremiumSystem.showWatermarkEditorDialog(this@MainActivity) {
                     widgetPreviewCache.evictAll()
@@ -8894,35 +8967,28 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        val btnProGold = TextView(this).apply {
-            fun syncGoldBtn() {
-                val hasPro = NovaPremiumSystem.hasProAccess(this@MainActivity)
-                val goldOn = NovaPremiumSystem.isProGoldActive(this@MainActivity)
-                text = when {
-                    !hasPro -> "VIP Gold (Pro)"
-                    goldOn -> "VIP Gold: ON"
-                    else -> "VIP Gold: OFF"
-                }
-                setTextColor(Color.parseColor(if (goldOn) "#0B0802" else "#FDE047"))
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    if (goldOn) intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#EAB308"))
-                    else intArrayOf(Color.parseColor("#CC141006"), Color.parseColor("#CC0A0804"))
-                ).apply {
-                    cornerRadius = dp(11).toFloat()
-                    if (!goldOn) setStroke(dp(1), Color.parseColor("#88EAB308"))
-                }
-            }
-            textSize = 10.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            setPadding(dp(6), dp(8), dp(6), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
-            syncGoldBtn()
+
+        val goldOnNow = NovaPremiumSystem.isProGoldActive(this)
+        val hasProNow = NovaPremiumSystem.hasProAccess(this)
+        val btnProGold = makeStudioPill(
+            label = when {
+                !hasProNow -> "VIP Gold"
+                goldOnNow -> "● VIP Gold"
+                else -> "VIP Gold"
+            },
+            textColor = if (goldOnNow) Color.parseColor("#0C0903") else Color.parseColor("#F5D67B"),
+            bgTop = if (goldOnNow) Color.parseColor("#FDE68A") else Color.parseColor("#241E11"),
+            bgBot = if (goldOnNow) Color.parseColor("#D4AF37") else Color.parseColor("#151109"),
+            strokeCol = if (goldOnNow) Color.parseColor("#FEF08A") else Color.parseColor("#66D4AF37"),
+            weight = 1f,
+            marginEndDp = 7
+        ).apply {
             setOnClickListener {
                 if (!NovaPremiumSystem.hasProAccess(this@MainActivity)) {
                     NovaPremiumSystem.showUpgradePromptDialog(
                         activity = this@MainActivity,
                         featureTitle = "Brushed-Gold VIP Finish (All 36 Widgets)",
-                        reason = "Apply the luxury Brushed-Gold Metal VIP finish (Obsidian-Gold sheen, golden micro-circuits, double gold bevel frame & metallic rivets) across ALL 36 widgets with NovaPulse Pro!",
+                        reason = "Apply the luxury Brushed-Gold Metal VIP finish across ALL 36 widgets with NovaPulse Pro!",
                         recommendedTier = NovaPremiumSystem.TIER_PRO_MONTHLY
                     ) {
                         NovaPremiumSystem.openPremiumPlansDialog(this@MainActivity) {
@@ -8936,26 +9002,26 @@ class MainActivity : AppCompatActivity() {
                 }
                 val next = !NovaPremiumSystem.isProGoldEditionEnabled(this@MainActivity)
                 NovaPremiumSystem.setProGoldEditionEnabled(this@MainActivity, next)
-                syncGoldBtn()
                 widgetPreviewCache.evictAll()
                 buildWidgetGallery()
                 refreshWidgetsAsync(force = true)
                 Toast.makeText(
                     this@MainActivity,
-                    if (next) "Brushed-Gold VIP Edition ON for ALL 36 widgets!" else "VIP Gold OFF — using standard palette",
+                    if (next) "VIP Gold Finish ON for all 36 widgets!" else "VIP Gold OFF — using active palette",
                     Toast.LENGTH_SHORT
                 ).show()
             }
         }
-        val btnPlans = TextView(this).apply {
-            text = if (NovaPremiumSystem.hasProAccess(this@MainActivity)) "VIP Plan" else "Upgrade"
-            setTextColor(Color.parseColor("#040812")); textSize = 10.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
-            ).apply { cornerRadius = dp(11).toFloat() }
-            setPadding(dp(6), dp(8), dp(6), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
+
+        val btnPlans = makeStudioPill(
+            label = if (hasProNow) "VIP Plan" else "Upgrade",
+            textColor = Color.parseColor("#BAE6FD"),
+            bgTop = Color.parseColor("#1A2638"),
+            bgBot = Color.parseColor("#111827"),
+            strokeCol = Color.parseColor("#44BAE6FD"),
+            weight = 0.88f,
+            marginEndDp = 0
+        ).apply {
             setOnClickListener {
                 NovaPremiumSystem.openPremiumPlansDialog(this@MainActivity) {
                     syncCloudAuthUiState()
@@ -8965,11 +9031,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        planActRow.addView(btnWm); planActRow.addView(btnProGold); planActRow.addView(btnPlans)
-        planBar.addView(planActRow)
-        widgetGalleryContainer.addView(planBar)
+        quickPillsWrap.addView(btnWm)
+        quickPillsWrap.addView(btnProGold)
+        quickPillsWrap.addView(btnPlans)
 
-        // 1. OMEGA-MAX Global Studio Card (harmonized matte-carbon hairline surface)
+        // 1. Unified Widget Studio Card (placed in TOP host directly above Quick Settings!)
         val studioCard = NovaWidgetEffectsEngine.buildColorStudioCard(
             activity = this,
             onOpenEffectsSection = { },
@@ -8977,17 +9043,14 @@ class MainActivity : AppCompatActivity() {
                 widgetPreviewCache.evictAll()
                 refreshWidgetsAsync(force = true)
                 buildWidgetGallery()
-            }
-        ).apply {
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F2121622"), Color.parseColor("#F6090B11"))
-            ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.parseColor("#26FFFFFF"))
-            }
+            },
+            quickActionsBar = quickPillsWrap
+        )
+        if (topHost != null) {
+            topHost.addView(studioCard)
+        } else {
+            widgetGalleryContainer.addView(studioCard)
         }
-        widgetGalleryContainer.addView(studioCard)
 
         // 2. Sleek Category Filter Pill Bar (ALL 36 | CUSTOM | NEW | CLOCK | POWER | GOOGLE | MUSIC | STUDY | CLASSIC)
         val customCount = buildAll30StudioWidgets().count { NovaWidgetEffectsEngine.hasCustomWidgetColor(this, it.id) }
@@ -9100,7 +9163,7 @@ class MainActivity : AppCompatActivity() {
         listBox.tag = genToken
         fun renderStudioSlice(startIdx: Int) {
             if (!uiInitialized || isFinishing || isDestroyed || listBox.tag != genToken) return
-            val endIdx = minOf(startIdx + 6, filtered.size)
+            val endIdx = minOf(startIdx + 4, filtered.size)
             for (wIdx in startIdx until endIdx) {
                 val item = filtered[wIdx]
             val customDotCol = NovaWidgetEffectsEngine.getWidgetColorPreviewDot(this, item.id)
@@ -9235,11 +9298,20 @@ class MainActivity : AppCompatActivity() {
                 ivPreview.setImageBitmap(hit)
             } else {
                 widgetRenderExecutor.execute {
-                    val bmp = try { renderAccuratePreviewBitmapBg(appCtx, item) } catch (_: Throwable) { null }
-                    if (bmp != null) {
+                    if (listBox.tag != genToken || isFinishing || isDestroyed) return@execute
+                    val rawBmp = try { renderAccuratePreviewBitmapBg(appCtx, item) } catch (_: Throwable) { null }
+                    if (rawBmp != null) {
+                        val bmp = if (rawBmp.width > 480 || rawBmp.height > 480) {
+                            val sc = 480f / maxOf(rawBmp.width, rawBmp.height).toFloat()
+                            val tw = (rawBmp.width * sc).toInt().coerceAtLeast(1)
+                            val th = (rawBmp.height * sc).toInt().coerceAtLeast(1)
+                            val scaled = Bitmap.createScaledBitmap(rawBmp, tw, th, true)
+                            if (scaled !== rawBmp) rawBmp.recycle()
+                            scaled
+                        } else rawBmp
                         widgetPreviewCache.put(cacheKey, bmp)
                         runOnUiThread {
-                            if (uiInitialized && !isFinishing && !isDestroyed && ivPreview.tag == cacheKey) {
+                            if (uiInitialized && !isFinishing && !isDestroyed && listBox.tag == genToken && ivPreview.tag == cacheKey) {
                                 ivPreview.setImageBitmap(bmp)
                             }
                         }
@@ -9529,7 +9601,7 @@ class MainActivity : AppCompatActivity() {
             listBox.addView(card)
             }
             if (endIdx < filtered.size) {
-                mainHandler.post { renderStudioSlice(endIdx) }
+                mainHandler.postDelayed({ renderStudioSlice(endIdx) }, 16L)
             }
         }
         renderStudioSlice(0)
@@ -10994,7 +11066,7 @@ class MainActivity : AppCompatActivity() {
             val tag = findViewById<TextView>(R.id.tvToggleClassicEditorsTag)
             val nextVis = body.visibility != View.VISIBLE
             body.visibility = if (nextVis) View.VISIBLE else View.GONE
-            tag?.text = if (nextVis) "HIDE" else "OPEN"
+            tag?.text = if (nextVis) "Hide ▴" else "Edit ▾"
         }
 
         findViewById<View>(R.id.btnToggleFloatingPillDrawer)?.setOnClickListener {
@@ -11002,7 +11074,7 @@ class MainActivity : AppCompatActivity() {
             val tag = findViewById<TextView>(R.id.tvToggleFloatingPillTag)
             val nextVis = body.visibility != View.VISIBLE
             body.visibility = if (nextVis) View.VISIBLE else View.GONE
-            tag?.text = if (nextVis) "HIDE" else "OPEN"
+            tag?.text = if (nextVis) "Hide ▴" else "Edit ▾"
         }
 
         findViewById<View>(R.id.btnSaveSignature)?.setOnClickListener {
@@ -12289,9 +12361,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateShrinkChips() {
         val sec = prefs.autoShrinkSeconds
-        styleChip(btnShrink5, sec == 5)
-        styleChip(btnShrink10, sec == 10)
-        styleChip(btnShrink20, sec == 20)
+        val chips = listOf(5 to btnShrink5, 10 to btnShrink10, 20 to btnShrink20)
+        for ((v, tv) in chips) {
+            val active = sec == v
+            tv.setTextColor(if (active) Color.parseColor("#090D16") else Color.parseColor("#CBD5E1"))
+            tv.background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                if (active) {
+                    setColor(Color.parseColor("#BAE6FD"))
+                } else {
+                    setColor(Color.parseColor("#16FFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+                }
+            }
+        }
     }
 
     private fun setDailyGoal(minutes: Int) {

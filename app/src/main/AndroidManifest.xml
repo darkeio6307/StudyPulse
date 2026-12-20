@@ -33,6 +33,7 @@
         <package android:name="com.google.android.apps.bard" />
         <package android:name="com.google.android.googlequicksearchbox" />
         <package android:name="com.google.ar.lens" />
+        <package android:name="com.android.chrome" />
         <package android:name="com.google.android.deskclock" />
         <package android:name="com.android.deskclock" />
         <package android:name="com.transsion.deskclock" />
@@ -77,6 +78,10 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="google" android:host="lens" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="googleapp" android:host="lens" />
         </intent>
         <intent>
             <action android:name="com.google.android.googlequicksearchbox.GOOGLE_SEARCH" />
@@ -169,6 +174,15 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".GoogleWidgetRelayActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".ScreenCaptureActivity"

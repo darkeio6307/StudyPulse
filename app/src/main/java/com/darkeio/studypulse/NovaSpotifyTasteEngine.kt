@@ -100,6 +100,35 @@ object NovaSpotifyTasteEngine {
         val createdAt: Long = updatedAt
     )
 
+    data class ReplaySongEntry(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val streamUrl: String,
+        val artworkUrl: String,
+        val language: String,
+        val mood: String,
+        val playCount: Int,
+        val lastPlayedAt: Long,
+        val score: Double
+    )
+
+    data class BlockedSongEntry(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val artworkUrl: String,
+        val blockedAt: Long,
+        val expiresAt: Long
+    )
+
+    data class BlockedArtistEntry(
+        val key: String,
+        val displayName: String,
+        val artworkUrl: String,
+        val blockedAt: Long
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExec = Executors.newSingleThreadExecutor()
     private val lyricsExec = Executors.newSingleThreadExecutor()
@@ -117,7 +146,37 @@ object NovaSpotifyTasteEngine {
     private val moodScoresMem = ConcurrentHashMap<String, Double>()
     private val trackScoresMem = ConcurrentHashMap<String, Double>()
     private val blockedTracksMem = ConcurrentHashMap<String, Long>()
+    private val blockedSongMetaMem = ConcurrentHashMap<String, BlockedSongEntry>()
+    private val blockedArtistsMem = ConcurrentHashMap<String, BlockedArtistEntry>()
+    private val frequentSongsMem = ConcurrentHashMap<String, ReplaySongEntry>()
     private val langCountsMem = ConcurrentHashMap<String, Int>()
+
+    // Strict Session Anti-Repeat Guard (ID + Normalized Title + Remix/Version Variant Detection)
+    private val sessionPlayedLock = Any()
+    private val sessionPlayedIds = LinkedHashSet<String>()
+    private val sessionPlayedTitleKeys = LinkedHashSet<String>()
+    private val sessionPlayedRawTitles = ArrayList<String>()
+    private val recentPlayedArtists = ArrayDeque<String>()
+    private val variantNoiseRegex = Regex(
+        """\b(remix|lofi|lo\s*fi|slowed|reverb|unplugged|acoustic|instrumental|karaoke|cover|mashup|reprise|version|female|male|sad|dance|club|dj|8d|ringtone|sped\s*up|status|lyrics|lyric|live|official|audio|video|from|mix|edit|extended|radio|flip|bootleg|trap|bass|boosted|chill)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Music directors/composers often listed FIRST on JioSaavn before the lead vocalist
+    private val COMPOSER_FIRST_PREFIXES = setOf(
+        "pritam", "pritam chakraborty", "tanishk bagchi", "sachin-jigar", "sachin jigar",
+        "vishal-shekhar", "vishal shekhar", "shankar-ehsaan-loy", "shankar ehsaan loy",
+        "jeet gannguli", "rochak kohli", "sajid-wajid", "salim-sulaiman", "sohail sen",
+        "amaal mallik", "amit trivedi", "a.r. rahman", "ar rahman", "laxmikant-pyarelal",
+        "nadeem-shravan", "jatin-lalit", "anu malik", "viju shah", "sandeep chowta"
+    )
+
+    // Pull-to-refresh rotation salt + Cloud sync debounce
+    @Volatile private var refreshSalt = 0
+    @Volatile private var userTasteCloudSyncedUid = ""
+    @Volatile private var isBuildingYtRadio = false
+    private val ytAutoplayQueue = ArrayList<NovaTrack>()
+    private var cloudPushRunnable: Runnable? = null
     private val sessionMoodsMem = ArrayList<String>()
     private val lyricsCache = ConcurrentHashMap<String, String>()
     private val syncedLyricsCache = ConcurrentHashMap<String, LyricsPayload>()
@@ -249,15 +308,42 @@ object NovaSpotifyTasteEngine {
         "lady gaga", "gracie abrams", "chappell roan", "benson boone", "teddy swims"
     )
 
-    // Verified High-Budget Studio Queries (1 query = 15-20 platinum studio tracks, ZERO low-budget garbage!)
+    // Verified High-Budget Multi-Singer Studio Queries (Balanced diversity — ZERO single-composer hijack!)
     private val STUDIO_QUERIES_HINDI_BY_MOOD = mapOf(
-        "ROMANTIC" to listOf("Arijit Singh Pritam", "Vishal Mishra Arijit Singh", "Atif Aslam Mithoon", "Sachin-Jigar Arijit Singh", "Jubin Nautiyal Pritam", "Mohit Chauhan Pritam"),
-        "SAD_MELODY" to listOf("Arijit Singh Mithoon", "KK Pritam", "B Praak Jaani", "Arijit Singh Jeet Gannguli", "Mohit Chauhan Vishal-Shekhar"),
-        "CHILL_LOFI" to listOf("Anuv Jain", "Aditya Rikhari", "Prateek Kuhad", "Mitraz Zaeden", "Faheem Abdullah"),
-        "PARTY_PUMP" to listOf("Karan Aujla Badshah", "Sachin-Jigar Bollywood", "Pritam Benny Dayal", "Yo Yo Honey Singh"),
+        "ROMANTIC" to listOf(
+            "Shreya Ghoshal Arijit Singh",
+            "Vishal Mishra Atif Aslam",
+            "Jubin Nautiyal Darshan Raval",
+            "Mohit Chauhan Armaan Malik",
+            "Sonu Nigam Shreya Ghoshal",
+            "Sachet Tandon Parampara",
+            "Shilpa Rao Arijit Singh",
+            "Aparshakti Khurana Savi Kahlon"
+        ),
+        "SAD_MELODY" to listOf(
+            "Atif Aslam Mithoon",
+            "KK Mohit Chauhan",
+            "B Praak Vishal Mishra",
+            "Arijit Singh Palak Muchhal",
+            "Darshan Raval Jubin Nautiyal",
+            "Sonu Nigam Rahat Fateh Ali Khan"
+        ),
+        "CHILL_LOFI" to listOf(
+            "Anuv Jain Aditya Rikhari",
+            "Prateek Kuhad Mitraz",
+            "Faheem Abdullah Zaeden",
+            "King Savi Kahlon",
+            "Hasan Raheem Kaavish"
+        ),
+        "PARTY_PUMP" to listOf(
+            "Diljit Dosanjh Badshah",
+            "Karan Aujla Yo Yo Honey Singh",
+            "Neha Kakkar Vishal-Shekhar",
+            "Shreya Ghoshal Benny Dayal"
+        ),
         "HIPHOP_RAP" to listOf("Seedhe Maut", "KR\$NA Raftaar", "DIVINE", "King Hanumankind"),
-        "ENERGY_POP" to listOf("Arijit Singh Shilpa Rao", "Vishal-Shekhar", "Armaan Malik Darshan Raval"),
-        "INDIE_VIBE" to listOf("Anuv Jain Aditya Rikhari", "Arijit Singh Amit Trivedi", "King Aparshakti Khurana")
+        "ENERGY_POP" to listOf("Shilpa Rao Vishal-Shekhar", "Armaan Malik Darshan Raval", "Sunidhi Chauhan Arijit Singh"),
+        "INDIE_VIBE" to listOf("Anuv Jain Aditya Rikhari", "Amit Trivedi Prateek Kuhad", "King Aparshakti Khurana", "Mitraz Faheem Abdullah")
     )
 
     private val progressWatcher = object : Runnable {
@@ -306,7 +392,10 @@ object NovaSpotifyTasteEngine {
                 trackedPositiveDone = false
                 trackedDeepDone = false
                 trackedOwnerDone = false
-                if (track != null && smartPool.size < 4) ensureSmartPoolWarm(ctx)
+                if (track != null) {
+                    markSessionTrackPlayed(track)
+                    if (smartPool.size < 4) ensureSmartPoolWarm(ctx)
+                }
             }
             mainHandler.removeCallbacks(progressWatcher)
             if (playing && track != null) mainHandler.postDelayed(progressWatcher, 1000L)
@@ -333,6 +422,7 @@ object NovaSpotifyTasteEngine {
             }
         }
         syncOwnerPlaylistFromCloud(app)
+        syncUserTasteFromCloud(app)
         // Defer live trending chart fetch by 3s so Music opening has 0% network contention!
         mainHandler.postDelayed({ refreshLiveTrendingChartsAsync(app) }, 3000L)
     }
@@ -463,12 +553,89 @@ object NovaSpotifyTasteEngine {
         loadDoubleMap(p.getString("artist_scores", "{}"), artistScoresMem)
         loadDoubleMap(p.getString("mood_scores", "{}"), moodScoresMem)
         loadDoubleMap(p.getString("track_scores", "{}"), trackScoresMem)
+        // Gently rebalance legacy composer-first inflation (e.g. old Pritam dominance bug)
+        for (comp in COMPOSER_FIRST_PREFIXES) {
+            val curVal = artistScoresMem[comp] ?: continue
+            if (curVal > 12.0) artistScoresMem[comp] = 10.0
+        }
+        blockedTracksMem.clear()
+        blockedSongMetaMem.clear()
+        blockedArtistsMem.clear()
+        frequentSongsMem.clear()
+        val nowMs = System.currentTimeMillis()
         try {
             val obj = JSONObject(p.getString("blocked_tracks", "{}") ?: "{}")
-            val ks = obj.keys(); val now = System.currentTimeMillis()
+            val ks = obj.keys()
             while (ks.hasNext()) {
                 val k = ks.next(); val exp = obj.optLong(k, 0L)
-                if (exp > now) blockedTracksMem[k] = exp
+                if (exp > nowMs) blockedTracksMem[k] = exp
+            }
+        } catch (_: Throwable) {}
+        try {
+            val arr = JSONArray(p.getString("blocked_songs_meta_json", "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                val exp = o.optLong("expiresAt", nowMs + 14L * 86_400_000L)
+                if (id.isNotBlank() && exp > nowMs) {
+                    blockedTracksMem[id] = exp
+                    blockedSongMetaMem[id] = BlockedSongEntry(
+                        id = id,
+                        title = o.optString("title", "Hidden Song"),
+                        artist = o.optString("artist", "Unknown"),
+                        artworkUrl = o.optString("artworkUrl", ""),
+                        blockedAt = o.optLong("blockedAt", nowMs),
+                        expiresAt = exp
+                    )
+                }
+            }
+        } catch (_: Throwable) {}
+        try {
+            val arr = JSONArray(p.getString("blocked_artists_json", "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("key").trim().lowercase(Locale.ENGLISH)
+                if (key.isNotBlank()) {
+                    blockedArtistsMem[key] = BlockedArtistEntry(
+                        key = key,
+                        displayName = o.optString("displayName", key),
+                        artworkUrl = o.optString("artworkUrl", ""),
+                        blockedAt = o.optLong("blockedAt", nowMs)
+                    )
+                }
+            }
+        } catch (_: Throwable) {}
+        try {
+            val arr = JSONArray(p.getString("frequent_songs_json", "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                val title = o.optString("title", "").trim()
+                if (id.isNotBlank() && title.isNotBlank()) {
+                    val entry = ReplaySongEntry(
+                        id = id,
+                        title = title,
+                        artist = o.optString("artist", "Unknown"),
+                        streamUrl = o.optString("streamUrl", ""),
+                        artworkUrl = o.optString("artworkUrl", ""),
+                        language = o.optString("language", "Hindi"),
+                        mood = o.optString("mood", "ROMANTIC"),
+                        playCount = o.optInt("playCount", 1).coerceAtLeast(1),
+                        lastPlayedAt = o.optLong("lastPlayedAt", nowMs),
+                        score = o.optDouble("score", 4.0)
+                    )
+                    frequentSongsMem[id] = entry
+                    if (entry.streamUrl.isNotBlank()) {
+                        resolvedTrackCache[id] = NovaTrack(
+                            id = entry.id,
+                            title = entry.title,
+                            artist = entry.artist,
+                            streamUrl = entry.streamUrl,
+                            artworkUrl = entry.artworkUrl.takeIf { it.isNotBlank() },
+                            isLocal = false
+                        )
+                    }
+                }
             }
         } catch (_: Throwable) {}
         try {
@@ -487,9 +654,12 @@ object NovaSpotifyTasteEngine {
         } catch (_: Throwable) {}
     }
 
-    private fun persistTasteAsync(ctx: Context) {
+    private fun persistTasteAsync(ctx: Context, syncCloud: Boolean = true) {
         val aSnap = HashMap(artistScoresMem); val mSnap = HashMap(moodScoresMem)
         val tSnap = HashMap(trackScoresMem); val bSnap = HashMap(blockedTracksMem)
+        val bmSnap = ArrayList(blockedSongMetaMem.values)
+        val baSnap = ArrayList(blockedArtistsMem.values)
+        val fqSnap = ArrayList(frequentSongsMem.values)
         val lcSnap = HashMap(langCountsMem)
         val smSnap = synchronized(sessionMoodsMem) { sessionMoodsMem.joinToString(",") }
         val qSnap = cachedQualifiedListens; val plSnap = cachedPrimaryLang
@@ -503,8 +673,33 @@ object NovaSpotifyTasteEngine {
                     map.entries.sortedByDescending { abs(it.value) }.take(limit).forEach { (k, v) -> out.put(k, v) }
                     return out.toString()
                 }
-                val bJson = JSONObject(); val now = System.currentTimeMillis()
-                bSnap.entries.filter { it.value > now }.take(100).forEach { (k, v) -> bJson.put(k, v) }
+                val now = System.currentTimeMillis()
+                val bJson = JSONObject()
+                bSnap.entries.filter { it.value > now }.take(120).forEach { (k, v) -> bJson.put(k, v) }
+
+                val bmArr = JSONArray()
+                bmSnap.filter { it.expiresAt > now }.sortedByDescending { it.blockedAt }.take(120).forEach { e ->
+                    bmArr.put(JSONObject().apply {
+                        put("id", e.id); put("title", e.title); put("artist", e.artist)
+                        put("artworkUrl", e.artworkUrl); put("blockedAt", e.blockedAt); put("expiresAt", e.expiresAt)
+                    })
+                }
+                val baArr = JSONArray()
+                baSnap.sortedByDescending { it.blockedAt }.take(80).forEach { e ->
+                    baArr.put(JSONObject().apply {
+                        put("key", e.key); put("displayName", e.displayName)
+                        put("artworkUrl", e.artworkUrl); put("blockedAt", e.blockedAt)
+                    })
+                }
+                val fqArr = JSONArray()
+                fqSnap.sortedByDescending { it.score * 1.4 + it.playCount * 3.5 }.take(80).forEach { e ->
+                    fqArr.put(JSONObject().apply {
+                        put("id", e.id); put("title", e.title); put("artist", e.artist)
+                        put("streamUrl", e.streamUrl); put("artworkUrl", e.artworkUrl)
+                        put("language", e.language); put("mood", e.mood)
+                        put("playCount", e.playCount); put("lastPlayedAt", e.lastPlayedAt); put("score", e.score)
+                    })
+                }
                 val lcJson = JSONObject(); lcSnap.forEach { (k, v) -> lcJson.put(k, v) }
 
                 prefs(ctx).edit()
@@ -512,6 +707,9 @@ object NovaSpotifyTasteEngine {
                     .putString("mood_scores", toJsonDouble(mSnap, 20))
                     .putString("track_scores", toJsonDouble(tSnap, 120))
                     .putString("blocked_tracks", bJson.toString())
+                    .putString("blocked_songs_meta_json", bmArr.toString())
+                    .putString("blocked_artists_json", baArr.toString())
+                    .putString("frequent_songs_json", fqArr.toString())
                     .putString("lang_listen_counts", lcJson.toString())
                     .putString("session_moods", smSnap)
                     .putInt("qualified_listens", qSnap)
@@ -524,6 +722,7 @@ object NovaSpotifyTasteEngine {
                     .apply()
             } catch (_: Throwable) {}
         }
+        if (syncCloud) scheduleUserTasteCloudPush(ctx)
     }
 
     fun addUiListener(listener: () -> Unit) { uiListeners.add(listener) }
@@ -776,6 +975,7 @@ object NovaSpotifyTasteEngine {
     fun isTrackAllowedByLanguageAndQuality(ctx: Context, track: NovaTrack): Boolean {
         if (isJunkOrPoetryTrack(track)) return false
         if (isTrackBlocked(track.id)) return false
+        if (isArtistBlocked(track.artist)) return false
         val lang = detectLanguage(track.title, track.artist)
         if (lang == "UNKNOWN") return false
         val lp = getLanguageProfile(ctx)
@@ -799,13 +999,42 @@ object NovaSpotifyTasteEngine {
         val mood = detectMood(track.title, track.artist)
         val lang = detectLanguage(track.title, track.artist)
 
-        val boostA = if (isDeep) 2.5 else 3.5
+        // Cap pure composer scores gently so a composer never monopolizes the whole feed!
+        val isComposerOnly = artistKey in COMPOSER_FIRST_PREFIXES
+        val boostA = if (isComposerOnly) (if (isDeep) 0.8 else 1.2) else (if (isDeep) 2.5 else 3.5)
+        val maxArtCap = if (isComposerOnly) 14.0 else 120.0
         val boostM = if (isDeep) 1.5 else 2.5
         val boostT = if (isDeep) 3.0 else 4.0
 
-        if (artistKey.isNotBlank()) artistScoresMem[artistKey] = ((artistScoresMem[artistKey] ?: 0.0) + boostA).coerceIn(-30.0, 120.0)
+        if (artistKey.isNotBlank()) artistScoresMem[artistKey] = ((artistScoresMem[artistKey] ?: 0.0) + boostA).coerceIn(-30.0, maxArtCap)
         moodScoresMem[mood] = ((moodScoresMem[mood] ?: 0.0) + boostM).coerceIn(-20.0, 120.0)
         trackScoresMem[track.id] = ((trackScoresMem[track.id] ?: 0.0) + boostT).coerceIn(-30.0, 100.0)
+
+        if (!track.isLocal && !isTrackBlocked(track.id) && !isArtistBlocked(track.artist)) {
+            val prev = frequentSongsMem[track.id]
+            val now = System.currentTimeMillis()
+            val nextPlays = if (isDeep) (prev?.playCount ?: 1) else ((prev?.playCount ?: 0) + 1)
+            val nextScore = ((prev?.score ?: 0.0) + boostT).coerceIn(1.0, 180.0)
+            frequentSongsMem[track.id] = ReplaySongEntry(
+                id = track.id,
+                title = track.title,
+                artist = track.artist,
+                streamUrl = track.streamUrl.ifBlank { prev?.streamUrl.orEmpty() },
+                artworkUrl = (track.artworkUrl ?: "").ifBlank { prev?.artworkUrl.orEmpty() },
+                language = if (lang == "UNKNOWN") (prev?.language ?: cachedPrimaryLang) else lang,
+                mood = mood,
+                playCount = nextPlays,
+                lastPlayedAt = now,
+                score = nextScore
+            )
+            if (frequentSongsMem.size > 95) {
+                val dropKeys = frequentSongsMem.values
+                    .sortedBy { it.score * 1.4 + it.playCount * 3.5 }
+                    .take(frequentSongsMem.size - 80)
+                    .map { it.id }
+                for (dk in dropKeys) frequentSongsMem.remove(dk)
+            }
+        }
 
         if (!isDeep) {
             synchronized(sessionMoodsMem) {
@@ -831,9 +1060,24 @@ object NovaSpotifyTasteEngine {
         if (artistKey.isNotBlank()) artistScoresMem[artistKey] = ((artistScoresMem[artistKey] ?: 0.0) + penA).coerceIn(-30.0, 120.0)
         moodScoresMem[mood] = ((moodScoresMem[mood] ?: 0.0) + penM).coerceIn(-20.0, 120.0)
         trackScoresMem[track.id] = ((trackScoresMem[track.id] ?: 0.0) + penT).coerceIn(-30.0, 100.0)
-        if (heavy) blockedTracksMem[track.id] = System.currentTimeMillis() + 14L * 86_400_000L
+        if (heavy) {
+            val now = System.currentTimeMillis()
+            val exp = now + 180L * 86_400_000L
+            blockedTracksMem[track.id] = exp
+            blockedSongMetaMem[track.id] = BlockedSongEntry(
+                id = track.id,
+                title = track.title,
+                artist = track.artist,
+                artworkUrl = track.artworkUrl ?: "",
+                blockedAt = now,
+                expiresAt = exp
+            )
+            frequentSongsMem.remove(track.id)
+        }
 
         smartPool.removeAll { it.id == track.id }
+        ytAutoplayQueue.removeAll { it.id == track.id }
+        manualQueue.removeAll { it.id == track.id }
         persistTasteAsync(ctx)
         notifyUiChanged()
     }
@@ -847,8 +1091,65 @@ object NovaSpotifyTasteEngine {
     }
 
     fun recordLessLikeThis(ctx: Context, track: NovaTrack) {
+        blockSong(ctx, track)
+    }
+
+    fun blockSong(ctx: Context, track: NovaTrack) {
         recordSkipPenalty(ctx, track, heavy = true)
         if (NovaMusicEngine.currentTrack?.id == track.id) playNextSmartOrQueued(ctx)
+    }
+
+    fun unblockSong(ctx: Context, trackId: String) {
+        blockedTracksMem.remove(trackId)
+        blockedSongMetaMem.remove(trackId)
+        if ((trackScoresMem[trackId] ?: 0.0) < 0.0) trackScoresMem.remove(trackId)
+        persistTasteAsync(ctx)
+        notifyUiChanged()
+    }
+
+    fun blockArtist(ctx: Context, rawArtist: String, artworkUrl: String = "") {
+        val display = rawArtist.trim().take(48)
+        val key = display.lowercase(Locale.ENGLISH).trim()
+        if (key.isBlank() || key == "unknown" || key == "local audio" || key == "jiosaavn stream") return
+        blockedArtistsMem[key] = BlockedArtistEntry(
+            key = key,
+            displayName = display,
+            artworkUrl = artworkUrl,
+            blockedAt = System.currentTimeMillis()
+        )
+        artistScoresMem[key] = -25.0
+        smartPool.removeAll { isArtistBlocked(it.artist) }
+        ytAutoplayQueue.removeAll { isArtistBlocked(it.artist) }
+        manualQueue.removeAll { isArtistBlocked(it.artist) }
+        val dropFreq = frequentSongsMem.values.filter { isArtistBlocked(it.artist) }.map { it.id }
+        for (id in dropFreq) frequentSongsMem.remove(id)
+        persistTasteAsync(ctx)
+        notifyUiChanged()
+        val cur = NovaMusicEngine.currentTrack
+        if (cur != null && isArtistBlocked(cur.artist)) {
+            playNextSmartOrQueued(ctx)
+        }
+    }
+
+    fun unblockArtist(ctx: Context, artistKey: String) {
+        val clean = artistKey.trim().lowercase(Locale.ENGLISH)
+        blockedArtistsMem.remove(clean)
+        if ((artistScoresMem[clean] ?: 0.0) < 0.0) artistScoresMem.remove(clean)
+        persistTasteAsync(ctx)
+        notifyUiChanged()
+    }
+
+    fun isArtistBlocked(rawArtist: String): Boolean {
+        if (blockedArtistsMem.isEmpty() || rawArtist.isBlank()) return false
+        val low = rawArtist.lowercase(Locale.ENGLISH)
+        val credited = extractAllArtistKeys(rawArtist)
+        for (c in credited) {
+            if (blockedArtistsMem.containsKey(c)) return true
+        }
+        for (bk in blockedArtistsMem.keys) {
+            if (bk.length >= 3 && low.contains(bk)) return true
+        }
+        return false
     }
 
     private fun isTrackBlocked(trackId: String): Boolean {
@@ -856,15 +1157,393 @@ object NovaSpotifyTasteEngine {
         return exp > System.currentTimeMillis()
     }
 
-    fun getBlockedCount(): Int {
+    fun getBlockedSongs(): List<BlockedSongEntry> {
         val now = System.currentTimeMillis()
-        return blockedTracksMem.values.count { it > now }
+        val out = LinkedHashMap<String, BlockedSongEntry>()
+        for (e in blockedSongMetaMem.values.sortedByDescending { it.blockedAt }) {
+            if (e.expiresAt > now) out[e.id] = e
+        }
+        for ((id, exp) in blockedTracksMem) {
+            if (exp > now && !out.containsKey(id)) {
+                val cached = resolvedTrackCache[id]
+                out[id] = BlockedSongEntry(
+                    id = id,
+                    title = cached?.title ?: "Hidden Track ($id)",
+                    artist = cached?.artist ?: "Blocked Song",
+                    artworkUrl = cached?.artworkUrl ?: "",
+                    blockedAt = exp - 14L * 86_400_000L,
+                    expiresAt = exp
+                )
+            }
+        }
+        return out.values.toList()
     }
+
+    fun getBlockedArtists(): List<BlockedArtistEntry> {
+        return blockedArtistsMem.values.sortedByDescending { it.blockedAt }
+    }
+
+    fun getTotalBlockedCount(): Int = getBlockedSongs().size + getBlockedArtists().size
+
+    fun getBlockedCount(): Int = getTotalBlockedCount()
 
     fun clearBlockedTracks(ctx: Context) {
         blockedTracksMem.clear()
+        blockedSongMetaMem.clear()
+        blockedArtistsMem.clear()
         persistTasteAsync(ctx)
         notifyUiChanged()
+    }
+
+    fun clearAllBlocked(ctx: Context) = clearBlockedTracks(ctx)
+
+    // ================= YT-STYLE REPLAY MIX (ON REPEAT) & CLOUD TASTE SYNC =================
+
+    fun bumpRefreshSalt() {
+        refreshSalt = (refreshSalt + 1) % 997
+    }
+
+    fun getRefreshSalt(): Int = refreshSalt
+
+    fun getReplayMixEntries(ctx: Context, limit: Int = 18): List<ReplaySongEntry> {
+        val out = LinkedHashMap<String, ReplaySongEntry>()
+        val rankedFreq = frequentSongsMem.values
+            .filter { !isTrackBlocked(it.id) && !isArtistBlocked(it.artist) && !isJunkText("${it.title} ${it.artist}") }
+            .sortedByDescending { it.score * 1.45 + it.playCount * 4.0 }
+        for (e in rankedFreq) {
+            out[e.id] = e
+            if (out.size >= limit) break
+        }
+        // Supplement gently with Liked tracks if user has fewer than 6 replay entries yet
+        if (out.size < 6) {
+            val liked = PrefsManager(ctx).getLikedTracks()
+            for (t in liked) {
+                if (t.isLocal || out.containsKey(t.id) || isTrackBlocked(t.id) || isArtistBlocked(t.artist)) continue
+                out[t.id] = ReplaySongEntry(
+                    id = t.id,
+                    title = t.title,
+                    artist = t.artist,
+                    streamUrl = t.streamUrl,
+                    artworkUrl = t.artworkUrl ?: "",
+                    language = detectLanguage(t.title, t.artist).let { if (it == "UNKNOWN") cachedPrimaryLang else it },
+                    mood = detectMood(t.title, t.artist),
+                    playCount = 1,
+                    lastPlayedAt = System.currentTimeMillis(),
+                    score = 6.0
+                )
+                if (out.size >= limit) break
+            }
+        }
+        return out.values.toList()
+    }
+
+    fun playReplayMix(ctx: Context, startEntry: ReplaySongEntry? = null, onStatus: ((String) -> Unit)? = null) {
+        val entries = getReplayMixEntries(ctx, 20)
+        val picked = startEntry ?: entries.firstOrNull()
+        if (picked == null) {
+            onStatus?.invoke("Listen to a few songs first to build your Replay Mix!")
+            return
+        }
+        val cached = resolvedTrackCache[picked.id]
+            ?: picked.takeIf { it.streamUrl.startsWith("http") }?.let {
+                NovaTrack(it.id, it.title, it.artist, it.streamUrl, it.artworkUrl.takeIf { u -> u.isNotBlank() }, isLocal = false)
+            }
+            ?: PrefsManager(ctx).getLikedTracks().firstOrNull { it.id == picked.id }
+            ?: PrefsManager(ctx).getRecentTracks().firstOrNull { it.id == picked.id }
+
+        if (cached != null) {
+            playSearchTrackWithYtRadio(ctx, cached)
+            return
+        }
+        NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, "${picked.title} ${picked.artist}", 1) { res ->
+            val match = res.firstOrNull { it.id == picked.id }
+                ?: res.firstOrNull { it.title.equals(picked.title, ignoreCase = true) }
+                ?: res.firstOrNull()
+            if (match != null) {
+                resolvedTrackCache[match.id] = match
+                playSearchTrackWithYtRadio(ctx, match)
+            } else {
+                onStatus?.invoke("Could not stream ${picked.title}")
+            }
+        }
+    }
+
+    private fun scheduleUserTasteCloudPush(ctx: Context) {
+        val uid = NovaCloudHub.getCurrentUser()?.uid ?: return
+        if (uid.isBlank()) return
+        val app = ctx.applicationContext
+        cloudPushRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable { pushUserTasteToCloudNow(app, uid) }
+        cloudPushRunnable = task
+        mainHandler.postDelayed(task, 2500L)
+    }
+
+    private fun pushUserTasteToCloudNow(ctx: Context, uid: String) {
+        val freqSnap = frequentSongsMem.values
+            .sortedByDescending { it.score * 1.4 + it.playCount * 3.5 }
+            .take(50)
+        val blkSongSnap = getBlockedSongs().take(80)
+        val blkArtSnap = getBlockedArtists().take(60)
+        val topArtSnap = artistScoresMem.entries
+            .filter { it.value > 0.5 }
+            .sortedByDescending { it.value }
+            .take(30)
+            .associate { safeKey(it.key) to it.value }
+        val moodSnap = HashMap(moodScoresMem)
+        val primLang = cachedPrimaryLang
+        val secLangs = cachedSecondaryLangs.joinToString(",")
+        val qListens = cachedQualifiedListens
+
+        ioExec.execute {
+            try {
+                val freqList = ArrayList<HashMap<String, Any>>()
+                for (e in freqSnap) {
+                    freqList.add(HashMap<String, Any>().apply {
+                        put("id", e.id); put("title", e.title); put("artist", e.artist)
+                        put("streamUrl", e.streamUrl); put("artworkUrl", e.artworkUrl)
+                        put("language", e.language); put("mood", e.mood)
+                        put("playCount", e.playCount); put("lastPlayedAt", e.lastPlayedAt); put("score", e.score)
+                    })
+                }
+                val blkSongList = ArrayList<HashMap<String, Any>>()
+                for (e in blkSongSnap) {
+                    blkSongList.add(HashMap<String, Any>().apply {
+                        put("id", e.id); put("title", e.title); put("artist", e.artist)
+                        put("artworkUrl", e.artworkUrl); put("blockedAt", e.blockedAt); put("expiresAt", e.expiresAt)
+                    })
+                }
+                val blkArtList = ArrayList<HashMap<String, Any>>()
+                for (e in blkArtSnap) {
+                    blkArtList.add(HashMap<String, Any>().apply {
+                        put("key", e.key); put("displayName", e.displayName)
+                        put("artworkUrl", e.artworkUrl); put("blockedAt", e.blockedAt)
+                    })
+                }
+                val payload = HashMap<String, Any>().apply {
+                    put("frequent_songs", freqList)
+                    put("blocked_songs", blkSongList)
+                    put("blocked_artists", blkArtList)
+                    put("artist_scores", topArtSnap)
+                    put("mood_scores", moodSnap)
+                    put("primary_lang", primLang)
+                    put("secondary_langs", secLangs)
+                    put("qualified_listens", qListens)
+                    put("updatedAt", System.currentTimeMillis())
+                }
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_user_music_taste")
+                val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, safeKey(uid))
+                child.javaClass.getMethod("setValue", Any::class.java).invoke(child, payload)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun syncUserTasteFromCloud(ctx: Context, force: Boolean = false) {
+        val uid = NovaCloudHub.getCurrentUser()?.uid ?: return
+        if (uid.isBlank()) return
+        if (!force && userTasteCloudSyncedUid == uid) return
+        userTasteCloudSyncedUid = uid
+        val app = ctx.applicationContext
+
+        ioExec.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_user_music_taste")
+                val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, safeKey(uid))
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, m, args ->
+                    if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val map = args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *>
+                            if (map != null) {
+                                val now = System.currentTimeMillis()
+                                var changed = false
+
+                                val rawFreq = map["frequent_songs"] as? List<*>
+                                rawFreq?.forEach { item ->
+                                    val fm = item as? Map<*, *> ?: return@forEach
+                                    val id = fm["id"]?.toString()?.trim().orEmpty()
+                                    val title = fm["title"]?.toString()?.trim().orEmpty()
+                                    if (id.isNotBlank() && title.isNotBlank()) {
+                                        val cloudCnt = (fm["playCount"] as? Number)?.toInt() ?: 1
+                                        val cloudScore = (fm["score"] as? Number)?.toDouble() ?: 4.0
+                                        val cur = frequentSongsMem[id]
+                                        if (cur == null || cloudScore > cur.score || cloudCnt > cur.playCount) {
+                                            val merged = ReplaySongEntry(
+                                                id = id,
+                                                title = title,
+                                                artist = fm["artist"]?.toString() ?: cur?.artist ?: "Unknown",
+                                                streamUrl = fm["streamUrl"]?.toString().orEmpty().ifBlank { cur?.streamUrl.orEmpty() },
+                                                artworkUrl = fm["artworkUrl"]?.toString().orEmpty().ifBlank { cur?.artworkUrl.orEmpty() },
+                                                language = fm["language"]?.toString() ?: cur?.language ?: "Hindi",
+                                                mood = fm["mood"]?.toString() ?: cur?.mood ?: "ROMANTIC",
+                                                playCount = maxOf(cur?.playCount ?: 0, cloudCnt),
+                                                lastPlayedAt = maxOf(cur?.lastPlayedAt ?: 0L, (fm["lastPlayedAt"] as? Number)?.toLong() ?: now),
+                                                score = maxOf(cur?.score ?: 0.0, cloudScore)
+                                            )
+                                            frequentSongsMem[id] = merged
+                                            if (merged.streamUrl.startsWith("http")) {
+                                                resolvedTrackCache[id] = NovaTrack(
+                                                    id = merged.id,
+                                                    title = merged.title,
+                                                    artist = merged.artist,
+                                                    streamUrl = merged.streamUrl,
+                                                    artworkUrl = merged.artworkUrl.takeIf { it.isNotBlank() },
+                                                    isLocal = false
+                                                )
+                                            }
+                                            changed = true
+                                        }
+                                    }
+                                }
+
+                                val rawBlkSongs = map["blocked_songs"] as? List<*>
+                                rawBlkSongs?.forEach { item ->
+                                    val bm = item as? Map<*, *> ?: return@forEach
+                                    val id = bm["id"]?.toString()?.trim().orEmpty()
+                                    val exp = (bm["expiresAt"] as? Number)?.toLong() ?: (now + 180L * 86_400_000L)
+                                    if (id.isNotBlank() && exp > now && !blockedSongMetaMem.containsKey(id)) {
+                                        blockedTracksMem[id] = exp
+                                        blockedSongMetaMem[id] = BlockedSongEntry(
+                                            id = id,
+                                            title = bm["title"]?.toString() ?: "Hidden Song",
+                                            artist = bm["artist"]?.toString() ?: "Unknown",
+                                            artworkUrl = bm["artworkUrl"]?.toString() ?: "",
+                                            blockedAt = (bm["blockedAt"] as? Number)?.toLong() ?: now,
+                                            expiresAt = exp
+                                        )
+                                        changed = true
+                                    }
+                                }
+
+                                val rawBlkArts = map["blocked_artists"] as? List<*>
+                                rawBlkArts?.forEach { item ->
+                                    val am = item as? Map<*, *> ?: return@forEach
+                                    val key = am["key"]?.toString()?.trim()?.lowercase(Locale.ENGLISH).orEmpty()
+                                    if (key.isNotBlank() && !blockedArtistsMem.containsKey(key)) {
+                                        blockedArtistsMem[key] = BlockedArtistEntry(
+                                            key = key,
+                                            displayName = am["displayName"]?.toString() ?: key,
+                                            artworkUrl = am["artworkUrl"]?.toString() ?: "",
+                                            blockedAt = (am["blockedAt"] as? Number)?.toLong() ?: now
+                                        )
+                                        changed = true
+                                    }
+                                }
+
+                                val rawMoods = map["mood_scores"] as? Map<*, *>
+                                rawMoods?.forEach { (k, v) ->
+                                    val mk = k?.toString().orEmpty()
+                                    val mv = (v as? Number)?.toDouble() ?: return@forEach
+                                    if (mk.isNotBlank() && mv > (moodScoresMem[mk] ?: -999.0)) {
+                                        moodScoresMem[mk] = mv
+                                        changed = true
+                                    }
+                                }
+
+                                val cq = (map["qualified_listens"] as? Number)?.toInt() ?: 0
+                                if (cq > cachedQualifiedListens) {
+                                    cachedQualifiedListens = cq
+                                    changed = true
+                                }
+
+                                if (changed) {
+                                    persistTasteAsync(app, syncCloud = false)
+                                    notifyUiChanged()
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    null
+                })
+                child.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(child, proxy)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    // ================= SESSION ANTI-REPEAT HELPERS =================
+
+    private fun normalizeTitleKey(title: String): String {
+        return title
+            .lowercase(Locale.ENGLISH)
+            .replace(Regex("""\(.*?\)|\[.*?\]|\{.*?\}"""), " ")
+            .substringBefore(" - ")
+            .substringBefore(" | ")
+            .substringBefore(" – ")
+            .substringBefore(" — ")
+            .substringBefore(" : ")
+            .replace(Regex("""feat\..*|ft\..*"""), " ")
+            .replace(variantNoiseRegex, " ")
+            .replace(Regex("""[^a-z0-9]"""), "")
+            .take(24)
+    }
+
+    private fun extractTitleTokens(title: String): List<String> {
+        val cleaned = title
+            .lowercase(Locale.ENGLISH)
+            .replace(Regex("""\(.*?\)|\[.*?\]"""), " ")
+            .substringBefore(" - ")
+            .substringBefore(" | ")
+            .replace(variantNoiseRegex, " ")
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .trim()
+        val stop = setOf("the", "a", "an", "of", "in", "to", "for", "and", "or", "is", "se", "ke", "ki", "ka", "ko", "mein", "hai", "ho", "na")
+        return cleaned.split(Regex("\\s+")).filter { it.length >= 2 && it !in stop }
+    }
+
+    private fun isSameSongVariant(titleA: String, titleB: String): Boolean {
+        val normA = normalizeTitleKey(titleA)
+        val normB = normalizeTitleKey(titleB)
+        if (normA.isEmpty() || normB.isEmpty()) return false
+        if (normA == normB) return true
+        if (normA.length >= 5 && normB.length >= 5 && (normA.contains(normB) || normB.contains(normA))) return true
+        val tokA = extractTitleTokens(titleA)
+        val tokB = extractTitleTokens(titleB)
+        if (tokA.isEmpty() || tokB.isEmpty()) return false
+        if (tokA.size >= 2 && tokB.size >= 2 && tokA[0] == tokB[0] && tokA[1] == tokB[1]) return true
+        val setA = tokA.toSet()
+        val setB = tokB.toSet()
+        val inter = setA.intersect(setB).size
+        val minSz = minOf(setA.size, setB.size)
+        return minSz >= 2 && (inter.toFloat() / minSz.toFloat()) >= 0.72f
+    }
+
+    private fun markSessionTrackPlayed(track: NovaTrack) {
+        synchronized(sessionPlayedLock) {
+            sessionPlayedIds.add(track.id)
+            while (sessionPlayedIds.size > 150) {
+                val first = sessionPlayedIds.firstOrNull() ?: break
+                sessionPlayedIds.remove(first)
+            }
+            val tk = normalizeTitleKey(track.title)
+            if (tk.length >= 3) {
+                sessionPlayedTitleKeys.add(tk)
+                while (sessionPlayedTitleKeys.size > 150) {
+                    val first = sessionPlayedTitleKeys.firstOrNull() ?: break
+                    sessionPlayedTitleKeys.remove(first)
+                }
+            }
+            sessionPlayedRawTitles.add(track.title)
+            while (sessionPlayedRawTitles.size > 120) sessionPlayedRawTitles.removeAt(0)
+
+            val artKey = normalizeArtist(track.artist)
+            if (artKey.isNotBlank()) {
+                recentPlayedArtists.addLast(artKey)
+                while (recentPlayedArtists.size > 6) recentPlayedArtists.removeFirst()
+            }
+        }
+    }
+
+    fun isPlayedInSession(track: NovaTrack): Boolean {
+        synchronized(sessionPlayedLock) {
+            if (sessionPlayedIds.contains(track.id)) return true
+            val tk = normalizeTitleKey(track.title)
+            if (tk.length >= 3 && sessionPlayedTitleKeys.contains(tk)) return true
+            for (raw in sessionPlayedRawTitles) {
+                if (isSameSongVariant(raw, track.title)) return true
+            }
+            return false
+        }
     }
 
     fun getQualifiedListenCount(): Int = cachedQualifiedListens
@@ -960,14 +1639,22 @@ object NovaSpotifyTasteEngine {
         moodScoresMem.clear()
         trackScoresMem.clear()
         blockedTracksMem.clear()
+        blockedSongMetaMem.clear()
+        blockedArtistsMem.clear()
+        frequentSongsMem.clear()
         langCountsMem.clear()
         synchronized(sessionMoodsMem) { sessionMoodsMem.clear() }
+        synchronized(sessionPlayedLock) {
+            sessionPlayedIds.clear(); sessionPlayedTitleKeys.clear()
+            sessionPlayedRawTitles.clear(); recentPlayedArtists.clear()
+        }
         cachedQualifiedListens = 0
         cachedSecondaryLang = ""
         cachedSecondaryLangs = emptyList()
         cachedSecondaryPct = 0
         cachedManualMood = ""
         smartPool.clear()
+        ytAutoplayQueue.clear()
         persistTasteAsync(ctx)
         notifyUiChanged()
     }
@@ -978,10 +1665,19 @@ object NovaSpotifyTasteEngine {
         moodScoresMem.clear()
         trackScoresMem.clear()
         blockedTracksMem.clear()
+        blockedSongMetaMem.clear()
+        blockedArtistsMem.clear()
+        frequentSongsMem.clear()
         langCountsMem.clear()
         synchronized(sessionMoodsMem) { sessionMoodsMem.clear() }
+        synchronized(sessionPlayedLock) {
+            sessionPlayedIds.clear(); sessionPlayedTitleKeys.clear()
+            sessionPlayedRawTitles.clear(); recentPlayedArtists.clear()
+        }
         manualQueue.clear()
         smartPool.clear()
+        ytAutoplayQueue.clear()
+        userTasteCloudSyncedUid = ""
         trackedTrack = null
         trackedMaxRatio = 0f
         trackedMaxPosMs = 0L
@@ -1008,49 +1704,60 @@ object NovaSpotifyTasteEngine {
         hydrateMemoryFromPrefs(app)
         hydrateSavedArtMap(app)
         smartPool.clear()
+        ytAutoplayQueue.clear()
         manualQueue.clear()
+        syncUserTasteFromCloud(app, force = true)
         notifyUiChanged()
     }
 
     // ================= 1-CALL ZERO-LAG VERIFIED STUDIO FEED ENGINE (NO 24-CALL STORM!) =================
 
     private fun pickVerifiedStudioQuery(ctx: Context, lang: String, batchIndex: Int): String {
+        val salted = batchIndex + refreshSalt
         val mood = getActiveMoodCode(ctx)
-        val topArtists = getTopArtists(ctx, 4).filter {
-            val dl = detectLanguage("", it)
-            dl == lang || dl == "UNKNOWN"
+        val topArtists = getTopArtists(ctx, 6).filter { a ->
+            a !in COMPOSER_FIRST_PREFIXES && !isArtistBlocked(a) && run {
+                val dl = detectLanguage("", a)
+                dl == lang || dl == "UNKNOWN"
+            }
         }
-        // Use user's learned favorite artist on every 3rd batch
-        if (topArtists.isNotEmpty() && batchIndex % 3 == 1) {
-            return topArtists[batchIndex % topArtists.size]
+        // Blend user's learned non-composer vocalists cleanly on rotating batches
+        if (topArtists.isNotEmpty() && salted % 3 == 1) {
+            return topArtists[salted % topArtists.size]
         }
-        // Use Live Trending Chart Artist for that language when available!
-        val chartArts = liveTrendingArtistsByLang[lang]
-        if (!chartArts.isNullOrEmpty() && batchIndex % 2 == 0) {
-            val a1 = chartArts[batchIndex % chartArts.size]
-            val a2 = chartArts[(batchIndex + 1) % chartArts.size]
+        // Use Live Trending Chart Artists (excluding blocked artists & composers) when available
+        val chartArts = liveTrendingArtistsByLang[lang]?.filter { a ->
+            val low = a.lowercase(Locale.ENGLISH)
+            low !in COMPOSER_FIRST_PREFIXES && !isArtistBlocked(a)
+        }
+        if (!chartArts.isNullOrEmpty() && salted % 3 == 2) {
+            val a1 = chartArts[salted % chartArts.size]
+            val a2 = chartArts[(salted + 2) % chartArts.size]
             return if (a1 != a2) "$a1 $a2" else a1
         }
         return when (lang) {
             "Hindi" -> {
                 val pool = STUDIO_QUERIES_HINDI_BY_MOOD[mood] ?: STUDIO_QUERIES_HINDI_BY_MOOD["ROMANTIC"]!!
-                pool[batchIndex % pool.size]
+                pool[salted % pool.size]
             }
-            "Punjabi" -> listOf("Karan Aujla Diljit Dosanjh", "AP Dhillon Shubh", "Talwiinder Sidhu Moose Wala")[batchIndex % 3]
-            "English" -> listOf("The Weeknd Billie Eilish", "Bruno Mars Ed Sheeran", "Dua Lipa Alan Walker")[batchIndex % 3]
-            "Urdu" -> listOf("Atif Aslam Ali Sethi", "Coke Studio Rahat Fateh Ali Khan")[batchIndex % 2]
-            "Bhojpuri" -> listOf("Pawan Singh", "Khesari Lal Yadav")[batchIndex % 2]
-            "Haryanvi" -> listOf("Masoom Sharma", "Dhanda Nyoliwala")[batchIndex % 2]
-            "Tamil" -> listOf("Anirudh Ravichander", "Sid Sriram Yuvan")[batchIndex % 2]
-            "Telugu" -> listOf("Devi Sri Prasad", "Thaman S")[batchIndex % 2]
+            "Punjabi" -> listOf("Karan Aujla Diljit Dosanjh", "AP Dhillon Shubh", "Talwiinder Sidhu Moose Wala", "Guru Randhawa Harrdy Sandhu")[salted % 4]
+            "English" -> listOf("The Weeknd Billie Eilish", "Bruno Mars Ed Sheeran", "Dua Lipa Alan Walker", "Taylor Swift Coldplay")[salted % 4]
+            "Urdu" -> listOf("Atif Aslam Ali Sethi", "Coke Studio Rahat Fateh Ali Khan", "Hasan Raheem Kaifi Khalil")[salted % 3]
+            "Bhojpuri" -> listOf("Pawan Singh", "Khesari Lal Yadav", "Shilpi Raj Neelkamal")[salted % 3]
+            "Haryanvi" -> listOf("Masoom Sharma", "Dhanda Nyoliwala", "Khasa Aala Chahar")[salted % 3]
+            "Tamil" -> listOf("Anirudh Ravichander", "Sid Sriram Yuvan", "A.R. Rahman Tamil")[salted % 3]
+            "Telugu" -> listOf("Devi Sri Prasad", "Thaman S", "Sid Sriram Telugu")[salted % 3]
             "Marathi" -> "Ajay-Atul Marathi"
             "Bengali" -> "Anupam Roy Arijit Bengali"
-            else -> "Arijit Singh Pritam"
+            else -> "Shreya Ghoshal Vishal Mishra"
         }
     }
 
     /**
-     * FAST 1-CALL Smart Batch (1 single HTTP request = 12-18 verified high-budget songs in ~250ms -> 0% Lag!)
+     * Multi-Artist Diversity Balanced Smart Batch:
+     * - Enforces strict per-artist AND per-composer diversity cap (max 1 in primary pass, max 2 total per batch!)
+     * - Pulls 2 distinct singer seeds on batch 0 so Home never gets hijacked by a single composer (e.g. Pritam)!
+     * - Filters blocked songs, blocked singers & already-played session variants!
      */
     fun fetchSmartTasteBatch(
         ctx: Context,
@@ -1060,7 +1767,7 @@ object NovaSpotifyTasteEngine {
     ) {
         val lp = getLanguageProfile(ctx)
         val shares = getLanguagePriorityShares(ctx)
-        val bucket = (batchIndex * 37 + 13) % 100
+        val bucket = ((batchIndex + refreshSalt) * 37 + 13) % 100
         var accPct = 0
         var targetLang = lp.primaryLanguage
         for ((langKey, sharePct) in shares) {
@@ -1072,48 +1779,72 @@ object NovaSpotifyTasteEngine {
         }
         val allowedSec = getSecondaryLanguages(ctx)
         val query = pickVerifiedStudioQuery(ctx, targetLang, batchIndex)
-        val page = ((batchIndex / 4) % 3) + 1
+        val page = (((batchIndex + refreshSalt) / 3) % 3) + 1
 
         fun allowedForQuery(t: NovaTrack): Boolean {
-            if (isJunkOrPoetryTrack(t) || isTrackBlocked(t.id)) return false
+            if (isJunkOrPoetryTrack(t) || isTrackBlocked(t.id) || isArtistBlocked(t.artist)) return false
             val dl = detectLanguage(t.title, t.artist)
-            if (dl == "UNKNOWN") return true // Query itself was a verified studio query for targetLang!
+            if (dl == "UNKNOWN") return true
             if (dl.equals(targetLang, ignoreCase = true)) return true
             if (dl.equals(lp.primaryLanguage, ignoreCase = true)) return true
             if (allowedSec.any { it.equals(dl, ignoreCase = true) }) return true
             return false
         }
 
-        NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, query, page) { raw ->
-            val sorted = raw
+        fun diversifyAndDeliver(allRaw: List<NovaTrack>) {
+            val ranked = allRaw
                 .filter { it.id !in excludeIds }
                 .filter { allowedForQuery(it) }
                 .distinctBy { it.id }
-                .sortedByDescending { scoreTrackForUser(ctx, it) }
-
-            fun diversifyAndDeliver(allRaw: List<NovaTrack>) {
-                val ranked = allRaw
-                    .filter { it.id !in excludeIds }
-                    .filter { allowedForQuery(it) }
-                    .distinctBy { it.id }
-                    .sortedByDescending { scoreTrackForUser(ctx, it) }
-                val primary = ArrayList<NovaTrack>()
-                val overflow = ArrayList<NovaTrack>()
-                val seenArt = HashSet<String>()
-                for (t in ranked) {
-                    val ak = t.artworkUrl?.trim().orEmpty()
-                    if (ak.isEmpty() || seenArt.add(ak)) primary.add(t) else overflow.add(t)
+                .sortedByDescending { t ->
+                    val base = scoreTrackForUser(ctx, t)
+                    // Gentle jitter so every pull-to-refresh feels alive & non-repetitive
+                    val freshBonus = if (isPlayedInSession(t)) -18.0 else 0.0
+                    base + freshBonus + (Math.random() * 5.5)
                 }
-                val finalOut = primary + overflow
-                finalOut.forEach { resolvedTrackCache[it.id] = it }
-                seedSmartPoolFromFeed(finalOut)
-                onResult(finalOut)
-            }
 
-            val uniqueCovers = sorted.mapNotNull { it.artworkUrl?.takeIf { u -> u.isNotBlank() } }.distinct().size
-            if (batchIndex == 0 && uniqueCovers < 6) {
-                val q2 = pickVerifiedStudioQuery(ctx, targetLang, batchIndex + 2)
-                NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, q2, 1) { raw2 ->
+            val primary = ArrayList<NovaTrack>()
+            val secondary = ArrayList<NovaTrack>()
+            val seenArtUrl = HashSet<String>()
+            val seenTitleKeys = HashSet<String>()
+            val artistPass1Count = HashMap<String, Int>()
+            val artistTotalCount = HashMap<String, Int>()
+
+            for (t in ranked) {
+                val tk = normalizeTitleKey(t.title)
+                if (tk.length >= 3 && !seenTitleKeys.add(tk)) continue
+
+                val allCredited = extractAllArtistKeys(t.artist)
+                val maxUsed = allCredited.maxOfOrNull { artistTotalCount[it] ?: 0 } ?: 0
+                if (maxUsed >= 2) continue // STRICT CAP: max 2 tracks per singer OR composer in any batch!
+
+                val ak = t.artworkUrl?.trim().orEmpty()
+                val anyInPass1 = allCredited.any { (artistPass1Count[it] ?: 0) >= 1 }
+                if (!anyInPass1 && (ak.isEmpty() || seenArtUrl.add(ak))) {
+                    primary.add(t)
+                    for (c in allCredited) {
+                        artistPass1Count[c] = (artistPass1Count[c] ?: 0) + 1
+                        artistTotalCount[c] = (artistTotalCount[c] ?: 0) + 1
+                    }
+                } else {
+                    secondary.add(t)
+                    for (c in allCredited) {
+                        artistTotalCount[c] = (artistTotalCount[c] ?: 0) + 1
+                    }
+                }
+            }
+            val finalOut = (primary + secondary).take(22)
+            finalOut.forEach { resolvedTrackCache[it.id] = it }
+            seedSmartPoolFromFeed(finalOut)
+            onResult(finalOut)
+        }
+
+        NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, query, page) { raw ->
+            if (batchIndex == 0) {
+                // Always blend a 2nd independent singer/mood query on batch 0 for guaranteed multi-artist diversity!
+                val q2 = pickVerifiedStudioQuery(ctx, targetLang, batchIndex + 3)
+                val p2 = ((refreshSalt + 1) % 2) + 1
+                NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, q2, p2) { raw2 ->
                     diversifyAndDeliver(raw + raw2)
                 }
             } else {
@@ -1222,12 +1953,11 @@ object NovaSpotifyTasteEngine {
             ?: PrefsManager(ctx).getLikedTracks().firstOrNull { it.id == entry.trackId || it.title.equals(entry.query, true) }
 
         if (cached != null) {
-            playTrackWithSmartQueue(ctx, cached)
+            playSearchTrackWithYtRadio(ctx, cached)
             return
         }
 
-        // 2. Background exact-song lookup -> plays THAT exact song directly (no search UI opened!)
-        onStatus?.invoke("Playing ${entry.query}...")
+        // 2. Silent background exact-song lookup (ZERO noisy Loading/Playing Toast!)
         val lookupQ = "${entry.query} ${entry.artist}".trim()
         NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, lookupQ, 1) { res ->
             val match = res.firstOrNull { it.id == entry.trackId }
@@ -1237,7 +1967,7 @@ object NovaSpotifyTasteEngine {
             if (match != null) {
                 resolvedTrackCache[entry.trackId] = match
                 resolvedTrackCache[match.id] = match
-                playTrackWithSmartQueue(ctx, match, res)
+                playSearchTrackWithYtRadio(ctx, match)
             } else {
                 onStatus?.invoke("Could not play ${entry.query}")
             }
@@ -1489,44 +2219,308 @@ object NovaSpotifyTasteEngine {
     fun getSmartUpNextPreview(): List<NovaTrack> {
         val curId = NovaMusicEngine.currentTrack?.id
         val manualIds = manualQueue.map { it.id }.toSet()
-        return smartPool.filter { it.id != curId && it.id !in manualIds }.take(12)
+        val out = LinkedHashMap<String, NovaTrack>()
+        for (t in ytAutoplayQueue) {
+            if (t.id != curId && t.id !in manualIds && !isPlayedInSession(t) && !isTrackBlocked(t.id) && !isArtistBlocked(t.artist)) {
+                out[t.id] = t
+            }
+            if (out.size >= 12) return out.values.toList()
+        }
+        for (t in smartPool) {
+            if (t.id != curId && t.id !in manualIds && !out.containsKey(t.id) && !isPlayedInSession(t) && !isTrackBlocked(t.id) && !isArtistBlocked(t.artist)) {
+                out[t.id] = t
+            }
+            if (out.size >= 12) break
+        }
+        return out.values.toList()
+    }
+
+    /**
+     * YouTube Music Style Search & Replay Radio:
+     * Plays the exact tapped song IMMEDIATELY, then builds an Up-Next Autoplay Queue with:
+     * - 70-80% User's frequently-listened favorites (Local Cache + Firebase Cloud synced!)
+     * - 20-30% Fresh new similar-vibe tracks (never heard yet!)
+     * - STRICT Anti-Repeat: ZERO already-played tracks or remix/lofi variants in the same session!
+     */
+    fun playSearchTrackWithYtRadio(ctx: Context, track: NovaTrack) {
+        resolvedTrackCache[track.id] = track
+        markSessionTrackPlayed(track)
+        ytAutoplayQueue.clear()
+        val immediateUpNext = buildImmediateYtMixList(ctx, track)
+        ytAutoplayQueue.addAll(immediateUpNext)
+        val playQueue = LinkedHashMap<String, NovaTrack>()
+        playQueue[track.id] = track
+        manualQueue.forEach { if (it.id != track.id && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist)) playQueue[it.id] = it }
+        ytAutoplayQueue.take(12).forEach { if (!playQueue.containsKey(it.id)) playQueue[it.id] = it }
+        NovaMusicEngine.playFromQueue(ctx, playQueue.values.toList(), 0)
+        enrichYtAutoplayWithFreshDiscoveryAsync(ctx, track)
+        notifyUiChanged()
+    }
+
+    private fun buildImmediateYtMixList(ctx: Context, seedTrack: NovaTrack): List<NovaTrack> {
+        val seedMood = detectMood(seedTrack.title, seedTrack.artist)
+        val seedLang = detectLanguage(seedTrack.title, seedTrack.artist)
+        val freqIds = frequentSongsMem.keys.toHashSet()
+        val seenIds = hashSetOf(seedTrack.id)
+        val seenTitles = mutableListOf(seedTrack.title)
+        manualQueue.forEach { seenIds.add(it.id); seenTitles.add(it.title) }
+
+        fun isFreshAndUnique(cand: NovaTrack): Boolean {
+            if (cand.id in seenIds) return false
+            if (isTrackBlocked(cand.id) || isArtistBlocked(cand.artist) || isJunkOrPoetryTrack(cand)) return false
+            if (isPlayedInSession(cand)) return false
+            if (seenTitles.any { isSameSongVariant(it, cand.title) }) return false
+            return true
+        }
+
+        // 1. Familiar Favorites Pool (70-80%): Frequent songs (Cloud + Cache) -> Liked -> Recent
+        val favPool = ArrayList<NovaTrack>()
+        val freqSorted = frequentSongsMem.values
+            .filter { !isTrackBlocked(it.id) && !isArtistBlocked(it.artist) }
+            .sortedByDescending { e ->
+                var s = e.score * 1.4 + e.playCount * 3.8 + (Math.random() * 6.0)
+                if (e.mood == seedMood) s += 8.0
+                if (seedLang != "UNKNOWN" && e.language.equals(seedLang, ignoreCase = true)) s += 6.0
+                s
+            }
+        for (e in freqSorted) {
+            val trk = resolvedTrackCache[e.id]
+                ?: if (e.streamUrl.startsWith("http")) NovaTrack(e.id, e.title, e.artist, e.streamUrl, e.artworkUrl.takeIf { it.isNotBlank() }, isLocal = false)
+                else NovaTrack(e.id, e.title, e.artist, "", e.artworkUrl.takeIf { it.isNotBlank() }, isLocal = false)
+            if (isFreshAndUnique(trk)) {
+                favPool.add(trk)
+                seenIds.add(trk.id); seenTitles.add(trk.title)
+            }
+            if (favPool.size >= 14) break
+        }
+        val prefsMgr = PrefsManager(ctx)
+        if (favPool.size < 10) {
+            for (t in (prefsMgr.getLikedTracks() + prefsMgr.getRecentTracks())) {
+                if (t.isLocal || !isFreshAndUnique(t)) continue
+                favPool.add(t)
+                seenIds.add(t.id); seenTitles.add(t.title)
+                if (favPool.size >= 14) break
+            }
+        }
+
+        // 2. Fresh Discovery Pool (20-30%): Songs NOT in user's frequent history!
+        val newPool = ArrayList<NovaTrack>()
+        for (t in smartPool.shuffled()) {
+            if (t.id in freqIds || !isFreshAndUnique(t)) continue
+            if (!isTrackAllowedByLanguageAndQuality(ctx, t)) continue
+            newPool.add(t)
+            seenIds.add(t.id); seenTitles.add(t.title)
+            if (newPool.size >= 8) break
+        }
+
+        // 3. Interleave ~75% Familiar Favorites + ~25% Fresh New (3 Fav -> 1 New) + No back-to-back same artist!
+        val mixed = ArrayList<NovaTrack>()
+        var fi = 0
+        var ni = 0
+        var lastArtistKey = normalizeArtist(seedTrack.artist)
+        val perArtistCap = HashMap<String, Int>()
+
+        fun pickDiverseFrom(list: MutableList<NovaTrack>, startIdx: Int): Pair<NovaTrack?, Int> {
+            var idx = startIdx
+            while (idx < list.size) {
+                val cand = list[idx]
+                val ak = normalizeArtist(cand.artist)
+                val cnt = perArtistCap[ak] ?: 0
+                if (cnt < 2 && ak != lastArtistKey) {
+                    list.removeAt(idx)
+                    perArtistCap[ak] = cnt + 1
+                    lastArtistKey = ak
+                    return cand to startIdx
+                }
+                idx++
+            }
+            if (startIdx < list.size) {
+                val fallback = list.removeAt(startIdx)
+                val ak = normalizeArtist(fallback.artist)
+                perArtistCap[ak] = (perArtistCap[ak] ?: 0) + 1
+                lastArtistKey = ak
+                return fallback to startIdx
+            }
+            return null to startIdx
+        }
+
+        val favMut = favPool.toMutableList()
+        val newMut = newPool.toMutableList()
+        while ((favMut.isNotEmpty() || newMut.isNotEmpty()) && mixed.size < 18) {
+            repeat(3) {
+                if (favMut.isNotEmpty() && mixed.size < 18) {
+                    val (picked, _) = pickDiverseFrom(favMut, 0)
+                    if (picked != null) mixed.add(picked)
+                }
+            }
+            if (newMut.isNotEmpty() && mixed.size < 18) {
+                val (picked, _) = pickDiverseFrom(newMut, 0)
+                if (picked != null) mixed.add(picked)
+            }
+        }
+        return mixed
+    }
+
+    private fun enrichYtAutoplayWithFreshDiscoveryAsync(ctx: Context, seedTrack: NovaTrack) {
+        if (isBuildingYtRadio || seedTrack.isLocal) return
+        isBuildingYtRadio = true
+        val seedLang = detectLanguage(seedTrack.title, seedTrack.artist).let {
+            if (it == "UNKNOWN") getLanguageProfile(ctx).primaryLanguage else it
+        }
+        val query = pickVerifiedStudioQuery(ctx, seedLang, ((System.currentTimeMillis() / 10_000L).toInt() and 0x0F) + 2)
+        NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, query, 1) { raw ->
+            isBuildingYtRadio = false
+            val freqIds = frequentSongsMem.keys
+            val existingIds = (ytAutoplayQueue.map { it.id } + manualQueue.map { it.id } + listOf(seedTrack.id)).toHashSet()
+            val existingTitles = (ytAutoplayQueue.map { it.title } + listOf(seedTrack.title)).toMutableList()
+            val freshNew = raw.filter { cand ->
+                cand.id !in existingIds &&
+                    cand.id !in freqIds &&
+                    isTrackAllowedByLanguageAndQuality(ctx, cand) &&
+                    !isPlayedInSession(cand) &&
+                    existingTitles.none { isSameSongVariant(it, cand.title) }
+            }.shuffled().take(5)
+
+            if (freshNew.isNotEmpty()) {
+                freshNew.forEach { resolvedTrackCache[it.id] = it }
+                seedSmartPoolFromFeed(freshNew)
+                // Splice 20-30% fresh discoveries into every 4th slot of ytAutoplayQueue!
+                var insertAt = 3
+                for (nf in freshNew) {
+                    val pos = insertAt.coerceAtMost(ytAutoplayQueue.size)
+                    ytAutoplayQueue.add(pos, nf)
+                    insertAt += 4
+                }
+                notifyUiChanged()
+            }
+        }
     }
 
     fun playTrackWithSmartQueue(ctx: Context, track: NovaTrack, contextList: List<NovaTrack> = emptyList()) {
         resolvedTrackCache[track.id] = track
+        markSessionTrackPlayed(track)
         val combined = LinkedHashMap<String, NovaTrack>()
         combined[track.id] = track
-        manualQueue.forEach { if (it.id != track.id) combined[it.id] = it }
-        contextList.filter { it.id != track.id && isTrackAllowedByLanguageAndQuality(ctx, it) }.take(10).forEach { combined[it.id] = it }
-        smartPool.filter { it.id != track.id && isTrackAllowedByLanguageAndQuality(ctx, it) }.take(10).forEach { combined[it.id] = it }
+        val seenTitles = mutableListOf(track.title)
+        manualQueue.forEach {
+            if (it.id != track.id && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist)) {
+                combined[it.id] = it
+                seenTitles.add(it.title)
+            }
+        }
+        for (c in contextList) {
+            if (combined.size >= 12) break
+            if (c.id == track.id || combined.containsKey(c.id)) continue
+            if (!isTrackAllowedByLanguageAndQuality(ctx, c) || isPlayedInSession(c)) continue
+            if (seenTitles.any { isSameSongVariant(it, c.title) }) continue
+            combined[c.id] = c
+            seenTitles.add(c.title)
+        }
+        // Always refresh ytAutoplayQueue behind normal playback too (75% fav + 25% new)
+        val ytMix = buildImmediateYtMixList(ctx, track)
+        ytAutoplayQueue.clear()
+        ytAutoplayQueue.addAll(ytMix)
+        for (c in ytMix) {
+            if (combined.size >= 16) break
+            if (!combined.containsKey(c.id) && seenTitles.none { isSameSongVariant(it, c.title) }) {
+                combined[c.id] = c
+                seenTitles.add(c.title)
+            }
+        }
         NovaMusicEngine.playFromQueue(ctx, combined.values.toList(), 0)
         if (smartPool.size < 4) ensureSmartPoolWarm(ctx)
     }
 
+    private fun playResolvedTrackCleanly(ctx: Context, next: NovaTrack, curId: String?) {
+        if (!next.isLocal && !next.streamUrl.startsWith("http")) {
+            // Silently resolve fresh streamUrl for Cloud-synced frequent tracks without any Loading Toast!
+            NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, "${next.title} ${next.artist}", 1) { res ->
+                val fresh = res.firstOrNull { it.id == next.id }
+                    ?: res.firstOrNull { isSameSongVariant(it.title, next.title) }
+                    ?: res.firstOrNull()
+                if (fresh != null) {
+                    resolvedTrackCache[next.id] = fresh
+                    resolvedTrackCache[fresh.id] = fresh
+                    frequentSongsMem[next.id]?.let { old ->
+                        frequentSongsMem[next.id] = old.copy(streamUrl = fresh.streamUrl)
+                    }
+                    playResolvedTrackCleanly(ctx, fresh, curId)
+                } else {
+                    playNextSmartOrQueued(ctx)
+                }
+            }
+            return
+        }
+        markSessionTrackPlayed(next)
+        val tail = LinkedHashMap<String, NovaTrack>()
+        tail[next.id] = next
+        manualQueue.forEach { if (it.id != next.id && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist)) tail[it.id] = it }
+        ytAutoplayQueue.filter { it.id != next.id && it.id != curId && !isPlayedInSession(it) && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist) }
+            .take(10).forEach { tail[it.id] = it }
+        smartPool.filter { it.id != next.id && it.id != curId && !isPlayedInSession(it) && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist) }
+            .take(6).forEach { tail[it.id] = it }
+        NovaMusicEngine.playFromQueue(ctx, tail.values.toList(), 0)
+        if (ytAutoplayQueue.size < 4) enrichYtAutoplayWithFreshDiscoveryAsync(ctx, next)
+        if (smartPool.size < 4) ensureSmartPoolWarm(ctx)
+        notifyUiChanged()
+    }
+
     fun playNextSmartOrQueued(ctx: Context) {
-        val curId = NovaMusicEngine.currentTrack?.id
-        if (manualQueue.isNotEmpty()) {
-            val next = manualQueue.removeAt(0)
-            val tail = LinkedHashMap<String, NovaTrack>()
-            tail[next.id] = next
-            manualQueue.forEach { tail[it.id] = it }
-            smartPool.filter { it.id != next.id && it.id != curId }.take(10).forEach { tail[it.id] = it }
-            NovaMusicEngine.playFromQueue(ctx, tail.values.toList(), 0)
-            if (smartPool.size < 4) ensureSmartPoolWarm(ctx)
-            notifyUiChanged()
+        val cur = NovaMusicEngine.currentTrack
+        val curId = cur?.id
+        val curTitle = cur?.title.orEmpty()
+
+        // 1. Priority: User's Manual Queue (skipping blocked or exact current song)
+        while (manualQueue.isNotEmpty()) {
+            val cand = manualQueue.removeAt(0)
+            if (cand.id == curId || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist)) continue
+            playResolvedTrackCleanly(ctx, cand, curId)
             return
         }
 
-        val candidateIdx = smartPool.indexOfFirst { it.id != curId && isTrackAllowedByLanguageAndQuality(ctx, it) }
-        if (candidateIdx >= 0) {
-            val next = smartPool.removeAt(candidateIdx)
-            val tail = LinkedHashMap<String, NovaTrack>()
-            tail[next.id] = next
-            smartPool.filter { it.id != next.id }.take(10).forEach { tail[it.id] = it }
-            NovaMusicEngine.playFromQueue(ctx, tail.values.toList(), 0)
-            if (smartPool.size < 4) ensureSmartPoolWarm(ctx)
-            notifyUiChanged()
+        // 2. YT-Style Autoplay Queue (70-80% Frequent Favorites + 20-30% Fresh New, ZERO session repeats!)
+        val ytIdx = ytAutoplayQueue.indexOfFirst { cand ->
+            cand.id != curId &&
+                !isTrackBlocked(cand.id) &&
+                !isArtistBlocked(cand.artist) &&
+                !isPlayedInSession(cand) &&
+                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+        }
+        if (ytIdx >= 0) {
+            val next = ytAutoplayQueue.removeAt(ytIdx)
+            playResolvedTrackCleanly(ctx, next, curId)
             return
+        }
+
+        // 3. Smart Pool fallback (STRICT zero session repeats + artist variety!)
+        val recentArtistSet = synchronized(sessionPlayedLock) { recentPlayedArtists.takeLast(2).toSet() }
+        val preferredIdx = smartPool.indexOfFirst { cand ->
+            cand.id != curId &&
+                isTrackAllowedByLanguageAndQuality(ctx, cand) &&
+                !isPlayedInSession(cand) &&
+                normalizeArtist(cand.artist) !in recentArtistSet &&
+                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+        }
+        val fallbackIdx = if (preferredIdx >= 0) preferredIdx else smartPool.indexOfFirst { cand ->
+            cand.id != curId &&
+                isTrackAllowedByLanguageAndQuality(ctx, cand) &&
+                !isPlayedInSession(cand) &&
+                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+        }
+        if (fallbackIdx >= 0) {
+            val next = smartPool.removeAt(fallbackIdx)
+            playResolvedTrackCleanly(ctx, next, curId)
+            return
+        }
+
+        // 4. Rebuild fresh YT Mix from frequent + new pool if exhausted
+        if (cur != null) {
+            val rebuilt = buildImmediateYtMixList(ctx, cur)
+            if (rebuilt.isNotEmpty()) {
+                ytAutoplayQueue.addAll(rebuilt.drop(1))
+                playResolvedTrackCleanly(ctx, rebuilt.first(), curId)
+                return
+            }
         }
 
         ensureSmartPoolWarm(ctx)
@@ -1574,7 +2568,6 @@ object NovaSpotifyTasteEngine {
             playTrackWithSmartQueue(ctx, cached)
             return
         }
-        onStatus?.invoke("Loading ${entry.title}...")
         NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, "${entry.title} ${entry.artist}", 1) { res ->
             val match = res.firstOrNull { it.id == entry.id }
                 ?: res.firstOrNull { it.title.equals(entry.title, ignoreCase = true) }
@@ -1726,8 +2719,27 @@ object NovaSpotifyTasteEngine {
         }
     }
 
+    fun extractAllArtistKeys(raw: String): List<String> {
+        return raw.substringBefore(" • Room:")
+            .split(",", "&", "feat.", "ft.", " x ")
+            .map { it.trim().lowercase(Locale.ENGLISH).take(36) }
+            .filter { it.length >= 2 && it != "local audio" && it != "jiosaavn stream" && it != "unknown" }
+            .distinct()
+    }
+
+    fun getPrimaryDisplayArtist(raw: String): String {
+        val parts = raw.substringBefore(" • Room:")
+            .split(",", "&", "feat.", "ft.", " x ")
+            .map { it.trim() }
+            .filter { it.length >= 2 && !it.equals("Local Audio", true) && !it.equals("JioSaavn Stream", true) }
+        if (parts.isEmpty()) return raw.trim()
+        // Prefer lead vocalist over music director/composer (fixes "Pritam, Arijit Singh" -> "Arijit Singh"!)
+        val vocalist = parts.firstOrNull { it.lowercase(Locale.ENGLISH) !in COMPOSER_FIRST_PREFIXES }
+        return vocalist ?: parts.first()
+    }
+
     private fun normalizeArtist(raw: String): String {
-        return raw.split(",", "&", "feat.", "ft.", "x ").firstOrNull()?.trim()?.lowercase(Locale.ENGLISH)?.take(32).orEmpty()
+        return getPrimaryDisplayArtist(raw).lowercase(Locale.ENGLISH).take(32)
     }
 
     // ================= DOWNLOADED & LOCAL SONG OWN-PHOTO ENGINE =================

@@ -2289,7 +2289,8 @@ object NovaPremiumSystem {
                         }
                     }
                     if (changed) {
-                        sp(app).edit().putStringSet("admin_seen_pay_reqs", seenSet.takeLast(80).toSet()).apply()
+                        val trimmedSeen = seenSet.toList().takeLast(80).toSet()
+                        sp(app).edit().putStringSet("admin_seen_pay_reqs", trimmedSeen).apply()
                     }
                 }
             }
@@ -2326,7 +2327,8 @@ object NovaPremiumSystem {
                         }
                     }
                     if (changed) {
-                        sp(app).edit().putStringSet("user_notified_pay_states", notified.takeLast(60).toSet()).apply()
+                        val trimmedNotif = notified.toList().takeLast(60).toSet()
+                        sp(app).edit().putStringSet("user_notified_pay_states", trimmedNotif).apply()
                     }
                 }
             }

@@ -6462,20 +6462,29 @@ class NovaSpotifyMusicUi(
                 layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(4) }
                 background = sharedRowPlusBg.constantState?.newDrawable()?.mutate() ?: sharedRowPlusBg
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
-                    setImageDrawable(glyph("plus", Color.parseColor("#E4E4E7")))
+                    layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                    setImageDrawable(glyph(if (track.isLocal) "plus" else "share", if (track.isLocal) Color.parseColor("#E4E4E7") else AI_GOLD_TEXT))
                 })
                 setOnClickListener {
-                    val pos = NovaSpotifyTasteEngine.addToQueue(track)
-                    NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
-                    NovaMotionEngine.showGlassToast(
-                        activity = activity,
-                        message = "Queued #$pos • ${track.title}",
-                        accentColor = SP_GREEN,
-                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
-                        undoLabel = "View",
-                        onUndo = { showEditableQueueSheet() }
-                    )
+                    if (!track.isLocal) {
+                        NovaLiveHub.openQuickSongShareSheet(
+                            activity = activity,
+                            track = track,
+                            onPlaySong = { picked -> NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, picked) },
+                            onOpenPlaylist = { pl -> openPlaylistDetailsSheet(pl) }
+                        )
+                    } else {
+                        val pos = NovaSpotifyTasteEngine.addToQueue(track)
+                        NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+                        NovaMotionEngine.showGlassToast(
+                            activity = activity,
+                            message = "Queued #$pos • ${track.title}",
+                            accentColor = SP_GREEN,
+                            bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
+                            undoLabel = "View",
+                            onUndo = { showEditableQueueSheet() }
+                        )
+                    }
                 }
             }
 
@@ -7590,7 +7599,15 @@ class NovaSpotifyMusicUi(
             }
         }
         if (!track.isLocal) {
-            addMenuAction("share", "Share / Story Card", AI_GOLD_TEXT) {
+            addMenuAction("share", "Quick Share / Friends & AI", AI_GOLD_TEXT) {
+                NovaLiveHub.openQuickSongShareSheet(
+                    activity = activity,
+                    track = track,
+                    onPlaySong = { picked -> NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, picked) },
+                    onOpenPlaylist = { pl -> openPlaylistDetailsSheet(pl) }
+                )
+            }
+            addMenuAction("ai_sparkle", "Edit Card / Story Studio", Color.parseColor("#F5D67B")) {
                 NovaLiveHub.openSongShareAndStoryStudio(activity, track, initialMode = "IG_STORY")
             }
             addMenuAction("download", "Save MP3", Color.parseColor("#7DD3FC")) {
@@ -7962,9 +7979,14 @@ class NovaSpotifyMusicUi(
             setOnClickListener {
                 val cur = NovaMusicEngine.currentTrack
                 if (cur != null && !cur.isLocal) {
-                    NovaLiveHub.openSongShareAndStoryStudio(activity, cur, initialMode = "IG_STORY")
+                    NovaLiveHub.openQuickSongShareSheet(
+                        activity = activity,
+                        track = cur,
+                        onPlaySong = { picked -> NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, picked) },
+                        onOpenPlaylist = { pl -> openPlaylistDetailsSheet(pl) }
+                    )
                 } else {
-                    Toast.makeText(activity, "Play an online song to share a custom QR card!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "Play an online song to share!", Toast.LENGTH_SHORT).show()
                 }
             }
         }

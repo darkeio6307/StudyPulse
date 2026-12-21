@@ -3955,9 +3955,10 @@ object NovaLiveHub {
         var stickerPos = 0
         var customCaption = ""
 
-        val totalDurMs = (track.durationMs.takeIf { it > 30_000L }
-            ?: if (NovaMusicEngine.currentTrack?.id == track.id) NovaMusicEngine.getDurationMs().toLong().takeIf { it > 30_000L } else null
-            ?: 210_000L).toInt()
+        val engDurMs = if (NovaMusicEngine.currentTrack?.id == track.id) {
+            NovaMusicEngine.getDurationMs().toLong().takeIf { it > 30_000L }
+        } else null
+        val totalDurMs = (track.durationMs.takeIf { it > 30_000L } ?: engDurMs ?: 210_000L).toInt()
         var clipStartMs = (totalDurMs * 0.28f).toInt().coerceIn(22_000, maxOf(22_000, totalDurMs - 20_000))
         val clipDurationMs = 15_000
 

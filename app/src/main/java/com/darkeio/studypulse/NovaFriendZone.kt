@@ -57,6 +57,10 @@ import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
@@ -172,7 +176,921 @@ object NovaFriendZone {
     fun addBadgeListener(listener: () -> Unit) { badgeListeners.add(listener) }
     fun removeBadgeListener(listener: () -> Unit) { badgeListeners.remove(listener) }
 
-    fun getPendingBadgeCount(): Int = incomingRequests.size + roomInvites.size
+
+    data class DirectChatMessage(
+        val id: String,
+        val senderUid: String,
+        val text: String,
+        val tsMs: Long,
+        val editedAtMs: Long = 0L,
+        val deliveredAtMs: Long = 0L,
+        val readAtMs: Long = 0L,
+        val songId: String = "",
+        val songTitle: String = "",
+        val songArtist: String = "",
+        val songArtUrl: String = "",
+        val songStreamUrl: String = ""
+    )
+
+    private const val LOCAL_CHAT_PREFS = "novapulse_local_chats_v1"
+    private val localChatsMem = ConcurrentHashMap<String, MutableList<DirectChatMessage>>()
+    private val unreadChatCounts = ConcurrentHashMap<String, Int>()
+    private val activeChatRefreshListeners = LinkedHashSet<(String) -> Unit>()
+    private val activeTypingListeners = LinkedHashSet<(String, Boolean) -> Unit>()
+    @Volatile private var activeOpenChatFriendUid: String = ""
+    @Volatile private var chatBridgeAttachedUid: String = ""
+    private var chatInboxRefObj: Any? = null
+    private var chatInboxListenerObj: Any? = null
+
+    private fun chatPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(LOCAL_CHAT_PREFS, Context.MODE_PRIVATE)
+
+    private fun canonicalChatKey(uidA: String, uidB: String): String {
+        val a = safeKey(uidA); val b = safeKey(uidB)
+        return if (a <= b) "${a}__${b}" else "${b}__${a}"
+    }
+
+    private fun getChatBridgeRootRef(): Any? = try {
+        val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+        db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_chat_bridge")
+    } catch (_: Throwable) { null }
+
+    fun getLocalMessagesWith(ctx: Context, friendUid: String): List<DirectChatMessage> {
+        val key = safeKey(friendUid)
+        localChatsMem[key]?.let { return it.toList() }
+        val raw = chatPrefs(ctx).getString("chat_$key", "[]") ?: "[]"
+        val list = mutableListOf<DirectChatMessage>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").trim()
+                if (id.isBlank()) continue
+                list.add(
+                    DirectChatMessage(
+                        id = id,
+                        senderUid = o.optString("senderUid", ""),
+                        text = o.optString("text", ""),
+                        tsMs = o.optLong("tsMs", 0L),
+                        editedAtMs = o.optLong("editedAtMs", 0L),
+                        deliveredAtMs = o.optLong("deliveredAtMs", 0L),
+                        readAtMs = o.optLong("readAtMs", 0L),
+                        songId = o.optString("songId", ""),
+                        songTitle = o.optString("songTitle", ""),
+                        songArtist = o.optString("songArtist", ""),
+                        songArtUrl = o.optString("songArtUrl", ""),
+                        songStreamUrl = o.optString("songStreamUrl", "")
+                    )
+                )
+            }
+        } catch (_: Throwable) {}
+        val sorted = list.sortedBy { it.tsMs }.toMutableList()
+        localChatsMem[key] = sorted
+        return sorted.toList()
+    }
+
+    private fun saveLocalMessagesWith(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
+        val key = safeKey(friendUid)
+        val trimmed = list.sortedBy { it.tsMs }.takeLast(180).toMutableList()
+        localChatsMem[key] = trimmed
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                val arr = JSONArray()
+                for (m in trimmed) {
+                    arr.put(JSONObject().apply {
+                        put("id", m.id)
+                        put("senderUid", m.senderUid)
+                        put("text", m.text)
+                        put("tsMs", m.tsMs)
+                        put("editedAtMs", m.editedAtMs)
+                        put("deliveredAtMs", m.deliveredAtMs)
+                        put("readAtMs", m.readAtMs)
+                        put("songId", m.songId)
+                        put("songTitle", m.songTitle)
+                        put("songArtist", m.songArtist)
+                        put("songArtUrl", m.songArtUrl)
+                        put("songStreamUrl", m.songStreamUrl)
+                    })
+                }
+                chatPrefs(app).edit().putString("chat_$key", arr.toString()).apply()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun getUnreadChatCountFor(friendUid: String): Int = unreadChatCounts[safeKey(friendUid)] ?: 0
+    fun getTotalUnreadChatCount(): Int = unreadChatCounts.values.sum()
+
+    fun clearLocalChatWith(ctx: Context, friendUid: String) {
+        val key = safeKey(friendUid)
+        localChatsMem[key] = mutableListOf()
+        unreadChatCounts.remove(key)
+        chatPrefs(ctx).edit().remove("chat_$key").apply()
+        notifyChatUpdated(key)
+    }
+
+    private fun notifyChatUpdated(friendUidKey: String) {
+        mainHandler.post {
+            for (l in activeChatRefreshListeners.toList()) {
+                try { l.invoke(friendUidKey) } catch (_: Throwable) {}
+            }
+            for (b in badgeListeners.toList()) {
+                try { b.invoke() } catch (_: Throwable) {}
+            }
+            scheduleUiNotify()
+        }
+    }
+
+    private fun pushEphemeralBridgePacket(targetUid: String, pktId: String, payload: HashMap<String, Any>) {
+        ioExec.execute {
+            try {
+                val root = getChatBridgeRootRef() ?: return@execute
+                val inbox = childRef(childRef(root, safeKey(targetUid)), "inbox")
+                val node = childRef(inbox, safeKey(pktId))
+                node?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(node, payload)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Ephemeral Firebase Delivery Bridge:
+     * Messages travel briefly through `novapulse_chat_bridge/{uid}/inbox`, are saved immediately to the
+     * recipient's LOCAL storage, and then DELETED from Firebase (`removeValue`) -> ZERO cloud chat history!
+     */
+    private fun attachEphemeralChatBridgeListener(ctx: Context) {
+        val myUid = resolveMyUid(ctx)
+        if (myUid.isBlank() || chatBridgeAttachedUid == myUid) return
+        chatBridgeAttachedUid = myUid
+        val app = ctx.applicationContext
+
+        ioExec.execute {
+            try {
+                val root = getChatBridgeRootRef() ?: return@execute
+                val inboxRef = childRef(childRef(root, safeKey(myUid)), "inbox") ?: return@execute
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val children = args[0].javaClass.getMethod("getChildren").invoke(args[0]) as? Iterable<*>
+                            val now = System.currentTimeMillis()
+                            children?.forEach { ch ->
+                                if (ch == null) return@forEach
+                                val pktKey = ch.javaClass.getMethod("getKey").invoke(ch)?.toString().orEmpty()
+                                val map = ch.javaClass.getMethod("getValue").invoke(ch) as? Map<*, *> ?: return@forEach
+                                val type = map["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+                                val fromUid = map["fromUid"]?.toString()?.trim().orEmpty()
+                                if (fromUid.isBlank() || fromUid == myUid) {
+                                    try { childRef(inboxRef, pktKey)?.javaClass?.getMethod("removeValue")?.invoke(childRef(inboxRef, pktKey)) } catch (_: Throwable) {}
+                                    return@forEach
+                                }
+
+                                val fKey = safeKey(fromUid)
+                                val curList = getLocalMessagesWith(app, fKey).toMutableList()
+                                when (type) {
+                                    "MSG" -> {
+                                        val msgId = map["msgId"]?.toString().orEmpty().ifBlank { pktKey }
+                                        if (curList.none { it.id == msgId }) {
+                                            val isOpenNow = activeOpenChatFriendUid == fKey
+                                            val msg = DirectChatMessage(
+                                                id = msgId,
+                                                senderUid = fromUid,
+                                                text = map["text"]?.toString().orEmpty(),
+                                                tsMs = (map["tsMs"] as? Number)?.toLong() ?: now,
+                                                deliveredAtMs = now,
+                                                readAtMs = if (isOpenNow) now else 0L,
+                                                songId = map["songId"]?.toString().orEmpty(),
+                                                songTitle = map["songTitle"]?.toString().orEmpty(),
+                                                songArtist = map["songArtist"]?.toString().orEmpty(),
+                                                songArtUrl = map["songArtUrl"]?.toString().orEmpty(),
+                                                songStreamUrl = map["songStreamUrl"]?.toString().orEmpty()
+                                            )
+                                            curList.add(msg)
+                                            saveLocalMessagesWith(app, fKey, curList)
+                                            if (!isOpenNow) {
+                                                unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+                                            }
+                                            // Send ephemeral DELIVERED or READ receipt back immediately!
+                                            val ackType = if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"
+                                            pushEphemeralBridgePacket(
+                                                targetUid = fromUid,
+                                                pktId = "ack_${msgId}_${now}",
+                                                payload = hashMapOf(
+                                                    "type" to ackType,
+                                                    "fromUid" to myUid,
+                                                    "msgId" to msgId,
+                                                    "ackAtMs" to now
+                                                )
+                                            )
+                                            notifyChatUpdated(fKey)
+                                        }
+                                    }
+                                    "EDIT" -> {
+                                        val msgId = map["msgId"]?.toString().orEmpty()
+                                        val newText = map["text"]?.toString().orEmpty()
+                                        val editedAt = (map["editedAtMs"] as? Number)?.toLong() ?: now
+                                        val idx = curList.indexOfFirst { it.id == msgId }
+                                        if (idx >= 0) {
+                                            curList[idx] = curList[idx].copy(text = newText, editedAtMs = editedAt)
+                                            saveLocalMessagesWith(app, fKey, curList)
+                                            notifyChatUpdated(fKey)
+                                        }
+                                    }
+                                    "READ_ACK", "DELIVERED_ACK" -> {
+                                        val msgId = map["msgId"]?.toString().orEmpty()
+                                        val ackMs = (map["ackAtMs"] as? Number)?.toLong() ?: now
+                                        var patched = false
+                                        for (idx in curList.indices) {
+                                            val m = curList[idx]
+                                            if (m.senderUid == myUid && (msgId == "ALL" || m.id == msgId)) {
+                                                val nextDel = if (m.deliveredAtMs <= 0L) ackMs else m.deliveredAtMs
+                                                val nextRead = if (type == "READ_ACK" && m.readAtMs <= 0L) ackMs else m.readAtMs
+                                                if (nextDel != m.deliveredAtMs || nextRead != m.readAtMs) {
+                                                    curList[idx] = m.copy(deliveredAtMs = nextDel, readAtMs = nextRead)
+                                                    patched = true
+                                                }
+                                            }
+                                        }
+                                        if (patched) {
+                                            saveLocalMessagesWith(app, fKey, curList)
+                                            notifyChatUpdated(fKey)
+                                        }
+                                    }
+                                }
+                                // CRITICAL: Delete packet from Firebase bridge immediately after local save!
+                                if (pktKey.isNotBlank()) {
+                                    try {
+                                        val delNode = childRef(inboxRef, pktKey)
+                                        delNode?.javaClass?.getMethod("removeValue")?.invoke(delNode)
+                                    } catch (_: Throwable) {}
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    null
+                })
+                inboxRef.javaClass.getMethod("addValueEventListener", listenerCls).invoke(inboxRef, proxy)
+                chatInboxRefObj = inboxRef
+                chatInboxListenerObj = proxy
+            } catch (_: Throwable) {
+                chatBridgeAttachedUid = ""
+            }
+        }
+    }
+
+    fun sendDirectMessageToFriend(
+        ctx: Context,
+        friend: FriendProfile,
+        text: String,
+        song: NovaTrack? = null
+    ): DirectChatMessage {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val now = System.currentTimeMillis()
+        val msgId = "m_${now}_${(100..999).random()}"
+        val cleanText = text.trim()
+        val msg = DirectChatMessage(
+            id = msgId,
+            senderUid = myUid,
+            text = cleanText,
+            tsMs = now,
+            songId = song?.id.orEmpty(),
+            songTitle = song?.title.orEmpty(),
+            songArtist = song?.artist.orEmpty(),
+            songArtUrl = song?.artworkUrl.orEmpty(),
+            songStreamUrl = song?.streamUrl.orEmpty()
+        )
+        val fKey = safeKey(friend.uid)
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        cur.add(msg)
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+
+        pushEphemeralBridgePacket(
+            targetUid = friend.uid,
+            pktId = msgId,
+            payload = hashMapOf(
+                "type" to "MSG",
+                "msgId" to msgId,
+                "fromUid" to myUid,
+                "text" to cleanText,
+                "tsMs" to now,
+                "songId" to msg.songId,
+                "songTitle" to msg.songTitle,
+                "songArtist" to msg.songArtist,
+                "songArtUrl" to msg.songArtUrl,
+                "songStreamUrl" to msg.songStreamUrl
+            )
+        )
+        return msg
+    }
+
+    private fun editLocalAndBridgeMessage(ctx: Context, friendUid: String, msgId: String, newText: String) {
+        val clean = newText.trim()
+        if (clean.isBlank()) return
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val fKey = safeKey(friendUid)
+        val now = System.currentTimeMillis()
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        val idx = cur.indexOfFirst { it.id == msgId && it.senderUid == myUid }
+        if (idx < 0) return
+        cur[idx] = cur[idx].copy(text = clean, editedAtMs = now)
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+
+        pushEphemeralBridgePacket(
+            targetUid = friendUid,
+            pktId = "ed_${msgId}_${now}",
+            payload = hashMapOf(
+                "type" to "EDIT",
+                "fromUid" to myUid,
+                "msgId" to msgId,
+                "text" to clean,
+                "editedAtMs" to now
+            )
+        )
+    }
+
+    private fun deleteLocalMessageForMe(ctx: Context, friendUid: String, msgId: String) {
+        val fKey = safeKey(friendUid)
+        val cur = getLocalMessagesWith(ctx, fKey).filterNot { it.id == msgId }
+        saveLocalMessagesWith(ctx, fKey, cur)
+        notifyChatUpdated(fKey)
+    }
+
+    private fun markChatReadWith(ctx: Context, friendUid: String) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val fKey = safeKey(friendUid)
+        val hadUnread = (unreadChatCounts.remove(fKey) ?: 0) > 0
+        val now = System.currentTimeMillis()
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        var markedAny = false
+        for (i in cur.indices) {
+            if (cur[i].senderUid != myUid && cur[i].readAtMs <= 0L) {
+                cur[i] = cur[i].copy(readAtMs = now)
+                markedAny = true
+            }
+        }
+        if (markedAny) saveLocalMessagesWith(app, fKey, cur)
+        if (hadUnread || markedAny) {
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "rd_${myUid}_${now}",
+                payload = hashMapOf(
+                    "type" to "READ_ACK",
+                    "fromUid" to myUid,
+                    "msgId" to "ALL",
+                    "ackAtMs" to now
+                )
+            )
+            notifyChatUpdated(fKey)
+        }
+    }
+
+    private fun setEphemeralTypingSignal(ctx: Context, friendUid: String, typing: Boolean) {
+        val myUid = resolveMyUid(ctx)
+        if (myUid.isBlank()) return
+        val chatKey = canonicalChatKey(myUid, friendUid)
+        ioExec.execute {
+            try {
+                val root = getChatBridgeRootRef() ?: return@execute
+                val tNode = childRef(childRef(childRef(root, "typing"), chatKey), safeKey(myUid)) ?: return@execute
+                if (typing) {
+                    tNode.javaClass.getMethod("setValue", Any::class.java).invoke(tNode, System.currentTimeMillis())
+                } else {
+                    tNode.javaClass.getMethod("removeValue").invoke(tNode)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun formatChatClockTime(tsMs: Long): String {
+        if (tsMs <= 0L) return ""
+        return try { SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(tsMs)) } catch (_: Throwable) { "" }
+    }
+
+    private fun formatFriendLastSeen(f: FriendProfile): String {
+        if (f.isActivelyListening()) return "Listening: ${f.nowPlayingTitle}"
+        if (f.isRecentlyOnline()) return "Online"
+        if (f.lastSeenMs <= 0L) return "Offline"
+        val diffMin = ((System.currentTimeMillis() - f.lastSeenMs) / 60_000L).coerceAtLeast(1L)
+        return when {
+            diffMin < 60L -> "Last seen ${diffMin}m ago"
+            diffMin < 24L * 60L -> "Last seen today at ${formatChatClockTime(f.lastSeenMs)}"
+            else -> {
+                val dt = try { SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(f.lastSeenMs)) } catch (_: Throwable) { "recently" }
+                "Last seen $dt"
+            }
+        }
+    }
+
+    /**
+     * PRO OBSIDIAN-GLASS FRIEND CHAT DIALOG (Local-First Storage + Ephemeral Firebase Bridge + Typing + Read At + Edit + Clean Song Cards!)
+     */
+    @SuppressLint("SetTextI18n")
+    fun openFriendChatDialog(
+        activity: Activity,
+        friend: FriendProfile,
+        onPlaySong: (NovaTrack) -> Unit,
+        onViewProfile: (() -> Unit)? = null
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val myUid = resolveMyUid(activity)
+        val fKey = safeKey(friend.uid)
+        val chatKey = canonicalChatKey(myUid, friend.uid)
+        activeOpenChatFriendUid = fKey
+        markChatReadWith(activity, friend.uid)
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#080A0F"))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        // 1. PROFESSIONAL HEADER: [ <- ] [ PFP + Dot ] [ Name / Online or Last Seen ] [ 3-Dots ]
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#11141D"))
+                setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
+            }
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+        }
+        val btnBack = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#18FFFFFF")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                setImageDrawable(FzGlyph("back", Color.WHITE))
+            })
+            setOnClickListener { dlg.dismiss() }
+        }
+
+        val avBox = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
+            setOnClickListener { onViewProfile?.invoke() }
+        }
+        val ivPfp = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) }
+            }
+            clipToOutline = true
+        }
+        if (friend.photoUrl.startsWith("http")) {
+            Glide.with(activity).load(friend.photoUrl).override(96, 96).centerCrop().into(ivPfp)
+        } else {
+            ivPfp.setBackgroundColor(Color.parseColor("#1C2030"))
+            ivPfp.setImageDrawable(FzGlyph("user_avatar", Color.parseColor("#BAE6FD")))
+        }
+        val onlineDot = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.BOTTOM or Gravity.END)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (friend.isRecentlyOnline()) GREEN else Color.parseColor("#64748B"))
+                setStroke(dp(2), Color.parseColor("#11141D"))
+            }
+        }
+        avBox.addView(ivPfp); avBox.addView(onlineDot)
+
+        val headTextCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            setOnClickListener { onViewProfile?.invoke() }
+        }
+        val tvFriendName = TextView(activity).apply {
+            text = friend.name; setTextColor(Color.WHITE); textSize = 15.8f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        val tvFriendStatus = TextView(activity).apply {
+            text = formatFriendLastSeen(friend)
+            setTextColor(if (friend.isRecentlyOnline()) GREEN else SUB)
+            textSize = 11.2f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        headTextCol.addView(tvFriendName); headTextCol.addView(tvFriendStatus)
+
+        val btnMenu = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#18FFFFFF")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                setImageDrawable(FzGlyph("more_dots", Color.WHITE))
+            })
+            setOnClickListener {
+                val opts = arrayOf("View Profile", "Invite to Live Room", "Clear All Chat", "Block ${friend.name}")
+                AlertDialog.Builder(activity)
+                    .setTitle(friend.name)
+                    .setItems(opts) { _, which ->
+                        when (which) {
+                            0 -> onViewProfile?.invoke()
+                            1 -> inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+                            2 -> {
+                                AlertDialog.Builder(activity)
+                                    .setTitle("Clear All Chat?")
+                                    .setMessage("Remove all local chat messages with ${friend.name}?")
+                                    .setPositiveButton("Clear") { _, _ ->
+                                        clearLocalChatWith(activity, friend.uid)
+                                        Toast.makeText(activity, "Chat cleared", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            }
+                            3 -> {
+                                AlertDialog.Builder(activity)
+                                    .setTitle("Block ${friend.name}?")
+                                    .setMessage("Block ${friend.name} and stop receiving messages?")
+                                    .setPositiveButton("Block") { _, _ ->
+                                        blockUser(activity, friend) {
+                                            Toast.makeText(activity, "Blocked ${friend.name}", Toast.LENGTH_SHORT).show()
+                                            dlg.dismiss()
+                                        }
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            }
+                        }
+                    }
+                    .show()
+            }
+        }
+        header.addView(btnBack); header.addView(avBox); header.addView(headTextCol); header.addView(btnMenu)
+        root.addView(header)
+
+        // 2. MESSAGE SCROLL AREA (100% Local-First Instant Render!)
+        val msgScroll = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val msgCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(14))
+        }
+        msgScroll.addView(msgCol)
+        root.addView(msgScroll)
+
+        // Live Animated Typing Indicator Strip
+        val typingRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(16), dp(4), dp(16), dp(6))
+        }
+        val tvTypingLbl = TextView(activity).apply {
+            text = "${friend.name} is typing..."
+            setTextColor(Color.parseColor("#D4AF37")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+        }
+        typingRow.addView(tvTypingLbl)
+        root.addView(typingRow)
+
+        // 3. COMPOSER BAR (Obsidian + Champagne Gold Accent)
+        val inputDock = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#11141D"))
+                setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+            }
+            setPadding(dp(12), dp(8), dp(10), dp(10))
+        }
+        val etMsg = EditText(activity).apply {
+            hint = "Message ${friend.name}..."
+            setHintTextColor(Color.parseColor("#7D8597")); setTextColor(Color.WHITE); textSize = 14f
+            maxLines = 4
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#191D2A"))
+                setStroke(dp(1), Color.parseColor("#28FFFFFF"))
+            }
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        val btnSend = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#D4AF37"))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                setImageDrawable(FzGlyph("send", Color.parseColor("#0B0C10")))
+            })
+        }
+        inputDock.addView(etMsg); inputDock.addView(btnSend)
+        root.addView(inputDock)
+
+        fun showMessageTapPopup(m: DirectChatMessage) {
+            val isMine = m.senderUid == myUid
+            val statusStr = when {
+                !isMine -> "Received at ${formatChatClockTime(m.tsMs)}"
+                m.readAtMs > 0L -> "Read at ${formatChatClockTime(m.readAtMs)}"
+                m.deliveredAtMs > 0L -> "Delivered at ${formatChatClockTime(m.deliveredAtMs)}"
+                else -> "Sent at ${formatChatClockTime(m.tsMs)}"
+            }
+            val options = mutableListOf<String>()
+            if (m.text.isNotBlank()) options.add("Copy Message")
+            if (isMine && m.text.isNotBlank()) options.add("Edit Message")
+            if (m.songTitle.isNotBlank()) options.add("Play \"${m.songTitle}\"")
+            options.add("Delete for Me")
+
+            AlertDialog.Builder(activity)
+                .setTitle(statusStr)
+                .setItems(options.toTypedArray()) { _, idx ->
+                    when (options[idx]) {
+                        "Copy Message" -> {
+                            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Chat Message", m.text))
+                            Toast.makeText(activity, "Message copied", Toast.LENGTH_SHORT).show()
+                        }
+                        "Edit Message" -> {
+                            val etEd = EditText(activity).apply {
+                                setText(m.text); setSelection(m.text.length)
+                            }
+                            val wrap = LinearLayout(activity).apply { setPadding(dp(20), dp(10), dp(20), dp(4)); addView(etEd) }
+                            AlertDialog.Builder(activity)
+                                .setTitle("Edit Message")
+                                .setView(wrap)
+                                .setPositiveButton("Save") { _, _ ->
+                                    val updated = etEd.text.toString().trim()
+                                    if (updated.isNotBlank() && updated != m.text) {
+                                        editLocalAndBridgeMessage(activity, friend.uid, m.id, updated)
+                                    }
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .show()
+                        }
+                        "Delete for Me" -> deleteLocalMessageForMe(activity, friend.uid, m.id)
+                        else -> {
+                            if (m.songTitle.isNotBlank()) {
+                                val trk = NovaTrack(
+                                    id = m.songId.ifBlank { "chat_${m.id}" },
+                                    title = m.songTitle,
+                                    artist = m.songArtist,
+                                    streamUrl = m.songStreamUrl,
+                                    artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
+                                    isLocal = false
+                                )
+                                onPlaySong(trk)
+                            }
+                        }
+                    }
+                }
+                .show()
+        }
+
+        fun renderChatMessages(scrollBottom: Boolean = true) {
+            if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
+            val freshFriend = friendsMap[friend.uid] ?: friend
+            tvFriendStatus.text = formatFriendLastSeen(freshFriend)
+            tvFriendStatus.setTextColor(if (freshFriend.isRecentlyOnline()) GREEN else SUB)
+            (onlineDot.background as? GradientDrawable)?.setColor(if (freshFriend.isRecentlyOnline()) GREEN else Color.parseColor("#64748B"))
+
+            msgCol.removeAllViews()
+            val msgs = getLocalMessagesWith(activity, fKey)
+            if (msgs.isEmpty()) {
+                msgCol.addView(TextView(activity).apply {
+                    text = "Local-First Private Chat\nMessages stay on your phone — zero cloud chat history. Share songs or say hi!"
+                    setTextColor(SUB); textSize = 12f; gravity = Gravity.CENTER
+                    setPadding(dp(20), dp(44), dp(20), dp(20))
+                })
+                return
+            }
+
+            for (m in msgs) {
+                val isMine = m.senderUid == myUid
+                val rowWrap = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = if (isMine) Gravity.END else Gravity.START
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                }
+                val bubble = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(18).toFloat()
+                        setColor(if (isMine) Color.parseColor("#1D2638") else Color.parseColor("#131722"))
+                        setStroke(dp(1), if (isMine) Color.parseColor("#44D4AF37") else Color.parseColor("#1DFFFFFF"))
+                    }
+                    setPadding(dp(12), dp(9), dp(12), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setOnClickListener { showMessageTapPopup(m) }
+                }
+
+                // Clean Shared Song Card inside Chat!
+                if (m.songTitle.isNotBlank()) {
+                    val songCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat()
+                            setColor(Color.parseColor("#0D1018"))
+                            setStroke(dp(1), Color.parseColor("#55D4AF37"))
+                        }
+                        setPadding(dp(8), dp(8), dp(10), dp(8))
+                        layoutParams = LinearLayout.LayoutParams(dp(236), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            if (m.text.isNotBlank()) bottomMargin = dp(7)
+                        }
+                        setOnClickListener {
+                            val trk = NovaTrack(
+                                id = m.songId.ifBlank { "chat_${m.id}" },
+                                title = m.songTitle,
+                                artist = m.songArtist,
+                                streamUrl = m.songStreamUrl,
+                                artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
+                                isLocal = false
+                            )
+                            if (trk.streamUrl.startsWith("http")) {
+                                onPlaySong(trk)
+                            } else {
+                                Toast.makeText(activity, "Playing ${trk.title}...", Toast.LENGTH_SHORT).show()
+                                NovaMusicEngine.searchOnlineJioSaavnPaged(activity, "${trk.title} ${trk.artist}".trim(), 1) { res ->
+                                    val found = res.firstOrNull { it.id == trk.id } ?: res.firstOrNull()
+                                    if (found != null) onPlaySong(found)
+                                }
+                            }
+                        }
+                    }
+                    val ivArt = ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(9) }
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat()) }
+                        }
+                        clipToOutline = true
+                    }
+                    if (m.songArtUrl.startsWith("http")) {
+                        Glide.with(activity).load(m.songArtUrl).override(96, 96).centerCrop().into(ivArt)
+                    } else {
+                        ivArt.setBackgroundColor(Color.parseColor("#1D2230"))
+                        ivArt.setImageDrawable(FzGlyph("headphones", Color.parseColor("#D4AF37")))
+                    }
+                    val sCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                    }
+                    sCol.addView(TextView(activity).apply {
+                        text = m.songTitle; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    })
+                    sCol.addView(TextView(activity).apply {
+                        text = m.songArtist.ifBlank { "NovaMusic Track" }; setTextColor(SUB); textSize = 10.6f
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    })
+                    val playPill = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                            setImageResource(R.drawable.ic_play); setColorFilter(Color.BLACK)
+                        })
+                    }
+                    songCard.addView(ivArt); songCard.addView(sCol); songCard.addView(playPill)
+                    bubble.addView(songCard)
+                }
+
+                if (m.text.isNotBlank()) {
+                    bubble.addView(TextView(activity).apply {
+                        text = m.text; setTextColor(Color.WHITE); textSize = 13.8f
+                        maxWidth = dp(248)
+                    })
+                }
+
+                val metaTxt = buildString {
+                    if (m.editedAtMs > 0L) append("Edited • ")
+                    append(formatChatClockTime(m.tsMs))
+                    if (isMine) {
+                        append(when {
+                            m.readAtMs > 0L -> "  • Read"
+                            m.deliveredAtMs > 0L -> "  • Sent"
+                            else -> "  • ..."
+                        })
+                    }
+                }
+                bubble.addView(TextView(activity).apply {
+                    text = metaTxt
+                    setTextColor(if (isMine && m.readAtMs > 0L) Color.parseColor("#7DD3FC") else Color.parseColor("#8D96AA"))
+                    textSize = 9.8f
+                    gravity = Gravity.END
+                    setPadding(0, dp(3), 0, 0)
+                })
+                rowWrap.addView(bubble)
+                msgCol.addView(rowWrap)
+            }
+            if (scrollBottom) {
+                msgScroll.post { msgScroll.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+
+        // Throttled live typing broadcaster
+        var lastTypingPushMs = 0L
+        var clearTypingTask: Runnable? = null
+        etMsg.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                clearTypingTask?.let { mainHandler.removeCallbacks(it) }
+                val hasTxt = !s.isNullOrBlank()
+                if (hasTxt) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastTypingPushMs > 2300L) {
+                        lastTypingPushMs = now
+                        setEphemeralTypingSignal(activity, friend.uid, true)
+                    }
+                    val clr = Runnable { setEphemeralTypingSignal(activity, friend.uid, false) }
+                    clearTypingTask = clr
+                    mainHandler.postDelayed(clr, 3600L)
+                } else {
+                    setEphemeralTypingSignal(activity, friend.uid, false)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        btnSend.setOnClickListener {
+            val txt = etMsg.text.toString().trim()
+            if (txt.isEmpty()) return@setOnClickListener
+            etMsg.setText("")
+            setEphemeralTypingSignal(activity, friend.uid, false)
+            sendDirectMessageToFriend(activity, friend, txt, null)
+            renderChatMessages(scrollBottom = true)
+        }
+
+        // Watch friend's live ephemeral typing signal
+        var typingRefObj: Any? = null
+        var typingLstObj: Any? = null
+        var typingDotsTick = 0
+        val typingDotsAnim = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing || typingRow.visibility != View.VISIBLE) return
+                val dots = when (typingDotsTick++ % 3) { 0 -> "."; 1 -> ".."; else -> "..." }
+                tvTypingLbl.text = "${friend.name} is typing$dots"
+                mainHandler.postDelayed(this, 360L)
+            }
+        }
+        ioExec.execute {
+            try {
+                val rootRef = getChatBridgeRootRef() ?: return@execute
+                val tRef = childRef(childRef(childRef(rootRef, "typing"), chatKey), safeKey(friend.uid)) ?: return@execute
+                val lCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(lCls.classLoader, arrayOf(lCls), InvocationHandler { _, m, args ->
+                    if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        val ts = try { (args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Number)?.toLong() ?: 0L } catch (_: Throwable) { 0L }
+                        val isTyping = ts > 0L && (System.currentTimeMillis() - ts) < 6500L
+                        mainHandler.post {
+                            if (dlg.isShowing) {
+                                typingRow.visibility = if (isTyping) View.VISIBLE else View.GONE
+                                mainHandler.removeCallbacks(typingDotsAnim)
+                                if (isTyping) mainHandler.post(typingDotsAnim)
+                            }
+                        }
+                    }
+                    null
+                })
+                tRef.javaClass.getMethod("addValueEventListener", lCls).invoke(tRef, proxy)
+                typingRefObj = tRef
+                typingLstObj = proxy
+            } catch (_: Throwable) {}
+        }
+
+        val chatListener: (String) -> Unit = { changedKey ->
+            if (changedKey == fKey) {
+                markChatReadWith(activity, friend.uid)
+                renderChatMessages(scrollBottom = true)
+            }
+        }
+        activeChatRefreshListeners.add(chatListener)
+
+        dlg.setOnDismissListener {
+            activeOpenChatFriendUid = ""
+            activeChatRefreshListeners.remove(chatListener)
+            clearTypingTask?.let { mainHandler.removeCallbacks(it) }
+            mainHandler.removeCallbacks(typingDotsAnim)
+            setEphemeralTypingSignal(activity, friend.uid, false)
+            val tr = typingRefObj; val tl = typingLstObj
+            if (tr != null && tl != null) {
+                ioExec.execute {
+                    try {
+                        val lCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                        tr.javaClass.getMethod("removeEventListener", lCls).invoke(tr, tl)
+                    } catch (_: Throwable) {}
+                }
+            }
+        }
+
+        dlg.setContentView(root)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.parseColor("#080A0F")))
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dlg.show()
+        renderChatMessages(scrollBottom = true)
+    }
+
+    fun getPendingBadgeCount(): Int = incomingRequests.size + roomInvites.size + getTotalUnreadChatCount()
 
     fun handleBackPress(): Boolean {
         return try { overlayBackHandler?.invoke() == true } catch (_: Throwable) { false }
@@ -209,6 +1127,7 @@ object NovaFriendZone {
             ensureMyCodeRegistered(app)
             pushMyProfileAndPresence(app)
             attachRealtimeListeners(app)
+            attachEphemeralChatBridgeListener(app)
         }
     }
 
@@ -223,6 +1142,7 @@ object NovaFriendZone {
                 listenersAttached = false
                 attachRealtimeListeners(app)
             }
+            attachEphemeralChatBridgeListener(app)
             for (fUid in friendUids) fetchFriendProfileOnce(fUid)
             val allStoryUids = (friendUids.toList() + uid).distinct()
             NovaLiveHub.refreshStoriesForUids(app, allStoryUids) {
@@ -3079,8 +3999,66 @@ object NovaFriendZone {
                 q.isEmpty() || f.name.lowercase(Locale.ENGLISH).contains(q) || f.friendCode.contains(q)
             }.sortedWith(compareByDescending<FriendProfile> { it.isActivelyListening() }.thenByDescending { it.isRecentlyOnline() }.thenBy { it.name.lowercase(Locale.ENGLISH) })
 
-            tvFriendsLabel.text = "FRIENDS (${allFriends.size})"
+            tvFriendsLabel.text = "CHATS & FRIENDS (${allFriends.size})"
             friendsListCol.removeAllViews()
+
+            // PINNED NOVA AI CHAT ENTRY INSIDE FRIEND ZONE (Place #2 for Nova AI!)
+            if (q.isEmpty() || "nova ai".contains(q)) {
+                val aiRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(Color.parseColor("#11141D"))
+                        setStroke(dp(1), Color.parseColor("#66D4AF37"))
+                    }
+                    setPadding(dp(10), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(10)
+                    }
+                    setOnClickListener {
+                        NovaLiveHub.openNovaAiChatSheet(
+                            activity = activity,
+                            initialTrack = null,
+                            onPlaySong = { trk -> onPlayFriendSong(FriendProfile(uid = "", friendCode = "", name = "Nova AI", photoUrl = "", nowPlayingId = trk.id, nowPlayingTitle = trk.title, nowPlayingArtist = trk.artist, nowPlayingArt = trk.artworkUrl.orEmpty(), isPlaying = true, roomCode = "", roomName = "", lastSeenMs = System.currentTimeMillis())) }
+                        )
+                    }
+                }
+                spring(aiRow, 0.96f)
+                val ivAiEmb = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(12) }
+                    setImageDrawable(NovaLiveHub.createNovaAiEmblemDrawable())
+                }
+                val aiCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                }
+                val aiTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                aiTop.addView(TextView(activity).apply {
+                    text = "Nova AI"; setTextColor(Color.WHITE); textSize = 14.8f; setTypeface(null, Typeface.BOLD)
+                })
+                aiTop.addView(TextView(activity).apply {
+                    text = "SMART AI"; setTextColor(Color.parseColor("#0B0C10")); textSize = 8.4f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+                    background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.parseColor("#D4AF37")) }
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(7) }
+                })
+                aiCol.addView(aiTop)
+                aiCol.addView(TextView(activity).apply {
+                    text = "Songs, playlists, share links & app help • Smart Router"
+                    setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.2f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(2), 0, 0)
+                })
+                val aiGo = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#24D4AF37")); setStroke(dp(1), Color.parseColor("#66D4AF37")) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("chat", Color.parseColor("#F3D98B")))
+                    })
+                }
+                aiRow.addView(ivAiEmb); aiRow.addView(aiCol); aiRow.addView(aiGo)
+                friendsListCol.addView(aiRow)
+            }
 
             if (allFriends.isEmpty()) {
                 val empty = LinearLayout(activity).apply {
@@ -3137,7 +4115,24 @@ object NovaFriendZone {
                     }
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
-                    setOnClickListener { openUserProfileSheet(f) }
+                    setOnClickListener {
+                        openFriendChatDialog(
+                            activity = activity,
+                            friend = f,
+                            onPlaySong = { trk ->
+                                onPlayFriendSong(
+                                    f.copy(
+                                        nowPlayingId = trk.id,
+                                        nowPlayingTitle = trk.title,
+                                        nowPlayingArtist = trk.artist,
+                                        nowPlayingArt = trk.artworkUrl.orEmpty(),
+                                        isPlaying = true
+                                    )
+                                )
+                            },
+                            onViewProfile = { openUserProfileSheet(f) }
+                        )
+                    }
                 }
                 spring(row, 0.97f)
 
@@ -3197,6 +4192,15 @@ object NovaFriendZone {
                         }
                         setPadding(dp(5), dp(2), dp(5), dp(2))
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) }
+                    })
+                }
+                val unreadCnt = getUnreadChatCountFor(f.uid)
+                if (unreadCnt > 0) {
+                    fNameRow.addView(TextView(activity).apply {
+                        text = if (unreadCnt > 9) "9+" else "$unreadCnt"
+                        setTextColor(Color.BLACK); textSize = 9.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+                        layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(6) }
                     })
                 }
                 infoCol.addView(fNameRow)
@@ -3469,6 +4473,16 @@ object NovaFriendZone {
                         moveTo(3.5f, 18.8f); cubicTo(3.5f, 15.4f, 6.1f, 13.8f, 9.2f, 13.8f); cubicTo(12.3f, 13.8f, 14.9f, 15.4f, 14.9f, 18.8f)
                     }, stroke)
                     canvas.drawLine(15.6f, 11.7f, 21.4f, 11.7f, stroke)
+                }
+                "send" -> {
+                    val p = Path().apply {
+                        moveTo(4.2f, 12f); lineTo(20.2f, 4.6f); lineTo(16.2f, 19.6f); lineTo(11.4f, 14.0f); close()
+                    }
+                    canvas.drawPath(p, fill)
+                }
+                "chat" -> {
+                    canvas.drawRoundRect(RectF(4.2f, 4.8f, 19.8f, 16.4f), 3.4f, 3.4f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(8.4f, 16.4f); lineTo(6.2f, 20.0f); lineTo(11.8f, 16.4f) }, stroke)
                 }
                 "block" -> {
                     canvas.drawCircle(12f, 12f, 8.2f, stroke)

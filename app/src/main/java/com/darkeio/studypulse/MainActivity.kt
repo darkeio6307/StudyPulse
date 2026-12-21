@@ -1405,6 +1405,7 @@ class MainActivity : AppCompatActivity() {
         safeRun("musicEngine") {
             if (isCacheExpired("api_mirror_ts", 6L * 3_600_000L)) {
                 NovaMusicEngine.syncGlobalApiMirrorFromCloud(this)
+        NovaMusicEngine.refreshStaleApiHealth24hAsync(this)
                 markCacheFresh("api_mirror_ts")
             }
             NovaMusicEngine.addListener(novaMusicListener)
@@ -6894,7 +6895,54 @@ class MainActivity : AppCompatActivity() {
                 modelRow.addView(tvSelectedModel); modelRow.addView(btnPickAllModels)
                 aiAdminCard.addView(modelRow)
 
-                // Multi-API Fallback Manager inside Admin Card
+                // 24H Live/Dead Health Helper + Primary API #1 Individual Live Test Row
+                fun healthBadgeSpec(ep: NovaAiApiEndpoint): Pair<String, Int> {
+                    val h = NovaMusicEngine.getEndpointHealth24h(this@MainActivity, ep)
+                    return when {
+                        h == null || h.checkedAtMs <= 0L -> "24H: UNCHECKED" to Color.parseColor("#FDE68A")
+                        h.isLiveInLast24h() -> "24H ${h.statusText}" to Color.parseColor("#4ADE80")
+                        else -> "24H ${h.statusText}" to Color.parseColor("#FCA5A5")
+                    }
+                }
+
+                val primaryHealthRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#18000000")); setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                    }
+                    setPadding(dp(10), dp(6), dp(7), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                }
+                val tvPrimaryHealth = TextView(this).apply {
+                    textSize = 10.4f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                }
+                fun refreshPrimaryHealthLabel() {
+                    val pEp = NovaAiApiEndpoint(etAdminAiKey.text.toString().trim(), etAdminAiBaseUrl.text.toString().trim().ifBlank { "https://api.groq.com/openai/v1" }, selectedAiModel, "Primary")
+                    val (lbl, col) = healthBadgeSpec(pEp)
+                    tvPrimaryHealth.text = "API #1 • $lbl"
+                    tvPrimaryHealth.setTextColor(col)
+                }
+                val btnTestPrimaryAdmin = TextView(this).apply {
+                    text = "Test #1"; setTextColor(Color.parseColor("#0B0C10")); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#BAE6FD")) }
+                    setPadding(dp(9), dp(5), dp(9), dp(5))
+                    setOnClickListener {
+                        val pEp = NovaAiApiEndpoint(etAdminAiKey.text.toString().trim(), etAdminAiBaseUrl.text.toString().trim().ifBlank { "https://api.groq.com/openai/v1" }, selectedAiModel, "Primary")
+                        tvPrimaryHealth.text = "API #1 • Testing live..."
+                        tvPrimaryHealth.setTextColor(Color.parseColor("#FDE68A"))
+                        NovaMusicEngine.testSingleAiEndpoint(this@MainActivity, pEp) { res ->
+                            tvPrimaryHealth.text = "API #1 • 24H ${res.statusText}"
+                            tvPrimaryHealth.setTextColor(if (res.alive) Color.parseColor("#4ADE80") else Color.parseColor("#FCA5A5"))
+                            Toast.makeText(this@MainActivity, "API #1: ${res.statusText}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                primaryHealthRow.addView(tvPrimaryHealth); primaryHealthRow.addView(btnTestPrimaryAdmin)
+                aiAdminCard.addView(primaryHealthRow)
+                refreshPrimaryHealthLabel()
+
+                // Multi-API Fallback Manager inside Admin Card (with Auto-Save + Individual Live Test + 24H Status!)
                 val fbHeaderRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -6910,6 +6958,20 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         bottomMargin = dp(7)
+                    }
+                }
+                fun autoSaveAdminAiConfig(reasonTag: String) {
+                    tvAiAdminStatus.text = "Auto-saving ($reasonTag)..."
+                    NovaMusicEngine.publishGlobalAiLyricsConfig(
+                        context = this@MainActivity,
+                        apiKey = etAdminAiKey.text.toString(),
+                        model = selectedAiModel,
+                        baseUrl = etAdminAiBaseUrl.text.toString(),
+                        enabled = swAiEnabled.isChecked,
+                        fallbackApis = adminFallbackList.toList()
+                    ) { ok, msg ->
+                        tvAiAdminStatus.text = msg
+                        tvAiAdminStatus.setTextColor(Color.parseColor(if (ok) "#4ADE80" else "#FCA5A5"))
                     }
                 }
                 fun renderAdminFbRows() {
@@ -6930,18 +6992,45 @@ class MainActivity : AppCompatActivity() {
                         }
                         val hostTag = try { java.net.URL(ep.baseUrl).host.removePrefix("api.") } catch (_: Throwable) { "api" }
                         val masked = if (ep.apiKey.length >= 6) "...${ep.apiKey.takeLast(4)}" else "set"
-                        row.addView(TextView(this@MainActivity).apply {
-                            text = "#${idx + 2} • ${ep.label.ifBlank { hostTag }} • ${ep.model} ($masked)"
-                            setTextColor(Color.WHITE); textSize = 10.8f; maxLines = 1
-                            ellipsize = android.text.TextUtils.TruncateAt.END
+                        val infoCol = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                        }
+                        infoCol.addView(TextView(this@MainActivity).apply {
+                            text = "#${idx + 2} • ${ep.label.ifBlank { hostTag }} • ${ep.model} ($masked)"
+                            setTextColor(Color.WHITE); textSize = 10.6f; maxLines = 1
+                            ellipsize = android.text.TextUtils.TruncateAt.END
                         })
+                        val (hLbl, hCol) = healthBadgeSpec(ep)
+                        val tvEpHealth = TextView(this@MainActivity).apply {
+                            text = hLbl; setTextColor(hCol); textSize = 9.4f; setTypeface(null, Typeface.BOLD)
+                            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                        }
+                        infoCol.addView(tvEpHealth)
+                        val btnTestEp = TextView(this@MainActivity).apply {
+                            text = "Test"; setTextColor(Color.parseColor("#0B0C10")); textSize = 9.8f; setTypeface(null, Typeface.BOLD)
+                            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#BAE6FD")) }
+                            setPadding(dp(8), dp(4), dp(8), dp(4))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5) }
+                            setOnClickListener {
+                                tvEpHealth.text = "Testing live..."
+                                tvEpHealth.setTextColor(Color.parseColor("#FDE68A"))
+                                NovaMusicEngine.testSingleAiEndpoint(this@MainActivity, ep) { res ->
+                                    tvEpHealth.text = "24H ${res.statusText}"
+                                    tvEpHealth.setTextColor(if (res.alive) Color.parseColor("#4ADE80") else Color.parseColor("#FCA5A5"))
+                                    Toast.makeText(this@MainActivity, "#${idx + 2}: ${res.statusText}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        row.addView(infoCol)
+                        row.addView(btnTestEp)
                         row.addView(TextView(this@MainActivity).apply {
                             text = "✕"; setTextColor(Color.parseColor("#FCA5A5")); textSize = 13f; setTypeface(null, Typeface.BOLD)
                             setPadding(dp(6), dp(2), dp(4), dp(2))
                             setOnClickListener {
                                 adminFallbackList.removeAt(idx)
                                 renderAdminFbRows()
+                                autoSaveAdminAiConfig("Removed #${idx + 2}")
                             }
                         })
                         adminFbContainer.addView(row)
@@ -6955,6 +7044,12 @@ class MainActivity : AppCompatActivity() {
                         openAddFallbackAiApiDialog { newEp ->
                             adminFallbackList.add(newEp)
                             renderAdminFbRows()
+                            autoSaveAdminAiConfig("Added #${adminFallbackList.size + 1}")
+                            // Auto-test freshly added API immediately!
+                            NovaMusicEngine.testSingleAiEndpoint(this@MainActivity, newEp) { res ->
+                                renderAdminFbRows()
+                                Toast.makeText(this@MainActivity, "Saved & Tested: ${res.statusText}", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
@@ -6965,22 +7060,38 @@ class MainActivity : AppCompatActivity() {
 
                 val aiBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 val btnTestAi = TextView(this).apply {
-                    text = "Test (Khairiyat)"; setTextColor(Color.parseColor("#E9D5FF")); textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    text = "Test All (24H)"; setTextColor(Color.parseColor("#E9D5FF")); textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                     background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#26A855F7")); setStroke(dp(1), Color.parseColor("#55C084FC")) }
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f).apply { marginEnd = dp(7) }
                     setOnClickListener {
-                        tvAiAdminStatus.text = "Testing AI on Khairiyat lyrics..."
-                        NovaMusicEngine.testAiLyricsConfig(
-                            etAdminAiKey.text.toString(),
-                            selectedAiModel,
-                            etAdminAiBaseUrl.text.toString(),
-                            adminFallbackList.toList()
-                        ) { ok, msg ->
-                            tvAiAdminStatus.text = msg
-                            tvAiAdminStatus.setTextColor(Color.parseColor(if (ok) "#4ADE80" else "#FCA5A5"))
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                        }
+                        val cfgNow = NovaAiLyricsConfig(
+                            apiKey = etAdminAiKey.text.toString().trim(),
+                            model = selectedAiModel,
+                            baseUrl = etAdminAiBaseUrl.text.toString().trim().ifBlank { "https://api.groq.com/openai/v1" },
+                            enabled = swAiEnabled.isChecked,
+                            fallbackApis = adminFallbackList.toList()
+                        )
+                        tvAiAdminStatus.text = "Live testing all configured APIs..."
+                        tvAiAdminStatus.setTextColor(Color.parseColor("#FDE68A"))
+                        NovaMusicEngine.testAllAiEndpoints(
+                            ctx = this@MainActivity,
+                            cfg = cfgNow,
+                            onProgress = {
+                                refreshPrimaryHealthLabel()
+                                renderAdminFbRows()
+                            },
+                            onAllDone = { results ->
+                                val liveCnt = results.count { it.alive }
+                                val tot = results.size
+                                val msg = if (tot == 0) "No API keys configured" else "24H Status: $liveCnt / $tot APIs LIVE"
+                                tvAiAdminStatus.text = msg
+                                tvAiAdminStatus.setTextColor(Color.parseColor(if (liveCnt > 0) "#4ADE80" else "#FCA5A5"))
+                                refreshPrimaryHealthLabel()
+                                renderAdminFbRows()
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                            }
+                        )
                     }
                 }
                 val btnPushAi = TextView(this).apply {
@@ -7003,6 +7114,8 @@ class MainActivity : AppCompatActivity() {
                         ) { ok, msg ->
                             tvAiAdminStatus.text = msg
                             tvAiAdminStatus.setTextColor(Color.parseColor(if (ok) "#4ADE80" else "#FCA5A5"))
+                            refreshPrimaryHealthLabel()
+                            renderAdminFbRows()
                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                         }
                     }
@@ -7016,11 +7129,27 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     adminScrollCol.addView(aiAdminCard)
                 }
+
+                // Always keep Admin Panel AI card synced with latest config & 24H health on every open!
+                val origRefresh = refreshFn
+                refreshAdminFn = {
+                    origRefresh()
+                    val latestCfg = NovaMusicEngine.getActiveAiLyricsConfig(this@MainActivity)
+                    if (etAdminAiKey.text.toString().trim() != latestCfg.apiKey) etAdminAiKey.setText(latestCfg.apiKey)
+                    if (etAdminAiBaseUrl.text.toString().trim() != latestCfg.baseUrl) etAdminAiBaseUrl.setText(latestCfg.baseUrl)
+                    selectedAiModel = latestCfg.model.ifBlank { "openai/gpt-oss-120b" }
+                    tvSelectedModel.text = "Model: $selectedAiModel"
+                    swAiEnabled.isChecked = latestCfg.enabled
+                    adminFallbackList.clear()
+                    adminFallbackList.addAll(latestCfg.fallbackApis)
+                    refreshPrimaryHealthLabel()
+                    renderAdminFbRows()
+                }
             }
         } catch (_: Throwable) {
         }
         adminOverlay = ov
-        refreshAdminFn = refreshFn
+        if (refreshAdminFn == null) refreshAdminFn = refreshFn
         return ov
     }
 
@@ -12139,7 +12268,49 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Fallback APIs section
+        fun dlgHealthSpec(ep: NovaAiApiEndpoint): Pair<String, Int> {
+            val h = NovaMusicEngine.getEndpointHealth24h(this@MainActivity, ep)
+            return when {
+                h == null || h.checkedAtMs <= 0L -> "24H: UNCHECKED" to Color.parseColor("#B45309")
+                h.isLiveInLast24h() -> "24H ${h.statusText}" to Color.parseColor("#16A34A")
+                else -> "24H ${h.statusText}" to Color.parseColor("#DC2626")
+            }
+        }
+
+        // Primary API #1 Live Test & 24H Health Row
+        val primHealthRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        }
+        val tvPrimDlgHealth = TextView(this).apply {
+            textSize = 11f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+        fun refreshDlgPrimHealth() {
+            val pEp = NovaAiApiEndpoint(etKey.text.toString().trim(), etBase.text.toString().trim().ifBlank { "https://api.groq.com/openai/v1" }, pickedModel, "Primary")
+            val (lbl, col) = dlgHealthSpec(pEp)
+            tvPrimDlgHealth.text = "API #1 • $lbl"
+            tvPrimDlgHealth.setTextColor(col)
+        }
+        val btnTestPrimDlg = TextView(this).apply {
+            text = "Test #1"; setTextColor(Color.parseColor("#0B0C10")); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#BAE6FD")) }
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setOnClickListener {
+                val pEp = NovaAiApiEndpoint(etKey.text.toString().trim(), etBase.text.toString().trim().ifBlank { "https://api.groq.com/openai/v1" }, pickedModel, "Primary")
+                tvPrimDlgHealth.text = "API #1 • Testing live..."
+                NovaMusicEngine.testSingleAiEndpoint(this@MainActivity, pEp) { res ->
+                    refreshDlgPrimHealth()
+                    Toast.makeText(this@MainActivity, "API #1: ${res.statusText}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        primHealthRow.addView(tvPrimDlgHealth); primHealthRow.addView(btnTestPrimDlg)
+        refreshDlgPrimHealth()
+
+        // Fallback APIs section (Auto-Save + Individual Live Test + 24H Status!)
         val fbHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -12153,12 +12324,25 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val fbListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun autoSaveDlgConfig(note: String) {
+            tvStatus.text = "Auto-saving ($note)..."
+            NovaMusicEngine.publishGlobalAiLyricsConfig(
+                this@MainActivity,
+                etKey.text.toString(),
+                pickedModel,
+                etBase.text.toString(),
+                swOn.isChecked,
+                fallbackList.toList()
+            ) { _, msg ->
+                tvStatus.text = msg
+            }
+        }
         fun renderDlgFallbacks() {
             tvFbHead.text = "Fallback APIs (${fallbackList.size})"
             fbListBox.removeAllViews()
             if (fallbackList.isEmpty()) {
                 fbListBox.addView(TextView(this@MainActivity).apply {
-                    text = "No backup APIs added yet. Tap '+ Add API' to add a second Groq/OpenRouter/Cerebras key."
+                    text = "No backup APIs added yet. Tap '+ Add API' to add a second Groq/OpenRouter/Cerebras key (auto-saves immediately!)."
                     textSize = 11.2f
                     setPadding(0, dp(2), 0, dp(4))
                 })
@@ -12178,13 +12362,34 @@ class MainActivity : AppCompatActivity() {
                     }
                     val hostTag = try { java.net.URL(ep.baseUrl).host.removePrefix("api.") } catch (_: Throwable) { "api" }
                     val masked = if (ep.apiKey.length >= 6) "...${ep.apiKey.takeLast(4)}" else "set"
-                    row.addView(TextView(this@MainActivity).apply {
-                        text = "#${idx + 2} • ${ep.label.ifBlank { hostTag }} • ${ep.model} ($masked)"
-                        textSize = 11.4f
-                        maxLines = 1
-                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    val iCol = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                    }
+                    iCol.addView(TextView(this@MainActivity).apply {
+                        text = "#${idx + 2} • ${ep.label.ifBlank { hostTag }} • ${ep.model} ($masked)"
+                        textSize = 11.2f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                     })
+                    val (hl, hc) = dlgHealthSpec(ep)
+                    val tvEpSt = TextView(this@MainActivity).apply {
+                        text = hl; setTextColor(hc); textSize = 9.8f; setTypeface(null, Typeface.BOLD)
+                    }
+                    iCol.addView(tvEpSt)
+                    val btnT = TextView(this@MainActivity).apply {
+                        text = "Test"; setTextColor(Color.parseColor("#0B0C10")); textSize = 10f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#BAE6FD")) }
+                        setPadding(dp(8), dp(4), dp(8), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5) }
+                        setOnClickListener {
+                            tvEpSt.text = "Testing live..."
+                            NovaMusicEngine.testSingleAiEndpoint(this@MainActivity, ep) { res ->
+                                renderDlgFallbacks()
+                                Toast.makeText(this@MainActivity, "#${idx + 2}: ${res.statusText}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    row.addView(iCol)
+                    row.addView(btnT)
                     row.addView(TextView(this@MainActivity).apply {
                         text = "✕"
                         setTextColor(Color.parseColor("#EF4444"))
@@ -12194,6 +12399,7 @@ class MainActivity : AppCompatActivity() {
                         setOnClickListener {
                             fallbackList.removeAt(idx)
                             renderDlgFallbacks()
+                            autoSaveDlgConfig("Removed #${idx + 2}")
                         }
                     })
                     fbListBox.addView(row)
@@ -12211,6 +12417,11 @@ class MainActivity : AppCompatActivity() {
                 openAddFallbackAiApiDialog { newEp ->
                     fallbackList.add(newEp)
                     renderDlgFallbacks()
+                    autoSaveDlgConfig("Added #${fallbackList.size + 1}")
+                    NovaMusicEngine.testSingleAiEndpoint(this@MainActivity, newEp) { res ->
+                        renderDlgFallbacks()
+                        Toast.makeText(this@MainActivity, "Saved & Tested: ${res.statusText}", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -12218,30 +12429,44 @@ class MainActivity : AppCompatActivity() {
         renderDlgFallbacks()
 
         col.addView(tvNote); col.addView(swOn); col.addView(etKey); col.addView(etBase)
-        col.addView(tvModelNow); col.addView(btnModels)
+        col.addView(tvModelNow); col.addView(btnModels); col.addView(primHealthRow)
         col.addView(fbHead); col.addView(fbListBox); col.addView(tvStatus)
         scroll.addView(col)
 
         val d = AlertDialog.Builder(this)
-            .setTitle("AI Lyrics Engine (Multi-API Admin)")
+            .setTitle("Nova AI Engine (Multi-API 24H)")
             .setView(scroll)
             .setPositiveButton("Save & Push Live", null)
-            .setNeutralButton("Test (Khairiyat)", null)
+            .setNeutralButton("Test All (24H)", null)
             .setNegativeButton("Close", null)
             .create()
 
         d.setOnShowListener {
             d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                tvStatus.text = "Testing AI chain on Khairiyat lyrics..."
-                NovaMusicEngine.testAiLyricsConfig(
-                    etKey.text.toString(),
-                    pickedModel,
-                    etBase.text.toString(),
-                    fallbackList.toList()
-                ) { _, msg ->
-                    tvStatus.text = msg
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                }
+                val cfgNow = NovaAiLyricsConfig(
+                    apiKey = etKey.text.toString().trim(),
+                    model = pickedModel,
+                    baseUrl = etBase.text.toString().trim().ifBlank { "https://api.groq.com/openai/v1" },
+                    enabled = swOn.isChecked,
+                    fallbackApis = fallbackList.toList()
+                )
+                tvStatus.text = "Testing every configured API live..."
+                NovaMusicEngine.testAllAiEndpoints(
+                    ctx = this,
+                    cfg = cfgNow,
+                    onProgress = {
+                        refreshDlgPrimHealth()
+                        renderDlgFallbacks()
+                    },
+                    onAllDone = { results ->
+                        val live = results.count { it.alive }
+                        val msg = if (results.isEmpty()) "No API keys configured" else "24H Health: $live / ${results.size} APIs LIVE"
+                        tvStatus.text = msg
+                        refreshDlgPrimHealth()
+                        renderDlgFallbacks()
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                )
             }
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 tvStatus.text = "Pushing ${1 + fallbackList.size} API(s) to Firebase..."

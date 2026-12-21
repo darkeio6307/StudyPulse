@@ -1897,6 +1897,7 @@ class NovaSpotifyMusicUi(
         tvReplayMixSub.text = "${entries.size} favorites + 25% new similar mix • Cloud synced"
         for (entry in entries) {
             val card = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
                     cornerRadius = dp(16).toFloat()
@@ -1960,7 +1961,6 @@ class NovaSpotifyMusicUi(
                 setPadding(dp(2), dp(2), dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
-            applySmoothSpring(card, 0.93f)
             replayMixRow.addView(card)
         }
     }
@@ -1989,6 +1989,7 @@ class NovaSpotifyMusicUi(
             for (cIdx in 0 until 2) {
                 val t = tiles[r * 2 + cIdx]
                 val card = LinearLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
@@ -2036,7 +2037,6 @@ class NovaSpotifyMusicUi(
                 })
                 card.addView(iconTile)
                 card.addView(txtCol)
-                applySmoothSpring(card, 0.94f)
                 row.addView(card)
             }
             homeQuickGrid.addView(row)
@@ -2064,6 +2064,7 @@ class NovaSpotifyMusicUi(
         trendingSection.visibility = View.VISIBLE
         for (trk in finalCards) {
             val card = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
                     cornerRadius = dp(16).toFloat()
@@ -2119,7 +2120,6 @@ class NovaSpotifyMusicUi(
                 setPadding(dp(2), dp(2), dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
-            applySmoothSpring(card, 0.93f)
             trendingRow.addView(card)
         }
     }
@@ -2135,6 +2135,7 @@ class NovaSpotifyMusicUi(
         jumpBackSection.visibility = View.VISIBLE
         for (trk in cleanRecent.take(8)) {
             val card = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
                     cornerRadius = dp(16).toFloat()
@@ -2174,7 +2175,6 @@ class NovaSpotifyMusicUi(
                 setPadding(dp(2), dp(2), dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
-            applySmoothSpring(card, 0.93f)
             jumpBackRow.addView(card)
         }
     }
@@ -2183,7 +2183,7 @@ class NovaSpotifyMusicUi(
         ownerHeroStrip.removeAllViews()
         if (ownerSongs.isEmpty()) {
             ownerHeroStrip.addView(TextView(activity).apply {
-                text = "Owner listens 80%+ to any song → auto-syncs here for everyone"
+                text = "Owner listens 80%+ to any song - auto-syncs here for everyone"
                 setTextColor(SP_SUB)
                 textSize = 11.5f
                 background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(SP_CARD) }
@@ -2193,6 +2193,7 @@ class NovaSpotifyMusicUi(
         }
         for (entry in ownerSongs.take(10)) {
             val item = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
                     cornerRadius = dp(16).toFloat()
@@ -2236,7 +2237,6 @@ class NovaSpotifyMusicUi(
                 setPadding(dp(2), dp(2), dp(2), 0)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
-            applySmoothSpring(item, 0.93f)
             ownerHeroStrip.addView(item)
         }
     }
@@ -2352,6 +2352,7 @@ class NovaSpotifyMusicUi(
     private fun buildStackedAlbumCard(alb: NovaAlbum, cardWidthDp: Int = 148): LinearLayout {
         val innerArtDp = cardWidthDp - 16
         val card = LinearLayout(activity).apply {
+            tag = NOVA_WAVE_ROW_TAG
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
@@ -2889,6 +2890,7 @@ class NovaSpotifyMusicUi(
             for (cIdx in 0 until 2) {
                 val (lbl, bgHex, query) = browseCats[r * 2 + cIdx]
                 val card = FrameLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
                         intArrayOf(Color.parseColor(bgHex), Color.parseColor("#CC141418"))
@@ -2912,7 +2914,6 @@ class NovaSpotifyMusicUi(
                     layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.BOTTOM or Gravity.END)
                     setImageDrawable(glyph("headphones", Color.argb(115, 255, 255, 255)))
                 })
-                applySmoothSpring(card, 0.94f)
                 row.addView(card)
             }
             searchBrowseGrid.addView(row)
@@ -3753,6 +3754,7 @@ class NovaSpotifyMusicUi(
             for (c in 0 until 2) {
                 val spec = cards[r * 2 + c]
                 val card = LinearLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.BOTTOM
                     background = GradientDrawable(
@@ -3768,7 +3770,6 @@ class NovaSpotifyMusicUi(
                     }
                     setOnClickListener { spec.onTap() }
                 }
-                applySmoothSpring(card, 0.94f)
                 val iconTop = FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(8) }
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#33000000")) }
@@ -3804,6 +3805,7 @@ class NovaSpotifyMusicUi(
 
         if (userPlaylists.isEmpty()) {
             val emptyPl = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(SP_CARD); setStroke(dp(1), Color.parseColor("#18FFFFFF")) }
                 setPadding(dp(14), dp(14), dp(14), dp(14))
@@ -3826,6 +3828,7 @@ class NovaSpotifyMusicUi(
             val dtShort = SimpleDateFormat("d MMM", Locale.ENGLISH)
             for (pl in userPlaylists) {
                 val card = LinearLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
                         cornerRadius = dp(16).toFloat()
@@ -3839,7 +3842,6 @@ class NovaSpotifyMusicUi(
                         renderLibraryContent()
                     }
                 }
-                applySmoothSpring(card, 0.97f)
                 val iv = ImageView(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(12) }
                     scaleType = ImageView.ScaleType.CENTER_CROP
@@ -4557,6 +4559,7 @@ class NovaSpotifyMusicUi(
             })
             for (art in blockedArtists) {
                 val row = LinearLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
@@ -4627,6 +4630,7 @@ class NovaSpotifyMusicUi(
             })
             for (song in blockedSongs) {
                 val row = LinearLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
@@ -4825,7 +4829,7 @@ class NovaSpotifyMusicUi(
     // ================= SUB-PAGE 4: EDITABLE MUSIC PROFILE & TASTE ENGINE STUDIO =================
 
     private fun buildProfileTastePage(topSafe: Int): ScrollView {
-        val sv = ScrollView(activity).apply {
+        val sv = TactileWaveScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             visibility = View.GONE
             isVerticalScrollBarEnabled = false
@@ -7792,13 +7796,14 @@ class NovaSpotifyMusicUi(
                 setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
             })
             emptyBox.addView(TextView(activity).apply {
-                text = "Tap '+Q' on any song below or in Search to queue it next, then reorder with ↑ ↓!"
+                text = "Tap '+Q' on any song below or in Search to queue it next, then reorder anytime!"
                 setTextColor(SP_SUB); textSize = 11.2f; setPadding(0, dp(3), 0, 0)
             })
             container.addView(emptyBox)
         } else {
             manual.forEachIndexed { idx, t ->
                 val row = LinearLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(SP_CARD) }
                     setPadding(dp(8), dp(8), dp(6), dp(8))
@@ -7851,6 +7856,7 @@ class NovaSpotifyMusicUi(
             })
             for (t in smart) {
                 val row = LinearLayout(activity).apply {
+                    tag = NOVA_WAVE_ROW_TAG
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(2), dp(6), dp(2), dp(6))
                     setOnClickListener { NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, t) }
@@ -9107,7 +9113,7 @@ class NovaSpotifyMusicUi(
                 val cRight = child.right.toFloat() + child.translationX
                 if (localX < cLeft || localX > cRight) continue
                 if (child.tag == NOVA_WAVE_ROW_TAG) return child
-                if (child is ViewGroup && child !is HorizontalScrollView) {
+                if (child is ViewGroup) {
                     val nested = findWaveRowAt(
                         child,
                         localX - cLeft + child.scrollX,

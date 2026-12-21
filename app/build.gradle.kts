@@ -21,8 +21,8 @@ android {
         applicationId = "com.darkeio.studypulse"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "14.9"
+        versionCode = 15
+        versionName = "15.0"
     }
 
     buildTypes {

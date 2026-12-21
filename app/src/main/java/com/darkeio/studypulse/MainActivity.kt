@@ -12611,8 +12611,9 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            // 1c. Shared Music Playlist Deep-Link (novapulse://playlist?id=... OR https://getnovapulse.vercel.app/?playlist=...)
+            // 1c. Shared Music Playlist Deep-Link (novapulse://playlist?id=... OR https://getnovapulse.vercel.app/?pl=... / ?playlist=...)
             val plCodeParam = incomingData.getQueryParameter("playlist")
+                ?: incomingData.getQueryParameter("pl")
                 ?: if (scheme == "novapulse" && host == "playlist") incomingData.getQueryParameter("id") else null
             if (!plCodeParam.isNullOrBlank()) {
                 intent.data = null
@@ -12621,8 +12622,9 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            // 2. Live Music Room Invite Link (strictly requires room scheme/path/query so PYQ links never collide!)
-            val hasRoomQuery = !incomingData.getQueryParameter("room").isNullOrBlank()
+            // 2. Live Music Room Invite Link (supports ?r=CODE and ?room=CODE, zero collision with PYQ!)
+            val hasRoomQuery = !incomingData.getQueryParameter("room").isNullOrBlank() ||
+                !incomingData.getQueryParameter("r").isNullOrBlank()
             val isRoomLink = (scheme == "novapulse" && host == "room") ||
                 (host == "novapulse.app" && path.startsWith("/room/")) ||
                 ((host == "getnovapulse.vercel.app" || host == "darkeio6307.github.io") && hasRoomQuery)

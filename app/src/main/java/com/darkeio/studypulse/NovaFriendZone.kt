@@ -2,6 +2,7 @@ package com.darkeio.studypulse
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Dialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -19,6 +20,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -35,6 +37,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.Window
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.EditorInfo
@@ -2585,31 +2589,282 @@ object NovaFriendZone {
         }
 
         fun launchCreateStoryFlow(onPostedRefresh: () -> Unit) {
-            val cur = NovaMusicEngine.currentTrack
-            val recents = PrefsManager(activity).getRecentTracks().filterNot { it.isLocal }
-            val candidates = LinkedHashMap<String, NovaTrack>()
-            if (cur != null && !cur.isLocal) candidates[cur.id] = cur
-            recents.take(8).forEach { candidates[it.id] = it }
-            val list = candidates.values.toList()
-            if (list.isEmpty()) {
-                Toast.makeText(activity, "Play any online song first, then create your custom Music Story!", Toast.LENGTH_LONG).show()
-                return
-            }
-            if (list.size == 1) {
-                NovaLiveHub.openSongShareAndStoryStudio(activity, list.first(), initialMode = "STORY") { onPostedRefresh() }
-                return
-            }
-            val labels = list.mapIndexed { idx, t ->
-                val tag = if (idx == 0 && cur?.id == t.id) " (Now Playing)" else ""
-                "${t.title} — ${t.artist}$tag"
-            }.toTypedArray()
-            AlertDialog.Builder(activity)
-                .setTitle("Pick Song for Your 24H Story")
-                .setItems(labels) { _, which ->
-                    NovaLiveHub.openSongShareAndStoryStudio(activity, list[which], initialMode = "STORY") { onPostedRefresh() }
+            val (allowed, limitMsg) = NovaPremiumSystem.canPostStoryToday(activity)
+            if (!allowed) {
+                NovaPremiumSystem.showUpgradePromptDialog(
+                    activity = activity,
+                    featureTitle = "Daily Music Story Limit",
+                    reason = limitMsg,
+                    recommendedTier = NovaPremiumSystem.TIER_PRO
+                ) {
+                    NovaPremiumSystem.openPremiumPlansDialog(activity)
                 }
-                .setNegativeButton("Cancel", null)
-                .show()
+                return
+            }
+
+            val prefsLocal = PrefsManager(activity)
+            val curTrack = NovaMusicEngine.currentTrack
+            val baseMap = LinkedHashMap<String, NovaTrack>()
+            if (curTrack != null && !curTrack.isLocal) baseMap[curTrack.id] = curTrack
+            prefsLocal.getRecentTracks().filterNot { it.isLocal }.take(14).forEach { baseMap.putIfAbsent(it.id, it) }
+            prefsLocal.getLikedTracks().filterNot { it.isLocal }.take(10).forEach { baseMap.putIfAbsent(it.id, it) }
+            val baseList = baseMap.values.toList()
+
+            val dlg = Dialog(activity)
+            dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val sheetH = (screenH * 0.80f).toInt()
+            val sheet = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(GLASS_TOP, GLASS_BOT)
+                ).apply {
+                    val r = dp(28).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), Color.parseColor("#3EFFFFFF"))
+                }
+                setPadding(dp(16), dp(10), dp(16), dp(16))
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sheetH)
+            }
+
+            // Drag handle pill
+            sheet.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(4)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10)
+                }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+            })
+
+            // Header Row: Title + Quota Chip + Close Button
+            val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val hCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            hCol.addView(TextView(activity).apply {
+                text = "Pick a Song for Story"
+                setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
+            })
+            hCol.addView(TextView(activity).apply {
+                text = "${NovaPremiumSystem.getStoryQuotaLabel(activity)} • Auto best-hook audio"
+                setTextColor(Color.parseColor("#D4AF37")); textSize = 10.8f; setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(2), 0, 0)
+            })
+            val btnClosePick = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SOLID_CARD_2); setStroke(dp(1), Color.parseColor("#2AFFFFFF")) }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                    setImageDrawable(glyph("close", Color.WHITE))
+                })
+                setOnClickListener { dlg.dismiss() }
+            }
+            spring(btnClosePick, 0.88f)
+            headRow.addView(hCol); headRow.addView(btnClosePick)
+            sheet.addView(headRow)
+
+            // Live Song Search Bar inside Picker Sheet (search ANY song online OR pick recent/liked!)
+            val searchRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(15).toFloat()
+                    setColor(SOLID_BG)
+                    setStroke(dp(1), Color.parseColor("#30FFFFFF"))
+                }
+                setPadding(dp(12), dp(2), dp(8), dp(2))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                    topMargin = dp(12); bottomMargin = dp(10)
+                }
+            }
+            searchRow.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(9) }
+                setImageDrawable(glyph("search", GREEN))
+            })
+            val etSongQ = EditText(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                background = null
+                hint = "Search any song or pick below..."
+                setHintTextColor(Color.parseColor("#6D7485"))
+                setTextColor(Color.WHITE); textSize = 13.5f; setSingleLine(true)
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+            }
+            val btnClearSongQ = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22FFFFFF")) }
+                visibility = View.GONE
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
+                    setImageDrawable(glyph("close", Color.WHITE))
+                })
+                setOnClickListener { etSongQ.setText("") }
+            }
+            searchRow.addView(etSongQ); searchRow.addView(btnClearSongQ)
+            sheet.addView(searchRow)
+
+            val tvSectionLbl = TextView(activity).apply {
+                text = "RECENT & NOW PLAYING"
+                setTextColor(SUB); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+                setPadding(dp(2), 0, 0, dp(8))
+            }
+            sheet.addView(tvSectionLbl)
+
+            val listScroll = ScrollView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            }
+            val listCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(10)) }
+            listScroll.addView(listCol)
+            sheet.addView(listScroll)
+
+            fun renderSongRows(tracks: List<NovaTrack>, sectionTitle: String) {
+                tvSectionLbl.text = sectionTitle
+                listCol.removeAllViews()
+                if (tracks.isEmpty()) {
+                    listCol.addView(TextView(activity).apply {
+                        text = "No songs found yet — type a song name above to search!"
+                        setTextColor(SUB); textSize = 12.5f; gravity = Gravity.CENTER
+                        setPadding(dp(12), dp(26), dp(12), dp(26))
+                    })
+                    return
+                }
+                for (t in tracks) {
+                    val isNow = curTrack?.id == t.id
+                    val card = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(16).toFloat()
+                            setColor(if (isNow) Color.parseColor("#1D1ED760") else SOLID_CARD)
+                            setStroke(dp(1), Color.parseColor(if (isNow) "#551ED760" else "#18FFFFFF"))
+                        }
+                        setPadding(dp(9), dp(9), dp(10), dp(9))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(8)
+                        }
+                        setOnClickListener {
+                            dlg.dismiss()
+                            NovaLiveHub.openSongShareAndStoryStudio(activity, t, initialMode = "STORY") { onPostedRefresh() }
+                        }
+                    }
+                    spring(card, 0.96f)
+
+                    // Rounded Album Artwork Photo
+                    val ivArt = ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(12) }
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        outlineProvider = roundOut(11)
+                        clipToOutline = true
+                    }
+                    try {
+                        val cachedArt = NovaMusicEngine.getCachedArtPath(activity, t)
+                        val src: Any = when {
+                            !cachedArt.isNullOrBlank() && java.io.File(cachedArt).exists() -> java.io.File(cachedArt)
+                            !t.artworkUrl.isNullOrBlank() -> t.artworkUrl
+                            else -> R.drawable.img_music_cover_default
+                        }
+                        Glide.with(activity).load(src).override(120, 120)
+                            .format(DecodeFormat.PREFER_RGB_565).diskCacheStrategy(DiskCacheStrategy.RESOURCE)
+                            .dontAnimate().centerCrop().error(R.drawable.img_music_cover_default).into(ivArt)
+                    } catch (_: Throwable) { ivArt.setImageResource(R.drawable.img_music_cover_default) }
+
+                    // Song Title + Artist + NOW PLAYING badge
+                    val infoCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+                    }
+                    val titleRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    titleRow.addView(TextView(activity).apply {
+                        text = t.title
+                        setTextColor(if (isNow) GREEN else Color.WHITE)
+                        textSize = 14.2f; setTypeface(null, Typeface.BOLD)
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    if (isNow) {
+                        titleRow.addView(TextView(activity).apply {
+                            text = "PLAYING"
+                            setTextColor(Color.BLACK); textSize = 8.4f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
+                            background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(GREEN) }
+                            setPadding(dp(6), dp(2), dp(6), dp(2))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6) }
+                        })
+                    }
+                    infoCol.addView(titleRow)
+                    infoCol.addView(TextView(activity).apply {
+                        text = t.artist.ifBlank { "NovaMusic" }
+                        setTextColor(SUB); textSize = 11.4f
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, dp(3), 0, 0)
+                    })
+
+                    // Crisp Circular '+' Add Button on Right Side!
+                    val btnPlusAdd = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(if (isNow) GREEN else Color.parseColor("#241ED760"))
+                            setStroke(dp(1), if (isNow) GREEN else Color.parseColor("#661ED760"))
+                        }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                            setImageDrawable(glyph("plus", if (isNow) Color.BLACK else GREEN))
+                        })
+                        setOnClickListener {
+                            dlg.dismiss()
+                            NovaLiveHub.openSongShareAndStoryStudio(activity, t, initialMode = "STORY") { onPostedRefresh() }
+                        }
+                    }
+                    spring(btnPlusAdd, 0.86f)
+
+                    card.addView(ivArt); card.addView(infoCol); card.addView(btnPlusAdd)
+                    listCol.addView(card)
+                }
+            }
+
+            var songSearchTask: Runnable? = null
+            etSongQ.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                    val q = s?.toString()?.trim().orEmpty()
+                    btnClearSongQ.visibility = if (q.isEmpty()) View.GONE else View.VISIBLE
+                    songSearchTask?.let { mainHandler.removeCallbacks(it) }
+                    if (q.isEmpty()) {
+                        renderSongRows(baseList, "RECENT & NOW PLAYING (${baseList.size})")
+                        return
+                    }
+                    val localMatch = baseList.filter {
+                        it.title.contains(q, ignoreCase = true) || it.artist.contains(q, ignoreCase = true)
+                    }
+                    if (localMatch.isNotEmpty()) {
+                        renderSongRows(localMatch, "MATCHING RECENT • SEARCHING MORE...")
+                    } else {
+                        tvSectionLbl.text = "SEARCHING \"$q\"..."
+                    }
+                    val runSearch = Runnable {
+                        NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, 1) { res ->
+                            if (!dlg.isShowing || etSongQ.text.toString().trim() != q) return@searchOnlineJioSaavnPaged
+                            val clean = res.filterNot { it.isLocal }.take(16)
+                            renderSongRows(clean, "SEARCH RESULTS (${clean.size})")
+                        }
+                    }
+                    songSearchTask = runSearch
+                    mainHandler.postDelayed(runSearch, 340L)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+
+            renderSongRows(baseList, "RECENT & NOW PLAYING (${baseList.size})")
+            dlg.setOnDismissListener { songSearchTask?.let { mainHandler.removeCallbacks(it) } }
+            dlg.setContentView(sheet)
+            dlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, sheetH)
+                setDimAmount(0.72f)
+            }
+            dlg.show()
+            sheet.translationY = dp(240).toFloat()
+            sheet.alpha = 0f
+            sheet.animate().translationY(0f).alpha(1f).setDuration(210L).setInterpolator(DecelerateInterpolator()).start()
         }
 
         fun openStoryViewerFor(list: List<NovaLiveHub.MusicStoryItem>, onRefresh: () -> Unit) {

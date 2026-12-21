@@ -141,9 +141,14 @@ class NovaSpotifyMusicUi(
 
     private lateinit var pageHome: FrameLayout
     private lateinit var pageHomeScroll: TactileWaveScrollView
-    private lateinit var pullRefreshOrb: NovaPullRefreshOrbView
+    private lateinit var headerAvatarRing: NovaAvatarRefreshRingLayout
+    private lateinit var tvHomeBrandTitle: TextView
     private var isHomeRefreshing = false
+    private var refreshStartedAtMs = 0L
+    private var currentBrandTitleMode = "BRAND"
     private var pullRefreshSafetyRunnable: Runnable? = null
+    private var pullRefreshFinishDelayRunnable: Runnable? = null
+    private var brandTitleResetRunnable: Runnable? = null
     private var blockedSubFilter = "ALL"
     private lateinit var pageSearch: FrameLayout
     private lateinit var pageSearchScroll: ScrollView
@@ -994,6 +999,10 @@ class NovaSpotifyMusicUi(
     fun destroy() {
         stopAndReleaseVoiceRecognizer()
         mainHandler.removeCallbacks(progressTicker)
+        pullRefreshSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
+        pullRefreshFinishDelayRunnable?.let { mainHandler.removeCallbacks(it) }
+        brandTitleResetRunnable?.let { mainHandler.removeCallbacks(it) }
+        if (::headerAvatarRing.isInitialized) headerAvatarRing.setRefreshing(false)
         NovaSpotifyTasteEngine.removeUiListener(tasteListener)
         NovaMusicEngine.removeListener(playbackListener)
         NovaFriendZone.removeBadgeListener(friendBadgeListener)
@@ -1044,33 +1053,29 @@ class NovaSpotifyMusicUi(
         }
         btnHomeBack = btnBack
 
-        val avatarRing = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(SP_CARD_2)
-                setStroke(dp(2), SP_GREEN)
-            }
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+        headerAvatarRing = NovaAvatarRefreshRingLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
             setOnClickListener { switchSubPage(4) }
         }
+        val avatarRing = headerAvatarRing
         ivHeaderAvatar = ImageView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             scaleType = ImageView.ScaleType.CENTER_CROP
+            cameraDistance = 8000f * d
         }
         clipCircle(ivHeaderAvatar)
         avatarRing.addView(ivHeaderAvatar)
 
-        val brandSpan = SpannableString("NovaMusic").apply {
-            setSpan(ForegroundColorSpan(Color.WHITE), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(ForegroundColorSpan(SP_GREEN), 4, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        val tvBrand = TextView(activity).apply {
-            text = brandSpan
+        tvHomeBrandTitle = TextView(activity).apply {
+            text = buildBrandTitleSpan()
             textSize = 20.5f
             setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val tvBrand = tvHomeBrandTitle
 
         val btnTastePill = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
@@ -1513,36 +1518,17 @@ class NovaSpotifyMusicUi(
         applySmoothSpring(tvFeedLoader, 0.96f)
         sv.addView(homeContent)
 
-        pullRefreshOrb = NovaPullRefreshOrbView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                topMargin = topSafe + dp(6)
-            }
-            visibility = View.GONE
-            alpha = 0f
-            scaleX = 0.55f
-            scaleY = 0.55f
-            translationY = -dp(36).toFloat()
-        }
-
         sv.enablePullToRefresh(
-            thresholdPx = dp(74).toFloat(),
+            thresholdPx = dp(72).toFloat(),
             onPull = { progress, ready ->
                 if (!isHomeRefreshing) {
-                    if (progress > 0.04f) {
-                        if (pullRefreshOrb.visibility != View.VISIBLE) pullRefreshOrb.visibility = View.VISIBLE
-                        pullRefreshOrb.animate().cancel()
-                        pullRefreshOrb.setPullState(progress, ready)
-                        pullRefreshOrb.alpha = (progress * 1.4f).coerceIn(0f, 1f)
-                        val sc = 0.62f + 0.38f * progress.coerceIn(0f, 1f)
-                        pullRefreshOrb.scaleX = sc
-                        pullRefreshOrb.scaleY = sc
-                        pullRefreshOrb.translationY = (-dp(28) + dp(46) * progress.coerceIn(0f, 1.25f))
-                    } else if (pullRefreshOrb.visibility == View.VISIBLE) {
-                        pullRefreshOrb.visibility = View.GONE
+                    if (progress > 0.06f) {
+                        brandTitleResetRunnable?.let { mainHandler.removeCallbacks(it) }
+                        headerAvatarRing.setPullState(progress, ready)
+                        animateHomeBrandTitle(if (ready) "RELEASE" else "PULL")
+                    } else {
+                        headerAvatarRing.resetToIdle()
+                        animateHomeBrandTitle("BRAND")
                     }
                 }
             },
@@ -1550,34 +1536,101 @@ class NovaSpotifyMusicUi(
                 triggerHomePullRefresh()
             },
             onCancelPull = {
-                if (!isHomeRefreshing && pullRefreshOrb.visibility == View.VISIBLE) {
-                    pullRefreshOrb.animate().cancel()
-                    pullRefreshOrb.animate()
-                        .alpha(0f).scaleX(0.55f).scaleY(0.55f).translationY(-dp(32).toFloat())
-                        .setDuration(190L)
-                        .setInterpolator(DecelerateInterpolator())
-                        .withEndAction { if (!isHomeRefreshing) pullRefreshOrb.visibility = View.GONE }
-                        .start()
+                if (!isHomeRefreshing) {
+                    headerAvatarRing.resetToIdle()
+                    animateHomeBrandTitle("BRAND")
                 }
             }
         )
 
         homeWrap.addView(sv)
-        homeWrap.addView(pullRefreshOrb)
         return homeWrap
+    }
+
+    private fun buildBrandTitleSpan(): SpannableString {
+        return SpannableString("NovaMusic").apply {
+            setSpan(ForegroundColorSpan(Color.WHITE), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(SP_GREEN), 4, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun animateHomeBrandTitle(mode: String) {
+        if (!::tvHomeBrandTitle.isInitialized) return
+        if (currentBrandTitleMode == mode) return
+        currentBrandTitleMode = mode
+
+        val nextText: CharSequence = when (mode) {
+            "PULL" -> SpannableString("Pull to refresh").apply {
+                setSpan(ForegroundColorSpan(Color.parseColor("#CBD5E1")), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            "RELEASE" -> SpannableString("Release to refresh").apply {
+                setSpan(ForegroundColorSpan(Color.parseColor("#BAE6FD")), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            "REFRESHING" -> SpannableString("Refreshing...").apply {
+                setSpan(ForegroundColorSpan(Color.parseColor("#BAE6FD")), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            "REFRESHED" -> SpannableString("Refreshed").apply {
+                setSpan(ForegroundColorSpan(SP_GREEN), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            else -> buildBrandTitleSpan()
+        }
+
+        tvHomeBrandTitle.animate().cancel()
+        tvHomeBrandTitle.animate()
+            .alpha(0f)
+            .translationY(-dp(6).toFloat())
+            .setDuration(95L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                tvHomeBrandTitle.text = nextText
+                tvHomeBrandTitle.translationY = dp(6).toFloat()
+                tvHomeBrandTitle.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(155L)
+                    .setInterpolator(DecelerateInterpolator(1.4f))
+                    .start()
+            }
+            .start()
+    }
+
+    private fun playPfpCoinFlipOnce() {
+        if (!::ivHeaderAvatar.isInitialized) return
+        ivHeaderAvatar.cameraDistance = 8000f * d
+        ivHeaderAvatar.animate().cancel()
+        ivHeaderAvatar.rotationY = 0f
+        ivHeaderAvatar.animate()
+            .rotationY(360f)
+            .setDuration(580L)
+            .setInterpolator(DecelerateInterpolator(1.35f))
+            .withEndAction {
+                ivHeaderAvatar.rotationY = 0f
+            }
+            .start()
+        headerAvatarRing.animate().cancel()
+        headerAvatarRing.animate()
+            .scaleX(1.10f).scaleY(1.10f)
+            .setDuration(160L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                headerAvatarRing.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(220L)
+                    .setInterpolator(OvershootInterpolator(1.6f))
+                    .start()
+            }
+            .start()
     }
 
     private fun triggerHomePullRefresh() {
         if (isHomeRefreshing) return
         isHomeRefreshing = true
-        pullRefreshOrb.visibility = View.VISIBLE
-        pullRefreshOrb.setRefreshing(true)
-        pullRefreshOrb.animate().cancel()
-        pullRefreshOrb.animate()
-            .alpha(1f).scaleX(1f).scaleY(1f).translationY(dp(12).toFloat())
-            .setDuration(180L)
-            .setInterpolator(OvershootInterpolator(1.3f))
-            .start()
+        refreshStartedAtMs = System.currentTimeMillis()
+        brandTitleResetRunnable?.let { mainHandler.removeCallbacks(it) }
+        pullRefreshFinishDelayRunnable?.let { mainHandler.removeCallbacks(it) }
+
+        headerAvatarRing.setRefreshing(true)
+        animateHomeBrandTitle("REFRESHING")
 
         NovaSpotifyTasteEngine.bumpRefreshSalt()
         NovaSpotifyTasteEngine.syncUserTasteFromCloud(activity, force = true)
@@ -1597,18 +1650,38 @@ class NovaSpotifyMusicUi(
         pullRefreshSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
         pullRefreshSafetyRunnable = null
         if (!isHomeRefreshing) return
+
+        val elapsed = System.currentTimeMillis() - refreshStartedAtMs
+        val minSpinMs = 720L
+        if (elapsed < minSpinMs) {
+            pullRefreshFinishDelayRunnable?.let { mainHandler.removeCallbacks(it) }
+            val delayed = Runnable { completeHomePullRefreshNow() }
+            pullRefreshFinishDelayRunnable = delayed
+            mainHandler.postDelayed(delayed, minSpinMs - elapsed)
+        } else {
+            completeHomePullRefreshNow()
+        }
+    }
+
+    private fun completeHomePullRefreshNow() {
+        pullRefreshFinishDelayRunnable = null
+        if (!isHomeRefreshing) return
         isHomeRefreshing = false
-        if (!::pullRefreshOrb.isInitialized) return
-        pullRefreshOrb.setRefreshing(false)
-        pullRefreshOrb.animate().cancel()
-        pullRefreshOrb.animate()
-            .alpha(0f).scaleX(0.55f).scaleY(0.55f).translationY(-dp(36).toFloat())
-            .setDuration(220L)
-            .setInterpolator(DecelerateInterpolator())
-            .withEndAction {
-                pullRefreshOrb.visibility = View.GONE
+        if (!::headerAvatarRing.isInitialized) return
+
+        headerAvatarRing.setRefreshing(false)
+        animateHomeBrandTitle("REFRESHED")
+        playPfpCoinFlipOnce()
+        headerAvatarRing.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+
+        brandTitleResetRunnable?.let { mainHandler.removeCallbacks(it) }
+        val resetTitle = Runnable {
+            if (!isHomeRefreshing) {
+                animateHomeBrandTitle("BRAND")
             }
-            .start()
+        }
+        brandTitleResetRunnable = resetTitle
+        mainHandler.postDelayed(resetTitle, 1250L)
     }
 
     private fun styleHomeChips() {
@@ -9167,196 +9240,168 @@ class NovaSpotifyMusicUi(
         }
     }
 
-    // ================= CUSTOM 144HZ ANIMATED PULL-TO-REFRESH ORB (VINYL DISC + SOUNDWAVE PULSE) =================
+    // ================= CUSTOM 144HZ PFP SPINNING RING BORDER (ZERO IDLE DRAIN!) =================
 
-    private inner class NovaPullRefreshOrbView(ctx: Context) : LinearLayout(ctx) {
-        private val iconView: RefreshPulseIconView
-        private val labelTv: TextView
-        private val cardBg: GradientDrawable
+    private inner class NovaAvatarRefreshRingLayout(ctx: Context) : FrameLayout(ctx) {
+        private var pullProgress = 0f
+        private var pullReady = false
+        private var isPulling = false
+        private var refreshing = false
+        private var spinAngle = 0f
+        private var spinAnim: ValueAnimator? = null
+
+        private val ringRect = RectF()
+        private val sweepMatrix = Matrix()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = SP_CARD_2
+        }
+        private val idleRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (2.1f * d).coerceAtLeast(3.0f)
+            color = SP_GREEN
+        }
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (2.2f * d).coerceAtLeast(3.0f)
+            color = Color.argb(46, 255, 255, 255)
+        }
+        private val pullArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = (2.4f * d).coerceAtLeast(3.2f)
+            color = Color.parseColor("#BAE6FD")
+        }
+        private val spinShader = SweepGradient(
+            0f,
+            0f,
+            intArrayOf(
+                Color.parseColor("#181ED760"),
+                Color.parseColor("#1ED760"),
+                Color.parseColor("#BAE6FD"),
+                Color.WHITE,
+                Color.parseColor("#1ED760"),
+                Color.parseColor("#181ED760")
+            ),
+            floatArrayOf(0.0f, 0.25f, 0.55f, 0.72f, 0.88f, 1.0f)
+        )
+        private val spinRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = (2.5f * d).coerceAtLeast(3.4f)
+            shader = spinShader
+        }
 
         init {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            cardBg = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#F2141926"), Color.parseColor("#F50C1018"))
-            ).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), Color.parseColor("#551ED760"))
-            }
-            background = cardBg
-            elevation = dp(10).toFloat()
-            setPadding(dp(10), dp(7), dp(14), dp(7))
-
-            iconView = RefreshPulseIconView(ctx).apply {
-                layoutParams = LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(9) }
-            }
-            labelTv = TextView(ctx).apply {
-                text = "Pull to refresh"
-                setTextColor(Color.WHITE)
-                textSize = 11.8f
-                setTypeface(null, Typeface.BOLD)
-                letterSpacing = 0.03f
-            }
-            addView(iconView)
-            addView(labelTv)
+            setWillNotDraw(false)
         }
 
         fun setPullState(progress: Float, ready: Boolean) {
-            iconView.setPullProgress(progress, ready)
-            labelTv.text = if (ready) "Release for fresh mix" else "Pull to refresh"
-            labelTv.setTextColor(if (ready) SP_GREEN else Color.parseColor("#E2E8F0"))
-            cardBg.setStroke(dp(1), if (ready) SP_GREEN else Color.parseColor("#447DD3FC"))
+            if (refreshing) return
+            val wasReady = pullReady
+            isPulling = true
+            pullProgress = progress.coerceIn(0f, 1.35f)
+            pullReady = ready
+            pullArcPaint.color = if (ready) SP_GREEN else Color.parseColor("#BAE6FD")
+            if (ready && !wasReady) {
+                animate().cancel()
+                animate().scaleX(1.09f).scaleY(1.09f).setDuration(110L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .withEndAction {
+                        animate().scaleX(1f).scaleY(1f).setDuration(160L)
+                            .setInterpolator(OvershootInterpolator(1.6f)).start()
+                    }.start()
+            }
+            postInvalidateOnAnimation()
+        }
+
+        fun resetToIdle() {
+            if (refreshing) return
+            if (!isPulling && pullProgress == 0f) return
+            isPulling = false
+            pullProgress = 0f
+            pullReady = false
+            postInvalidateOnAnimation()
         }
 
         fun setRefreshing(active: Boolean) {
-            iconView.setRefreshing(active)
+            refreshing = active
+            isPulling = false
+            pullProgress = 0f
+            pullReady = false
             if (active) {
-                labelTv.text = "Refreshing mix..."
-                labelTv.setTextColor(SP_GREEN)
-                cardBg.setStroke(dp(1), SP_GREEN)
+                startSpin()
+            } else {
+                stopSpin()
+            }
+            postInvalidateOnAnimation()
+        }
+
+        private fun startSpin() {
+            if (spinAnim != null || !isAttachedToWindow) return
+            spinAnim = ValueAnimator.ofFloat(0f, 360f).apply {
+                duration = 780L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener { a ->
+                    spinAngle = a.animatedValue as Float
+                    postInvalidateOnAnimation()
+                }
+                start()
             }
         }
 
-        private inner class RefreshPulseIconView(c: Context) : View(c) {
-            private var pullProgress = 0f
-            private var isReady = false
-            private var refreshing = false
-            private var spinPhase = 0f
-            private var anim: ValueAnimator? = null
+        private fun stopSpin() {
+            spinAnim?.cancel()
+            spinAnim = null
+        }
 
-            private val ringTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = dp(2).toFloat()
-                color = Color.argb(44, 255, 255, 255)
-            }
-            private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeWidth = dp(2).toFloat() * 1.15f
-                color = Color.parseColor("#7DD3FC")
-            }
-            private val discFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = Color.parseColor("#1D2333")
-            }
-            private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = Color.WHITE
-            }
-            private val noteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                strokeWidth = dp(2).toFloat() * 0.9f
-                color = Color.WHITE
-            }
-            private val arcRect = RectF()
-            private val barRect = RectF()
-            private val notePath = Path()
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (refreshing) startSpin()
+        }
 
-            fun setPullProgress(progress: Float, ready: Boolean) {
-                if (refreshing) return
-                pullProgress = progress.coerceIn(0f, 1.35f)
-                isReady = ready
-                arcPaint.color = if (ready) SP_GREEN else Color.parseColor("#7DD3FC")
-                invalidate()
-            }
+        override fun onDetachedFromWindow() {
+            stopSpin()
+            super.onDetachedFromWindow()
+        }
 
-            fun setRefreshing(active: Boolean) {
-                refreshing = active
-                if (active) {
-                    arcPaint.color = SP_GREEN
-                    startSpin()
-                } else {
-                    stopSpin()
+        override fun onDraw(canvas: Canvas) {
+            val s = minOf(width, height).toFloat()
+            if (s > 4f) {
+                canvas.drawCircle(width * 0.5f, height * 0.5f, s * 0.5f - idleRingPaint.strokeWidth * 0.5f, fillPaint)
+            }
+            super.onDraw(canvas)
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val s = minOf(w, h)
+            if (s <= 4f) return
+
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val inset = spinRingPaint.strokeWidth * 0.52f
+            val r = (s * 0.5f) - inset
+            ringRect.set(cx - r, cy - r, cx + r, cy + r)
+
+            when {
+                refreshing -> {
+                    canvas.drawCircle(cx, cy, r, trackPaint)
+                    sweepMatrix.setRotate(spinAngle, 0f, 0f)
+                    sweepMatrix.postTranslate(cx, cy)
+                    spinShader.setLocalMatrix(sweepMatrix)
+                    canvas.drawCircle(cx, cy, r, spinRingPaint)
                 }
-                invalidate()
-            }
-
-            private fun startSpin() {
-                if (anim != null || !isAttachedToWindow) return
-                anim = ValueAnimator.ofFloat(0f, 360f).apply {
-                    duration = 880L
-                    repeatCount = ValueAnimator.INFINITE
-                    interpolator = LinearInterpolator()
-                    addUpdateListener { a ->
-                        spinPhase = a.animatedValue as Float
-                        postInvalidateOnAnimation()
-                    }
-                    start()
-                }
-            }
-
-            private fun stopSpin() {
-                anim?.cancel()
-                anim = null
-            }
-
-            override fun onAttachedToWindow() {
-                super.onAttachedToWindow()
-                if (refreshing) startSpin()
-            }
-
-            override fun onDetachedFromWindow() {
-                stopSpin()
-                super.onDetachedFromWindow()
-            }
-
-            override fun onDraw(canvas: Canvas) {
-                val w = width.toFloat()
-                val h = height.toFloat()
-                val s = minOf(w, h)
-                if (s <= 4f) return
-                val cx = w * 0.5f
-                val cy = h * 0.5f
-                val pad = dp(2).toFloat() * 1.25f
-                val r = (s * 0.5f) - pad
-
-                canvas.drawCircle(cx, cy, r - dp(2).toFloat(), discFill)
-                canvas.drawCircle(cx, cy, r, ringTrack)
-                arcRect.set(cx - r, cy - r, cx + r, cy + r)
-
-                if (refreshing) {
-                    // Spinning dual emerald-sky orbital arc + live dancing equalizer bars inside!
-                    val wave = kotlin.math.sin(Math.toRadians((spinPhase * 2f).toDouble())).toFloat()
-                    canvas.drawArc(arcRect, spinPhase - 90f, 175f + wave * 35f, false, arcPaint)
-
-                    val barW = s * 0.095f
-                    val gap = s * 0.065f
-                    val totalW = barW * 3f + gap * 2f
-                    val startX = cx - totalW * 0.5f
-                    val maxH = s * 0.40f
-                    glyphPaint.color = SP_GREEN
-                    for (i in 0..2) {
-                        val f = 0.38f + 0.62f * kotlin.math.abs(kotlin.math.sin(Math.toRadians((spinPhase * 1.8f + i * 58f).toDouble()))).toFloat()
-                        val bh = (maxH * f).coerceAtLeast(barW)
-                        val x = startX + i * (barW + gap)
-                        barRect.set(x, cy - bh * 0.5f, x + barW, cy + bh * 0.5f)
-                        canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, glyphPaint)
-                    }
-                } else {
-                    // Interactive pull arc sweep + rotating music note vinyl icon!
+                isPulling -> {
+                    canvas.drawCircle(cx, cy, r, trackPaint)
                     val sweep = (pullProgress.coerceIn(0f, 1f) * 355f)
-                    canvas.drawArc(arcRect, -90f + pullProgress * 60f, sweep, false, arcPaint)
-
-                    canvas.save()
-                    canvas.rotate(pullProgress * 300f, cx, cy)
-                    val sc = s / 28f
-                    canvas.translate(cx - 12f * sc, cy - 12f * sc)
-                    canvas.scale(sc, sc)
-                    val fg = if (isReady) SP_GREEN else Color.WHITE
-                    noteStroke.color = fg
-                    glyphPaint.color = fg
-                    notePath.reset()
-                    notePath.moveTo(9.8f, 16.0f)
-                    notePath.lineTo(9.8f, 7.6f)
-                    notePath.lineTo(17.2f, 6.0f)
-                    notePath.lineTo(17.2f, 14.2f)
-                    canvas.drawPath(notePath, noteStroke)
-                    canvas.drawCircle(8.0f, 16.2f, 2.0f, glyphPaint)
-                    canvas.drawCircle(15.4f, 14.4f, 2.0f, glyphPaint)
-                    canvas.restore()
+                    canvas.drawArc(ringRect, -90f + pullProgress * 220f, sweep, false, pullArcPaint)
+                }
+                else -> {
+                    canvas.drawCircle(cx, cy, r, idleRingPaint)
                 }
             }
         }

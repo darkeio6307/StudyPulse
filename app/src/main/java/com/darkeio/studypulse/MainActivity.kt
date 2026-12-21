@@ -1507,6 +1507,7 @@ class MainActivity : AppCompatActivity() {
             NovaPremiumSystem.bindActiveActivity(this)
             NovaPremiumSystem.startPaymentWatchers(this)
             NovaPremiumSystem.syncFromCloud(this)
+            NovaPremiumSystem.checkAndShowPendingGiftCard(this)
             if (NovaPremiumSystem.isAdminUser()) {
                 NovaPremiumSystem.refreshPaymentsNow(this)
             }

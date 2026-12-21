@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <script>
-    // novapulse_instant_app_jump — 0ms pre-paint direct launch into NovaPulse Android App (skips HTML screen!)
+    // novapulse_instant_app_jump — 0ms pre-paint direct launch into NovaPulse Android App (skips HTML screen if installed!)
     (function () {
       try {
         if (!/Android/i.test(navigator.userAgent || "")) return;
@@ -36,30 +36,34 @@
       } catch (e) {}
     })();
   </script>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#040814" />
-  <title>NovaPulse — Official NovaStore &amp; APK Download</title>
-  <meta name="description" content="Download NovaPulse for Android — UP Board Class 12 PYQ Bank, 120Hz HD PDF Reader, Formula Hub, 12 Liquid-Glass Widgets & Ad-Free Music Studio by Mohammad Arshad (@Dark_eio)." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='108' y2='108' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%230D2144'/%3E%3Cstop offset='1' stop-color='%23050C1C'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='108' height='108' rx='26' fill='url(%23g)'/%3E%3Ccircle cx='54' cy='54' r='31' fill='none' stroke='%2338BDF8' stroke-width='4'/%3E%3Cpath d='M31 56H40L46 41L54 70L62 47L67 56H77' fill='none' stroke='%23FFFFFF' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#080A0F" />
+  <title>NovaPulse — Official Obsidian Store &amp; APK</title>
+  <meta name="description" content="Download NovaPulse for Android — UP Board Class 12 PYQ Bank, 120Hz HD PDF Reader, 36 Free Liquid-Glass Widgets & Ad-Free NovaMusic Studio by Mohammad Arshad (@Dark_eio)." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='108' y2='108' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%230EA5E9'/%3E%3Cstop offset='1' stop-color='%230369A1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='108' height='108' rx='28' fill='url(%23g)'/%3E%3Cpath d='M33 77V31L75 77V49' fill='none' stroke='%23FFFFFF' stroke-width='11' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='75' cy='31' r='7.5' fill='%23E0F2FE'/%3E%3C/svg%3E" />
   <style>
     :root {
-      --bg: #040814;
-      --surface: rgba(11, 23, 46, 0.78);
-      --surface-hi: rgba(15, 31, 62, 0.88);
-      --border: rgba(148, 163, 184, 0.16);
-      --border-hi: rgba(56, 189, 248, 0.42);
-      --cyan: #38bdf8;
-      --cyan-soft: #7dd3fc;
-      --blue: #2563eb;
-      --gold: #fde047;
-      --amber: #f59e0b;
-      --green: #34d399;
-      --pink: #f472b6;
-      --violet: #a78bfa;
-      --red: #ef4444;
-      --text: #f8fafc;
-      --sub: #cbd5e1;
-      --muted: #94a3b8;
+      --bg: #080A0F;
+      --card: #11141D;
+      --card-2: #161A26;
+      --card-hi: #1A1F2E;
+      --line: rgba(255, 255, 255, 0.08);
+      --line-hi: rgba(255, 255, 255, 0.14);
+      --gold: #D4AF37;
+      --gold-soft: #F3D98B;
+      --gold-line: rgba(212, 175, 55, 0.34);
+      --sky: #BAE6FD;
+      --sky-deep: #38BDF8;
+      --emerald: #1ED760;
+      --rose: #FB7185;
+      --violet: #C4B5FD;
+      --text: #F8FAFC;
+      --sub: #CBD5E1;
+      --muted: #8E98AE;
+      --r-xl: 26px;
+      --r-lg: 20px;
+      --r-md: 15px;
+      --r-sm: 11px;
     }
 
     * {
@@ -69,647 +73,155 @@
       -webkit-tap-highlight-color: transparent;
     }
 
-    html { scroll-behavior: smooth; }
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+    }
 
+    /* Pure Static Multi-Radial Obsidian Backdrop -> 0% GPU Blur Lag, Locked 144Hz Scroll! */
     body {
       min-height: 100vh;
-      background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Inter, sans-serif;
-      overflow-x: hidden;
       line-height: 1.5;
+      overflow-x: hidden;
       -webkit-font-smoothing: antialiased;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(620px 340px at 14% 0%, rgba(56, 189, 248, 0.11), transparent 70%),
+        radial-gradient(520px 320px at 88% 8%, rgba(212, 175, 55, 0.10), transparent 72%),
+        radial-gradient(480px 340px at 50% 96%, rgba(30, 215, 96, 0.06), transparent 75%);
+      background-attachment: fixed;
     }
 
-    /* ================= ANIMATED LIQUID-GLASS AURORA BACKDROP ================= */
-    .aura-wrap {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      overflow: hidden;
-      pointer-events: none;
-      background: linear-gradient(180deg, #030714 0%, #061026 52%, #030714 100%);
-    }
+    a { color: inherit; }
 
-    .orb {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(72px);
-      opacity: 0.45;
-      will-change: transform;
-    }
-
-    .orb-1 {
-      width: 360px;
-      height: 360px;
-      top: -110px;
-      left: -80px;
-      background: radial-gradient(circle, rgba(56, 189, 248, 0.72), transparent 70%);
-      animation: floatOrb1 14s ease-in-out infinite alternate;
-    }
-
-    .orb-2 {
-      width: 320px;
-      height: 320px;
-      top: 12%;
-      right: -110px;
-      background: radial-gradient(circle, rgba(99, 102, 241, 0.65), transparent 70%);
-      animation: floatOrb2 17s ease-in-out infinite alternate;
-    }
-
-    .orb-3 {
-      width: 280px;
-      height: 280px;
-      bottom: -80px;
-      left: 32%;
-      background: radial-gradient(circle, rgba(253, 224, 71, 0.34), transparent 70%);
-      animation: floatOrb3 19s ease-in-out infinite alternate;
-    }
-
-    @keyframes floatOrb1 {
-      0% { transform: translate3d(0, 0, 0) scale(1); }
-      100% { transform: translate3d(55px, 38px, 0) scale(1.14); }
-    }
-
-    @keyframes floatOrb2 {
-      0% { transform: translate3d(0, 0, 0) scale(1); }
-      100% { transform: translate3d(-48px, 52px, 0) scale(1.1); }
-    }
-
-    @keyframes floatOrb3 {
-      0% { transform: translate3d(0, 0, 0) scale(1); }
-      100% { transform: translate3d(-40px, -45px, 0) scale(1.16); }
-    }
-
-    /* Sticky Top Store Bar */
-    .topbar {
+    /* ================= FLOATING SMOKED-GLASS TOP CAPSULE (MIRRORS NOVAPULSE APP HEADER) ================= */
+    .top-dock {
       position: sticky;
       top: 0;
-      z-index: 50;
-      background: rgba(4, 8, 20, 0.78);
-      backdrop-filter: blur(22px);
-      -webkit-backdrop-filter: blur(22px);
-      border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+      z-index: 60;
+      padding: 10px 14px 12px;
+      background: linear-gradient(180deg, rgba(8, 10, 15, 0.94) 0%, rgba(8, 10, 15, 0.62) 68%, transparent 100%);
+      pointer-events: none;
     }
 
-    .topbar-inner {
-      max-width: 820px;
+    .top-capsule {
+      pointer-events: auto;
+      max-width: 780px;
       margin: 0 auto;
-      padding: 11px 16px;
+      height: 54px;
+      padding: 0 10px 0 12px;
+      border-radius: 28px;
+      background: rgba(17, 20, 29, 0.92);
+      border: 1px solid var(--gold-line);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
     }
 
-    .store-brand {
+    .brand-link {
       display: inline-flex;
       align-items: center;
-      gap: 9px;
+      gap: 10px;
       text-decoration: none;
-      color: #fff;
+      min-width: 0;
+    }
+
+    .brand-emblem {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1px solid rgba(186, 230, 253, 0.35);
+    }
+
+    .brand-name {
+      font-size: 16.5px;
       font-weight: 800;
-      font-size: 16px;
-      letter-spacing: -0.2px;
+      letter-spacing: -0.02em;
+      color: #fff;
+      white-space: nowrap;
     }
 
-    .store-brand span { color: var(--cyan); }
+    .brand-name span { color: var(--sky); }
 
-    .store-badge-ico {
-      width: 30px;
-      height: 30px;
-      border-radius: 9px;
-      background: linear-gradient(135deg, #102a56, #060f23);
-      border: 1px solid rgba(56, 189, 248, 0.48);
-      display: grid;
-      place-items: center;
-      box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
-    }
-
-    .top-actions {
+    .top-right {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
+      flex-shrink: 0;
     }
 
-    .ver-pill {
+    .live-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 5px 11px;
+      height: 30px;
+      padding: 0 11px;
       border-radius: 999px;
-      background: rgba(14, 34, 68, 0.80);
-      border: 1px solid rgba(56, 189, 248, 0.36);
+      background: rgba(30, 215, 96, 0.11);
+      border: 1px solid rgba(30, 215, 96, 0.32);
       font-size: 11px;
       font-weight: 700;
-      color: var(--cyan-soft);
+      color: #A7F3D0;
       white-space: nowrap;
     }
 
     .live-dot {
-      width: 7px;
-      height: 7px;
+      width: 6.5px;
+      height: 6.5px;
       border-radius: 50%;
-      background: var(--green);
-      box-shadow: 0 0 8px var(--green);
-      animation: pulseDot 2s ease-in-out infinite;
+      background: var(--emerald);
+      flex-shrink: 0;
     }
 
-    @keyframes pulseDot {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.35); opacity: 0.65; }
-    }
-
-    .icon-btn {
+    .circle-btn {
       width: 34px;
       height: 34px;
       border-radius: 50%;
       background: rgba(255, 255, 255, 0.06);
-      border: 1px solid var(--border);
+      border: 1px solid var(--line-hi);
       color: var(--sub);
       display: grid;
       place-items: center;
       cursor: pointer;
-      transition: background 0.16s ease, transform 0.12s ease, color 0.16s ease;
+      transition: transform 0.12s ease, background 0.15s ease, color 0.15s ease;
     }
 
-    .icon-btn:active { transform: scale(0.90); }
-    .icon-btn:hover { background: rgba(56, 189, 248, 0.18); color: #fff; }
+    .circle-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+    .circle-btn:active { transform: scale(0.90); }
 
-    /* Main Container */
+    /* ================= MAIN CONTAINER ================= */
     .shell {
-      position: relative;
-      z-index: 1;
-      max-width: 820px;
+      max-width: 780px;
       margin: 0 auto;
-      padding: 18px 16px 60px;
+      padding: 4px 14px 56px;
     }
 
-    /* Smooth Scroll-Reveal Animation */
-    .reveal {
-      opacity: 0;
-      transform: translateY(20px);
-      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    .reveal.in-view {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    /* ================= VIEW 0: DEDICATED SHARED PDF / ROOM PAGE (COMPLETELY SEPARATE UI!) ================= */
-    .shared-page {
-      max-width: 560px;
-      margin: 6px auto 0;
-      animation: fadeSlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    .shared-stage-card {
-      position: relative;
-      overflow: hidden;
-      background: linear-gradient(160deg, rgba(16, 36, 74, 0.90) 0%, rgba(6, 14, 32, 0.96) 100%);
-      border: 1px solid rgba(56, 189, 248, 0.44);
-      border-radius: 30px;
-      padding: 28px 20px 24px;
-      text-align: center;
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      box-shadow: 0 26px 64px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-      margin-bottom: 16px;
-    }
-
-    .shared-stage-card::before {
-      content: "";
-      position: absolute;
-      inset: 0 0 auto 0;
-      height: 2.5px;
-      background: linear-gradient(90deg, transparent, #ef4444, #fde047, #38bdf8, transparent);
-      opacity: 0.85;
-    }
-
-    .shared-stage-card.room-theme::before {
-      background: linear-gradient(90deg, transparent, #f472b6, #a78bfa, #38bdf8, transparent);
-    }
-
-    .shared-doc-emblem {
-      position: relative;
-      width: 92px;
-      height: 92px;
-      margin: 0 auto 18px;
-      border-radius: 26px;
-      background: linear-gradient(145deg, #ef4444 0%, #991b1b 100%);
-      border: 1.5px solid rgba(254, 202, 202, 0.65);
-      display: grid;
-      place-items: center;
-      box-shadow: 0 18px 38px rgba(239, 68, 68, 0.34);
-      animation: iconFloat 4s ease-in-out infinite;
-    }
-
-    .shared-doc-emblem::before {
-      content: "";
-      position: absolute;
-      inset: -10px;
-      border-radius: 34px;
-      border: 2px solid rgba(253, 224, 71, 0.42);
-      animation: dlPulseRing 2.4s ease-out infinite;
-    }
-
-    .shared-doc-emblem.room {
-      background: linear-gradient(145deg, #ec4899 0%, #6366f1 100%);
-      border-color: rgba(249, 168, 212, 0.72);
-      box-shadow: 0 18px 38px rgba(236, 72, 153, 0.34);
-    }
-
-    .shared-doc-emblem.song {
-      width: 146px;
-      height: 146px;
-      border-radius: 28px;
-      overflow: hidden;
-      background: linear-gradient(145deg, #1ed760 0%, #0b3d1d 100%);
-      border-color: rgba(30, 215, 96, 0.78);
-      box-shadow: 0 22px 46px rgba(30, 215, 96, 0.28);
-    }
-
-    .shared-doc-emblem.song img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
-
-    .shared-stage-card.song-theme::before {
-      background: linear-gradient(90deg, transparent, #1ed760, #d4af37, #38bdf8, transparent);
-    }
-
-    .shared-doc-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 5px 13px;
-      border-radius: 999px;
-      background: rgba(253, 224, 71, 0.14);
-      border: 1px solid rgba(253, 224, 71, 0.38);
-      color: var(--gold);
-      font-size: 10.5px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      margin-bottom: 12px;
-    }
-
-    .shared-stage-title {
-      font-size: clamp(22px, 5.5vw, 28px);
-      font-weight: 850;
-      color: #fff;
-      line-height: 1.2;
-      letter-spacing: -0.02em;
-      word-break: break-word;
-    }
-
-    .shared-stage-sub {
-      font-size: 13.5px;
-      color: var(--sub);
-      max-width: 420px;
-      margin: 8px auto 16px;
-      line-height: 1.55;
-    }
-
-    .shared-pills-row {
-      display: flex;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 7px;
-      margin-bottom: 22px;
-    }
-
-    .shared-pill {
-      padding: 4px 11px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(148, 163, 184, 0.20);
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--cyan-soft);
-    }
-
-    .shared-cta-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 11px;
-      max-width: 400px;
-      margin: 0 auto;
-    }
-
-    .shared-copy-link-btn {
-      margin-top: 14px;
-      background: transparent;
-      border: none;
-      color: var(--muted);
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
-      border-radius: 999px;
-      transition: color 0.15s ease, background 0.15s ease;
-    }
-
-    .shared-copy-link-btn:hover {
-      color: var(--cyan-soft);
-      background: rgba(56, 189, 248, 0.10);
-    }
-
-    /* App Promo Mini-Banner inside Shared View (clicks straight to Store Page!) */
-    .shared-app-promo {
-      display: flex;
-      align-items: center;
-      gap: 13px;
-      padding: 14px 16px;
-      border-radius: 22px;
-      background: var(--surface);
-      border: 1px solid rgba(56, 189, 248, 0.30);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      cursor: pointer;
-      transition: transform 0.16s ease, border-color 0.16s ease;
-      margin-bottom: 16px;
-    }
-
-    .shared-app-promo:hover {
-      border-color: rgba(56, 189, 248, 0.62);
-      transform: translateY(-2px);
-    }
-
-    .shared-app-promo:active { transform: scale(0.98); }
-
-    .promo-mini-icon {
-      width: 48px;
-      height: 48px;
-      border-radius: 14px;
-      overflow: hidden;
-      flex-shrink: 0;
-      border: 1px solid rgba(186, 230, 253, 0.42);
-    }
-
-    .promo-text { flex: 1; min-width: 0; }
-    .promo-text strong { display: block; font-size: 14px; color: #fff; font-weight: 800; }
-    .promo-text small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-
-    .promo-get-pill {
-      padding: 7px 14px;
-      border-radius: 999px;
-      background: linear-gradient(100deg, #38bdf8, #2563eb);
-      color: #fff;
-      font-size: 12px;
-      font-weight: 800;
-      white-space: nowrap;
-    }
-
-    /* ================= VIEW 1: STORE LISTING PAGE ================= */
-    .app-header-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 28px;
-      padding: 20px;
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      box-shadow: 0 22px 52px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-      margin-bottom: 18px;
-      position: relative;
-      overflow: hidden;
-    }
-
-    .app-header-card::before {
-      content: "";
-      position: absolute;
-      inset: 0 0 auto 0;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--cyan), var(--gold), transparent);
-      opacity: 0.7;
-    }
-
-    .app-top-row {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-    }
-
-    .app-icon-box {
-      position: relative;
-      width: 82px;
-      height: 82px;
-      border-radius: 23px;
-      overflow: hidden;
-      flex-shrink: 0;
-      border: 1.5px solid rgba(186, 230, 253, 0.48);
-      box-shadow: 0 14px 32px rgba(56, 189, 248, 0.28);
-      background: #050c1c;
-      animation: iconFloat 4.2s ease-in-out infinite;
-    }
-
-    .app-icon-box::after {
-      content: "";
-      position: absolute;
-      top: -60%;
-      left: -80%;
-      width: 60%;
-      height: 220%;
-      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
-      transform: rotate(25deg);
-      animation: sheenSweep 4.8s ease-in-out infinite;
-    }
-
-    @keyframes iconFloat {
-      0%, 100% { transform: translateY(0); }
-      50% { transform: translateY(-4px); }
-    }
-
-    @keyframes sheenSweep {
-      0%, 62% { left: -80%; }
-      100% { left: 145%; }
-    }
-
-    .pulse-wave-path {
-      stroke-dasharray: 140;
-      stroke-dashoffset: 0;
-      animation: ecgFlow 3.4s ease-in-out infinite;
-    }
-
-    @keyframes ecgFlow {
-      0%, 100% { stroke-dashoffset: 0; opacity: 1; }
-      50% { stroke-dashoffset: 16; opacity: 0.88; }
-    }
-
-    @media (min-width: 560px) {
-      .app-icon-box { width: 94px; height: 94px; border-radius: 25px; }
-    }
-
-    .app-meta { flex: 1; min-width: 0; }
-
-    .app-name {
-      font-size: clamp(23px, 5vw, 29px);
-      font-weight: 850;
-      letter-spacing: -0.02em;
-      line-height: 1.12;
-      color: #fff;
-    }
-
-    .app-dev {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--cyan-soft);
-      margin-top: 3px;
-    }
-
-    .app-mini-tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 8px;
-    }
-
-    .micro-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 3px 9px;
-      border-radius: 999px;
-      font-size: 10.5px;
-      font-weight: 700;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(148, 163, 184, 0.18);
-      color: var(--sub);
-    }
-
-    .micro-pill.green {
-      background: rgba(52, 211, 153, 0.12);
-      border-color: rgba(52, 211, 153, 0.34);
-      color: var(--green);
-    }
-
-    /* Store Horizontal Metrics Strip */
-    .stats-strip {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      margin: 18px 0;
-      padding: 12px 4px;
-      border-top: 1px solid rgba(148, 163, 184, 0.14);
-      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-    }
-
-    .stat-col {
-      text-align: center;
-      padding: 2px 6px;
-      position: relative;
-    }
-
-    .stat-col:not(:last-child)::after {
-      content: "";
-      position: absolute;
-      right: 0;
-      top: 18%;
-      height: 64%;
-      width: 1px;
-      background: rgba(148, 163, 184, 0.16);
-    }
-
-    .stat-val {
-      font-size: 13.5px;
-      font-weight: 800;
-      color: #fff;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
-    }
-
-    .stat-lbl {
-      display: block;
-      font-size: 10.5px;
-      color: var(--muted);
-      margin-top: 2px;
-    }
-
-    /* Buttons with Shimmer & Spring */
-    .action-bar {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-    }
-
-    .btn {
-      position: relative;
-      overflow: hidden;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 13.5px 20px;
-      border-radius: 17px;
-      font-size: 14.5px;
-      font-weight: 800;
-      text-decoration: none;
-      cursor: pointer;
-      border: none;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
-    }
-
-    .btn:active { transform: scale(0.96); }
-
-    .btn-install {
-      flex: 1;
-      background: linear-gradient(100deg, #38bdf8 0%, #2563eb 100%);
-      color: #fff;
-      border: 1px solid rgba(186, 230, 253, 0.58);
-      box-shadow: 0 12px 28px rgba(37, 99, 235, 0.42);
-    }
-
-    .btn-install::after,
-    .btn-gold::after {
-      content: "";
-      position: absolute;
-      top: -40%;
-      left: -65%;
-      width: 45%;
-      height: 180%;
-      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.30), transparent);
-      transform: skewX(-24deg);
-      animation: btnShine 3.8s ease-in-out infinite;
-    }
-
-    @keyframes btnShine {
-      0%, 66% { left: -65%; }
-      100% { left: 135%; }
-    }
-
-    .btn-gold {
-      background: linear-gradient(100deg, #fde047 0%, #f59e0b 100%);
-      color: #030917;
-      border: 1px solid rgba(254, 240, 138, 0.72);
-      box-shadow: 0 10px 26px rgba(245, 158, 11, 0.30);
-    }
-
-    .btn-outline {
-      background: rgba(15, 29, 58, 0.85);
-      color: var(--sub);
-      border: 1px solid rgba(148, 163, 184, 0.25);
-    }
-
-    /* Section Block */
-    .store-section {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 24px;
+    /* ================= SHARED CARD BASE ================= */
+    .glass-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--r-xl);
       padding: 18px;
-      margin-bottom: 16px;
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.26);
+      margin-bottom: 14px;
     }
 
-    .sec-top {
+    .glass-card.gold-rim {
+      border-color: var(--gold-line);
+      background: linear-gradient(165deg, #161A26 0%, #11141D 58%, #0E1118 100%);
+    }
+
+    .perf-section {
+      content-visibility: auto;
+      contain-intrinsic-size: 280px;
+    }
+
+    .sec-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -717,59 +229,303 @@
       margin-bottom: 14px;
     }
 
-    .sec-top h2 {
-      font-size: 16.5px;
+    .sec-head h2 {
+      font-size: 15.5px;
       font-weight: 800;
       color: #fff;
       letter-spacing: -0.01em;
     }
 
-    .sec-sub {
-      font-size: 11.5px;
-      color: var(--cyan-soft);
+    .sec-kicker {
+      font-size: 11px;
       font-weight: 700;
+      color: var(--gold-soft);
       white-space: nowrap;
     }
 
-    /* ================= PREVIEW PHOTOS CAROUSEL (UNCROPPED 9:16 FIT + CLEAN LIGHTBOX) ================= */
+    /* ================= BUTTONS ================= */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 46px;
+      padding: 0 18px;
+      border-radius: 16px;
+      font-size: 14px;
+      font-weight: 800;
+      text-decoration: none;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:active { transform: scale(0.96); }
+
+    .btn-gold {
+      background: linear-gradient(100deg, #F3D98B 0%, #D4AF37 100%);
+      color: #090B11;
+      border-color: rgba(255, 245, 200, 0.55);
+    }
+
+    .btn-emerald {
+      background: var(--emerald);
+      color: #080A0F;
+    }
+
+    .btn-sky {
+      background: linear-gradient(100deg, #E0F2FE 0%, #BAE6FD 100%);
+      color: #090B11;
+    }
+
+    .btn-ghost {
+      background: var(--card-2);
+      color: var(--text);
+      border-color: var(--line-hi);
+    }
+
+    .btn-ghost:hover { border-color: var(--gold-line); }
+
+    /* ================= STORE HERO CARD ================= */
+    .hero-top {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+    }
+
+    .app-icon-lg {
+      width: 78px;
+      height: 78px;
+      border-radius: 22px;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1.5px solid rgba(186, 230, 253, 0.45);
+      box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
+    }
+
+    @media (min-width: 560px) {
+      .app-icon-lg { width: 88px; height: 88px; border-radius: 24px; }
+    }
+
+    .hero-meta { flex: 1; min-width: 0; }
+
+    .hero-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .hero-name {
+      font-size: clamp(22px, 5.2vw, 28px);
+      font-weight: 850;
+      letter-spacing: -0.025em;
+      line-height: 1.12;
+      color: #fff;
+    }
+
+    .hero-name span { color: var(--sky); }
+
+    .verified-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: rgba(212, 175, 55, 0.14);
+      border: 1px solid var(--gold-line);
+      color: var(--gold-soft);
+      font-size: 9.8px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .hero-dev {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    .hero-dev strong { color: var(--sub); font-weight: 700; }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 9px;
+    }
+
+    .mini-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--line);
+      color: var(--sub);
+    }
+
+    .mini-tag.mint {
+      background: rgba(30, 215, 96, 0.11);
+      border-color: rgba(30, 215, 96, 0.28);
+      color: #A7F3D0;
+    }
+
+    .mini-tag.sky {
+      background: rgba(186, 230, 253, 0.10);
+      border-color: rgba(186, 230, 253, 0.24);
+      color: var(--sky);
+    }
+
+    /* 4-Cell Obsidian Metrics Strip */
+    .metrics-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin: 16px 0;
+    }
+
+    .metric-cell {
+      background: rgba(8, 10, 15, 0.65);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 10px 6px;
+      text-align: center;
+    }
+
+    .metric-val {
+      font-size: 13.2px;
+      font-weight: 800;
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    .metric-lbl {
+      display: block;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .cta-row {
+      display: flex;
+      gap: 9px;
+      align-items: center;
+    }
+
+    .cta-row .btn-primary-dl { flex: 1; }
+
+    .quick-links-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .quick-pill {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--line);
+      font-size: 11.8px;
+      font-weight: 700;
+      color: var(--sub);
+      text-decoration: none;
+      transition: border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .quick-pill:hover { border-color: var(--line-hi); color: #fff; }
+    .quick-pill:active { transform: scale(0.96); }
+
+    /* ================= 2x2 BENTO HIGHLIGHTS GRID ================= */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .bento-tile {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--r-lg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .bento-ico {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+    }
+
+    .bento-tile h3 {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1.25;
+    }
+
+    .bento-tile p {
+      font-size: 11.4px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    /* ================= APP PREVIEWS RAIL (ZERO CROP + LIGHTBOX) ================= */
     .shots-rail {
       display: flex;
-      gap: 12px;
+      gap: 11px;
       overflow-x: auto;
       scroll-snap-type: x mandatory;
-      padding: 2px 2px 8px;
+      padding: 2px 2px 6px;
       scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
     }
 
     .shots-rail::-webkit-scrollbar { display: none; }
 
     .phone-shot {
       scroll-snap-align: start;
-      flex: 0 0 202px;
-      height: 360px;
-      border-radius: 24px;
-      background: #040814;
-      border: 1.5px solid rgba(148, 163, 184, 0.22);
+      flex: 0 0 192px;
+      height: 342px;
+      border-radius: 22px;
+      background: #090B11;
+      border: 1px solid var(--line-hi);
       position: relative;
       overflow: hidden;
       cursor: pointer;
-      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
+      transition: transform 0.16s ease, border-color 0.16s ease;
     }
 
-    .phone-shot:hover {
-      border-color: rgba(56, 189, 248, 0.62);
-      transform: translateY(-4px) scale(1.015);
-      box-shadow: 0 16px 32px rgba(0, 0, 0, 0.45), 0 0 22px rgba(56, 189, 248, 0.16);
-    }
+    .phone-shot:hover { border-color: var(--gold-line); }
+    .phone-shot:active { transform: scale(0.97); }
 
-    /* Real Screenshot Photo Layer — object-fit: contain ensures 0% text cropping on AI 9:16 previews! */
     .shot-photo {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       object-fit: contain;
-      background: #040814;
+      background: #090B11;
       z-index: 2;
       display: none;
     }
@@ -777,36 +533,33 @@
     .phone-shot.has-photo .shot-photo { display: block; }
     .phone-shot.has-photo .shot-fallback { display: none; }
 
-    /* Clean subtle zoom pill at bottom-right so it NEVER blocks headline text at the top! */
     .shot-zoom-badge {
       position: absolute;
-      bottom: 10px;
-      right: 10px;
+      bottom: 9px;
+      right: 9px;
       z-index: 4;
       width: 26px;
       height: 26px;
       border-radius: 50%;
-      background: rgba(4, 10, 24, 0.65);
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      color: #e2e8f0;
-      font-size: 11px;
+      background: rgba(8, 10, 15, 0.80);
+      border: 1px solid var(--line-hi);
+      color: #E2E8F0;
       display: grid;
       place-items: center;
-      backdrop-filter: blur(8px);
     }
 
     .shot-fallback {
       height: 100%;
-      padding: 12px;
-      background: linear-gradient(160deg, #0d2144 0%, #050c1d 100%);
+      padding: 13px;
+      background: linear-gradient(165deg, #161A26 0%, #0B0D14 100%);
       display: flex;
       flex-direction: column;
       justify-content: space-between;
     }
 
     .shot-notch {
-      width: 44px;
-      height: 5px;
+      width: 38px;
+      height: 4px;
       border-radius: 99px;
       background: rgba(255, 255, 255, 0.18);
       margin: 0 auto 10px;
@@ -823,56 +576,34 @@
       margin-bottom: 6px;
     }
 
-    .shot-title {
-      font-size: 14px;
-      font-weight: 800;
-      color: #fff;
-      line-height: 1.2;
-    }
-
-    .shot-desc {
-      font-size: 11px;
-      color: var(--muted);
-      margin-top: 3px;
-    }
+    .shot-title { font-size: 13.8px; font-weight: 800; color: #fff; line-height: 1.2; }
+    .shot-desc { font-size: 10.8px; color: var(--muted); margin-top: 3px; }
 
     .shot-mock {
       margin-top: 10px;
       flex: 1;
-      border-radius: 15px;
-      background: rgba(4, 10, 24, 0.88);
-      border: 1px solid rgba(56, 189, 248, 0.24);
-      padding: 10px;
+      border-radius: 14px;
+      background: #0B0D14;
+      border: 1px solid var(--line);
+      padding: 9px;
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 6px;
       justify-content: center;
     }
 
-    .mock-bar {
+    .mock-row {
       height: 24px;
       border-radius: 8px;
-      background: rgba(56, 189, 248, 0.13);
-      border: 1px solid rgba(56, 189, 248, 0.22);
+      background: var(--card);
+      border: 1px solid var(--line);
       display: flex;
       align-items: center;
       justify-content: space-between;
       padding: 0 8px;
       font-size: 9.5px;
       font-weight: 700;
-      color: #e2e8f0;
-    }
-
-    .mock-pill-gold {
-      background: rgba(253, 224, 71, 0.16);
-      border-color: rgba(253, 224, 71, 0.34);
-      color: var(--gold);
-    }
-
-    .mock-pill-pink {
-      background: rgba(244, 114, 182, 0.16);
-      border-color: rgba(244, 114, 182, 0.34);
-      color: #fbcfe8;
+      color: var(--sub);
     }
 
     .shot-dots {
@@ -886,86 +617,21 @@
       width: 6px;
       height: 6px;
       border-radius: 99px;
-      background: rgba(148, 163, 184, 0.35);
-      transition: all 0.22s ease;
+      background: rgba(148, 163, 184, 0.30);
+      transition: width 0.2s ease, background 0.2s ease;
     }
 
     .shot-dot.active {
       width: 20px;
-      background: var(--cyan);
+      background: var(--gold);
     }
 
-    /* Fullscreen Preview Lightbox Modal */
-    .lightbox {
-      position: fixed;
-      inset: 0;
-      z-index: 120;
-      background: rgba(2, 6, 16, 0.90);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 18px;
-      animation: fadeIn 0.2s ease;
-    }
-
-    @keyframes fadeIn {
-      from { opacity: 0; }
-      to { opacity: 1; }
-    }
-
-    .lightbox-card {
-      width: 100%;
-      max-width: 370px;
-      border-radius: 28px;
-      background: linear-gradient(160deg, #0d2144, #050c1d);
-      border: 1px solid rgba(56, 189, 248, 0.5);
-      overflow: hidden;
-      box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65);
-      animation: zoomSpring 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-
-    @keyframes zoomSpring {
-      from { transform: scale(0.90); opacity: 0; }
-      to { transform: scale(1); opacity: 1; }
-    }
-
-    .lightbox-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 14px 16px;
-      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-    }
-
-    .lightbox-body {
-      padding: 16px;
-      text-align: center;
-    }
-
-    .lightbox-img {
-      width: 100%;
-      max-height: 62vh;
-      object-fit: contain;
-      border-radius: 16px;
-      border: 1px solid rgba(56, 189, 248, 0.26);
-      display: none;
-    }
-
-    .lightbox-nav {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 0 16px 16px;
-    }
-
-    /* ================= WHAT'S NEW & LAST UPDATE ================= */
-    .update-meta-strip {
+    /* ================= WHAT'S NEW ================= */
+    .upd-meta {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 13px;
+      gap: 7px;
+      margin-bottom: 12px;
     }
 
     .upd-chip {
@@ -974,17 +640,16 @@
       gap: 5px;
       padding: 4px 10px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: 10.8px;
       font-weight: 700;
-      background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      color: var(--cyan-soft);
+      background: var(--card-2);
+      border: 1px solid var(--line);
+      color: var(--sky);
     }
 
     .upd-chip.gold {
-      background: rgba(253, 224, 71, 0.12);
-      border-color: rgba(253, 224, 71, 0.32);
-      color: var(--gold);
+      border-color: var(--gold-line);
+      color: var(--gold-soft);
     }
 
     .notes-list {
@@ -994,9 +659,9 @@
     }
 
     .notes-list li {
-      font-size: 13px;
+      font-size: 12.8px;
       color: var(--sub);
-      padding-left: 18px;
+      padding-left: 16px;
       position: relative;
     }
 
@@ -1005,57 +670,96 @@
       position: absolute;
       left: 0;
       top: 8px;
-      width: 7px;
-      height: 7px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
-      background: linear-gradient(135deg, var(--cyan), var(--gold));
+      background: var(--gold);
     }
 
-    /* About & Tags */
-    .about-text {
-      font-size: 13.5px;
-      color: var(--sub);
-      line-height: 1.62;
-    }
-
-    .tag-cloud {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 7px;
-      margin-top: 14px;
-    }
-
-    .cat-chip {
-      padding: 6px 12px;
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--border);
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--sub);
-    }
-
-    /* Data Safety Grid */
-    .safety-grid {
+    /* ================= PRIVACY, CREATOR & SPECS ================= */
+    .two-col-grid {
       display: grid;
       gap: 10px;
     }
 
-    @media (min-width: 600px) {
-      .safety-grid { grid-template-columns: repeat(2, 1fr); }
+    @media (min-width: 560px) {
+      .two-col-grid { grid-template-columns: repeat(2, 1fr); }
     }
 
-    .safety-item {
+    .sub-tile {
       display: flex;
       align-items: flex-start;
       gap: 11px;
       padding: 12px;
-      border-radius: 16px;
-      background: rgba(4, 10, 24, 0.65);
-      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: var(--r-md);
+      background: var(--card-2);
+      border: 1px solid var(--line);
     }
 
-    .safety-ico {
+    .sub-tile h4 { font-size: 13px; font-weight: 800; color: #fff; }
+    .sub-tile p { font-size: 11.4px; color: var(--muted); margin-top: 2px; }
+
+    .dev-head {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      padding-bottom: 14px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .dev-avatar {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: var(--card-2);
+      border: 1.5px solid var(--gold);
+      display: grid;
+      place-items: center;
+      font-weight: 900;
+      font-size: 17px;
+      color: var(--gold-soft);
+      flex-shrink: 0;
+    }
+
+    .dev-title-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .dev-title-row h3 { font-size: 15.5px; font-weight: 800; color: #fff; }
+
+    .handle-pill {
+      font-size: 10.5px;
+      font-weight: 800;
+      color: var(--gold-soft);
+      background: rgba(212, 175, 55, 0.12);
+      border: 1px solid var(--gold-line);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .dev-bio { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.48; }
+
+    .contact-stack { display: grid; gap: 8px; }
+
+    .contact-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 10px 12px;
+      border-radius: var(--r-md);
+      background: var(--card-2);
+      border: 1px solid var(--line);
+      text-decoration: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .contact-row:hover { border-color: var(--line-hi); }
+
+    .contact-ico {
       width: 34px;
       height: 34px;
       border-radius: 10px;
@@ -1064,371 +768,426 @@
       flex-shrink: 0;
     }
 
-    .safety-item h4 { font-size: 13px; font-weight: 800; color: #fff; }
-    .safety-item p { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-
-    /* ================= ABOUT THE DEVELOPER & CONTACT SECTION ================= */
-    .dev-hero {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding-bottom: 14px;
-      margin-bottom: 14px;
-      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
-    }
-
-    .dev-avatar {
-      width: 58px;
-      height: 58px;
-      border-radius: 50%;
-      padding: 2.5px;
-      background: linear-gradient(135deg, var(--cyan), #818cf8, var(--gold));
-      flex-shrink: 0;
-      box-shadow: 0 0 20px rgba(56, 189, 248, 0.25);
-    }
-
-    .dev-avatar-inner {
-      width: 100%;
-      height: 100%;
-      border-radius: 50%;
-      background: linear-gradient(145deg, #102a56, #060f23);
-      display: grid;
-      place-items: center;
-      font-weight: 900;
-      font-size: 20px;
-      color: var(--gold);
-      letter-spacing: -0.5px;
-    }
-
-    .dev-name-row {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 7px;
-    }
-
-    .dev-name-row h3 {
-      font-size: 16px;
-      font-weight: 800;
-      color: #fff;
-    }
-
-    .dev-handle-badge {
-      font-size: 10.5px;
-      font-weight: 800;
-      color: var(--cyan-soft);
-      background: rgba(56, 189, 248, 0.14);
-      border: 1px solid rgba(56, 189, 248, 0.32);
-      padding: 2px 8px;
-      border-radius: 999px;
-    }
-
-    .dev-bio {
-      font-size: 12.5px;
-      color: var(--muted);
-      margin-top: 4px;
-      line-height: 1.48;
-    }
-
-    .contact-list {
-      display: grid;
-      gap: 9px;
-    }
-
-    .contact-row {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 11px 13px;
-      border-radius: 16px;
-      background: rgba(4, 10, 24, 0.68);
-      border: 1px solid rgba(148, 163, 184, 0.15);
-      text-decoration: none;
-      color: inherit;
-      transition: border-color 0.18s ease, transform 0.14s ease, background 0.18s ease;
-    }
-
-    .contact-row:hover {
-      border-color: rgba(56, 189, 248, 0.45);
-      background: rgba(11, 25, 52, 0.85);
-      transform: translateX(2px);
-    }
-
-    .contact-ico {
-      width: 36px;
-      height: 36px;
-      border-radius: 11px;
-      display: grid;
-      place-items: center;
-      flex-shrink: 0;
-    }
-
     .contact-text { flex: 1; min-width: 0; }
-    .contact-text small { display: block; font-size: 10.5px; color: var(--muted); }
+    .contact-text small { display: block; font-size: 10.2px; color: var(--muted); }
     .contact-text strong {
       display: block;
-      font-size: 13px;
+      font-size: 12.6px;
       color: #fff;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
-    .mini-copy-btn {
+    .copy-chip {
       padding: 6px 11px;
       border-radius: 10px;
-      background: rgba(56, 189, 248, 0.14);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      color: var(--cyan-soft);
+      background: rgba(212, 175, 55, 0.14);
+      border: 1px solid var(--gold-line);
+      color: var(--gold-soft);
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 800;
       cursor: pointer;
     }
 
-    /* App Info Grid */
     .info-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
+      gap: 8px;
     }
 
-    @media (min-width: 600px) {
+    @media (min-width: 560px) {
       .info-grid { grid-template-columns: repeat(3, 1fr); }
     }
 
     .info-cell {
-      padding: 11px 12px;
-      border-radius: 14px;
-      background: rgba(4, 10, 24, 0.62);
-      border: 1px solid rgba(148, 163, 184, 0.12);
+      padding: 10px 12px;
+      border-radius: 13px;
+      background: var(--card-2);
+      border: 1px solid var(--line);
     }
 
-    .info-cell small { display: block; font-size: 10.5px; color: var(--muted); }
-    .info-cell strong { display: block; font-size: 13px; color: #fff; margin-top: 2px; }
+    .info-cell small { display: block; font-size: 10px; color: var(--muted); }
+    .info-cell strong { display: block; font-size: 12.6px; color: #fff; margin-top: 2px; word-break: break-word; }
 
-    /* ================= VIEW 2: DEDICATED DOWNLOAD & INSTALL PAGE ================= */
-    .download-page { animation: fadeSlideIn 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
-
-    @keyframes fadeSlideIn {
-      from { opacity: 0; transform: translateY(14px); }
-      to { opacity: 1; transform: translateY(0); }
+    /* ================= SHARED LINK FALLBACK VIEW (CLEAN OBSIDIAN STAGE) ================= */
+    .shared-wrap {
+      max-width: 520px;
+      margin: 4px auto 0;
     }
 
+    .shared-card {
+      background: linear-gradient(165deg, #161A26 0%, #11141D 60%, #0C0E15 100%);
+      border: 1px solid var(--gold-line);
+      border-radius: 28px;
+      padding: 26px 20px 22px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+
+    .shared-emblem {
+      width: 96px;
+      height: 96px;
+      margin: 0 auto 16px;
+      border-radius: 24px;
+      background: linear-gradient(145deg, #1ED760, #0D5C2B);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+
+    .shared-emblem.song { width: 136px; height: 136px; border-radius: 26px; }
+    .shared-emblem.pyq { background: linear-gradient(145deg, #EF4444, #991B1B); }
+    .shared-emblem.room { background: linear-gradient(145deg, #EC4899, #6366F1); }
+    .shared-emblem img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    .shared-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(212, 175, 55, 0.13);
+      border: 1px solid var(--gold-line);
+      color: var(--gold-soft);
+      font-size: 10.2px;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      margin-bottom: 11px;
+    }
+
+    .shared-title {
+      font-size: clamp(20px, 5.2vw, 26px);
+      font-weight: 850;
+      color: #fff;
+      line-height: 1.2;
+      word-break: break-word;
+    }
+
+    .shared-sub {
+      font-size: 13px;
+      color: var(--muted);
+      max-width: 390px;
+      margin: 8px auto 15px;
+    }
+
+    .shared-pills {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 20px;
+    }
+
+    .shared-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--card-2);
+      border: 1px solid var(--line);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--sub);
+    }
+
+    .cta-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 370px;
+      margin: 0 auto;
+    }
+
+    .copy-link-ghost {
+      margin-top: 13px;
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+
+    .copy-link-ghost:hover { color: #fff; background: rgba(255, 255, 255, 0.06); }
+
+    .promo-strip {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 13px 14px;
+      border-radius: var(--r-lg);
+      background: var(--card);
+      border: 1px solid var(--line-hi);
+      cursor: pointer;
+      margin-bottom: 14px;
+      transition: border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .promo-strip:hover { border-color: var(--gold-line); }
+    .promo-strip:active { transform: scale(0.98); }
+
+    .promo-ico {
+      width: 44px;
+      height: 44px;
+      border-radius: 13px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .promo-txt { flex: 1; min-width: 0; }
+    .promo-txt strong { display: block; font-size: 13.8px; color: #fff; }
+    .promo-txt small { display: block; font-size: 11px; color: var(--muted); margin-top: 1px; }
+
+    .promo-cta {
+      padding: 7px 12px;
+      border-radius: 10px;
+      background: rgba(212, 175, 55, 0.15);
+      border: 1px solid var(--gold-line);
+      color: var(--gold-soft);
+      font-size: 11.5px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    /* ================= DOWNLOAD VIEW ================= */
     .back-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 16px;
+      margin-bottom: 12px;
     }
 
-    .back-btn {
+    .back-pill {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
-      padding: 8px 14px;
+      gap: 6px;
+      padding: 7px 13px;
       border-radius: 999px;
-      background: rgba(12, 24, 48, 0.85);
-      border: 1px solid var(--border-hi);
-      color: var(--cyan-soft);
-      font-size: 12.5px;
+      background: var(--card);
+      border: 1px solid var(--line-hi);
+      color: var(--text);
+      font-size: 12px;
       font-weight: 700;
       cursor: pointer;
     }
 
-    .dl-hero-card {
-      background: linear-gradient(155deg, rgba(14, 34, 70, 0.90), rgba(5, 13, 30, 0.96));
-      border: 1px solid rgba(56, 189, 248, 0.45);
+    .dl-stage {
+      background: linear-gradient(165deg, #161A26 0%, #11141D 65%, #0C0E15 100%);
+      border: 1px solid var(--gold-line);
       border-radius: 28px;
-      padding: 26px 20px;
+      padding: 26px 18px 22px;
       text-align: center;
-      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.46);
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
 
-    .dl-ring-wrap {
-      position: relative;
-      width: 96px;
-      height: 96px;
-      margin: 0 auto 18px;
-      border-radius: 26px;
-      padding: 4px;
-      background: linear-gradient(135deg, var(--cyan), #818cf8, var(--gold));
-      box-shadow: 0 0 36px rgba(56, 189, 248, 0.30);
-    }
-
-    .dl-ring-wrap::before {
-      content: "";
-      position: absolute;
-      inset: -8px;
-      border-radius: 32px;
-      border: 2px solid rgba(56, 189, 248, 0.45);
-      animation: dlPulseRing 2s ease-out infinite;
-    }
-
-    @keyframes dlPulseRing {
-      0% { transform: scale(0.95); opacity: 0.85; }
-      100% { transform: scale(1.22); opacity: 0; }
-    }
-
-    .dl-ring-inner {
-      width: 100%;
-      height: 100%;
-      border-radius: 22px;
+    .dl-icon-wrap {
+      width: 84px;
+      height: 84px;
+      margin: 0 auto 16px;
+      border-radius: 24px;
       overflow: hidden;
-      background: #050c1c;
+      border: 1.5px solid var(--gold);
     }
 
-    .dl-status-pill {
+    .dl-status {
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 5px 13px;
+      padding: 4px 12px;
       border-radius: 999px;
-      background: rgba(52, 211, 153, 0.14);
-      border: 1px solid rgba(52, 211, 153, 0.38);
-      color: var(--green);
-      font-size: 11px;
+      background: rgba(30, 215, 96, 0.12);
+      border: 1px solid rgba(30, 215, 96, 0.34);
+      color: #A7F3D0;
+      font-size: 10.5px;
       font-weight: 800;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
-      margin-bottom: 12px;
+      margin-bottom: 11px;
     }
 
-    .dl-hero-card h1 { font-size: clamp(22px, 5vw, 30px); font-weight: 850; color: #fff; line-height: 1.15; }
-    .dl-hero-card p { font-size: 13.5px; color: var(--sub); max-width: 460px; margin: 8px auto 18px; }
+    .dl-stage h1 { font-size: clamp(21px, 5vw, 27px); font-weight: 850; color: #fff; line-height: 1.18; }
+    .dl-stage p { font-size: 13px; color: var(--muted); max-width: 420px; margin: 7px auto 16px; }
 
-    .dl-progress-track {
-      max-width: 340px;
-      height: 6px;
+    .dl-track {
+      max-width: 320px;
+      height: 5px;
       margin: 0 auto 18px;
       border-radius: 99px;
-      background: rgba(148, 163, 184, 0.18);
+      background: rgba(255, 255, 255, 0.10);
       overflow: hidden;
     }
 
-    .dl-progress-fill {
-      width: 0%;
+    .dl-fill {
+      width: 100%;
       height: 100%;
       border-radius: 99px;
-      background: linear-gradient(90deg, var(--cyan), var(--gold));
-      transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+      background: linear-gradient(90deg, var(--gold), var(--emerald));
+      transform-origin: left center;
+      transform: scaleX(0);
+      transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
-    .dl-cta-stack {
-      max-width: 380px;
-      margin: 0 auto;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .dl-file-meta {
+    .dl-meta-chips {
       display: flex;
       justify-content: center;
       flex-wrap: wrap;
-      gap: 8px 16px;
-      margin-top: 16px;
-      font-size: 12px;
+      gap: 7px;
+      margin-top: 15px;
+    }
+
+    .dl-chip {
+      padding: 4px 10px;
+      border-radius: 9px;
+      background: var(--card-2);
+      border: 1px solid var(--line);
+      font-size: 11px;
       color: var(--muted);
     }
 
-    .dl-file-meta strong { color: #fff; }
+    .dl-chip strong { color: #fff; }
 
-    .install-steps { display: grid; gap: 10px; }
+    .steps-list { display: grid; gap: 9px; }
 
-    .step-card {
+    .step-row {
       display: flex;
       align-items: flex-start;
-      gap: 12px;
-      padding: 13px 14px;
-      border-radius: 16px;
-      background: rgba(4, 10, 24, 0.72);
-      border: 1px solid rgba(148, 163, 184, 0.15);
-      font-size: 13px;
+      gap: 11px;
+      padding: 12px;
+      border-radius: var(--r-md);
+      background: var(--card-2);
+      border: 1px solid var(--line);
+      font-size: 12.6px;
       color: var(--sub);
     }
 
-    .step-num {
-      width: 26px;
-      height: 26px;
-      border-radius: 9px;
-      background: linear-gradient(135deg, var(--cyan), var(--blue));
-      color: #fff;
-      font-size: 12.5px;
+    .step-badge {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: rgba(212, 175, 55, 0.18);
+      border: 1px solid var(--gold-line);
+      color: var(--gold-soft);
+      font-size: 11.8px;
       font-weight: 800;
       display: grid;
       place-items: center;
       flex-shrink: 0;
     }
 
-    footer {
-      text-align: center;
-      margin-top: 28px;
-      font-size: 11.5px;
-      color: #64748b;
-      line-height: 1.7;
+    /* ================= FULLSCREEN PREVIEW LIGHTBOX ================= */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: rgba(5, 7, 11, 0.92);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
     }
 
-    footer a { color: var(--cyan-soft); text-decoration: none; font-weight: 600; }
+    .lightbox-card {
+      width: 100%;
+      max-width: 370px;
+      border-radius: 26px;
+      background: var(--card);
+      border: 1px solid var(--gold-line);
+      overflow: hidden;
+    }
+
+    .lb-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 15px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .lb-body { padding: 14px; text-align: center; }
+
+    .lb-img {
+      width: 100%;
+      max-height: 60vh;
+      object-fit: contain;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      display: none;
+    }
+
+    .lb-nav {
+      display: flex;
+      gap: 9px;
+      padding: 0 14px 14px;
+    }
+
+    /* ================= FOOTER & TOAST ================= */
+    footer {
+      text-align: center;
+      margin-top: 24px;
+      font-size: 11.2px;
+      color: #6B758A;
+      line-height: 1.75;
+    }
+
+    footer a { color: var(--gold-soft); text-decoration: none; font-weight: 700; }
 
     .toast {
       position: fixed;
       left: 50%;
       bottom: 24px;
-      transform: translateX(-50%) translateY(18px);
-      background: rgba(8, 22, 46, 0.96);
-      color: var(--gold);
-      border: 1px solid rgba(253, 224, 71, 0.45);
+      transform: translateX(-50%) translateY(16px);
+      background: #161A26;
+      color: var(--gold-soft);
+      border: 1px solid var(--gold-line);
       padding: 10px 18px;
       border-radius: 999px;
-      font-size: 12.5px;
+      font-size: 12.2px;
       font-weight: 700;
       opacity: 0;
       pointer-events: none;
-      transition: all 0.2s ease;
-      z-index: 150;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 160;
+      white-space: nowrap;
     }
 
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
     .hidden { display: none !important; }
-
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        transition-duration: 0.01ms !important;
-      }
-      .reveal { opacity: 1; transform: none; }
-    }
   </style>
 </head>
 <body>
-  <!-- Animated Floating Aurora Backdrop -->
-  <div class="aura-wrap">
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
-    <div class="orb orb-3"></div>
-  </div>
-
-  <!-- Minimal Top Header -->
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="store-brand" href="#store" id="brandHomeLink">
-        <div class="store-badge-ico">
-          <svg width="17" height="17" viewBox="0 0 108 108" fill="none">
-            <path d="M22 57H36L45 34L55 76L65 44L72 57H86" stroke="#7dd3fc" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M66 18Q67.5 28 77 29.5Q67.5 31 66 41Q64.5 31 55 29.5Q64.5 28 66 18Z" fill="#fde047"/>
+  <!-- Floating Smoked-Glass Header Capsule -->
+  <header class="top-dock">
+    <div class="top-capsule">
+      <a class="brand-link" href="#store" id="brandHomeLink">
+        <div class="brand-emblem">
+          <svg width="100%" height="100%" viewBox="0 0 108 108" fill="none">
+            <defs>
+              <linearGradient id="navIconG" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#0EA5E9"/>
+                <stop offset="1" stop-color="#0369A1"/>
+              </linearGradient>
+            </defs>
+            <rect width="108" height="108" fill="url(#navIconG)"/>
+            <path d="M33 77V31L75 77V49" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="75" cy="31" r="7.5" fill="#E0F2FE"/>
           </svg>
         </div>
-        <div id="brandLabelHtml">Nova<span>Store</span></div>
+        <div class="brand-name" id="brandLabelHtml">Nova<span>Store</span></div>
       </a>
 
-      <div class="top-actions">
-        <div class="ver-pill">
+      <div class="top-right">
+        <div class="live-pill">
           <span class="live-dot"></span>
           <span id="navVerPill">Latest APK</span>
         </div>
-        <button type="button" class="icon-btn" id="btnTopShare" title="Share Link">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <button type="button" class="circle-btn" id="btnTopShare" aria-label="Share NovaPulse">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="18" cy="5" r="3"></circle>
             <circle cx="6" cy="12" r="3"></circle>
             <circle cx="18" cy="19" r="3"></circle>
@@ -1441,11 +1200,11 @@
   </header>
 
   <main class="shell">
-    <!-- ==================== VIEW 0: DEDICATED SHARED PDF / ROOM PAGE (STANDALONE UI!) ==================== -->
-    <div id="sharedView" class="shared-page hidden">
-      <section class="shared-stage-card" id="sharedStageCard">
-        <div class="shared-doc-emblem" id="sharedDocEmblem">
-          <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- ==================== VIEW 0: DEDICATED SHARED LINK FALLBACK STAGE ==================== -->
+    <div id="sharedView" class="shared-wrap hidden">
+      <section class="shared-card" id="sharedStageCard">
+        <div class="shared-emblem pyq" id="sharedDocEmblem">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
             <line x1="8" y1="13" x2="16" y2="13"></line>
@@ -1453,34 +1212,34 @@
           </svg>
         </div>
 
-        <div class="shared-doc-badge">
-          <span class="live-dot" style="background:#fde047; box-shadow:0 0 8px #fde047;"></span>
-          <span id="sharedKicker">SHARED PYQ PDF</span>
+        <div class="shared-kicker">
+          <span class="live-dot" style="background:var(--gold);"></span>
+          <span id="sharedKicker">SHARED ON NOVAPULSE</span>
         </div>
 
-        <h1 class="shared-stage-title" id="sharedTitle">Shared UP Board PYQ / Study PDF</h1>
-        <p class="shared-stage-sub" id="sharedSub">
-          Open this document directly inside NovaPulse's 120Hz Native HD PDF Reader with 5x crisp zoom, Night Mode &amp; live study timer.
+        <h1 class="shared-title" id="sharedTitle">Open in NovaPulse App</h1>
+        <p class="shared-sub" id="sharedSub">
+          Launch this shared link directly inside NovaPulse for instant ad-free playback and native 120Hz performance.
         </p>
 
-        <div class="shared-pills-row" id="sharedPillsRow">
-          <span class="shared-pill">120Hz HD Reader</span>
-          <span class="shared-pill">1-Tap Offline</span>
-          <span class="shared-pill">UP Board Class 12</span>
+        <div class="shared-pills" id="sharedPillsRow">
+          <span class="shared-pill">144Hz Native</span>
+          <span class="shared-pill">Zero Ads</span>
+          <span class="shared-pill">Official APK</span>
         </div>
 
-        <div class="shared-cta-stack">
+        <div class="cta-stack">
           <a href="#" id="btnOpenInApp" class="btn btn-gold">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
               <polyline points="15 3 21 3 21 9"></polyline>
               <line x1="10" y1="14" x2="21" y2="3"></line>
             </svg>
-            <span id="btnOpenInAppText">Open PDF in NovaPulse App</span>
+            <span id="btnOpenInAppText">Open in NovaPulse App</span>
           </a>
 
-          <button type="button" id="btnSharedOpenStore" class="btn btn-install" style="flex:none;">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <button type="button" id="btnSharedOpenStore" class="btn btn-ghost">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
@@ -1489,251 +1248,289 @@
           </button>
         </div>
 
-        <button type="button" class="shared-copy-link-btn" id="btnSharedCopyLink">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <button type="button" class="copy-link-ghost" id="btnSharedCopyLink">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
             <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
           </svg>
-          Copy Share Link
+          Copy Short Link
         </button>
       </section>
 
-      <!-- Compact NovaPulse Store Promo Strip (Also opens full NovaStore page on tap!) -->
-      <div class="shared-app-promo" id="sharedAppPromo">
-        <div class="promo-mini-icon">
+      <div class="promo-strip" id="sharedAppPromo">
+        <div class="promo-ico">
           <svg width="100%" height="100%" viewBox="0 0 108 108" fill="none">
-            <rect width="108" height="108" fill="#061228"/>
-            <circle cx="54" cy="54" r="32" fill="#08152B" stroke="#38BDF8" stroke-width="3.5"/>
-            <path d="M31 56.5H40.5L46.2 41.5L54.2 69.5L61.5 47.5L66.5 56.5H77" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M61.5 30.8Q62.5 37.5 69 38.5Q62.5 39.5 61.5 46.2Q60.5 39.5 54 38.5Q60.5 37.5 61.5 30.8Z" fill="#FEF08A"/>
+            <rect width="108" height="108" fill="#0EA5E9"/>
+            <path d="M33 77V31L75 77V49" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="75" cy="31" r="7.5" fill="#E0F2FE"/>
           </svg>
         </div>
-        <div class="promo-text">
-          <strong>NovaPulse — Official App</strong>
-          <small>PYQ Bank • HD PDF Reader • 12 Glass Widgets • Free</small>
+        <div class="promo-txt">
+          <strong>NovaPulse — Official Store</strong>
+          <small>NovaMusic HD • 36 Widgets • PYQ Bank • Free</small>
         </div>
-        <span class="promo-get-pill">View App →</span>
+        <span class="promo-cta">View App</span>
       </div>
 
-      <!-- Quick How-to Card -->
-      <section class="store-section" style="padding:16px;">
-        <div class="sec-top" style="margin-bottom:10px;">
-          <h2 style="font-size:15px;" id="sharedGuideTitle">How to Open This Shared PDF</h2>
-          <span class="sec-sub">2 Quick Steps</span>
+      <section class="glass-card" style="padding:16px;">
+        <div class="sec-head" style="margin-bottom:10px;">
+          <h2 id="sharedGuideTitle">How to Open</h2>
+          <span class="sec-kicker">2 Steps</span>
         </div>
-        <div class="install-steps">
-          <div class="step-card">
-            <div class="step-num">1</div>
-            <div id="sharedStep1">Already have <strong>NovaPulse</strong>? Tap <strong>Open PDF in NovaPulse App</strong> above — this exact paper opens immediately.</div>
+        <div class="steps-list">
+          <div class="step-row">
+            <div class="step-badge">1</div>
+            <div id="sharedStep1">Already have <strong>NovaPulse</strong>? Tap the gold button above to jump straight inside.</div>
           </div>
-          <div class="step-card">
-            <div class="step-num">2</div>
-            <div id="sharedStep2">Don't have the app yet? Tap <strong>Download NovaPulse App</strong> to view the store page &amp; install the official APK, then tap this link again!</div>
+          <div class="step-row">
+            <div class="step-badge">2</div>
+            <div id="sharedStep2">New here? Install the official APK first, then tap this short link again.</div>
           </div>
         </div>
       </section>
     </div>
 
-    <!-- ==================== VIEW 1: APP STORE / PLAY STORE LISTING ==================== -->
+    <!-- ==================== VIEW 1: FLAGSHIP OBSIDIAN APP STORE ==================== -->
     <div id="storeView">
-      <!-- Shown ONLY when user navigated here from a Shared PDF / Room link -->
       <div class="back-bar hidden" id="storeBackToSharedBar">
-        <button type="button" class="back-btn" id="btnBackToShared">
-          ← Back to Shared PDF
+        <button type="button" class="back-pill" id="btnBackToShared">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          <span id="btnBackToSharedText">Back to Shared Link</span>
         </button>
-        <span style="font-size:11.5px; color:var(--muted); font-weight:700;">NovaStore</span>
+        <span class="sec-kicker">NovaStore</span>
       </div>
 
-      <!-- App Listing Header Card -->
-      <section class="app-header-card reveal in-view">
-        <div class="app-top-row">
-          <div class="app-icon-box">
-            <svg width="100%" height="100%" viewBox="0 0 108 108" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <!-- Hero Store Card -->
+      <section class="glass-card gold-rim">
+        <div class="hero-top">
+          <div class="app-icon-lg">
+            <svg width="100%" height="100%" viewBox="0 0 108 108" fill="none">
               <defs>
-                <linearGradient id="bgG1" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stop-color="#0D2144"/>
-                  <stop offset="0.5" stop-color="#050C1C"/>
-                  <stop offset="1" stop-color="#0B1530"/>
-                </linearGradient>
-                <radialGradient id="cGlow1" cx="32" cy="30" r="56" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stop-color="#38BDF8" stop-opacity="0.42"/>
-                  <stop offset="1" stop-color="#050C1C" stop-opacity="0"/>
-                </radialGradient>
-                <radialGradient id="gGlow1" cx="78" cy="78" r="50" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stop-color="#FDE047" stop-opacity="0.34"/>
-                  <stop offset="1" stop-color="#050C1C" stop-opacity="0"/>
-                </radialGradient>
-                <linearGradient id="ringG1" x1="22" y1="22" x2="86" y2="86" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stop-color="#38BDF8"/>
-                  <stop offset="0.5" stop-color="#E0F2FE"/>
-                  <stop offset="1" stop-color="#FDE047"/>
-                </linearGradient>
-                <linearGradient id="waveG1" x1="30" y1="42" x2="78" y2="68" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stop-color="#7DD3FC"/>
-                  <stop offset="0.45" stop-color="#FFFFFF"/>
-                  <stop offset="1" stop-color="#FDE047"/>
+                <linearGradient id="heroAppG" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#0EA5E9"/>
+                  <stop offset="1" stop-color="#0369A1"/>
                 </linearGradient>
               </defs>
-              <rect width="108" height="108" fill="url(#bgG1)"/>
-              <rect width="108" height="108" fill="url(#cGlow1)"/>
-              <rect width="108" height="108" fill="url(#gGlow1)"/>
-              <circle cx="54" cy="54" r="32" fill="#08152B" stroke="url(#ringG1)" stroke-width="3"/>
-              <circle cx="54" cy="54" r="26" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
-              <path class="pulse-wave-path" d="M31 56.5H40.5L46.2 41.5L54.2 69.5L61.5 47.5L66.5 56.5H77" stroke="url(#waveG1)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M61.5 30.8Q62.5 37.5 69 38.5Q62.5 39.5 61.5 46.2Q60.5 39.5 54 38.5Q60.5 37.5 61.5 30.8Z" fill="#FEF08A"/>
+              <rect width="108" height="108" fill="url(#heroAppG)"/>
+              <path d="M32 78V30L76 78V48" stroke="#FFFFFF" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="76" cy="30" r="7.5" fill="#E0F2FE"/>
             </svg>
           </div>
 
-          <div class="app-meta">
-            <h1 class="app-name">NovaPulse</h1>
-            <div class="app-dev">Mohammad Arshad • @Dark_eio</div>
-            <div class="app-mini-tags">
-              <span class="micro-pill green">✓ Official Build</span>
-              <span class="micro-pill">No Ads</span>
-              <span class="micro-pill">Class 12 Pro</span>
+          <div class="hero-meta">
+            <div class="hero-title-row">
+              <h1 class="hero-name">Nova<span>Pulse</span></h1>
+              <span class="verified-chip">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                Official
+              </span>
+            </div>
+            <div class="hero-dev">by <strong>Mohammad Arshad</strong> • @Dark_eio</div>
+            <div class="badge-row">
+              <span class="mini-tag mint">Zero Ads</span>
+              <span class="mini-tag sky">36 Widgets</span>
+              <span class="mini-tag">144Hz Ready</span>
             </div>
           </div>
         </div>
 
-        <!-- Store Metrics Strip -->
-        <div class="stats-strip">
-          <div class="stat-col">
-            <div class="stat-val" style="color:#fde047;">4.9 ★</div>
-            <span class="stat-lbl">Student Pick</span>
+        <!-- 4-Cell Obsidian Metrics -->
+        <div class="metrics-bar">
+          <div class="metric-cell">
+            <div class="metric-val" style="color:var(--gold-soft);">
+              4.9
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+            </div>
+            <span class="metric-lbl">Student Pick</span>
           </div>
-          <div class="stat-col">
-            <div class="stat-val" id="statSize">~15 MB</div>
-            <span class="stat-lbl">APK Size</span>
+          <div class="metric-cell">
+            <div class="metric-val" id="statSize">~31 MB</div>
+            <span class="metric-lbl">APK Size</span>
           </div>
-          <div class="stat-col">
-            <div class="stat-val" id="statVersion">Latest</div>
-            <span class="stat-lbl">Version</span>
+          <div class="metric-cell">
+            <div class="metric-val" id="statVersion">Latest</div>
+            <span class="metric-lbl">Build</span>
           </div>
-          <div class="stat-col">
-            <div class="stat-val" style="color:#34d399;">Free</div>
-            <span class="stat-lbl">Android 8+</span>
+          <div class="metric-cell">
+            <div class="metric-val" style="color:#A7F3D0;">Free</div>
+            <span class="metric-lbl">Android 8+</span>
           </div>
         </div>
 
-        <!-- Primary Store Download CTA (Opens Dedicated #download Page!) -->
-        <div class="action-bar">
-          <button type="button" class="btn btn-install" id="btnOpenDownloadPage">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <!-- Primary Download & Share Bar -->
+        <div class="cta-row">
+          <button type="button" class="btn btn-gold btn-primary-dl" id="btnOpenDownloadPage">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
-            <span id="storeInstallLabel">Download APK</span>
+            <span id="storeInstallLabel">Download Official APK</span>
           </button>
 
-          <button type="button" class="btn btn-outline" id="btnStoreShare" style="padding:13.5px 16px;">
+          <button type="button" class="btn btn-ghost" id="btnStoreShare" style="padding:0 15px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3"></circle>
+              <circle cx="6" cy="12" r="3"></circle>
+              <circle cx="18" cy="19" r="3"></circle>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+            </svg>
             Share
           </button>
         </div>
+
+        <div class="quick-links-row">
+          <a class="quick-pill" href="quiz.html">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1ED760" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+            UP Board Quiz Arena
+          </a>
+          <a class="quick-pill" href="https://github.com/darkeio6307/StudyPulse/releases" target="_blank" rel="noopener">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#BAE6FD" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+            All Releases
+          </a>
+        </div>
       </section>
 
-      <!-- App Preview Screenshots Carousel -->
-      <section class="store-section reveal">
-        <div class="sec-top">
+      <!-- 2x2 Obsidian Bento Highlights -->
+      <section class="bento-grid">
+        <div class="bento-tile">
+          <div class="bento-ico" style="background:rgba(30,215,96,0.14); color:#1ED760;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+          </div>
+          <h3>NovaMusic Studio</h3>
+          <p>Ad-free HD songs, AI Lyrics Search, Live Rooms &amp; 24H Music Stories.</p>
+        </div>
+
+        <div class="bento-tile">
+          <div class="bento-ico" style="background:rgba(212,175,55,0.15); color:#F3D98B;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
+          </div>
+          <h3>36 Free Glass Widgets</h3>
+          <p>Clocks, Dynamic Island, Polaroid, Google Dock &amp; full color wheel.</p>
+        </div>
+
+        <div class="bento-tile">
+          <div class="bento-ico" style="background:rgba(186,230,253,0.13); color:#BAE6FD;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>
+          </div>
+          <h3>PYQ &amp; 120Hz Reader</h3>
+          <p>Class 12 UP Board papers, 5x crisp zoom, Night Mode &amp; study timer.</p>
+        </div>
+
+        <div class="bento-tile">
+          <div class="bento-ico" style="background:rgba(196,181,253,0.14); color:#C4B5FD;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="6" rx="3"></rect><rect x="5" y="13" width="14" height="7" rx="2.5"></rect></svg>
+          </div>
+          <h3>Floating Focus Pill</h3>
+          <p>Always-on clock pill, Night Shield, exam countdowns &amp; weather HUD.</p>
+        </div>
+      </section>
+
+      <!-- App Previews Rail -->
+      <section class="glass-card perf-section">
+        <div class="sec-head">
           <h2>App Previews</h2>
-          <span class="sec-sub">Tap to zoom • Swipe →</span>
+          <span class="sec-kicker">Tap to zoom • Swipe</span>
         </div>
 
         <div class="shots-rail" id="shotsRail">
-          <!-- Preview 1 -->
-          <div class="phone-shot" data-idx="0" data-img="previews/preview1.jpg" data-title="Board PYQ Bank &amp; Formulas" data-desc="Subject &amp; Year-wise UP Board Class 12 PYQ PDFs, 1-tap offline caching &amp; short share links.">
-            <img class="shot-photo" alt="NovaPulse PYQ Bank Preview" loading="lazy" />
-            <div class="shot-zoom-badge">⤢</div>
+          <div class="phone-shot" data-idx="0" data-img="previews/preview1.jpg" data-title="Board PYQ Bank &amp; Formulas" data-desc="Subject and year-wise UP Board Class 12 PYQ PDFs, 1-tap offline caching and short share links.">
+            <img class="shot-photo" alt="NovaPulse PYQ Bank Preview" loading="lazy" decoding="async" />
+            <div class="shot-zoom-badge">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+            </div>
             <div class="shot-fallback">
               <div>
                 <div class="shot-notch"></div>
-                <span class="shot-tag" style="background:rgba(56,189,248,0.18); color:#7dd3fc;">PYQ &amp; Formulas</span>
+                <span class="shot-tag" style="background:rgba(186,230,253,0.14); color:#BAE6FD;">PYQ Hub</span>
                 <div class="shot-title">Board PYQ Bank</div>
-                <div class="shot-desc">Subject &amp; Year folders + 1-tap share</div>
+                <div class="shot-desc">Offline papers + Formula bank</div>
               </div>
               <div class="shot-mock">
-                <div class="mock-bar"><span>Physics • 2026</span><span style="color:#34d399;">OFFLINE</span></div>
-                <div class="mock-bar mock-pill-gold"><span>Chemistry Bank</span><span>SET 347</span></div>
-                <div class="mock-bar"><span>Maths PYQ PDF</span><span style="color:#7dd3fc;">SHARE ↗</span></div>
-                <div class="mock-bar"><span>Formula Hub</span><span style="color:#fde047;">5 SUBS</span></div>
+                <div class="mock-row"><span>Physics 2026</span><span style="color:#1ED760;">OFFLINE</span></div>
+                <div class="mock-row"><span>Chemistry Bank</span><span style="color:#F3D98B;">SET 347</span></div>
+                <div class="mock-row"><span>Maths PYQ PDF</span><span style="color:#BAE6FD;">OPEN</span></div>
               </div>
             </div>
           </div>
 
-          <!-- Preview 2 -->
-          <div class="phone-shot" data-idx="1" data-img="previews/preview2.jpg" data-title="120Hz Native HD PDF Reader" data-desc="Ultra-smooth vector PDF reader with 5x crisp zoom, Night Reading Mode, per-PDF study timer &amp; Ask Gemini.">
-            <img class="shot-photo" alt="NovaPulse 120Hz PDF Reader Preview" loading="lazy" />
-            <div class="shot-zoom-badge">⤢</div>
+          <div class="phone-shot" data-idx="1" data-img="previews/preview2.jpg" data-title="120Hz Native HD PDF Reader" data-desc="Ultra-smooth vector PDF reader with 5x crisp zoom, Night Reading Mode and per-PDF study timer.">
+            <img class="shot-photo" alt="NovaPulse PDF Reader Preview" loading="lazy" decoding="async" />
+            <div class="shot-zoom-badge">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+            </div>
             <div class="shot-fallback">
               <div>
                 <div class="shot-notch"></div>
-                <span class="shot-tag" style="background:rgba(167,139,250,0.18); color:#c4b5fd;">PDF Studio</span>
+                <span class="shot-tag" style="background:rgba(196,181,253,0.14); color:#C4B5FD;">PDF Studio</span>
                 <div class="shot-title">120Hz HD Reader</div>
-                <div class="shot-desc">5x zoom, Night Mode &amp; live timer</div>
+                <div class="shot-desc">5x zoom &amp; Night Reading Mode</div>
               </div>
               <div class="shot-mock">
-                <div class="mock-bar"><span>⏱ 01:24:10</span><span style="color:#fde047;">NIGHT</span></div>
-                <div class="mock-bar" style="height:48px; justify-content:center; color:#94a3b8;">NCERT Chapter 4 • 5x Crisp</div>
-                <div class="mock-bar mock-pill-gold"><span>✦ Ask Gemini</span><span>MUSIC ♫</span></div>
+                <div class="mock-row"><span>Timer 01:24</span><span style="color:#F3D98B;">NIGHT</span></div>
+                <div class="mock-row" style="height:44px; justify-content:center; color:#94A3B8;">NCERT Chapter • 5x HD</div>
+                <div class="mock-row"><span>Quick Notes</span><span style="color:#BAE6FD;">READY</span></div>
               </div>
             </div>
           </div>
 
-          <!-- Preview 3 -->
-          <div class="phone-shot" data-idx="2" data-img="previews/preview3.jpg" data-title="12 Liquid-Glass Home Widgets" data-desc="Obsidian Google Search Bar (instant Mic &amp; Lens), Square Watch, Exam Countdown Ring, 2×2 Greetings &amp; Music Bar.">
-            <img class="shot-photo" alt="NovaPulse Liquid Glass Widgets Preview" loading="lazy" />
-            <div class="shot-zoom-badge">⤢</div>
+          <div class="phone-shot" data-idx="2" data-img="previews/preview3.jpg" data-title="36 Free Liquid-Glass Widgets" data-desc="Obsidian Google Search Bar, Dynamic Island, Square Chrono, Exam Monolith, Motion Polaroid &amp; Music Deck.">
+            <img class="shot-photo" alt="NovaPulse Widgets Preview" loading="lazy" decoding="async" />
+            <div class="shot-zoom-badge">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+            </div>
             <div class="shot-fallback">
               <div>
                 <div class="shot-notch"></div>
-                <span class="shot-tag" style="background:rgba(253,224,71,0.16); color:#fde047;">Liquid Glass</span>
-                <div class="shot-title">12 Home Widgets</div>
-                <div class="shot-desc">Google Bar, Square Watch &amp; Ring</div>
+                <span class="shot-tag" style="background:rgba(212,175,55,0.16); color:#F3D98B;">36 Free</span>
+                <div class="shot-title">Obsidian Widgets</div>
+                <div class="shot-desc">Full color wheel &amp; live studio</div>
               </div>
               <div class="shot-mock">
-                <div class="mock-bar"><span>G  Ask anything...</span><span>🎙 📷</span></div>
-                <div class="mock-bar mock-pill-gold"><span>7:30 AM • 18°C</span><span>WATCH</span></div>
-                <div class="mock-bar"><span>Board Exam: 53d</span><span style="color:#38bdf8;">RING</span></div>
-                <div class="mock-bar"><span>Good Morning ✨</span><span>2×2</span></div>
+                <div class="mock-row"><span>Google Dock</span><span style="color:#BAE6FD;">MIC</span></div>
+                <div class="mock-row"><span>Dynamic Island</span><span style="color:#1ED760;">LIVE</span></div>
+                <div class="mock-row"><span>Exam Monolith</span><span style="color:#F3D98B;">DAYS</span></div>
               </div>
             </div>
           </div>
 
-          <!-- Preview 4 -->
-          <div class="phone-shot" data-idx="3" data-img="previews/preview4.jpg" data-title="NovaMusic Pro &amp; Live Rooms" data-desc="Ad-free endless streaming with Smart Taste Engine, Studio Sound FX (Bass+, Vocal, Lo-Fi), Sleep Timer &amp; synced rooms.">
-            <img class="shot-photo" alt="NovaPulse Music Studio Preview" loading="lazy" />
-            <div class="shot-zoom-badge">⤢</div>
+          <div class="phone-shot" data-idx="3" data-img="previews/preview4.jpg" data-title="NovaMusic Studio &amp; Live Rooms" data-desc="Ad-free streaming with AI Lyrics Search, Smart Taste Engine, 24H Stories, Song Card Studio &amp; synced Live Rooms.">
+            <img class="shot-photo" alt="NovaMusic Studio Preview" loading="lazy" decoding="async" />
+            <div class="shot-zoom-badge">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+            </div>
             <div class="shot-fallback">
               <div>
                 <div class="shot-notch"></div>
-                <span class="shot-tag" style="background:rgba(244,114,182,0.18); color:#f9a8d4;">NovaMusic</span>
+                <span class="shot-tag" style="background:rgba(30,215,96,0.14); color:#1ED760;">NovaMusic</span>
                 <div class="shot-title">Music &amp; Live Rooms</div>
-                <div class="shot-desc">Smart Taste, FX &amp; friend sync</div>
+                <div class="shot-desc">AI Lyrics, Stories &amp; Friend Zone</div>
               </div>
               <div class="shot-mock">
-                <div class="mock-bar mock-pill-pink"><span>● Live Room</span><span>4 Synced</span></div>
-                <div class="mock-bar"><span>Endless Vibe Mix</span><span style="color:#38bdf8;">▶</span></div>
-                <div class="mock-bar"><span>FX: Bass+ • Lo-Fi</span><span style="color:#fde047;">30m</span></div>
-                <div class="mock-bar"><span>Save MP3 Offline</span><span style="color:#34d399;">✓</span></div>
+                <div class="mock-row"><span>Live Room Sync</span><span style="color:#1ED760;">LIVE</span></div>
+                <div class="mock-row"><span>AI Lyrics Match</span><span style="color:#F3D98B;">AI</span></div>
+                <div class="mock-row"><span>Song Studio</span><span style="color:#BAE6FD;">1080P</span></div>
               </div>
             </div>
           </div>
 
-          <!-- Preview 5 -->
-          <div class="phone-shot" data-idx="4" data-img="previews/preview5.jpg" data-title="Live Exam Date-Sheet &amp; Board News" data-desc="Automatic 24-hour pinned exam countdowns, breaking board news banners, floating study pill &amp; bad-weather alerts.">
-            <img class="shot-photo" alt="NovaPulse Exam Alerts &amp; News Preview" loading="lazy" />
-            <div class="shot-zoom-badge">⤢</div>
+          <div class="phone-shot" data-idx="4" data-img="previews/preview5.jpg" data-title="Live Exam Schedule &amp; Alerts" data-desc="Automatic 24-hour pinned exam countdowns, past schedules archive, floating study pill and weather alerts.">
+            <img class="shot-photo" alt="NovaPulse Exam Alerts Preview" loading="lazy" decoding="async" />
+            <div class="shot-zoom-badge">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
+            </div>
             <div class="shot-fallback">
               <div>
                 <div class="shot-notch"></div>
-                <span class="shot-tag" style="background:rgba(52,211,153,0.16); color:#34d399;">Live Sync</span>
-                <div class="shot-title">Exam &amp; Weather Alerts</div>
-                <div class="shot-desc">24H pinned timer &amp; Board News</div>
+                <span class="shot-tag" style="background:rgba(251,113,133,0.14); color:#FB7185;">Live Sync</span>
+                <div class="shot-title">Exam &amp; Weather HUD</div>
+                <div class="shot-desc">24H live timer &amp; archive</div>
               </div>
               <div class="shot-mock">
-                <div class="mock-bar mock-pill-gold"><span>NEXT: Physics</span><span>24H LIVE</span></div>
-                <div class="mock-bar"><span>● Board News</span><span style="color:#7dd3fc;">OPEN ↗</span></div>
-                <div class="mock-bar"><span>Storm / Fog Alert</span><span style="color:#34d399;">AUTO</span></div>
+                <div class="mock-row"><span>Next Paper</span><span style="color:#F3D98B;">24H LIVE</span></div>
+                <div class="mock-row"><span>Past Archive</span><span style="color:#BAE6FD;">SAVED</span></div>
+                <div class="mock-row"><span>Weather Alert</span><span style="color:#1ED760;">AUTO</span></div>
               </div>
             </div>
           </div>
@@ -1748,186 +1545,153 @@
         </div>
       </section>
 
-      <!-- What's New & Last Update -->
-      <section class="store-section reveal">
-        <div class="sec-top">
+      <!-- What's New (Auto-Synced from GitHub Releases) -->
+      <section class="glass-card perf-section">
+        <div class="sec-head">
           <h2 id="whatsNewTitle">What's New</h2>
-          <span class="sec-sub" id="whatsNewDate">Last Updated: Recently</span>
+          <span class="sec-kicker" id="whatsNewDate">Latest Release</span>
         </div>
 
-        <div class="update-meta-strip">
-          <span class="upd-chip" id="updVersionChip">Version: Latest</span>
-          <span class="upd-chip gold" id="updUpdatedAgo">Live on GitHub Releases</span>
+        <div class="upd-meta">
+          <span class="upd-chip" id="updVersionChip">Release: Latest</span>
+          <span class="upd-chip gold" id="updUpdatedAgo">Live on GitHub</span>
         </div>
 
         <ul class="notes-list" id="whatsNewList">
-          <li>1-Tap PYQ PDF Sharing with ultra-short deep-links straight into HD Reader</li>
-          <li>Admin News &amp; Spotlight Banners (Startup Popup + zero-empty inline slots)</li>
-          <li>Brand-new Liquid-Glass App Icon, Premium Login Showcase &amp; Upgraded Widgets</li>
-          <li>Subject-Wise 12th Formula Bank PDFs &amp; 3-Page Rough Scratchpad</li>
-          <li>Upgraded NovaMusic Taste Engine, Studio Sound FX &amp; Live Friend Rooms</li>
+          <li>Ultra-short direct deep-links for Songs, Live Rooms, Playlists and PYQ PDFs</li>
+          <li>Redesigned 144Hz Pro Song &amp; 24H Story Studio with drag-anywhere text &amp; stickers</li>
+          <li>NovaMusic AI Lyrics Search, Friend Zone &amp; zero-lag tactile spring physics</li>
+          <li>36 Free Liquid-Glass Home Widgets with per-widget Color Wheel studio</li>
+          <li>UP Board Class 12 Offline PYQ Bank, 120Hz HD PDF Reader &amp; Quiz Arena</li>
         </ul>
       </section>
 
-      <!-- About This App -->
-      <section class="store-section reveal">
-        <div class="sec-top">
-          <h2>About This App</h2>
-          <span class="sec-sub">Study + Utility</span>
+      <!-- Safety & Privacy -->
+      <section class="glass-card perf-section">
+        <div class="sec-head">
+          <h2>Safety &amp; Privacy</h2>
+          <span class="sec-kicker" style="color:#A7F3D0;">Verified Clean</span>
         </div>
-        <p class="about-text">
-          NovaPulse is a clean, student-first Android workspace crafted for UP Board Class 12 preparation and everyday focus. Browse subject &amp; year-wise PYQ papers offline, read NCERT PDFs at 120Hz with built-in timers, customize your home screen with 12 matching liquid-glass widgets, and stream ad-free music with friends in live rooms.
-        </p>
-        <div class="tag-cloud">
-          <span class="cat-chip">UP Board Class 12</span>
-          <span class="cat-chip">Offline PYQ Bank</span>
-          <span class="cat-chip">120Hz PDF Reader</span>
-          <span class="cat-chip">Formula Hub</span>
-          <span class="cat-chip">Ad-Free Music</span>
-          <span class="cat-chip">Liquid-Glass Widgets</span>
-        </div>
-      </section>
-
-      <!-- App Safety & Privacy -->
-      <section class="store-section reveal">
-        <div class="sec-top">
-          <h2>App Safety &amp; Privacy</h2>
-          <span class="sec-sub" style="color:#34d399;">Verified Safe</span>
-        </div>
-        <div class="safety-grid">
-          <div class="safety-item">
-            <div class="safety-ico" style="background:rgba(52,211,153,0.14); color:#34d399;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+        <div class="two-col-grid">
+          <div class="sub-tile">
+            <div class="bento-ico" style="background:rgba(30,215,96,0.13); color:#1ED760; flex-shrink:0;">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
             </div>
             <div>
               <h4>Local-First Privacy</h4>
-              <p>Your phone PDFs, reading timers &amp; notes stay strictly on your device.</p>
+              <p>Your phone PDFs, reading timers and personal notes stay strictly on your device.</p>
             </div>
           </div>
 
-          <div class="safety-item">
-            <div class="safety-ico" style="background:rgba(56,189,248,0.14); color:#38bdf8;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
+          <div class="sub-tile">
+            <div class="bento-ico" style="background:rgba(186,230,253,0.12); color:#BAE6FD; flex-shrink:0;">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
             </div>
             <div>
-              <h4>Zero Third-Party Ads</h4>
-              <p>Clean distraction-free study experience with zero pop-under ad networks.</p>
+              <h4>Zero Ad Networks</h4>
+              <p>No pop-ups, no trackers — pure study and ad-free music focus.</p>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- About the Developer & Contact Info -->
-      <section class="store-section reveal" id="developer">
-        <div class="sec-top">
-          <h2>About the Developer</h2>
-          <span class="sec-sub">Creator &amp; Support</span>
+      <!-- Creator & Support -->
+      <section class="glass-card perf-section" id="developer">
+        <div class="sec-head">
+          <h2>Developer &amp; Support</h2>
+          <span class="sec-kicker">Direct Contact</span>
         </div>
 
-        <div class="dev-hero">
-          <div class="dev-avatar">
-            <div class="dev-avatar-inner">MA</div>
-          </div>
+        <div class="dev-head">
+          <div class="dev-avatar">MA</div>
           <div>
-            <div class="dev-name-row">
+            <div class="dev-title-row">
               <h3>Mohammad Arshad</h3>
-              <span class="dev-handle-badge">@Dark_eio</span>
+              <span class="handle-pill">@Dark_eio</span>
             </div>
             <p class="dev-bio">
-              Class 12 Science student &amp; independent Android creator from Lakhimpur Kheri, Uttar Pradesh, India — crafting fast, clean, ad-free study &amp; music tools for students.
+              Independent Android creator from Uttar Pradesh, India — crafting fast, clean, zero-ad study and music tools for students.
             </p>
           </div>
         </div>
 
-        <div class="contact-list">
+        <div class="contact-stack">
           <div class="contact-row">
-            <a href="mailto:moharshad687@gmail.com?subject=NovaPulse%20App%20Support" style="display:flex; align-items:center; gap:12px; flex:1; min-width:0; text-decoration:none; color:inherit;">
-              <div class="contact-ico" style="background:rgba(56,189,248,0.15); color:#38bdf8;">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
+            <a href="mailto:moharshad687@gmail.com?subject=NovaPulse%20App%20Support" style="display:flex; align-items:center; gap:11px; flex:1; min-width:0; text-decoration:none;">
+              <div class="contact-ico" style="background:rgba(186,230,253,0.12); color:#BAE6FD;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>
               </div>
               <div class="contact-text">
-                <small>Support &amp; Feedback Email</small>
+                <small>Support &amp; Feedback</small>
                 <strong>moharshad687@gmail.com</strong>
               </div>
             </a>
-            <button type="button" class="mini-copy-btn" id="btnCopyEmail">Copy</button>
+            <button type="button" class="copy-chip" id="btnCopyEmail">Copy</button>
           </div>
 
           <a class="contact-row" href="https://github.com/darkeio6307/StudyPulse/releases" target="_blank" rel="noopener">
-            <div class="contact-ico" style="background:rgba(253,224,71,0.14); color:#fde047;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+            <div class="contact-ico" style="background:rgba(212,175,55,0.14); color:#F3D98B;">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
             </div>
             <div class="contact-text">
-              <small>Official Releases &amp; Changelog</small>
+              <small>Official Releases</small>
               <strong>github.com/darkeio6307/StudyPulse</strong>
             </div>
-            <span style="color:var(--muted); font-weight:700;">↗</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8E98AE" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
           </a>
-
-          <div class="contact-row">
-            <div class="contact-ico" style="background:rgba(52,211,153,0.14); color:#34d399;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-            </div>
-            <div class="contact-text">
-              <small>Location</small>
-              <strong>Lakhimpur Kheri, Uttar Pradesh, India</strong>
-            </div>
-          </div>
         </div>
       </section>
 
-      <!-- App Technical Details -->
-      <section class="store-section reveal">
-        <div class="sec-top">
-          <h2>App Info</h2>
+      <!-- Technical Specs -->
+      <section class="glass-card perf-section">
+        <div class="sec-head">
+          <h2>Package Info</h2>
         </div>
         <div class="info-grid">
-          <div class="info-cell"><small>Version</small><strong id="infoVersion">Latest</strong></div>
-          <div class="info-cell"><small>Last Updated</small><strong id="infoUpdated">Recently</strong></div>
-          <div class="info-cell"><small>Download Size</small><strong id="infoSize">~15 MB</strong></div>
-          <div class="info-cell"><small>Requires Android</small><strong>8.0 and up</strong></div>
+          <div class="info-cell"><small>Build</small><strong id="infoVersion">Latest</strong></div>
+          <div class="info-cell"><small>Updated</small><strong id="infoUpdated">Recently</strong></div>
+          <div class="info-cell"><small>Size</small><strong id="infoSize">~31 MB</strong></div>
+          <div class="info-cell"><small>Android</small><strong>8.0 and up</strong></div>
           <div class="info-cell"><small>Package</small><strong>com.darkeio.studypulse</strong></div>
-          <div class="info-cell"><small>Developer</small><strong>Mohammad Arshad</strong></div>
+          <div class="info-cell"><small>Creator</small><strong>Mohammad Arshad</strong></div>
         </div>
       </section>
     </div>
 
-    <!-- ==================== VIEW 2: DEDICATED DOWNLOAD & INSTALL PAGE ==================== -->
-    <div id="downloadView" class="download-page hidden">
+    <!-- ==================== VIEW 2: DEDICATED APK DOWNLOAD STAGE ==================== -->
+    <div id="downloadView" class="hidden">
       <div class="back-bar">
-        <button type="button" class="back-btn" id="btnBackToStore">
-          ← Back to Store Listing
+        <button type="button" class="back-pill" id="btnBackToStore">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          Back to Store
         </button>
-        <span style="font-size:11.5px; color:var(--muted); font-weight:700;">Official GitHub CDN</span>
+        <span class="sec-kicker">Official GitHub CDN</span>
       </div>
 
-      <section class="dl-hero-card">
-        <div class="dl-ring-wrap">
-          <div class="dl-ring-inner">
-            <svg width="100%" height="100%" viewBox="0 0 108 108" fill="none">
-              <rect width="108" height="108" fill="#061228"/>
-              <circle cx="54" cy="54" r="32" fill="#08152B" stroke="#38BDF8" stroke-width="3"/>
-              <path class="pulse-wave-path" d="M31 56.5H40.5L46.2 41.5L54.2 69.5L61.5 47.5L66.5 56.5H77" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M61.5 30.8Q62.5 37.5 69 38.5Q62.5 39.5 61.5 46.2Q60.5 39.5 54 38.5Q60.5 37.5 61.5 30.8Z" fill="#FEF08A"/>
-            </svg>
-          </div>
+      <section class="dl-stage">
+        <div class="dl-icon-wrap">
+          <svg width="100%" height="100%" viewBox="0 0 108 108" fill="none">
+            <rect width="108" height="108" fill="#0EA5E9"/>
+            <path d="M32 78V30L76 78V48" stroke="#FFFFFF" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="76" cy="30" r="7.5" fill="#E0F2FE"/>
+          </svg>
         </div>
 
-        <div class="dl-status-pill">
+        <div class="dl-status">
           <span class="live-dot"></span>
-          <span id="dlStatusText">Ready to Download</span>
+          <span id="dlStatusText">Preparing APK</span>
         </div>
 
         <h1 id="dlPageTitle">Download NovaPulse APK</h1>
-        <p id="dlPageSub">Official Android package directly from GitHub Releases. Your download starts automatically or tap the button below.</p>
+        <p id="dlPageSub">Official Android package directly from GitHub Releases. Your download starts automatically or tap below.</p>
 
-        <div class="dl-progress-track">
-          <div class="dl-progress-fill" id="dlProgressFill"></div>
+        <div class="dl-track">
+          <div class="dl-fill" id="dlProgressFill"></div>
         </div>
 
-        <div class="dl-cta-stack">
+        <div class="cta-stack">
           <a href="https://github.com/darkeio6307/StudyPulse/releases/latest" id="btnDirectApkDownload" class="btn btn-gold">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
@@ -1935,35 +1699,35 @@
             <span id="btnDirectApkText">Download Latest APK Now</span>
           </a>
 
-          <a href="https://github.com/darkeio6307/StudyPulse/releases" class="btn btn-outline">
-            Open GitHub Releases Page ↗
+          <a href="https://github.com/darkeio6307/StudyPulse/releases" class="btn btn-ghost">
+            Open GitHub Releases Page
           </a>
         </div>
 
-        <div class="dl-file-meta">
-          <span>File: <strong id="dlFileName">NovaPulse.apk</strong></span>
-          <span>Version: <strong id="dlFileVer">Latest</strong></span>
-          <span>Size: <strong id="dlFileSize">~15 MB</strong></span>
+        <div class="dl-meta-chips">
+          <span class="dl-chip">File: <strong id="dlFileName">NovaPulse.apk</strong></span>
+          <span class="dl-chip">Build: <strong id="dlFileVer">Latest</strong></span>
+          <span class="dl-chip">Size: <strong id="dlFileSize">~31 MB</strong></span>
         </div>
       </section>
 
-      <section class="store-section">
-        <div class="sec-top">
+      <section class="glass-card">
+        <div class="sec-head">
           <h2>How to Install on Android</h2>
-          <span class="sec-sub">3 Easy Steps</span>
+          <span class="sec-kicker">3 Quick Steps</span>
         </div>
-        <div class="install-steps">
-          <div class="step-card">
-            <div class="step-num">1</div>
+        <div class="steps-list">
+          <div class="step-row">
+            <div class="step-badge">1</div>
             <div>Open the downloaded <strong>NovaPulse APK</strong> from your browser's Downloads bar or File Manager.</div>
           </div>
-          <div class="step-card">
-            <div class="step-num">2</div>
-            <div>If Android asks once, tap <strong>Settings → Allow from this source</strong>, then tap <strong>Install</strong>.</div>
+          <div class="step-row">
+            <div class="step-badge">2</div>
+            <div>If Android asks once, tap <strong>Settings &gt; Allow from this source</strong>, then tap <strong>Install</strong>.</div>
           </div>
-          <div class="step-card">
-            <div class="step-num">3</div>
-            <div>Launch NovaPulse, sign in with Google, and enjoy — if you opened a shared PYQ PDF link, tap it again to jump straight to that paper!</div>
+          <div class="step-row">
+            <div class="step-badge">3</div>
+            <div>Launch NovaPulse, sign in with Google, and enjoy — shared song or PYQ links now open directly inside the app!</div>
           </div>
         </div>
       </section>
@@ -1971,7 +1735,7 @@
 
     <footer>
       Crafted by <strong>Mohammad Arshad (@Dark_eio)</strong> • NovaPulse Studio<br/>
-      Support: <a href="mailto:moharshad687@gmail.com">moharshad687@gmail.com</a> •
+      <a href="mailto:moharshad687@gmail.com">moharshad687@gmail.com</a> •
       <a href="https://github.com/darkeio6307/StudyPulse/releases/latest">GitHub Releases</a>
     </footer>
   </main>
@@ -1979,20 +1743,22 @@
   <!-- Fullscreen Preview Zoom Lightbox -->
   <div class="lightbox hidden" id="previewLightbox">
     <div class="lightbox-card" id="lightboxCard">
-      <div class="lightbox-top">
+      <div class="lb-top">
         <div>
-          <div style="font-size:14.5px; font-weight:800; color:#fff;" id="lbTitle">Preview</div>
-          <div style="font-size:11px; color:var(--cyan-soft);" id="lbCounter">1 / 5</div>
+          <div style="font-size:14px; font-weight:800; color:#fff;" id="lbTitle">Preview</div>
+          <div style="font-size:11px; color:var(--gold-soft);" id="lbCounter">1 / 5</div>
         </div>
-        <button type="button" class="icon-btn" id="lbClose" aria-label="Close">✕</button>
+        <button type="button" class="circle-btn" id="lbClose" aria-label="Close">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
       </div>
-      <div class="lightbox-body">
-        <img class="lightbox-img" id="lbImg" alt="App Preview Zoom" />
-        <p id="lbDesc" style="font-size:13px; color:var(--sub); margin-top:10px; line-height:1.55;"></p>
+      <div class="lb-body">
+        <img class="lb-img" id="lbImg" alt="App Preview Zoom" />
+        <p id="lbDesc" style="font-size:12.6px; color:var(--sub); margin-top:10px; line-height:1.52;"></p>
       </div>
-      <div class="lightbox-nav">
-        <button type="button" class="btn btn-outline" id="lbPrev" style="flex:1; padding:10px;">← Prev</button>
-        <button type="button" class="btn btn-outline" id="lbNext" style="flex:1; padding:10px;">Next →</button>
+      <div class="lb-nav">
+        <button type="button" class="btn btn-ghost" id="lbPrev" style="flex:1; height:40px;">Prev</button>
+        <button type="button" class="btn btn-ghost" id="lbNext" style="flex:1; height:40px;">Next</button>
       </div>
     </div>
   </div>
@@ -2016,7 +1782,6 @@
       var brandHomeLink = document.getElementById("brandHomeLink");
       var brandLabelHtml = document.getElementById("brandLabelHtml");
 
-      var sharedStageCard = document.getElementById("sharedStageCard");
       var sharedDocEmblem = document.getElementById("sharedDocEmblem");
       var sharedKicker = document.getElementById("sharedKicker");
       var sharedTitle = document.getElementById("sharedTitle");
@@ -2033,6 +1798,7 @@
 
       var storeBackToSharedBar = document.getElementById("storeBackToSharedBar");
       var btnBackToShared = document.getElementById("btnBackToShared");
+      var btnBackToSharedText = document.getElementById("btnBackToSharedText");
       var btnOpenDownloadPage = document.getElementById("btnOpenDownloadPage");
       var btnBackToStore = document.getElementById("btnBackToStore");
 
@@ -2084,15 +1850,15 @@
       });
 
       btnSharedCopyLink.addEventListener("click", function () {
-        copyText(window.location.href, "Share link copied!");
+        copyText(window.location.href, "Short link copied!");
       });
 
       function shareCurrentPage() {
         var shareUrl = window.location.href;
         if (navigator.share) {
           navigator.share({
-            title: document.title || "NovaPulse — Class 12 Board & Music App",
-            text: "Check this out on NovaPulse:",
+            title: document.title || "NovaPulse — Official Store",
+            text: "Check out NovaPulse:",
             url: shareUrl
           }).catch(function () {});
         } else {
@@ -2103,7 +1869,6 @@
       btnTopShare.addEventListener("click", shareCurrentPage);
       btnStoreShare.addEventListener("click", shareCurrentPage);
 
-      // Clean Version Label Formatter (fixes ugly "vbuild-323" -> "Build 323" and "8.4" -> "v8.4")
       function formatVersionLabel(raw) {
         var clean = (raw || "").replace(/^v/i, "").trim();
         if (!clean) return "";
@@ -2113,31 +1878,12 @@
         return clean;
       }
 
-      // 1. Scroll-Reveal Observer
-      var revealEls = document.querySelectorAll(".reveal");
-      function forceRevealAllInStore() {
-        revealEls.forEach(function (el) { el.classList.add("in-view"); });
-      }
-      if ("IntersectionObserver" in window) {
-        var io = new IntersectionObserver(function (entries) {
-          entries.forEach(function (entry) {
-            if (entry.isIntersecting) {
-              entry.target.classList.add("in-view");
-              io.unobserve(entry.target);
-            }
-          });
-        }, { threshold: 0.06 });
-        revealEls.forEach(function (el) { io.observe(el); });
-      } else {
-        forceRevealAllInStore();
-      }
-
-      // 2. Preview Photos Auto-Loader (auto-supports .png, .jpg, .jpeg, .webp)
+      // 1. Preview Photos Auto-Loader (.png, .jpg, .jpeg, .webp)
       var shotsRail = document.getElementById("shotsRail");
       var shotCards = Array.prototype.slice.call(document.querySelectorAll(".phone-shot"));
       var shotDots = Array.prototype.slice.call(document.querySelectorAll(".shot-dot"));
-
       var previewExts = [".png", ".jpg", ".jpeg", ".webp"];
+
       shotCards.forEach(function (card) {
         var rawPath = card.getAttribute("data-img") || "";
         var basePath = rawPath.replace(/\.(png|jpg|jpeg|webp)$/i, "");
@@ -2160,16 +1906,19 @@
       });
 
       if (shotsRail) {
+        var railRaf = 0;
         shotsRail.addEventListener("scroll", function () {
-          var idx = Math.round(shotsRail.scrollLeft / 214);
-          idx = Math.max(0, Math.min(shotDots.length - 1, idx));
-          shotDots.forEach(function (d, i) {
-            d.classList.toggle("active", i === idx);
+          if (railRaf) return;
+          railRaf = requestAnimationFrame(function () {
+            railRaf = 0;
+            var idx = Math.round(shotsRail.scrollLeft / 203);
+            idx = Math.max(0, Math.min(shotDots.length - 1, idx));
+            shotDots.forEach(function (d, i) { d.classList.toggle("active", i === idx); });
           });
         }, { passive: true });
       }
 
-      // Tap-to-Zoom Lightbox for Previews
+      // Lightbox
       var lb = document.getElementById("previewLightbox");
       var lbTitle = document.getElementById("lbTitle");
       var lbCounter = document.getElementById("lbCounter");
@@ -2203,48 +1952,48 @@
       document.getElementById("lbPrev").addEventListener("click", function () { renderLightbox(lbIdx - 1); });
       document.getElementById("lbNext").addEventListener("click", function () { renderLightbox(lbIdx + 1); });
       lb.addEventListener("click", function (e) { if (e.target === lb) lb.classList.add("hidden"); });
+      document.addEventListener("keydown", function (e) { if (e.key === "Escape") lb.classList.add("hidden"); });
 
-      // 3. Detect Shared Song (?song=), Shared Playlist (?playlist=), Shared PDF (?p= / ?pyq=), or Live Music Room (?room=)
+      // 2. Shared Deep-Link Detection (?s= / ?song= / ?pl= / ?playlist= / ?p= / ?pyq= / ?r= / ?room=)
       var params = new URLSearchParams(window.location.search);
-      var songCode = (params.get("song") || params.get("s") || "").trim();
+      var songCode = (params.get("s") || params.get("song") || "").trim();
       var songTitleParam = (params.get("t") || params.get("title") || "").trim();
       var songArtistParam = (params.get("a") || params.get("artist") || "").trim();
       var songArtParam = (params.get("img") || "").trim();
       var songByParam = (params.get("by") || "").trim();
-      var playlistCode = (params.get("playlist") || params.get("pl") || "").trim();
+      var playlistCode = (params.get("pl") || params.get("playlist") || "").trim();
       var pyqId = (params.get("p") || params.get("pyq") || "").trim();
       var pyqTitle = (params.get("title") || "").trim();
       var pyqKind = (params.get("kind") || "pyq").trim().toLowerCase();
-      var roomCode = (params.get("room") || params.get("r") || "").trim();
+      var roomCode = (params.get("r") || params.get("room") || "").trim();
       var isSharedLink = Boolean(songCode || playlistCode || pyqId || roomCode);
       var isAndroid = /Android/i.test(navigator.userAgent || "");
+
+      var MUSIC_SVG = '<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
 
       if (songCode) {
         var displaySongTitle = songTitleParam || "Shared Song on NovaMusic";
         var displaySongArtist = songArtistParam || "Stream Ad-Free in Studio HD";
         document.title = displaySongTitle + " — NovaMusic";
-        sharedStageCard.classList.add("song-theme");
-        sharedDocEmblem.classList.add("song");
+        sharedDocEmblem.className = "shared-emblem song";
         if (songArtParam && /^https?:\/\//i.test(songArtParam)) {
           sharedDocEmblem.innerHTML = "";
           var artImg = document.createElement("img");
           artImg.src = songArtParam;
           artImg.alt = displaySongTitle;
-          artImg.onerror = function () {
-            sharedDocEmblem.innerHTML = '<svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
-          };
+          artImg.onerror = function () { sharedDocEmblem.innerHTML = MUSIC_SVG; };
           sharedDocEmblem.appendChild(artImg);
         } else {
-          sharedDocEmblem.innerHTML = '<svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
+          sharedDocEmblem.innerHTML = MUSIC_SVG;
         }
         sharedKicker.textContent = songByParam ? ("SHARED BY " + songByParam.toUpperCase()) : "NOVAMUSIC SHARED SONG";
         sharedTitle.textContent = displaySongTitle;
-        sharedSub.textContent = displaySongArtist + " — Tap below to play instantly inside NovaMusic with synced lyrics & ad-free HD audio.";
-        sharedPillsRow.innerHTML = '<span class="shared-pill" style="color:#4ade80; border-color:rgba(30,215,96,0.4);">Code: ' + songCode.toUpperCase() + '</span><span class="shared-pill">HD Audio</span><span class="shared-pill">Synced Lyrics</span>';
-        sharedGuideTitle.textContent = "How to Play This Shared Song";
-        sharedStep1.innerHTML = 'Already have <strong>NovaPulse</strong>? Tap <strong>Play Song in NovaPulse App</strong> above — this exact track starts immediately.';
-        sharedStep2.innerHTML = 'New here? Tap <strong>Download NovaPulse App</strong> to install the official APK, then scan the QR or tap this link again!';
-        btnBackToShared.textContent = "← Back to Shared Song";
+        sharedSub.textContent = displaySongArtist + " — Play instantly inside NovaMusic with synced lyrics and zero ads.";
+        sharedPillsRow.innerHTML = '<span class="shared-pill" style="color:#A7F3D0; border-color:rgba(30,215,96,0.35);">Code: ' + songCode.toUpperCase() + '</span><span class="shared-pill">HD Audio</span><span class="shared-pill">Synced Lyrics</span>';
+        sharedGuideTitle.textContent = "How to Play This Song";
+        sharedStep1.innerHTML = 'Have <strong>NovaPulse</strong> installed? Tap <strong>Play Song in NovaPulse</strong> above to start immediately.';
+        sharedStep2.innerHTML = 'New here? Tap <strong>Download NovaPulse App</strong>, install the official APK, then open this short link again.';
+        btnBackToSharedText.textContent = "Back to Shared Song";
 
         var songQuery = "?code=" + encodeURIComponent(songCode) +
           (songTitleParam ? ("&t=" + encodeURIComponent(songTitleParam)) : "") +
@@ -2254,20 +2003,19 @@
           "#Intent;scheme=novapulse;package=" + PACKAGE_ID +
           ";S.browser_fallback_url=" + encodeURIComponent(window.location.href) + ";end";
         btnOpenInApp.href = isAndroid ? intentSong : directSong;
-        btnOpenInAppText.textContent = "Play Song in NovaPulse App";
+        btnOpenInAppText.textContent = "Play Song in NovaPulse";
       } else if (playlistCode) {
         document.title = "Shared Playlist " + playlistCode.toUpperCase() + " — NovaMusic";
-        sharedStageCard.classList.add("song-theme");
-        sharedDocEmblem.classList.add("room");
-        sharedDocEmblem.innerHTML = '<svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
+        sharedDocEmblem.className = "shared-emblem room";
+        sharedDocEmblem.innerHTML = MUSIC_SVG;
         sharedKicker.textContent = "SHARED PLAYLIST • " + playlistCode.toUpperCase();
         sharedTitle.textContent = "Import NovaMusic Playlist";
-        sharedSub.textContent = "Open this curated playlist directly in NovaPulse Library and stream ad-free.";
+        sharedSub.textContent = "Import this curated playlist directly into your NovaMusic Library and stream ad-free.";
         sharedPillsRow.innerHTML = '<span class="shared-pill">1-Tap Import</span><span class="shared-pill">Ad-Free</span><span class="shared-pill">NovaMusic</span>';
-        sharedGuideTitle.textContent = "How to Open This Playlist";
-        sharedStep1.innerHTML = 'Already have <strong>NovaPulse</strong>? Tap <strong>Import Playlist in NovaPulse App</strong> above.';
-        sharedStep2.innerHTML = 'Don\'t have NovaPulse yet? Download the APK below, then tap this link again!';
-        btnBackToShared.textContent = "← Back to Shared Playlist";
+        sharedGuideTitle.textContent = "How to Import Playlist";
+        sharedStep1.innerHTML = 'Have <strong>NovaPulse</strong>? Tap <strong>Import in NovaPulse</strong> above.';
+        sharedStep2.innerHTML = 'New here? Download and install NovaPulse below, then tap this link again.';
+        btnBackToSharedText.textContent = "Back to Playlist";
 
         var encPl = encodeURIComponent(playlistCode);
         var directPl = "novapulse://playlist?id=" + encPl;
@@ -2275,14 +2023,15 @@
           "#Intent;scheme=novapulse;package=" + PACKAGE_ID +
           ";S.browser_fallback_url=" + encodeURIComponent(window.location.href) + ";end";
         btnOpenInApp.href = isAndroid ? intentPl : directPl;
-        btnOpenInAppText.textContent = "Import Playlist in NovaPulse App";
+        btnOpenInAppText.textContent = "Import in NovaPulse";
       } else if (pyqId) {
-        var displayTitle = pyqTitle || "Shared UP Board PYQ / Study PDF";
+        var displayTitle = pyqTitle || "Shared UP Board PYQ PDF";
         document.title = displayTitle + " — NovaPulse";
+        sharedDocEmblem.className = "shared-emblem pyq";
         sharedKicker.textContent = pyqKind === "important" ? "IMPORTANT NOTES PDF" : "SHARED PYQ PDF";
         sharedTitle.textContent = displayTitle;
-        sharedSub.textContent = "Open this paper directly inside NovaPulse's 120Hz Native HD PDF Reader with 5x crisp zoom, Night Mode & live study timer.";
-        btnBackToShared.textContent = "← Back to Shared PDF";
+        sharedSub.textContent = "Open this paper directly inside NovaPulse's 120Hz Native HD PDF Reader with 5x crisp zoom and Night Mode.";
+        btnBackToSharedText.textContent = "Back to Shared PDF";
 
         var encId = encodeURIComponent(pyqId);
         var qTitle = pyqTitle ? ("?title=" + encodeURIComponent(pyqTitle)) : "";
@@ -2291,20 +2040,19 @@
           "#Intent;scheme=novapulse;package=" + PACKAGE_ID +
           ";S.browser_fallback_url=" + encodeURIComponent(window.location.href) + ";end";
         btnOpenInApp.href = isAndroid ? intentPyq : directPyq;
-        btnOpenInAppText.textContent = "Open PDF in NovaPulse App";
+        btnOpenInAppText.textContent = "Open PDF in NovaPulse";
       } else if (roomCode) {
         document.title = "Join Music Room " + roomCode.toUpperCase() + " — NovaPulse";
-        sharedStageCard.classList.add("room-theme");
-        sharedDocEmblem.classList.add("room");
-        sharedDocEmblem.innerHTML = '<svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
-        sharedKicker.textContent = "LIVE MUSIC ROOM • CODE " + roomCode.toUpperCase();
+        sharedDocEmblem.className = "shared-emblem room";
+        sharedDocEmblem.innerHTML = MUSIC_SVG;
+        sharedKicker.textContent = "LIVE MUSIC ROOM • " + roomCode.toUpperCase();
         sharedTitle.textContent = "Join Synced Listening Room";
-        sharedSub.textContent = "Listen together in real time with your friend inside NovaPulse Music Studio — 100% ad-free.";
-        sharedPillsRow.innerHTML = '<span class="shared-pill">Live Sync</span><span class="shared-pill">Ad-Free Audio</span><span class="shared-pill">Sound FX</span>';
-        sharedGuideTitle.textContent = "How to Join This Music Room";
-        sharedStep1.innerHTML = 'Already have <strong>NovaPulse</strong>? Tap <strong>Join Room in NovaPulse App</strong> above to jump straight in.';
-        sharedStep2.innerHTML = 'New here? Tap <strong>Download NovaPulse App</strong> to view the store page &amp; install the APK, then tap this invite again!';
-        btnBackToShared.textContent = "← Back to Music Room Invite";
+        sharedSub.textContent = "Listen together in real-time sync with your friend inside NovaMusic — 100% ad-free.";
+        sharedPillsRow.innerHTML = '<span class="shared-pill">Live Sync</span><span class="shared-pill">HD Audio</span><span class="shared-pill">Zero Ads</span>';
+        sharedGuideTitle.textContent = "How to Join Room";
+        sharedStep1.innerHTML = 'Have <strong>NovaPulse</strong>? Tap <strong>Join Room in NovaPulse</strong> above.';
+        sharedStep2.innerHTML = 'New here? Download and install NovaPulse, then tap this invite again.';
+        btnBackToSharedText.textContent = "Back to Room Invite";
 
         var encRoom = encodeURIComponent(roomCode);
         var directRoom = "novapulse://room/" + encRoom;
@@ -2312,17 +2060,17 @@
           "#Intent;scheme=novapulse;package=" + PACKAGE_ID +
           ";S.browser_fallback_url=" + encodeURIComponent(window.location.href) + ";end";
         btnOpenInApp.href = isAndroid ? intentRoom : directRoom;
-        btnOpenInAppText.textContent = "Join Room in NovaPulse App";
+        btnOpenInAppText.textContent = "Join Room in NovaPulse";
       }
 
-      // 4. 3-View Navigation Controller: Shared View <-> Store View <-> Download View
+      // 3. 3-View Router (Shared <-> Store <-> Download)
       function showSharedView(pushHash) {
         clearTimeout(autoDlTimer);
         sharedView.classList.remove("hidden");
         storeView.classList.add("hidden");
         downloadView.classList.add("hidden");
         brandLabelHtml.innerHTML = "Nova<span>Pulse</span>";
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        window.scrollTo(0, 0);
         if (pushHash && window.location.hash) {
           try { history.pushState({ view: "shared" }, "", window.location.pathname + window.location.search); } catch (e) { window.location.hash = ""; }
         }
@@ -2334,13 +2082,8 @@
         downloadView.classList.add("hidden");
         storeView.classList.remove("hidden");
         brandLabelHtml.innerHTML = "Nova<span>Store</span>";
-        if (isSharedLink) {
-          storeBackToSharedBar.classList.remove("hidden");
-        } else {
-          storeBackToSharedBar.classList.add("hidden");
-        }
-        forceRevealAllInStore();
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        storeBackToSharedBar.classList.toggle("hidden", !isSharedLink);
+        window.scrollTo(0, 0);
         if (pushHash) {
           var targetUrl = isSharedLink
             ? (window.location.pathname + window.location.search + "#store")
@@ -2354,22 +2097,22 @@
         storeView.classList.add("hidden");
         downloadView.classList.remove("hidden");
         brandLabelHtml.innerHTML = "Nova<span>Store</span>";
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        window.scrollTo(0, 0);
         if (pushHash && window.location.hash !== "#download") {
           try { history.pushState({ view: "download" }, "", window.location.pathname + window.location.search + "#download"); } catch (e) { window.location.hash = "#download"; }
         }
 
         clearTimeout(autoDlTimer);
-        dlProgressFill.style.width = "20%";
-        dlStatusText.textContent = "Preparing Official APK...";
+        dlProgressFill.style.transform = "scaleX(0.22)";
+        dlStatusText.textContent = "Preparing Official APK";
 
-        setTimeout(function () { dlProgressFill.style.width = "72%"; }, 240);
+        setTimeout(function () { dlProgressFill.style.transform = "scaleX(0.76)"; }, 220);
 
         autoDlTimer = setTimeout(function () {
-          dlProgressFill.style.width = "100%";
+          dlProgressFill.style.transform = "scaleX(1)";
           dlStatusText.textContent = "Download Ready";
           if (triggerAutoDownload && latestApkUrl && latestApkUrl.toLowerCase().indexOf(".apk") !== -1) {
-            dlStatusText.textContent = "Starting Download...";
+            dlStatusText.textContent = "Starting Download";
             var a = document.createElement("a");
             a.href = latestApkUrl;
             a.setAttribute("download", "");
@@ -2377,10 +2120,9 @@
             a.click();
             document.body.removeChild(a);
           }
-        }, 900);
+        }, 820);
       }
 
-      // Wire buttons
       btnSharedOpenStore.addEventListener("click", function () { showStoreView(true); });
       sharedAppPromo.addEventListener("click", function () { showStoreView(true); });
       btnBackToShared.addEventListener("click", function () { showSharedView(true); });
@@ -2399,21 +2141,15 @@
 
       function syncRouteFromHash() {
         var h = window.location.hash;
-        if (h === "#download") {
-          showDownloadView(false, false);
-        } else if (h === "#store") {
-          showStoreView(false);
-        } else if (isSharedLink) {
-          showSharedView(false);
-        } else {
-          showStoreView(false);
-        }
+        if (h === "#download") showDownloadView(false, false);
+        else if (h === "#store") showStoreView(false);
+        else if (isSharedLink) showSharedView(false);
+        else showStoreView(false);
       }
 
       window.addEventListener("popstate", syncRouteFromHash);
       syncRouteFromHash();
 
-      // 5. Relative time formatter
       function formatDaysAgo(dateObj) {
         var diffMs = Date.now() - dateObj.getTime();
         var hrs = Math.floor(diffMs / 3600000);
@@ -2425,7 +2161,7 @@
         return "Official Release";
       }
 
-      // 6. Auto-Fetch Latest Official GitHub Release APK, Clean Version Label, Size, Date & Changelog
+      // 4. Auto-Fetch Latest Official GitHub Release APK, Build, Size & Changelog
       fetch(REPO_API, { headers: { "Accept": "application/vnd.github+json" } })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (rel) {
@@ -2447,7 +2183,7 @@
             try {
               var dt = new Date(rel.published_at);
               var formatted = dt.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-              whatsNewDate.textContent = "Last Updated: " + formatted;
+              whatsNewDate.textContent = formatted;
               infoUpdated.textContent = formatted;
               updUpdatedAgo.textContent = formatDaysAgo(dt);
             } catch (e) {}

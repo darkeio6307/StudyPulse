@@ -174,6 +174,8 @@ object NovaSpotifyTasteEngine {
     // Pull-to-refresh rotation salt + Cloud sync debounce
     @Volatile private var refreshSalt = 0
     @Volatile private var userTasteCloudSyncedUid = ""
+    @Volatile private var userPlaylistsCloudSyncedUid = ""
+    private var playlistsCloudPushRunnable: Runnable? = null
     @Volatile private var isBuildingYtRadio = false
     private val ytAutoplayQueue = ArrayList<NovaTrack>()
     private var cloudPushRunnable: Runnable? = null
@@ -423,6 +425,7 @@ object NovaSpotifyTasteEngine {
         }
         syncOwnerPlaylistFromCloud(app)
         syncUserTasteFromCloud(app)
+        syncUserPlaylistsFromCloud(app)
         // Defer live trending chart fetch by 3s so Music opening has 0% network contention!
         mainHandler.postDelayed({ refreshLiveTrendingChartsAsync(app) }, 3000L)
     }
@@ -1678,6 +1681,7 @@ object NovaSpotifyTasteEngine {
         smartPool.clear()
         ytAutoplayQueue.clear()
         userTasteCloudSyncedUid = ""
+        userPlaylistsCloudSyncedUid = ""
         trackedTrack = null
         trackedMaxRatio = 0f
         trackedMaxPosMs = 0L
@@ -1707,6 +1711,7 @@ object NovaSpotifyTasteEngine {
         ytAutoplayQueue.clear()
         manualQueue.clear()
         syncUserTasteFromCloud(app, force = true)
+        syncUserPlaylistsFromCloud(app, force = true)
         notifyUiChanged()
     }
 
@@ -3199,7 +3204,12 @@ object NovaSpotifyTasteEngine {
         return out.sortedByDescending { it.updatedAt }
     }
 
-    private fun saveUserPlaylists(ctx: Context, list: List<UserPlaylist>) {
+    private fun computePlaylistContentSig(title: String, tracks: List<NovaTrack>): String {
+        val ids = tracks.filterNot { it.isLocal }.take(60).joinToString(",") { it.id }
+        return "${title.trim().lowercase(Locale.ENGLISH)}|$ids"
+    }
+
+    private fun saveUserPlaylists(ctx: Context, list: List<UserPlaylist>, pushToCloud: Boolean = true) {
         val arr = JSONArray()
         for (pl in list.take(30)) {
             val tArr = JSONArray()
@@ -3225,6 +3235,161 @@ object NovaSpotifyTasteEngine {
             })
         }
         userPlaylistsPrefs(ctx).edit().putString("playlists_json", arr.toString()).apply()
+        if (pushToCloud) scheduleUserPlaylistsCloudPush(ctx)
+    }
+
+    private fun scheduleUserPlaylistsCloudPush(ctx: Context) {
+        val uid = NovaCloudHub.getCurrentUser()?.uid ?: return
+        if (uid.isBlank()) return
+        val app = ctx.applicationContext
+        playlistsCloudPushRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable { pushUserPlaylistsToCloudNow(app, uid) }
+        playlistsCloudPushRunnable = r
+        mainHandler.postDelayed(r, 1400L)
+    }
+
+    private fun pushUserPlaylistsToCloudNow(ctx: Context, uid: String) {
+        val snap = getUserPlaylists(ctx).take(30)
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                val plMaps = ArrayList<HashMap<String, Any>>()
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val sharedRef = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_shared_playlists")
+                val spEd = userPlaylistsPrefs(app).edit()
+
+                for (pl in snap) {
+                    val tList = ArrayList<HashMap<String, Any>>()
+                    val onlineTracks = pl.tracks.filterNot { it.isLocal }.take(60)
+                    for (t in onlineTracks) {
+                        tList.add(HashMap<String, Any>().apply {
+                            put("id", t.id)
+                            put("title", t.title)
+                            put("artist", t.artist)
+                            put("streamUrl", t.streamUrl)
+                            put("artworkUrl", t.artworkUrl ?: "")
+                            put("durationMs", t.durationMs)
+                        })
+                    }
+                    val code = pl.shareCode.trim().uppercase(Locale.ENGLISH).takeIf { it.length >= 6 } ?: generatePlaylistShareCode()
+                    val plObj = HashMap<String, Any>().apply {
+                        put("id", pl.id)
+                        put("name", pl.name)
+                        put("shareCode", code)
+                        put("createdBy", pl.createdBy)
+                        put("updatedAt", pl.updatedAt)
+                        put("createdAt", if (pl.createdAt > 0L) pl.createdAt else pl.updatedAt)
+                        put("tracks", tList)
+                    }
+                    plMaps.add(plObj)
+
+                    // Keep shared link node synced ONLY if content actually changed (zero duplicate uploads on share!)
+                    if (onlineTracks.isNotEmpty()) {
+                        val sig = computePlaylistContentSig(pl.name, onlineTracks)
+                        val prevSig = userPlaylistsPrefs(app).getString("shared_sig_$code", "")
+                        if (sig != prevSig) {
+                            val sharePayload = HashMap<String, Any>().apply {
+                                put("code", code)
+                                put("name", pl.name)
+                                put("createdBy", pl.createdBy)
+                                put("updatedAt", pl.updatedAt)
+                                put("tracks", tList)
+                            }
+                            val sChild = sharedRef.javaClass.getMethod("child", String::class.java).invoke(sharedRef, safeKey(code))
+                            sChild.javaClass.getMethod("setValue", Any::class.java).invoke(sChild, sharePayload)
+                            spEd.putString("shared_sig_$code", sig)
+                        }
+                    }
+                }
+                spEd.apply()
+
+                val uRef = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_user_playlists")
+                val uChild = uRef.javaClass.getMethod("child", String::class.java).invoke(uRef, safeKey(uid))
+                val rootPayload = HashMap<String, Any>().apply {
+                    put("playlists", plMaps)
+                    put("updatedAt", System.currentTimeMillis())
+                }
+                uChild.javaClass.getMethod("setValue", Any::class.java).invoke(uChild, rootPayload)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun syncUserPlaylistsFromCloud(ctx: Context, force: Boolean = false) {
+        val uid = NovaCloudHub.getCurrentUser()?.uid ?: return
+        if (uid.isBlank()) return
+        if (!force && userPlaylistsCloudSyncedUid == uid) return
+        userPlaylistsCloudSyncedUid = uid
+        val app = ctx.applicationContext
+
+        ioExec.execute {
+            try {
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_user_playlists")
+                val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, safeKey(uid))
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, m, args ->
+                    if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val map = args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *>
+                            val rawList = map?.get("playlists") as? List<*>
+                            val localById = getUserPlaylists(app).associateBy { it.id }.toMutableMap()
+                            var changed = false
+                            val spEd = userPlaylistsPrefs(app).edit()
+
+                            rawList?.forEach { el ->
+                                val pm = el as? Map<*, *> ?: return@forEach
+                                val pid = pm["id"]?.toString()?.trim().orEmpty()
+                                if (pid.isBlank()) return@forEach
+                                val name = pm["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "My Playlist"
+                                val code = pm["shareCode"]?.toString()?.trim()?.uppercase(Locale.ENGLISH).orEmpty()
+                                    .ifBlank { generatePlaylistShareCode() }
+                                val by = pm["createdBy"]?.toString()?.takeIf { it.isNotBlank() } ?: "You"
+                                val upd = (pm["updatedAt"] as? Number)?.toLong() ?: 0L
+                                val crt = (pm["createdAt"] as? Number)?.toLong() ?: upd
+                                val rawTracks = pm["tracks"] as? List<*>
+                                val parsedTracks = mutableListOf<NovaTrack>()
+                                rawTracks?.forEach { tel ->
+                                    val tm = tel as? Map<*, *> ?: return@forEach
+                                    val tid = tm["id"]?.toString()?.trim().orEmpty()
+                                    if (tid.isNotBlank()) {
+                                        parsedTracks.add(
+                                            NovaTrack(
+                                                id = tid,
+                                                title = tm["title"]?.toString() ?: "Untitled",
+                                                artist = tm["artist"]?.toString() ?: "Unknown",
+                                                streamUrl = tm["streamUrl"]?.toString() ?: "",
+                                                artworkUrl = tm["artworkUrl"]?.toString()?.takeIf { it.isNotBlank() },
+                                                isLocal = false,
+                                                durationMs = (tm["durationMs"] as? Number)?.toLong() ?: 0L
+                                            )
+                                        )
+                                    }
+                                }
+                                val cloudPl = UserPlaylist(pid, name, code, by, parsedTracks, upd, crt)
+                                val existingLocal = localById[pid]
+                                if (existingLocal == null || upd > existingLocal.updatedAt) {
+                                    localById[pid] = cloudPl
+                                    if (parsedTracks.isNotEmpty()) {
+                                        spEd.putString("shared_sig_$code", computePlaylistContentSig(name, parsedTracks))
+                                    }
+                                    changed = true
+                                }
+                            }
+                            spEd.apply()
+                            if (changed) {
+                                saveUserPlaylists(app, localById.values.sortedByDescending { it.updatedAt }, pushToCloud = false)
+                                notifyUiChanged()
+                            } else if (rawList.isNullOrEmpty() && localById.isNotEmpty()) {
+                                // First-time cloud backup of existing local playlists
+                                pushUserPlaylistsToCloudNow(app, uid)
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    null
+                })
+                child.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(child, proxy)
+            } catch (_: Throwable) {}
+        }
     }
 
     private fun generatePlaylistShareCode(): String {
@@ -3298,10 +3463,20 @@ object NovaSpotifyTasteEngine {
         onDone: (String, String) -> Unit
     ) {
         val onlineTracks = tracks.filterNot { it.isLocal }.take(60)
+        val cleanTitle = title.trim().ifBlank { "Shared Playlist" }
         val code = existingCode.trim().uppercase(Locale.ENGLISH).takeIf { it.length >= 6 } ?: generatePlaylistShareCode()
         val creator = try { WidgetRefreshHelper.resolveFullUserName(ctx, PrefsManager(ctx)) } catch (_: Throwable) { "NovaMusic User" }
         val shareUrl = "https://getnovapulse.vercel.app/?playlist=$code"
+        val curSig = computePlaylistContentSig(cleanTitle, onlineTracks)
+        val cachedSig = userPlaylistsPrefs(ctx).getString("shared_sig_$code", "")
 
+        // ZERO redundant cloud re-upload! Already synced to Firebase with identical content -> return link instantly!
+        if (existingCode.trim().length >= 6 && curSig == cachedSig && onlineTracks.isNotEmpty()) {
+            mainHandler.post { onDone(code, shareUrl) }
+            return
+        }
+
+        val app = ctx.applicationContext
         ioExec.execute {
             try {
                 val trackMaps = ArrayList<HashMap<String, Any>>()
@@ -3317,7 +3492,7 @@ object NovaSpotifyTasteEngine {
                 }
                 val payload = HashMap<String, Any>().apply {
                     put("code", code)
-                    put("name", title.trim().ifBlank { "Shared Playlist" })
+                    put("name", cleanTitle)
                     put("createdBy", creator)
                     put("updatedAt", System.currentTimeMillis())
                     put("tracks", trackMaps)
@@ -3326,6 +3501,7 @@ object NovaSpotifyTasteEngine {
                 val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_shared_playlists")
                 val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, safeKey(code))
                 child.javaClass.getMethod("setValue", Any::class.java).invoke(child, payload)
+                userPlaylistsPrefs(app).edit().putString("shared_sig_$code", curSig).apply()
             } catch (_: Throwable) {}
             mainHandler.post { onDone(code, shareUrl) }
         }

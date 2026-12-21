@@ -658,13 +658,14 @@ class NovaSpotifyMusicUi(
             val targetTop = if (edgeToEdge) stBar + dp(6) else dp(8)
             if (targetTop != resolvedTopPadPx) {
                 resolvedTopPadPx = targetTop
-                val headerClearTop = targetTop + dp(70)
-                if (::homeHeaderDock.isInitialized) homeHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(10))
-                if (::searchHeaderDock.isInitialized) searchHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(10))
-                if (::libHeaderDock.isInitialized) libHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(10))
-                homeContent.setPadding(dp(14), headerClearTop, dp(14), dp(156))
-                searchContent.setPadding(dp(14), headerClearTop, dp(14), dp(156))
-                libraryContent.setPadding(dp(14), headerClearTop, dp(14), dp(156))
+                val homeClearTop = targetTop + dp(64)
+                val searchClearTop = targetTop + dp(62)
+                if (::homeHeaderDock.isInitialized) homeHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(8))
+                if (::searchHeaderDock.isInitialized) searchHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(8))
+                if (::libHeaderDock.isInitialized) libHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(8))
+                homeContent.setPadding(dp(14), homeClearTop, dp(14), dp(156))
+                searchContent.setPadding(dp(14), searchClearTop, dp(14), dp(156))
+                libraryContent.setPadding(dp(14), homeClearTop, dp(14), dp(156))
                 ownerDetailContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(156))
                 profileTasteContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(156))
                 albumDetailContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(156))
@@ -1057,6 +1058,8 @@ class NovaSpotifyMusicUi(
     private fun createFloatingGlassHeaderDock(topSafe: Int): Pair<LinearLayout, LinearLayout> {
         val dock = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1071,21 +1074,23 @@ class NovaSpotifyMusicUi(
                     Color.TRANSPARENT
                 )
             )
-            setPadding(dp(12), topSafe, dp(12), dp(10))
+            setPadding(dp(12), topSafe, dp(12), dp(8))
         }
         val capsule = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.parseColor("#D91E2230"), Color.parseColor("#E611141E"))
             ).apply {
-                cornerRadius = dp(26).toFloat()
+                cornerRadius = dp(27).toFloat()
                 setStroke(dp(1), Color.parseColor("#3BFFFFFF"))
             }
             elevation = 0f
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52))
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54))
         }
         dock.addView(capsule)
         return dock to capsule
@@ -1095,6 +1100,8 @@ class NovaSpotifyMusicUi(
         val homeWrap = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             setBackgroundColor(SP_BG)
+            clipChildren = false
+            clipToPadding = false
         }
         val sv = TactileWaveScrollView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -1133,6 +1140,8 @@ class NovaSpotifyMusicUi(
         headerAvatarRing = NovaAvatarRefreshRingLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
             setPadding(dp(3), dp(3), dp(3), dp(3))
+            clipChildren = false
+            clipToPadding = false
             setOnClickListener { switchSubPage(4) }
         }
         val avatarRing = headerAvatarRing
@@ -2476,7 +2485,7 @@ class NovaSpotifyMusicUi(
 
         searchContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), topSafe + dp(70), dp(14), dp(156))
+            setPadding(dp(14), topSafe + dp(62), dp(14), dp(156))
         }
         val col = searchContent
 
@@ -2575,7 +2584,7 @@ class NovaSpotifyMusicUi(
 
         searchBarHost = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
-                topMargin = dp(14)
+                topMargin = dp(2)
             }
         }
         clipRounded(searchBarHost, 16)

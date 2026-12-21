@@ -9985,11 +9985,17 @@ class NovaSpotifyMusicUi(
                     canvas.drawLine(13.6f, 7.0f, 17.0f, 10.4f, stroke)
                 }
                 "share" -> {
-                    canvas.drawCircle(17.5f, 6.2f, 2.3f, stroke)
-                    canvas.drawCircle(6.5f, 12.0f, 2.3f, stroke)
-                    canvas.drawCircle(17.5f, 17.8f, 2.3f, stroke)
-                    canvas.drawLine(8.6f, 10.9f, 15.4f, 7.3f, stroke)
-                    canvas.drawLine(8.6f, 13.1f, 15.4f, 16.7f, stroke)
+                    // Stylish curved forward share arrow
+                    val p = Path().apply {
+                        moveTo(14.0f, 5.2f)
+                        lineTo(20.5f, 11.2f)
+                        lineTo(14.0f, 17.2f)
+                        lineTo(14.0f, 13.5f)
+                        cubicTo(9.2f, 13.5f, 6.2f, 15.2f, 4.2f, 19.0f)
+                        cubicTo(4.6f, 13.4f, 7.6f, 9.0f, 14.0f, 8.8f)
+                        close()
+                    }
+                    canvas.drawPath(p, fill)
                 }
                 "playlist_add" -> {
                     canvas.drawLine(3.8f, 6.8f, 15.5f, 6.8f, stroke)

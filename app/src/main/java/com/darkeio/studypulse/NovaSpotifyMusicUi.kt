@@ -1522,13 +1522,11 @@ class NovaSpotifyMusicUi(
             thresholdPx = dp(72).toFloat(),
             onPull = { progress, ready ->
                 if (!isHomeRefreshing) {
-                    if (progress > 0.06f) {
+                    if (progress > 0.04f) {
                         brandTitleResetRunnable?.let { mainHandler.removeCallbacks(it) }
                         headerAvatarRing.setPullState(progress, ready)
-                        animateHomeBrandTitle(if (ready) "RELEASE" else "PULL")
                     } else {
                         headerAvatarRing.resetToIdle()
-                        animateHomeBrandTitle("BRAND")
                     }
                 }
             },
@@ -1538,7 +1536,6 @@ class NovaSpotifyMusicUi(
             onCancelPull = {
                 if (!isHomeRefreshing) {
                     headerAvatarRing.resetToIdle()
-                    animateHomeBrandTitle("BRAND")
                 }
             }
         )
@@ -1560,12 +1557,6 @@ class NovaSpotifyMusicUi(
         currentBrandTitleMode = mode
 
         val nextText: CharSequence = when (mode) {
-            "PULL" -> SpannableString("Pull to refresh").apply {
-                setSpan(ForegroundColorSpan(Color.parseColor("#CBD5E1")), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            "RELEASE" -> SpannableString("Release to refresh").apply {
-                setSpan(ForegroundColorSpan(Color.parseColor("#BAE6FD")), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
             "REFRESHING" -> SpannableString("Refreshing...").apply {
                 setSpan(ForegroundColorSpan(Color.parseColor("#BAE6FD")), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
@@ -9302,22 +9293,28 @@ class NovaSpotifyMusicUi(
             isPulling = true
             pullProgress = progress.coerceIn(0f, 1.35f)
             pullReady = ready
-            pullArcPaint.color = if (ready) SP_GREEN else Color.parseColor("#BAE6FD")
-            if (ready && !wasReady) {
-                animate().cancel()
-                animate().scaleX(1.09f).scaleY(1.09f).setDuration(110L)
-                    .setInterpolator(DecelerateInterpolator())
-                    .withEndAction {
-                        animate().scaleX(1f).scaleY(1f).setDuration(160L)
-                            .setInterpolator(OvershootInterpolator(1.6f)).start()
-                    }.start()
+            pullArcPaint.color = if (pullProgress > 0.65f) Color.parseColor("#BAE6FD") else SP_GREEN
+            if (ready) {
+                startSpin()
+                if (!wasReady) {
+                    animate().cancel()
+                    animate().scaleX(1.09f).scaleY(1.09f).setDuration(110L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction {
+                            animate().scaleX(1f).scaleY(1f).setDuration(160L)
+                                .setInterpolator(OvershootInterpolator(1.6f)).start()
+                        }.start()
+                }
+            } else if (wasReady) {
+                stopSpin()
             }
             postInvalidateOnAnimation()
         }
 
         fun resetToIdle() {
             if (refreshing) return
-            if (!isPulling && pullProgress == 0f) return
+            stopSpin()
+            if (!isPulling && pullProgress == 0f && !pullReady) return
             isPulling = false
             pullProgress = 0f
             pullReady = false
@@ -9358,7 +9355,7 @@ class NovaSpotifyMusicUi(
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            if (refreshing) startSpin()
+            if (refreshing || (isPulling && pullReady)) startSpin()
         }
 
         override fun onDetachedFromWindow() {
@@ -9388,7 +9385,8 @@ class NovaSpotifyMusicUi(
             ringRect.set(cx - r, cy - r, cx + r, cy + r)
 
             when {
-                refreshing -> {
+                refreshing || (isPulling && pullReady) -> {
+                    // Continuous smooth 144Hz gol-gol spinning glow ring!
                     canvas.drawCircle(cx, cy, r, trackPaint)
                     sweepMatrix.setRotate(spinAngle, 0f, 0f)
                     sweepMatrix.postTranslate(cx, cy)
@@ -9396,9 +9394,13 @@ class NovaSpotifyMusicUi(
                     canvas.drawCircle(cx, cy, r, spinRingPaint)
                 }
                 isPulling -> {
+                    // Anti-clockwise 100% -> 0% countdown progress drain around PFP border!
                     canvas.drawCircle(cx, cy, r, trackPaint)
-                    val sweep = (pullProgress.coerceIn(0f, 1f) * 355f)
-                    canvas.drawArc(ringRect, -90f + pullProgress * 220f, sweep, false, pullArcPaint)
+                    val remaining = (1f - pullProgress.coerceIn(0f, 1f))
+                    val sweep = 360f * remaining
+                    if (sweep > 1.5f) {
+                        canvas.drawArc(ringRect, -90f, sweep, false, pullArcPaint)
+                    }
                 }
                 else -> {
                     canvas.drawCircle(cx, cy, r, idleRingPaint)

@@ -286,6 +286,27 @@
       box-shadow: 0 18px 38px rgba(236, 72, 153, 0.34);
     }
 
+    .shared-doc-emblem.song {
+      width: 146px;
+      height: 146px;
+      border-radius: 28px;
+      overflow: hidden;
+      background: linear-gradient(145deg, #1ed760 0%, #0b3d1d 100%);
+      border-color: rgba(30, 215, 96, 0.78);
+      box-shadow: 0 22px 46px rgba(30, 215, 96, 0.28);
+    }
+
+    .shared-doc-emblem.song img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .shared-stage-card.song-theme::before {
+      background: linear-gradient(90deg, transparent, #1ed760, #d4af37, #38bdf8, transparent);
+    }
+
     .shared-doc-badge {
       display: inline-flex;
       align-items: center;
@@ -2149,16 +2170,79 @@
       document.getElementById("lbNext").addEventListener("click", function () { renderLightbox(lbIdx + 1); });
       lb.addEventListener("click", function (e) { if (e.target === lb) lb.classList.add("hidden"); });
 
-      // 3. Detect Shared PDF (?p= / ?pyq=) or Live Music Room (?room=)
+      // 3. Detect Shared Song (?song=), Shared Playlist (?playlist=), Shared PDF (?p= / ?pyq=), or Live Music Room (?room=)
       var params = new URLSearchParams(window.location.search);
+      var songCode = (params.get("song") || params.get("s") || "").trim();
+      var songTitleParam = (params.get("t") || params.get("title") || "").trim();
+      var songArtistParam = (params.get("a") || params.get("artist") || "").trim();
+      var songArtParam = (params.get("img") || "").trim();
+      var songByParam = (params.get("by") || "").trim();
+      var playlistCode = (params.get("playlist") || "").trim();
       var pyqId = (params.get("p") || params.get("pyq") || "").trim();
       var pyqTitle = (params.get("title") || "").trim();
       var pyqKind = (params.get("kind") || "pyq").trim().toLowerCase();
       var roomCode = (params.get("room") || "").trim();
-      var isSharedLink = Boolean(pyqId || roomCode);
+      var isSharedLink = Boolean(songCode || playlistCode || pyqId || roomCode);
       var isAndroid = /Android/i.test(navigator.userAgent || "");
 
-      if (pyqId) {
+      if (songCode) {
+        var displaySongTitle = songTitleParam || "Shared Song on NovaMusic";
+        var displaySongArtist = songArtistParam || "Stream Ad-Free in Studio HD";
+        document.title = displaySongTitle + " — NovaMusic";
+        sharedStageCard.classList.add("song-theme");
+        sharedDocEmblem.classList.add("song");
+        if (songArtParam && /^https?:\/\//i.test(songArtParam)) {
+          sharedDocEmblem.innerHTML = "";
+          var artImg = document.createElement("img");
+          artImg.src = songArtParam;
+          artImg.alt = displaySongTitle;
+          artImg.onerror = function () {
+            sharedDocEmblem.innerHTML = '<svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
+          };
+          sharedDocEmblem.appendChild(artImg);
+        } else {
+          sharedDocEmblem.innerHTML = '<svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
+        }
+        sharedKicker.textContent = songByParam ? ("SHARED BY " + songByParam.toUpperCase()) : "NOVAMUSIC SHARED SONG";
+        sharedTitle.textContent = displaySongTitle;
+        sharedSub.textContent = displaySongArtist + " — Tap below to play instantly inside NovaMusic with synced lyrics & ad-free HD audio.";
+        sharedPillsRow.innerHTML = '<span class="shared-pill" style="color:#4ade80; border-color:rgba(30,215,96,0.4);">Code: ' + songCode.toUpperCase() + '</span><span class="shared-pill">HD Audio</span><span class="shared-pill">Synced Lyrics</span>';
+        sharedGuideTitle.textContent = "How to Play This Shared Song";
+        sharedStep1.innerHTML = 'Already have <strong>NovaPulse</strong>? Tap <strong>Play Song in NovaPulse App</strong> above — this exact track starts immediately.';
+        sharedStep2.innerHTML = 'New here? Tap <strong>Download NovaPulse App</strong> to install the official APK, then scan the QR or tap this link again!';
+        btnBackToShared.textContent = "← Back to Shared Song";
+
+        var songQuery = "?code=" + encodeURIComponent(songCode) +
+          (songTitleParam ? ("&t=" + encodeURIComponent(songTitleParam)) : "") +
+          (songArtistParam ? ("&a=" + encodeURIComponent(songArtistParam)) : "");
+        var directSong = "novapulse://song" + songQuery;
+        var intentSong = "intent://song" + songQuery +
+          "#Intent;scheme=novapulse;package=" + PACKAGE_ID +
+          ";S.browser_fallback_url=" + encodeURIComponent(window.location.href) + ";end";
+        btnOpenInApp.href = isAndroid ? intentSong : directSong;
+        btnOpenInAppText.textContent = "Play Song in NovaPulse App";
+      } else if (playlistCode) {
+        document.title = "Shared Playlist " + playlistCode.toUpperCase() + " — NovaMusic";
+        sharedStageCard.classList.add("song-theme");
+        sharedDocEmblem.classList.add("room");
+        sharedDocEmblem.innerHTML = '<svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
+        sharedKicker.textContent = "SHARED PLAYLIST • " + playlistCode.toUpperCase();
+        sharedTitle.textContent = "Import NovaMusic Playlist";
+        sharedSub.textContent = "Open this curated playlist directly in NovaPulse Library and stream ad-free.";
+        sharedPillsRow.innerHTML = '<span class="shared-pill">1-Tap Import</span><span class="shared-pill">Ad-Free</span><span class="shared-pill">NovaMusic</span>';
+        sharedGuideTitle.textContent = "How to Open This Playlist";
+        sharedStep1.innerHTML = 'Already have <strong>NovaPulse</strong>? Tap <strong>Import Playlist in NovaPulse App</strong> above.';
+        sharedStep2.innerHTML = 'Don\'t have NovaPulse yet? Download the APK below, then tap this link again!';
+        btnBackToShared.textContent = "← Back to Shared Playlist";
+
+        var encPl = encodeURIComponent(playlistCode);
+        var directPl = "novapulse://playlist?id=" + encPl;
+        var intentPl = "intent://playlist?id=" + encPl +
+          "#Intent;scheme=novapulse;package=" + PACKAGE_ID +
+          ";S.browser_fallback_url=" + encodeURIComponent(window.location.href) + ";end";
+        btnOpenInApp.href = isAndroid ? intentPl : directPl;
+        btnOpenInAppText.textContent = "Import Playlist in NovaPulse App";
+      } else if (pyqId) {
         var displayTitle = pyqTitle || "Shared UP Board PYQ / Study PDF";
         document.title = displayTitle + " — NovaPulse";
         sharedKicker.textContent = pyqKind === "important" ? "IMPORTANT NOTES PDF" : "SHARED PYQ PDF";

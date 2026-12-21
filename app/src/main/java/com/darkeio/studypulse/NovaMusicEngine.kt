@@ -108,6 +108,42 @@ data class NovaUnifiedSearchResult(
     val matchedSongUnavailable: Boolean = false
 )
 
+data class NovaAiEndpointHealth(
+    val endpointId: String,
+    val label: String,
+    val model: String,
+    val alive: Boolean,
+    val latencyMs: Long,
+    val statusText: String,
+    val checkedAtMs: Long,
+    val lastLiveAtMs: Long
+) {
+    fun isLiveInLast24h(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val window = 24L * 3_600_000L
+        return alive && checkedAtMs > 0L && (nowMs - checkedAtMs) <= window
+    }
+
+    fun isDeadInLast24h(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val window = 24L * 3_600_000L
+        return !alive && checkedAtMs > 0L && (nowMs - checkedAtMs) <= window
+    }
+}
+
+data class NovaAiChatTurn(
+    val role: String,
+    val text: String
+)
+
+data class NovaAiAssistantReply(
+    val replyText: String,
+    val action: String = "NONE",
+    val actionTarget: String = "",
+    val suggestedTracks: List<NovaTrack> = emptyList(),
+    val modelUsed: String = "",
+    val routeReason: String = "",
+    val errorMsg: String? = null
+)
+
 /**
  * NovaMusicEngine v5.1 — Spotify & YouTube Music Style Smart Autoplay Engine:
  * - Zero repeats: tracks both IDs AND normalized song titles (prevents remix/re-upload loops)
@@ -1866,6 +1902,505 @@ object NovaMusicEngine {
         }
     }
 
+
+    // ================= 24H LIVE / DEAD AI API HEALTH MONITOR + PER-API LIVE TEST =================
+
+    private const val AI_HEALTH_PREFS = "novapulse_ai_health_24h_v1"
+    private val aiHealthMem = ConcurrentHashMap<String, NovaAiEndpointHealth>()
+    @Volatile private var aiHealthHydrated = false
+    @Volatile private var isRefreshingStaleHealth = false
+
+    fun getEndpointHealthId(ep: NovaAiApiEndpoint): String {
+        val kTail = ep.apiKey.trim().takeLast(8)
+        return "${ep.baseUrl.trim().trimEnd('/').lowercase(Locale.ENGLISH)}|$kTail"
+    }
+
+    private fun hydrateAiHealthIfNeeded(ctx: Context) {
+        if (aiHealthHydrated) return
+        aiHealthHydrated = true
+        try {
+            val sp = ctx.applicationContext.getSharedPreferences(AI_HEALTH_PREFS, Context.MODE_PRIVATE)
+            val raw = sp.getString("health_map_json", "{}") ?: "{}"
+            val obj = JSONObject(raw)
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val id = ks.next()
+                val o = obj.optJSONObject(id) ?: continue
+                aiHealthMem[id] = NovaAiEndpointHealth(
+                    endpointId = id,
+                    label = o.optString("label", "API"),
+                    model = o.optString("model", ""),
+                    alive = o.optBoolean("alive", false),
+                    latencyMs = o.optLong("latencyMs", 0L),
+                    statusText = o.optString("statusText", ""),
+                    checkedAtMs = o.optLong("checkedAtMs", 0L),
+                    lastLiveAtMs = o.optLong("lastLiveAtMs", 0L)
+                )
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun recordEndpointHealth(
+        ctx: Context,
+        ep: NovaAiApiEndpoint,
+        alive: Boolean,
+        latencyMs: Long,
+        statusText: String
+    ): NovaAiEndpointHealth {
+        hydrateAiHealthIfNeeded(ctx)
+        val id = getEndpointHealthId(ep)
+        val now = System.currentTimeMillis()
+        val prev = aiHealthMem[id]
+        val entry = NovaAiEndpointHealth(
+            endpointId = id,
+            label = ep.label.ifBlank { try { URL(ep.baseUrl).host.removePrefix("api.") } catch (_: Throwable) { "API" } },
+            model = ep.model,
+            alive = alive,
+            latencyMs = latencyMs.coerceAtLeast(0L),
+            statusText = statusText,
+            checkedAtMs = now,
+            lastLiveAtMs = if (alive) now else (prev?.lastLiveAtMs ?: 0L)
+        )
+        aiHealthMem[id] = entry
+        try {
+            val root = JSONObject()
+            for ((k, v) in aiHealthMem) {
+                if (now - v.checkedAtMs <= 72L * 3_600_000L) {
+                    root.put(k, JSONObject().apply {
+                        put("label", v.label)
+                        put("model", v.model)
+                        put("alive", v.alive)
+                        put("latencyMs", v.latencyMs)
+                        put("statusText", v.statusText)
+                        put("checkedAtMs", v.checkedAtMs)
+                        put("lastLiveAtMs", v.lastLiveAtMs)
+                    })
+                }
+            }
+            ctx.applicationContext.getSharedPreferences(AI_HEALTH_PREFS, Context.MODE_PRIVATE)
+                .edit().putString("health_map_json", root.toString()).apply()
+        } catch (_: Throwable) {}
+        return entry
+    }
+
+    fun getEndpointHealth24h(ctx: Context, ep: NovaAiApiEndpoint): NovaAiEndpointHealth? {
+        hydrateAiHealthIfNeeded(ctx)
+        val hit = aiHealthMem[getEndpointHealthId(ep)] ?: return null
+        val age = System.currentTimeMillis() - hit.checkedAtMs
+        return if (age <= 24L * 3_600_000L) hit else null
+    }
+
+    fun getAllEndpointsHealth24h(ctx: Context): List<NovaAiEndpointHealth> {
+        hydrateAiHealthIfNeeded(ctx)
+        val cfg = getActiveAiLyricsConfig(ctx)
+        val eps = getAllOrderedAiEndpoints(cfg)
+        return eps.map { ep ->
+            getEndpointHealth24h(ctx, ep) ?: NovaAiEndpointHealth(
+                endpointId = getEndpointHealthId(ep),
+                label = ep.label.ifBlank { "API" },
+                model = ep.model,
+                alive = false,
+                latencyMs = 0L,
+                statusText = "UNCHECKED",
+                checkedAtMs = 0L,
+                lastLiveAtMs = 0L
+            )
+        }
+    }
+
+    private fun pingSingleAiEndpointSync(ctx: Context, ep: NovaAiApiEndpoint): NovaAiEndpointHealth {
+        val t0 = System.currentTimeMillis()
+        var conn: HttpURLConnection? = null
+        val key = ep.apiKey.trim()
+        val base = ep.baseUrl.trim().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/')
+        val model = ep.model.trim().ifBlank { "openai/gpt-oss-120b" }
+        if (key.isBlank()) {
+            return recordEndpointHealth(ctx, ep, false, 0L, "DEAD • Empty Key")
+        }
+        return try {
+            val payload = JSONObject().apply {
+                put("model", model)
+                put("temperature", 0.0)
+                val low = model.lowercase(Locale.ENGLISH)
+                if (low.contains("gpt-oss") || low.contains("qwen3") || low.contains("deepseek")) {
+                    if (low.contains("gpt-oss")) put("reasoning_effort", "low")
+                    put("max_completion_tokens", 24)
+                } else {
+                    put("max_tokens", 12)
+                }
+                put("messages", JSONArray().apply {
+                    put(JSONObject().put("role", "user").put("content", "Reply OK"))
+                })
+            }
+            conn = (URL("$base/chat/completions").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 8000
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $key")
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("User-Agent", "NovaPulse/16.0 (Android)")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            val body = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            }
+            when {
+                code in 200..299 -> {
+                    val coolKey = "$base|${key.takeLast(8)}"
+                    aiEndpointCooldownUntil.remove(coolKey)
+                    recordEndpointHealth(ctx, ep, true, elapsed, "LIVE • ${elapsed}ms")
+                }
+                code == 429 -> recordEndpointHealth(ctx, ep, false, elapsed, "DEAD • 429 Limit")
+                code == 401 || code == 403 -> recordEndpointHealth(ctx, ep, false, elapsed, "DEAD • Invalid Key")
+                code == 404 -> recordEndpointHealth(ctx, ep, false, elapsed, "DEAD • Model Error")
+                else -> {
+                    val em = try { JSONObject(body).optJSONObject("error")?.optString("message", "").orEmpty() } catch (_: Throwable) { "" }
+                    recordEndpointHealth(ctx, ep, false, elapsed, "DEAD • HTTP $code ${em.take(22)}".trim())
+                }
+            }
+        } catch (t: Throwable) {
+            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            val msg = if (t.message?.contains("timeout", true) == true) "DEAD • Timeout" else "DEAD • Network Err"
+            recordEndpointHealth(ctx, ep, false, elapsed, msg)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun testSingleAiEndpoint(
+        ctx: Context,
+        ep: NovaAiApiEndpoint,
+        onResult: (NovaAiEndpointHealth) -> Unit
+    ) {
+        val app = ctx.applicationContext
+        aiExecutor.execute {
+            val res = pingSingleAiEndpointSync(app, ep)
+            mainHandler.post { onResult(res) }
+        }
+    }
+
+    fun testAllAiEndpoints(
+        ctx: Context,
+        cfg: NovaAiLyricsConfig,
+        onProgress: ((NovaAiEndpointHealth) -> Unit)? = null,
+        onAllDone: (List<NovaAiEndpointHealth>) -> Unit
+    ) {
+        val app = ctx.applicationContext
+        val eps = getAllOrderedAiEndpoints(cfg)
+        if (eps.isEmpty()) {
+            mainHandler.post { onAllDone(emptyList()) }
+            return
+        }
+        aiExecutor.execute {
+            val results = mutableListOf<NovaAiEndpointHealth>()
+            for (ep in eps) {
+                val r = pingSingleAiEndpointSync(app, ep)
+                results.add(r)
+                if (onProgress != null) mainHandler.post { onProgress(r) }
+            }
+            mainHandler.post { onAllDone(results) }
+        }
+    }
+
+    /**
+     * Lightweight 24H API Health Guard:
+     * Only pings endpoints whose last check is older than 6 hours (zero unnecessary API quota usage!).
+     */
+    fun refreshStaleApiHealth24hAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        hydrateAiHealthIfNeeded(app)
+        if (isRefreshingStaleHealth) return
+        val cfg = getActiveAiLyricsConfig(app)
+        if (!cfg.enabled) return
+        val eps = getAllOrderedAiEndpoints(cfg)
+        if (eps.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val stale = eps.filter { ep ->
+            val h = aiHealthMem[getEndpointHealthId(ep)]
+            h == null || (now - h.checkedAtMs) > 6L * 3_600_000L
+        }
+        if (stale.isEmpty()) return
+        isRefreshingStaleHealth = true
+        aiExecutor.execute {
+            try {
+                for (ep in stale) {
+                    pingSingleAiEndpointSync(app, ep)
+                }
+            } finally {
+                isRefreshingStaleHealth = false
+            }
+        }
+    }
+
+    // ================= ADVANCED NOVA AI ASSISTANT (MULTI-MODEL GROQ ROUTER + REAL ACTIONS + VERIFIED SONGS) =================
+
+    private fun selectSmartGroqModelForTask(
+        ep: NovaAiApiEndpoint,
+        userMessage: String,
+        attachedTrack: NovaTrack?
+    ): Pair<String, String> {
+        val configured = ep.model.trim().ifBlank { "openai/gpt-oss-120b" }
+        val isGroq = ep.baseUrl.contains("groq.com", ignoreCase = true)
+        if (!isGroq) return configured to "Configured"
+
+        val low = userMessage.lowercase(Locale.ENGLISH).trim()
+        val words = low.split(Regex("\\s+")).filter { it.isNotBlank() }
+
+        val needsDeepMusic = attachedTrack != null || listOf(
+            "similar", "suggest", "recommend", "jaise", "jaisa", "vibe", "mood",
+            "lyric", "meaning", "matlab", "song", "gana", "gaana", "artist", "singer"
+        ).any { low.contains(it) }
+
+        val needsActionOrHelp = listOf(
+            "playlist", "share", "link", "queue", "play", "bajao", "chalao",
+            "premium", "plan", "lite", "plus", "pro", "ultra", "download",
+            "story", "room", "friend", "error", "problem", "nahi ho", "limit", "blocked"
+        ).any { low.contains(it) }
+
+        val isSimpleQuick = !needsDeepMusic && !needsActionOrHelp && words.size <= 5
+        return when {
+            isSimpleQuick -> "llama-3.1-8b-instant" to "Fast Chat"
+            needsActionOrHelp && !needsDeepMusic -> "llama-3.3-70b-versatile" to "Smart Action"
+            else -> configured to "Pro Music"
+        }
+    }
+
+    private fun buildCompactNovaAiSystemPrompt(appCtx: Context, attachedTrack: NovaTrack?): String {
+        val prefs = PrefsManager(appCtx)
+        val userName = try { WidgetRefreshHelper.resolveFullUserName(appCtx, prefs) } catch (_: Throwable) { "Friend" }
+        val plan = try { NovaPremiumSystem.getMusicPlan(appCtx) } catch (_: Throwable) { "free" }
+        val planName = try { NovaPremiumSystem.getPlanDisplayName(plan) } catch (_: Throwable) { "Free" }
+        val audioTag = try { NovaPremiumSystem.getAudioQualityShortTag(appCtx) } catch (_: Throwable) { "SD 96k" }
+        val dlStatus = try { NovaPremiumSystem.getWeeklyDownloadStatusText(appCtx) } catch (_: Throwable) { "Locked" }
+        val storyQuota = try { NovaPremiumSystem.getStoryQuotaLabel(appCtx) } catch (_: Throwable) { "1/day" }
+        val lp = try { NovaSpotifyTasteEngine.getLanguageProfile(appCtx) } catch (_: Throwable) { null }
+        val playlists = try { NovaSpotifyTasteEngine.getUserPlaylists(appCtx) } catch (_: Throwable) { emptyList() }
+        val plSummary = if (playlists.isEmpty()) "None" else playlists.take(8).joinToString(", ") { "${it.name}(${it.tracks.size})" }
+        val cur = currentTrack
+
+        return buildString {
+            append("You are Nova AI, the smart built-in assistant of NovaPulse (com.darkeio.studypulse), created by Mohammad Arshad (@Dark_eio) from Uttar Pradesh, India.\n")
+            append("APP FACTS: Ad-free UP Board Class 12 PYQ Bank + 120Hz PDF Reader + 36 Free Liquid-Glass Widgets + NovaMusic (AI Lyrics Search, Live Rooms, 24H Stories, Friend Zone).\n")
+            append("PLANS (Lifetime): Free(96k,0 dl,1 story/day) | Lite(160k,5 dl/wk,2 stories) | Plus(320k,15 dl/wk,3 stories,Edit Profile) | Pro(320k,35 dl/wk,4 stories,Friend Zone,Join Rooms,Tags) | Ultra(320k,Unlimited dl,5 stories,Host Rooms,Rare Tags).\n")
+            append("ERRORS: Explain exact cause simply (weekly download limit resets Monday, daily story limit resets midnight, Friend Zone needs Pro+, Room hosting needs Ultra, unavailable song means not in streaming catalog).\n")
+            append("USER STATE: name=").append(userName)
+            append(", plan=").append(planName).append(" (").append(audioTag).append(")")
+            append(", ").append(dlStatus).append(", stories=").append(storyQuota)
+            if (lp != null) append(", lang=").append(lp.primaryLanguage)
+            append(", playlists=[").append(plSummary).append("]")
+            if (cur != null) append(", nowPlaying=").append(cur.title).append(" - ").append(cur.artist)
+            if (attachedTrack != null) append(", attachedSong=").append(attachedTrack.title).append(" - ").append(attachedTrack.artist)
+            append("\n")
+            append("RULES: Reply warm, short & friendly in user's language (Hinglish/Hindi/English). NEVER invent fake songs or fake links.\n")
+            append("OUTPUT STRICT COMPACT JSON ONLY (no markdown, no backticks):\n")
+            append("{\"reply\":\"your helpful response\",\"action\":\"NONE\",\"target\":\"\",\"songs\":[]}\n")
+            append("Valid actions: NONE | SHOW_PLAYLISTS | SHARE_PLAYLIST (put playlist name in target) | PLAY_SONG (put song name in target) | ADD_QUEUE (put song name in target) | OPEN_PLANS | OPEN_SETTINGS | SHOW_BLOCKED.\n")
+            append("If user asks for similar songs/recommendations, include 4 to 6 real official songs in \"songs\":[{\"title\":\"Exact Song\",\"artist\":\"Primary Singer\"}].")
+        }
+    }
+
+    fun askNovaAiAssistant(
+        context: Context,
+        userMessage: String,
+        history: List<NovaAiChatTurn>,
+        attachedTrack: NovaTrack? = null,
+        onResult: (NovaAiAssistantReply) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        val cleanMsg = userMessage.trim()
+        if (cleanMsg.isBlank()) {
+            mainHandler.post { onResult(NovaAiAssistantReply("Kuch poochho bhai! Gaane, playlist ya app ke baare me kuch bhi.")) }
+            return
+        }
+
+        val cfg = getActiveAiLyricsConfig(appCtx)
+        val endpoints = getAllOrderedAiEndpoints(cfg)
+        if (!cfg.enabled || endpoints.isEmpty()) {
+            mainHandler.post {
+                onResult(
+                    NovaAiAssistantReply(
+                        replyText = "Nova AI abhi configured nahi hai. Admin panel me API key add karke Save kar do.",
+                        errorMsg = "API not configured"
+                    )
+                )
+            }
+            return
+        }
+
+        aiExecutor.execute {
+            val sysPrompt = buildCompactNovaAiSystemPrompt(appCtx, attachedTrack)
+            val messagesArr = JSONArray().apply {
+                put(JSONObject().put("role", "system").put("content", sysPrompt))
+                // Token Saver: send ONLY last 6 turns max!
+                for (turn in history.takeLast(6)) {
+                    val r = if (turn.role.equals("assistant", true)) "assistant" else "user"
+                    put(JSONObject().put("role", r).put("content", turn.text.take(360)))
+                }
+                val finalUserPrompt = if (attachedTrack != null) {
+                    "[Attached Song: ${attachedTrack.title} by ${attachedTrack.artist}]\n$cleanMsg"
+                } else cleanMsg
+                put(JSONObject().put("role", "user").put("content", finalUserPrompt))
+            }
+
+            val now = System.currentTimeMillis()
+            val orderedEps = endpoints.sortedBy { ep ->
+                val coolKey = "${ep.baseUrl}|${ep.apiKey.takeLast(8)}"
+                if ((aiEndpointCooldownUntil[coolKey] ?: 0L) > now) 1 else 0
+            }
+
+            var rawContent: String? = null
+            var usedModel = ""
+            var usedRoute = ""
+            var lastErr = "Nova AI abhi busy hai, thodi der me try karo."
+
+            outer@ for (ep in orderedEps) {
+                val (routedModel, routeTag) = selectSmartGroqModelForTask(ep, cleanMsg, attachedTrack)
+                val modelsToTry = linkedSetOf(routedModel, ep.model.ifBlank { "openai/gpt-oss-120b" })
+                val coolKey = "${ep.baseUrl}|${ep.apiKey.takeLast(8)}"
+
+                for (m in modelsToTry) {
+                    val t0 = System.currentTimeMillis()
+                    var conn: HttpURLConnection? = null
+                    try {
+                        val lowM = m.lowercase(Locale.ENGLISH)
+                        val isReasoning = lowM.contains("gpt-oss") || lowM.contains("qwen3") || lowM.contains("deepseek")
+                        val payload = JSONObject().apply {
+                            put("model", m)
+                            put("temperature", 0.35)
+                            if (isReasoning) {
+                                if (lowM.contains("gpt-oss")) put("reasoning_effort", "low")
+                                put("max_completion_tokens", 900)
+                            } else {
+                                put("max_tokens", 520)
+                            }
+                            put("messages", messagesArr)
+                        }
+                        conn = (URL("${ep.baseUrl.trimEnd('/')}/chat/completions").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 6000
+                            readTimeout = 13000
+                            doOutput = true
+                            setRequestProperty("Authorization", "Bearer ${ep.apiKey.trim()}")
+                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                            setRequestProperty("User-Agent", "NovaPulse/16.0 (Android)")
+                        }
+                        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                        val code = conn.responseCode
+                        val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                        val body = if (code in 200..299) {
+                            conn.inputStream.bufferedReader().use { it.readText() }
+                        } else {
+                            conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                        }
+
+                        if (code in 200..299) {
+                            val choice0 = JSONObject(body).optJSONArray("choices")?.optJSONObject(0)
+                            val msgObj = choice0?.optJSONObject("message")
+                            val content = msgObj?.optString("content", "").orEmpty().trim()
+                            val reasoning = msgObj?.optString("reasoning", "").orEmpty().trim()
+                            val bestTxt = content.ifBlank { reasoning }
+                            if (bestTxt.isNotBlank()) {
+                                aiEndpointCooldownUntil.remove(coolKey)
+                                recordEndpointHealth(appCtx, ep, true, elapsed, "LIVE • ${elapsed}ms")
+                                rawContent = bestTxt
+                                usedModel = m
+                                usedRoute = routeTag
+                                break@outer
+                            }
+                        } else if (code == 429) {
+                            aiEndpointCooldownUntil[coolKey] = System.currentTimeMillis() + 60_000L
+                            recordEndpointHealth(appCtx, ep, false, elapsed, "DEAD • 429 Limit")
+                            lastErr = "API rate limit hit (429) — switching backup..."
+                            break // Move immediately to next API key!
+                        } else if (code == 401 || code == 403) {
+                            aiEndpointCooldownUntil[coolKey] = System.currentTimeMillis() + 180_000L
+                            recordEndpointHealth(appCtx, ep, false, elapsed, "DEAD • Invalid Key")
+                            lastErr = "API key invalid ($code)"
+                            break
+                        } else if (code == 404 || code == 400) {
+                            lastErr = "Model unavailable ($m), trying fallback..."
+                            continue // Try ep.model on same key!
+                        } else {
+                            recordEndpointHealth(appCtx, ep, false, elapsed, "DEAD • HTTP $code")
+                            lastErr = "Server HTTP $code"
+                        }
+                    } catch (t: Throwable) {
+                        val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                        recordEndpointHealth(appCtx, ep, false, elapsed, "DEAD • Timeout")
+                        lastErr = "Network error: ${t.message ?: "timeout"}"
+                        break
+                    } finally {
+                        conn?.disconnect()
+                    }
+                }
+            }
+
+            if (rawContent.isNullOrBlank()) {
+                mainHandler.post {
+                    onResult(
+                        NovaAiAssistantReply(
+                            replyText = "Abhi Nova AI server respond nahi kar raha ($lastErr). Admin panel se Live API Test check kar lo.",
+                            errorMsg = lastErr
+                        )
+                    )
+                }
+                return@execute
+            }
+
+            val parsed = extractBestAiJson(rawContent)
+            val replyTxt = parsed?.optString("reply", "")?.trim().orEmpty()
+                .ifBlank { rawContent.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "").trim().take(700) }
+            val action = parsed?.optString("action", "NONE")?.trim()?.uppercase(Locale.ENGLISH).orEmpty().ifBlank { "NONE" }
+            val target = parsed?.optString("target", "")?.trim().orEmpty()
+
+            // Verify AI-recommended songs against real JioSaavn catalog so EVERY card is 100% real & clickable!
+            val verifiedTracks = LinkedHashMap<String, NovaTrack>()
+            val mirrors = getBaseApiMirrors(appCtx)
+            val songsArr = parsed?.optJSONArray("songs")
+            if (songsArr != null && songsArr.length() > 0) {
+                for (i in 0 until minOf(songsArr.length(), 6)) {
+                    val so = songsArr.optJSONObject(i) ?: continue
+                    val sTitle = so.optString("title", "").trim()
+                    val sArtist = so.optString("artist", "").trim()
+                    if (sTitle.isBlank()) continue
+                    val qStr = "$sTitle ${extractPrimaryArtist(sArtist)}".trim()
+                    val rawHits = searchOnlineSync(mirrors, qStr, 6, 1)
+                    val ranked = rankAndFilterTracksForQuality(
+                        context = appCtx,
+                        tracks = rawHits,
+                        rawQuery = qStr,
+                        targetSong = sTitle,
+                        targetArtist = extractPrimaryArtist(sArtist),
+                        forceStrictOfficial = true
+                    )
+                    val best = ranked.firstOrNull { !verifiedTracks.containsKey(it.id) } ?: rawHits.firstOrNull()
+                    if (best != null && !verifiedTracks.containsKey(best.id)) {
+                        verifiedTracks[best.id] = best
+                    }
+                }
+            } else if ((action == "PLAY_SONG" || action == "ADD_QUEUE") && target.isNotBlank()) {
+                val rawHits = searchOnlineSync(mirrors, target, 6, 1)
+                val best = rankAndFilterTracksForQuality(appCtx, rawHits, target, forceStrictOfficial = true).firstOrNull() ?: rawHits.firstOrNull()
+                if (best != null) verifiedTracks[best.id] = best
+            }
+
+            val finalReply = NovaAiAssistantReply(
+                replyText = replyTxt,
+                action = action,
+                actionTarget = target,
+                suggestedTracks = verifiedTracks.values.toList(),
+                modelUsed = usedModel,
+                routeReason = usedRoute
+            )
+            mainHandler.post { onResult(finalReply) }
+        }
+    }
+
     private fun getBaseApiMirrors(context: Context): List<String> {
         val globalUrl = globalCloudApiUrl.trim()
         val custom = PrefsManager(context).customMusicApiUrl.trim()
@@ -3185,6 +3720,7 @@ Only include "alts" if there is a genuine second exact match with confidence >= 
                 val (res, code, err) = callSingleChatCompletionSync(ep.apiKey, ep.baseUrl, m, cleanedLine, webEvidence)
                 if (res != null) {
                     aiEndpointCooldownUntil.remove(coolKey)
+                    focusAppContext?.let { recordEndpointHealth(it, ep, true, 0L, "LIVE • Lyrics OK") }
                     val (passed, webVerified) = verifyAiCandidateAgainstInternetSync(res, cleanedLine, webEvidence)
                     if (passed) {
                         val apiTag = if (epIdx == 0) res.modelUsed else "${res.modelUsed} [FB#${epIdx + 1}]"

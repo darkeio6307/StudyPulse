@@ -1426,10 +1426,11 @@ class MainActivity : AppCompatActivity() {
             safeRun("onlyMusicDeepLinks") {
                 val u = intent?.data
                 if (u != null && (
-                        u.host.equals("room", true) || u.host.equals("playlist", true) ||
+                        u.host.equals("room", true) || u.host.equals("playlist", true) || u.host.equals("song", true) ||
                         u.host.equals("premium_submit", true) || u.host.equals("premium", true) ||
                         u.host.equals("admin_payments", true) || u.host.equals("quiz", true) ||
-                        !u.getQueryParameter("room").isNullOrBlank() || !u.getQueryParameter("playlist").isNullOrBlank()
+                        !u.getQueryParameter("room").isNullOrBlank() || !u.getQueryParameter("playlist").isNullOrBlank() ||
+                        !u.getQueryParameter("song").isNullOrBlank() || !u.getQueryParameter("s").isNullOrBlank()
                     )
                 ) {
                     handleWidgetLaunchIntent(intent)
@@ -12593,7 +12594,24 @@ class MainActivity : AppCompatActivity() {
                 return
             }
 
-            // 1b. Shared Music Playlist Deep-Link (novapulse://playlist?id=... OR https://getnovapulse.vercel.app/?playlist=...)
+            // 1b. Shared Song Deep-Link (novapulse://song?code=... OR https://getnovapulse.vercel.app/?song=...)
+            val songCodeParam = incomingData.getQueryParameter("song")
+                ?: incomingData.getQueryParameter("s")
+                ?: if (scheme == "novapulse" && host == "song") {
+                    incomingData.getQueryParameter("code")
+                        ?: incomingData.getQueryParameter("id")
+                        ?: incomingData.lastPathSegment
+                } else null
+            if (!songCodeParam.isNullOrBlank()) {
+                intent.data = null
+                val tHint = incomingData.getQueryParameter("t") ?: incomingData.getQueryParameter("title") ?: ""
+                val aHint = incomingData.getQueryParameter("a") ?: incomingData.getQueryParameter("artist") ?: ""
+                switchTab(2)
+                ensureSpotifyMusicUi()?.playSharedSongFromDeepLink(songCodeParam, tHint, aHint)
+                return
+            }
+
+            // 1c. Shared Music Playlist Deep-Link (novapulse://playlist?id=... OR https://getnovapulse.vercel.app/?playlist=...)
             val plCodeParam = incomingData.getQueryParameter("playlist")
                 ?: if (scheme == "novapulse" && host == "playlist") incomingData.getQueryParameter("id") else null
             if (!plCodeParam.isNullOrBlank()) {

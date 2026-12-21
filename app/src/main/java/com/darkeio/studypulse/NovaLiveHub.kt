@@ -45,6 +45,7 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -61,6 +62,8 @@ import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import java.util.Locale
 import java.util.Random
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -2686,6 +2689,60 @@ object NovaLiveHub {
                     canvas.drawRoundRect(RectF(4f, 12.5f, 7.8f, 19f), 1.8f, 1.8f, fill)
                     canvas.drawRoundRect(RectF(16.2f, 12.5f, 20f, 19f), 1.8f, 1.8f, fill)
                 }
+                "sparkle" -> {
+                    val p = Path().apply {
+                        moveTo(12f, 2.6f); lineTo(14.3f, 9.7f); lineTo(21.4f, 12f)
+                        lineTo(14.3f, 14.3f); lineTo(12f, 21.4f); lineTo(9.7f, 14.3f)
+                        lineTo(2.6f, 12f); lineTo(9.7f, 9.7f); close()
+                    }
+                    canvas.drawPath(p, fill)
+                }
+                "heart" -> {
+                    val p = Path().apply {
+                        moveTo(12f, 19.8f)
+                        cubicTo(5.2f, 14.8f, 3.2f, 10.6f, 3.2f, 7.8f)
+                        cubicTo(3.2f, 5.1f, 5.5f, 3.4f, 8.1f, 3.4f)
+                        cubicTo(9.8f, 3.4f, 11.2f, 4.3f, 12f, 5.6f)
+                        cubicTo(12.8f, 4.3f, 14.2f, 3.4f, 15.9f, 3.4f)
+                        cubicTo(18.5f, 3.4f, 20.8f, 5.1f, 20.8f, 7.8f)
+                        cubicTo(20.8f, 10.6f, 18.8f, 14.8f, 12f, 19.8f)
+                        close()
+                    }
+                    canvas.drawPath(p, fill)
+                }
+                "crown" -> {
+                    val p = Path().apply {
+                        moveTo(4f, 17.5f); lineTo(5.4f, 8.2f); lineTo(9.5f, 12.0f)
+                        lineTo(12f, 6.2f); lineTo(14.5f, 12.0f); lineTo(18.6f, 8.2f)
+                        lineTo(20f, 17.5f); close()
+                    }
+                    canvas.drawPath(p, fill)
+                }
+                "moon" -> {
+                    val p = Path().apply {
+                        moveTo(16.8f, 15.6f)
+                        cubicTo(12.2f, 16.0f, 8.4f, 12.2f, 8.8f, 7.4f)
+                        cubicTo(9.0f, 5.7f, 9.7f, 4.2f, 10.8f, 3.2f)
+                        cubicTo(6.2f, 3.9f, 3.2f, 8.2f, 4.2f, 13.0f)
+                        cubicTo(5.1f, 17.4f, 9.2f, 20.5f, 13.8f, 20.2f)
+                        cubicTo(16.8f, 20.0f, 19.2f, 18.4f, 20.4f, 16.0f)
+                        cubicTo(19.2f, 15.8f, 18.0f, 15.5f, 16.8f, 15.6f)
+                        close()
+                    }
+                    canvas.drawPath(p, fill)
+                }
+                "pulse" -> {
+                    val p = Path().apply {
+                        moveTo(2.5f, 12f); lineTo(6.8f, 12f); lineTo(9.6f, 5.2f)
+                        lineTo(13.2f, 18.8f); lineTo(16.4f, 9.5f); lineTo(18.4f, 12f); lineTo(21.5f, 12f)
+                    }
+                    canvas.drawPath(p, stroke)
+                }
+                "trash" -> {
+                    canvas.drawLine(5.4f, 6.6f, 18.6f, 6.6f, stroke)
+                    canvas.drawLine(9.5f, 4.0f, 14.5f, 4.0f, stroke)
+                    canvas.drawRoundRect(RectF(7.0f, 6.6f, 17.0f, 19.6f), 1.8f, 1.8f, stroke)
+                }
             }
             canvas.restore()
         }
@@ -2693,5 +2750,1492 @@ object NovaLiveHub {
         override fun setColorFilter(cf: ColorFilter?) { stroke.colorFilter = cf; fill.colorFilter = cf }
         @Suppress("OVERRIDE_DEPRECATION")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    // =================================================================================================
+    // UNIFIED SONG SHARE STUDIO (IG/WA 9:16 + 1:1 + SCANNABLE QR) & 24H MUSIC STORIES ENGINE (0% LAG!)
+    // =================================================================================================
+
+    data class MusicStoryItem(
+        val id: String,
+        val uid: String,
+        val friendCode: String,
+        val authorName: String,
+        val authorPhotoUrl: String,
+        val authorPlanTier: String,
+        val songId: String,
+        val songTitle: String,
+        val songArtist: String,
+        val artworkUrl: String,
+        val caption: String,
+        val themeIdx: Int,
+        val fontKey: String,
+        val textColorHex: String,
+        val stickerKind: String,
+        val createdAt: Long,
+        val expiresAt: Long
+    )
+
+    private data class StoryThemeSpec(
+        val name: String,
+        val bgHex: String,
+        val gradTopHex: String,
+        val gradBotHex: String,
+        val orb1: Int,
+        val orb2: Int,
+        val accentHex: String
+    )
+
+    private val STORY_THEMES = listOf(
+        StoryThemeSpec("Obsidian Gold", "#090A0F", "#1D1910", "#090A0F", Color.argb(128, 212, 175, 55), Color.argb(90, 56, 189, 248), "#D4AF37"),
+        StoryThemeSpec("Emerald Neon", "#060C09", "#0E281B", "#070B09", Color.argb(132, 30, 215, 96), Color.argb(95, 56, 189, 248), "#1ED760"),
+        StoryThemeSpec("Midnight Sky", "#060914", "#112244", "#070B16", Color.argb(130, 56, 189, 248), Color.argb(100, 129, 140, 248), "#BAE6FD"),
+        StoryThemeSpec("Crimson Velvet", "#12070B", "#2B1019", "#0D070A", Color.argb(135, 244, 63, 94), Color.argb(95, 251, 146, 60), "#FDA4AF"),
+        StoryThemeSpec("Aurora Violet", "#0A0714", "#211438", "#0A0814", Color.argb(132, 168, 85, 247), Color.argb(95, 236, 72, 153), "#DDD6FE"),
+        StoryThemeSpec("Arctic Glass", "#0B0E14", "#1D2432", "#0D1017", Color.argb(86, 226, 232, 240), Color.argb(72, 148, 163, 184), "#E2E8F0")
+    )
+
+    private val STORY_TEXT_COLORS = listOf(
+        "#FFFFFF" to "White",
+        "#FEF08A" to "Gold",
+        "#1ED760" to "Mint",
+        "#BAE6FD" to "Sky",
+        "#FDA4AF" to "Rose",
+        "#DDD6FE" to "Lilac"
+    )
+
+    private val STORY_STICKERS = listOf(
+        "" to "None",
+        "sparkle" to "Sparkle",
+        "heart" to "Heart",
+        "crown" to "Crown",
+        "headphones" to "Vibe",
+        "pulse" to "Beat",
+        "moon" to "Night"
+    )
+
+    private val customFontCache = ConcurrentHashMap<String, Typeface>()
+    private val storiesByUidCache = ConcurrentHashMap<String, List<MusicStoryItem>>()
+    private val storyChangeListeners = LinkedHashSet<() -> Unit>()
+
+    fun addStoryChangeListener(listener: () -> Unit) {
+        storyChangeListeners.add(listener)
+    }
+
+    fun removeStoryChangeListener(listener: () -> Unit) {
+        storyChangeListeners.remove(listener)
+    }
+
+    private fun notifyStoriesChanged() {
+        mainHandler.post {
+            for (l in storyChangeListeners.toList()) {
+                try { l.invoke() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun seenStoriesPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences("novapulse_seen_stories_v1", Context.MODE_PRIVATE)
+
+    fun markStorySeen(ctx: Context, storyId: String) {
+        if (storyId.isBlank()) return
+        val sp = seenStoriesPrefs(ctx)
+        val cur = (sp.getStringSet("seen_ids", emptySet()) ?: emptySet()).toMutableSet()
+        if (cur.add(storyId)) {
+            val trimmed = cur.toList().takeLast(160).toSet()
+            sp.edit().putStringSet("seen_ids", trimmed).apply()
+            notifyStoriesChanged()
+        }
+    }
+
+    fun isStorySeen(ctx: Context, storyId: String): Boolean {
+        return seenStoriesPrefs(ctx).getStringSet("seen_ids", emptySet())?.contains(storyId) == true
+    }
+
+    fun getActiveStoriesForUid(uid: String): List<MusicStoryItem> {
+        val now = System.currentTimeMillis()
+        return storiesByUidCache[uid].orEmpty().filter { it.expiresAt > now }.sortedBy { it.createdAt }
+    }
+
+    fun hasUnseenStories(ctx: Context, uid: String): Boolean {
+        val active = getActiveStoriesForUid(uid)
+        if (active.isEmpty()) return false
+        return active.any { !isStorySeen(ctx, it.id) }
+    }
+
+    /**
+     * Auto-scans app/src/main/assets/fonts/ for ANY .ttf / .otf files uploaded by the developer
+     * + clean built-in fallbacks. Cached in memory -> 0% lag on every tap!
+     */
+    fun loadAvailableStoryFonts(ctx: Context): List<Pair<String, Typeface>> {
+        val out = ArrayList<Pair<String, Typeface>>()
+        try {
+            val list = ctx.assets.list("fonts")?.sorted().orEmpty()
+            for (fname in list) {
+                val low = fname.lowercase(Locale.ENGLISH)
+                if (!low.endsWith(".ttf") && !low.endsWith(".otf")) continue
+                val key = "asset:$fname"
+                val tf = customFontCache.getOrPut(key) {
+                    try {
+                        Typeface.createFromAsset(ctx.assets, "fonts/$fname")
+                    } catch (_: Throwable) {
+                        Typeface.DEFAULT_BOLD
+                    }
+                }
+                val cleanName = fname.substringBeforeLast('.')
+                    .replace('_', ' ')
+                    .replace('-', ' ')
+                    .trim()
+                    .split(Regex("\\s+"))
+                    .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
+                    .take(16)
+                    .ifBlank { "Custom" }
+                out.add("$key|$cleanName" to tf)
+            }
+        } catch (_: Throwable) {}
+
+        val builtins = listOf(
+            "builtin:sans|Modern" to Typeface.create("sans-serif", Typeface.BOLD),
+            "builtin:serif|Classic" to Typeface.create(Typeface.SERIF, Typeface.BOLD),
+            "builtin:mono|Mono" to Typeface.create(Typeface.MONOSPACE, Typeface.BOLD),
+            "builtin:condensed|Poster" to Typeface.create("sans-serif-condensed", Typeface.BOLD),
+            "builtin:italic|Script" to Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+        )
+        for ((k, tf) in builtins) {
+            customFontCache.putIfAbsent(k.substringBefore('|'), tf)
+            out.add(k to tf)
+        }
+        return out
+    }
+
+    private fun resolveStoryTypeface(ctx: Context, fontKeyRaw: String): Typeface {
+        val key = fontKeyRaw.substringBefore('|').trim()
+        customFontCache[key]?.let { return it }
+        if (key.startsWith("asset:")) {
+            val fname = key.removePrefix("asset:")
+            return try {
+                val tf = Typeface.createFromAsset(ctx.assets, "fonts/$fname")
+                customFontCache[key] = tf
+                tf
+            } catch (_: Throwable) {
+                Typeface.create("sans-serif", Typeface.BOLD)
+            }
+        }
+        return when (key) {
+            "builtin:serif" -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            "builtin:mono" -> Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            "builtin:condensed" -> Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            "builtin:italic" -> Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+            else -> Typeface.create("sans-serif", Typeface.BOLD)
+        }
+    }
+
+    // ================= FIREBASE SHARED SONGS & 24H STORIES SYNC =================
+
+    private fun getSharedSongsRootRef(): Any? = try {
+        val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+        db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_shared_songs")
+    } catch (_: Throwable) { null }
+
+    private fun getStoriesRootRef(): Any? = try {
+        val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+        db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_music_stories")
+    } catch (_: Throwable) { null }
+
+    private fun generateSongShareCode(): String {
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rnd = Random()
+        return "SG" + (1..4).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
+    }
+
+    fun buildSongQrUrl(code: String): String =
+        "https://getnovapulse.vercel.app/?song=${code.uppercase(Locale.ENGLISH)}"
+
+    fun buildSongRichShareUrl(code: String, track: NovaTrack, senderName: String): String {
+        fun enc(s: String): String = try { URLEncoder.encode(s, "UTF-8") } catch (_: Throwable) { s }
+        val sb = StringBuilder(buildSongQrUrl(code))
+        if (track.title.isNotBlank()) sb.append("&t=").append(enc(track.title.take(64)))
+        if (track.artist.isNotBlank()) sb.append("&a=").append(enc(track.artist.take(56)))
+        val art = track.artworkUrl.orEmpty()
+        if (art.startsWith("http")) sb.append("&img=").append(enc(art))
+        if (senderName.isNotBlank()) sb.append("&by=").append(enc(senderName.take(28)))
+        return sb.toString()
+    }
+
+    fun publishSharedSongToCloud(
+        ctx: Context,
+        track: NovaTrack,
+        senderName: String,
+        onDone: (String, String, String) -> Unit
+    ) {
+        val code = generateSongShareCode()
+        val qrUrl = buildSongQrUrl(code)
+        val richUrl = buildSongRichShareUrl(code, track, senderName)
+        val payload = hashMapOf<String, Any>(
+            "code" to code,
+            "id" to track.id,
+            "title" to track.title,
+            "artist" to track.artist,
+            "artworkUrl" to (track.artworkUrl ?: ""),
+            "senderName" to senderName,
+            "ts" to System.currentTimeMillis()
+        )
+        ioExec.execute {
+            try {
+                val ref = childRef(getSharedSongsRootRef(), code)
+                ref?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(ref, payload)
+            } catch (_: Throwable) {}
+            mainHandler.post { onDone(code, qrUrl, richUrl) }
+        }
+    }
+
+    fun fetchSharedSongByCode(rawCode: String, onResult: (NovaTrack?) -> Unit) {
+        val clean = rawCode.trim().replace(Regex("[^A-Za-z0-9_-]"), "").uppercase(Locale.ENGLISH)
+        if (clean.isBlank()) {
+            mainHandler.post { onResult(null) }
+            return
+        }
+        ioExec.execute {
+            try {
+                val ref = childRef(getSharedSongsRootRef(), clean)
+                if (ref == null) {
+                    mainHandler.post { onResult(null) }
+                    return@execute
+                }
+                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        val map = try { args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *> } catch (_: Throwable) { null }
+                        val trk = if (map != null) {
+                            val title = map["title"]?.toString().orEmpty()
+                            if (title.isBlank()) null else NovaTrack(
+                                id = map["id"]?.toString().orEmpty().ifBlank { "shared_$clean" },
+                                title = title,
+                                artist = map["artist"]?.toString().orEmpty(),
+                                streamUrl = "",
+                                artworkUrl = map["artworkUrl"]?.toString()?.takeIf { it.isNotBlank() },
+                                isLocal = false
+                            )
+                        } else null
+                        mainHandler.post { onResult(trk) }
+                    } else if (method.name == "onCancelled") {
+                        mainHandler.post { onResult(null) }
+                    }
+                    null
+                })
+                ref.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(ref, proxy)
+            } catch (_: Throwable) {
+                mainHandler.post { onResult(null) }
+            }
+        }
+    }
+
+    fun postMusicStoryToCloud(
+        ctx: Context,
+        track: NovaTrack,
+        caption: String,
+        themeIdx: Int,
+        fontKey: String,
+        textColorHex: String,
+        stickerKind: String,
+        onDone: (Boolean, String, MusicStoryItem?) -> Unit
+    ) {
+        val (allowed, quotaMsg) = NovaPremiumSystem.canPostStoryToday(ctx)
+        if (!allowed) {
+            onDone(false, quotaMsg, null)
+            return
+        }
+        val uid = NovaFriendZone.resolveMyUid(ctx)
+        val code5 = NovaFriendZone.getMyFriendCode(ctx)
+        val authorName = resolveUserName(ctx)
+        val authorPhoto = try {
+            val u = NovaCloudHub.getCurrentUser()
+            val pObj = u?.javaClass?.methods?.firstOrNull { it.name == "getPhotoUrl" }?.invoke(u)
+            pObj?.toString()?.takeIf { it.startsWith("http") }.orEmpty()
+        } catch (_: Throwable) { "" }
+        val planTier = NovaPremiumSystem.getMusicPlan(ctx)
+        val now = System.currentTimeMillis()
+        val expiresAt = now + 24L * 3_600_000L
+        val storyId = "st_${now}_${Random().nextInt(900) + 100}"
+
+        val item = MusicStoryItem(
+            id = storyId,
+            uid = uid,
+            friendCode = code5,
+            authorName = authorName,
+            authorPhotoUrl = authorPhoto,
+            authorPlanTier = planTier,
+            songId = track.id,
+            songTitle = track.title,
+            songArtist = track.artist,
+            artworkUrl = track.artworkUrl.orEmpty(),
+            caption = caption.trim().take(120),
+            themeIdx = themeIdx.coerceIn(0, STORY_THEMES.lastIndex),
+            fontKey = fontKey.substringBefore('|'),
+            textColorHex = textColorHex,
+            stickerKind = stickerKind,
+            createdAt = now,
+            expiresAt = expiresAt
+        )
+
+        val payload = hashMapOf<String, Any>(
+            "id" to item.id,
+            "uid" to item.uid,
+            "friendCode" to item.friendCode,
+            "authorName" to item.authorName,
+            "authorPhotoUrl" to item.authorPhotoUrl,
+            "authorPlanTier" to item.authorPlanTier,
+            "songId" to item.songId,
+            "songTitle" to item.songTitle,
+            "songArtist" to item.songArtist,
+            "artworkUrl" to item.artworkUrl,
+            "caption" to item.caption,
+            "themeIdx" to item.themeIdx,
+            "fontKey" to item.fontKey,
+            "textColorHex" to item.textColorHex,
+            "stickerKind" to item.stickerKind,
+            "createdAt" to item.createdAt,
+            "expiresAt" to item.expiresAt
+        )
+
+        // Optimistic local update + quota record
+        NovaPremiumSystem.recordStoryPosted(ctx)
+        val curList = getActiveStoriesForUid(uid).toMutableList()
+        curList.add(item)
+        storiesByUidCache[uid] = curList
+        notifyStoriesChanged()
+
+        ioExec.execute {
+            try {
+                val ref = childRef(childRef(getStoriesRootRef(), uid), storyId)
+                ref?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(ref, payload)
+                mainHandler.post { onDone(true, "Story posted for 24H! ($quotaMsg)", item) }
+            } catch (t: Throwable) {
+                mainHandler.post { onDone(false, "Could not sync story: ${t.message}", item) }
+            }
+        }
+    }
+
+    fun deleteMusicStory(ctx: Context, storyId: String, onDone: (() -> Unit)? = null) {
+        val uid = NovaFriendZone.resolveMyUid(ctx)
+        val filtered = getActiveStoriesForUid(uid).filterNot { it.id == storyId }
+        storiesByUidCache[uid] = filtered
+        notifyStoriesChanged()
+        ioExec.execute {
+            try {
+                val ref = childRef(childRef(getStoriesRootRef(), uid), storyId)
+                ref?.javaClass?.getMethod("removeValue")?.invoke(ref)
+            } catch (_: Throwable) {}
+            mainHandler.post { onDone?.invoke() }
+        }
+    }
+
+    fun refreshStoriesForUids(ctx: Context, uids: Collection<String>, onDone: (() -> Unit)? = null) {
+        val uniqueUids = uids.filter { it.isNotBlank() }.distinct()
+        if (uniqueUids.isEmpty()) {
+            onDone?.invoke()
+            return
+        }
+        val now = System.currentTimeMillis()
+        ioExec.execute {
+            val root = getStoriesRootRef()
+            if (root == null) {
+                mainHandler.post { onDone?.invoke() }
+                return@execute
+            }
+            var remaining = uniqueUids.size
+            val lock = Any()
+            val listenerCls = try { Class.forName("com.google.firebase.database.ValueEventListener") } catch (_: Throwable) { null }
+            if (listenerCls == null) {
+                mainHandler.post { onDone?.invoke() }
+                return@execute
+            }
+            for (uid in uniqueUids) {
+                val uRef = childRef(root, uid)
+                if (uRef == null) {
+                    synchronized(lock) { remaining--; if (remaining <= 0) mainHandler.post { notifyStoriesChanged(); onDone?.invoke() } }
+                    continue
+                }
+                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
+                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        val list = ArrayList<MusicStoryItem>()
+                        try {
+                            val children = args[0].javaClass.getMethod("getChildren").invoke(args[0]) as? Iterable<*>
+                            children?.forEach { ch ->
+                                val map = ch?.javaClass?.getMethod("getValue")?.invoke(ch) as? Map<*, *> ?: return@forEach
+                                val sid = map["id"]?.toString().orEmpty()
+                                val exp = (map["expiresAt"] as? Number)?.toLong() ?: 0L
+                                if (sid.isBlank()) return@forEach
+                                if (exp <= now) {
+                                    // Clean up expired 24H story quietly
+                                    try { childRef(uRef, sid)?.javaClass?.getMethod("removeValue")?.invoke(childRef(uRef, sid)) } catch (_: Throwable) {}
+                                    return@forEach
+                                }
+                                list.add(
+                                    MusicStoryItem(
+                                        id = sid,
+                                        uid = map["uid"]?.toString().orEmpty().ifBlank { uid },
+                                        friendCode = map["friendCode"]?.toString().orEmpty(),
+                                        authorName = map["authorName"]?.toString().orEmpty().ifBlank { "Friend" },
+                                        authorPhotoUrl = map["authorPhotoUrl"]?.toString().orEmpty(),
+                                        authorPlanTier = NovaPremiumSystem.normalizeTier(map["authorPlanTier"]?.toString()),
+                                        songId = map["songId"]?.toString().orEmpty(),
+                                        songTitle = map["songTitle"]?.toString().orEmpty(),
+                                        songArtist = map["songArtist"]?.toString().orEmpty(),
+                                        artworkUrl = map["artworkUrl"]?.toString().orEmpty(),
+                                        caption = map["caption"]?.toString().orEmpty(),
+                                        themeIdx = ((map["themeIdx"] as? Number)?.toInt() ?: 0).coerceIn(0, STORY_THEMES.lastIndex),
+                                        fontKey = map["fontKey"]?.toString().orEmpty(),
+                                        textColorHex = map["textColorHex"]?.toString().orEmpty().ifBlank { "#FFFFFF" },
+                                        stickerKind = map["stickerKind"]?.toString().orEmpty(),
+                                        createdAt = (map["createdAt"] as? Number)?.toLong() ?: 0L,
+                                        expiresAt = exp
+                                    )
+                                )
+                            }
+                        } catch (_: Throwable) {}
+                        storiesByUidCache[uid] = list.sortedBy { it.createdAt }
+                        synchronized(lock) {
+                            remaining--
+                            if (remaining <= 0) {
+                                notifyStoriesChanged()
+                                mainHandler.post { onDone?.invoke() }
+                            }
+                        }
+                    } else if (method.name == "onCancelled") {
+                        synchronized(lock) {
+                            remaining--
+                            if (remaining <= 0) mainHandler.post { onDone?.invoke() }
+                        }
+                    }
+                    null
+                })
+                try {
+                    uRef.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(uRef, proxy)
+                } catch (_: Throwable) {
+                    synchronized(lock) {
+                        remaining--
+                        if (remaining <= 0) mainHandler.post { onDone?.invoke() }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= HD 1080x1920 (STORY) & 1080x1080 (SQUARE) SONG SHARE CARD RENDERER =================
+
+    private fun renderCustomSongShareCardBitmap(
+        ctx: Context,
+        track: NovaTrack,
+        coverArt: Bitmap?,
+        caption: String,
+        themeIndex: Int,
+        fontKey: String,
+        textColorHex: String,
+        stickerKind: String,
+        senderName: String,
+        shareCode: String,
+        qrUrl: String,
+        isStoryAspect: Boolean
+    ): Bitmap {
+        val w = 1080
+        val h = if (isStoryAspect) 1920 else 1080
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val th = STORY_THEMES[themeIndex.coerceIn(0, STORY_THEMES.lastIndex)]
+        val accentCol = Color.parseColor(th.accentHex)
+        val userTextCol = try { Color.parseColor(textColorHex) } catch (_: Throwable) { Color.WHITE }
+        val customTf = resolveStoryTypeface(ctx, fontKey)
+
+        // 1. Deep Ambient Gradient Backdrop + Dual Aurora Glow Orbs
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply {
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.parseColor(th.gradTopHex), Color.parseColor(th.gradBotHex), Shader.TileMode.CLAMP)
+        })
+        val orbP = Paint(Paint.ANTI_ALIAS_FLAG)
+        orbP.shader = RadialGradient(w * 0.22f, h * 0.18f, w * 0.62f, th.orb1, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(w * 0.22f, h * 0.18f, w * 0.62f, orbP)
+        orbP.shader = RadialGradient(w * 0.82f, h * 0.78f, w * 0.58f, th.orb2, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        c.drawCircle(w * 0.82f, h * 0.78f, w * 0.58f, orbP)
+
+        // Subtle dot matrix texture
+        val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(15, 255, 255, 255) }
+        var dy = 48f
+        while (dy < h) {
+            var dx = 48f
+            while (dx < w) {
+                c.drawCircle(dx, dy, 1.5f, dotP)
+                dx += 48f
+            }
+            dy += 48f
+        }
+
+        fun drawGlass(rect: RectF, rad: Float, fillCol: Int, rimCol: Int) {
+            c.drawRoundRect(rect, rad, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillCol; style = Paint.Style.FILL })
+            c.drawRoundRect(rect, rad, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = rimCol; style = Paint.Style.STROKE; strokeWidth = 2.6f })
+        }
+
+        val cardMarginX = if (isStoryAspect) 78f else 62f
+        val cardTop = if (isStoryAspect) 210f else 56f
+        val cardBot = if (isStoryAspect) h - 220f else h - 56f
+        val cardRect = RectF(cardMarginX, cardTop, w - cardMarginX, cardBot)
+        drawGlass(cardRect, 52f, Color.argb(205, 17, 20, 29), Color.argb(115, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+
+        // Top Brand Strip inside Card
+        val padX = cardRect.left + 52f
+        val topY = cardRect.top + 78f
+        c.drawText("NOVAMUSIC", padX, topY, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentCol; textSize = 30f; typeface = Typeface.create("sans-serif", Typeface.BOLD); letterSpacing = 0.10f
+        })
+        c.drawText("SHARED BY ${senderName.uppercase(Locale.ENGLISH).take(18)}", padX, topY + 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(185, 203, 213, 225); textSize = 19f; letterSpacing = 0.08f
+        })
+
+        // Optional Vector Sticker Crest on Top-Right of Card
+        if (stickerKind.isNotBlank()) {
+            val stSize = 68
+            val stL = (cardRect.right - 52f - stSize).toInt()
+            val stT = (cardRect.top + 44f).toInt()
+            val badgeRect = RectF(stL.toFloat(), stT.toFloat(), (stL + stSize).toFloat(), (stT + stSize).toFloat())
+            drawGlass(badgeRect, 34f, Color.argb(46, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)), Color.argb(120, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+            val dr = RoomGlyph(stickerKind, accentCol)
+            dr.setBounds(stL + 15, stT + 15, stL + stSize - 15, stT + stSize - 15)
+            dr.draw(c)
+        }
+
+        // Centerpiece HD Album Cover
+        val artSide = if (isStoryAspect) 560f else 360f
+        val artL = (w - artSide) / 2f
+        val artT = if (isStoryAspect) cardRect.top + 168f else cardRect.top + 136f
+        val artRect = RectF(artL, artT, artL + artSide, artT + artSide)
+
+        c.save()
+        c.clipPath(Path().apply { addRoundRect(artRect, 40f, 40f, Path.Direction.CW) })
+        if (coverArt != null && !coverArt.isRecycled) {
+            val sq = minOf(coverArt.width, coverArt.height)
+            val sx = (coverArt.width - sq) / 2
+            val sy = (coverArt.height - sq) / 2
+            c.drawBitmap(coverArt, Rect(sx, sy, sx + sq, sy + sq), artRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        } else {
+            c.drawRect(artRect, Paint().apply {
+                shader = LinearGradient(artL, artT, artL + artSide, artT + artSide, accentCol, Color.parseColor("#11141D"), Shader.TileMode.CLAMP)
+            })
+        }
+        c.restore()
+        c.drawRoundRect(artRect, 40f, 40f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(115, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 3f
+        })
+
+        // Song Title & Artist in Selected Custom Font & Color!
+        val titleY = artRect.bottom + if (isStoryAspect) 86f else 64f
+        c.drawText(
+            ellipsizeText(track.title, if (isStoryAspect) 24 else 26),
+            w / 2f,
+            titleY,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = userTextCol
+                textSize = if (isStoryAspect) 54f else 44f
+                typeface = customTf
+                textAlign = Paint.Align.CENTER
+            }
+        )
+        c.drawText(
+            ellipsizeText(track.artist, 34),
+            w / 2f,
+            titleY + if (isStoryAspect) 48f else 38f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(215, 203, 213, 225)
+                textSize = if (isStoryAspect) 29f else 24f
+                typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                textAlign = Paint.Align.CENTER
+            }
+        )
+
+        // Custom Caption Quote Pill (if user wrote one!)
+        val cleanCap = caption.trim()
+        if (cleanCap.isNotBlank()) {
+            val capY = titleY + if (isStoryAspect) 128f else 90f
+            val capBox = RectF(cardRect.left + 58f, capY - 46f, cardRect.right - 58f, capY + 26f)
+            drawGlass(capBox, 26f, Color.argb(28, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)), Color.argb(80, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+            c.drawText(
+                "\u201C${ellipsizeText(cleanCap, 38)}\u201D",
+                w / 2f,
+                capY - 2f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = userTextCol
+                    textSize = if (isStoryAspect) 28f else 23f
+                    typeface = customTf
+                    textAlign = Paint.Align.CENTER
+                }
+            )
+        }
+
+        // Stylized Soundwave Bars (Story mode only for clean breathing room)
+        if (isStoryAspect) {
+            val waveY = cardRect.bottom - 290f
+            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentCol; style = Paint.Style.FILL }
+            val bars = floatArrayOf(18f, 34f, 52f, 28f, 66f, 44f, 74f, 36f, 58f, 30f, 68f, 42f, 50f, 26f, 36f, 20f)
+            val barW = 12f
+            val gap = 16f
+            val totalW = bars.size * barW + (bars.size - 1) * gap
+            val startX = (w - totalW) / 2f
+            bars.forEachIndexed { idx, bh ->
+                val x = startX + idx * (barW + gap)
+                barPaint.alpha = if (idx in 4..11) 245 else 155
+                c.drawRoundRect(RectF(x, waveY - bh / 2f, x + barW, waveY + bh / 2f), 6f, 6f, barPaint)
+            }
+        }
+
+        // Bottom Scannable QR Pass Dock (100% Real ISO/IEC 18004 QR -> getnovapulse.vercel.app/?song=CODE!)
+        val qrDockH = if (isStoryAspect) 202f else 178f
+        val qrDockRect = RectF(cardRect.left + 44f, cardRect.bottom - qrDockH - 36f, cardRect.right - 44f, cardRect.bottom - 36f)
+        drawGlass(qrDockRect, 32f, Color.argb(30, 255, 255, 255), Color.argb(65, 255, 255, 255))
+
+        val qrBoxSize = qrDockH - 34f
+        val qrL = qrDockRect.right - qrBoxSize - 20f
+        val qrT = qrDockRect.centerY() - qrBoxSize / 2f
+        c.drawRoundRect(RectF(qrL, qrT, qrL + qrBoxSize, qrT + qrBoxSize), 20f, 20f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        drawRealQrCode(c, qrL + 11f, qrT + 11f, qrBoxSize - 22f, qrUrl)
+
+        val qrTxtX = qrDockRect.left + 32f
+        c.drawText("SCAN TO PLAY ON NOVAMUSIC", qrTxtX, qrDockRect.top + 54f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentCol; textSize = 20f; typeface = Typeface.create("sans-serif", Typeface.BOLD); letterSpacing = 0.08f
+        })
+        c.drawText(shareCode.toCharArray().joinToString(" "), qrTxtX, qrDockRect.top + 114f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 50f; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        })
+        c.drawText("getnovapulse.vercel.app/?song=$shareCode", qrTxtX, qrDockRect.bottom - 26f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(200, 203, 213, 225); textSize = 19.5f
+        })
+
+        // Story Mode Bottom Watermark
+        if (isStoryAspect) {
+            c.drawText("NOVAPULSE  •  SCAN QR OR OPEN LINK TO LISTEN AD-FREE", w / 2f, h - 104f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(180, 186, 200, 220); textSize = 21f; letterSpacing = 0.10f; textAlign = Paint.Align.CENTER
+            })
+        }
+
+        return bmp
+    }
+
+    /**
+     * Unified 0%-Lag Song Share & 24H Music Story Card Studio Dialog:
+     * - Real-time GPU card editing (Themes, Custom Caption, Auto-loaded Custom Fonts from assets/fonts/, Text Color, Vector Sticker!)
+     * - Supports IG/WA 9:16 Story Share (with Scannable QR), 1:1 Square Card Share, AND Posting to 24H Friend Zone Music Stories (Plan-limited max 5/day)!
+     */
+    @SuppressLint("SetTextI18n")
+    fun openSongShareAndStoryStudio(
+        activity: Activity,
+        track: NovaTrack,
+        initialMode: String = "SHARE",
+        onStoryPosted: (() -> Unit)? = null
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val fonts = loadAvailableStoryFonts(activity)
+        val senderName = resolveUserName(activity)
+
+        var selectedMode = if (initialMode.equals("STORY", true)) "STORY" else "IG_STORY" // IG_STORY | SQUARE | STORY
+        var themeIdx = 0
+        var fontIdx = 0
+        var textColorIdx = 0
+        var stickerIdx = 1 // Sparkle default
+        var customCaption = ""
+        var cachedShareCode = ""
+        var cachedQrUrl = ""
+        var cachedRichUrl = ""
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val sheetH = (activity.resources.displayMetrics.heightPixels * 0.90f).toInt()
+
+        val rootCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FA151822"), Color.parseColor("#FC090B10"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            }
+            setPadding(dp(16), dp(10), dp(16), dp(16))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sheetH)
+        }
+
+        rootCard.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+        })
+
+        // Header
+        val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val hCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        hCol.addView(TextView(activity).apply { text = "Song Card & Story Studio"; setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD) })
+        val tvStudioSub = TextView(activity).apply {
+            text = "${NovaPremiumSystem.getStoryQuotaLabel(activity)} • Scannable QR Ready"
+            setTextColor(Color.parseColor("#9DA3B4")); textSize = 11f
+        }
+        hCol.addView(tvStudioSub)
+        val btnClose = TextView(activity).apply {
+            text = "✕"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22FFFFFF")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
+            setOnClickListener { dlg.dismiss() }
+        }
+        head.addView(hCol); head.addView(btnClose)
+        rootCard.addView(head)
+
+        // Mode Switcher Bar: [ IG / WA Story ] | [ Square Card ] | [ 24H Story ]
+        val modeBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#141722")); setStroke(dp(1), Color.parseColor("#22FFFFFF")) }
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10); bottomMargin = dp(10) }
+        }
+        val modeSpecs = listOf("IG_STORY" to "IG / WA Story", "SQUARE" to "Square 1:1", "STORY" to "24H Story")
+        val modeBtns = LinkedHashMap<String, TextView>()
+
+        val scroll = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
+
+        // ---- REAL-TIME 0%-LAG GPU PREVIEW CARD ----
+        val previewCardBg = GradientDrawable().apply { cornerRadius = dp(22).toFloat() }
+        val previewCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = previewCardBg
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+
+        val prevTopRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val tvPrevBrand = TextView(activity).apply {
+            text = "NOVAMUSIC  •  ${senderName.uppercase(Locale.ENGLISH).take(14)}"
+            textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val ivPrevSticker = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+        }
+        prevTopRow.addView(tvPrevBrand); prevTopRow.addView(ivPrevSticker)
+        previewCard.addView(prevTopRow)
+
+        val ivPrevArt = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(122), dp(122)).apply { topMargin = dp(10); bottomMargin = dp(10) }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(16).toFloat()) }
+            }
+            clipToOutline = true
+        }
+        try {
+            val cachedArt = NovaMusicEngine.getCachedArtPath(activity, track)
+            val src: Any = when {
+                !cachedArt.isNullOrBlank() && File(cachedArt).exists() -> File(cachedArt)
+                !track.artworkUrl.isNullOrBlank() -> track.artworkUrl
+                else -> R.drawable.img_music_cover_default
+            }
+            Glide.with(activity).load(src).override(260, 260).centerCrop().dontAnimate().error(R.drawable.img_music_cover_default).into(ivPrevArt)
+        } catch (_: Throwable) { ivPrevArt.setImageResource(R.drawable.img_music_cover_default) }
+        previewCard.addView(ivPrevArt)
+
+        val tvPrevTitle = TextView(activity).apply {
+            text = track.title; textSize = 17.5f; gravity = Gravity.CENTER
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val tvPrevArtist = TextView(activity).apply {
+            text = track.artist; setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.8f; gravity = Gravity.CENTER
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(2), 0, 0)
+        }
+        val tvPrevCaption = TextView(activity).apply {
+            text = "Tap to add custom caption..."
+            textSize = 12f; gravity = Gravity.CENTER; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val tvPrevQrBadge = TextView(activity).apply {
+            text = "QR PASS  •  getnovapulse.vercel.app"
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 9.5f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(9) }
+        }
+        previewCard.addView(tvPrevTitle)
+        previewCard.addView(tvPrevArtist)
+        previewCard.addView(tvPrevCaption)
+        previewCard.addView(tvPrevQrBadge)
+        body.addView(previewCard)
+
+        // Caption Input Box (live instant update!)
+        val etCaption = EditText(activity).apply {
+            hint = "Add custom text / vibe caption on card..."
+            setHintTextColor(Color.parseColor("#7D8597")); setTextColor(Color.WHITE); textSize = 13f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#161A26")); setStroke(dp(1), Color.parseColor("#2AFFFFFF")) }
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        body.addView(etCaption)
+
+        fun addControlLabel(txt: String) {
+            body.addView(TextView(activity).apply {
+                text = txt; setTextColor(Color.parseColor("#9DA3B4")); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+                setPadding(dp(2), dp(4), 0, dp(6))
+            })
+        }
+
+        // Theme Row
+        addControlLabel("CARD THEME")
+        val themeRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val themeViews = mutableListOf<TextView>()
+        body.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            addView(themeRow)
+        })
+
+        // Font Row (auto-loaded from assets/fonts/ + built-ins!)
+        addControlLabel("FONT STYLE (${fonts.size} AVAILABLE)")
+        val fontRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val fontViews = mutableListOf<TextView>()
+        body.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            addView(fontRow)
+        })
+
+        // Sticker / Icon Row
+        addControlLabel("STICKER ICON")
+        val stickerRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val stickerViews = mutableListOf<LinearLayout>()
+        body.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            addView(stickerRow)
+        })
+
+        // Text Color Dots Row
+        addControlLabel("TEXT COLOR")
+        val colorRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val colorViews = mutableListOf<FrameLayout>()
+        body.addView(colorRow)
+
+        scroll.addView(body)
+
+        // Bottom CTA Bar
+        val btnPrimary = TextView(activity).apply {
+            textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#0B0C10"))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f).apply { marginEnd = dp(8) }
+        }
+        val btnSecondary = TextView(activity).apply {
+            text = "Save HD"; textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(Color.parseColor("#1E222E")); setStroke(dp(1), Color.parseColor("#2EFFFFFF")) }
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = dp(8) }
+        }
+        val btnCopyLnk = TextView(activity).apply {
+            text = "Link"; textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(Color.parseColor("#1E222E")); setStroke(dp(1), Color.parseColor("#2EFFFFFF")) }
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.65f)
+        }
+        val footerBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+            addView(btnPrimary); addView(btnSecondary); addView(btnCopyLnk)
+        }
+
+        fun syncPreviewAndPills() {
+            val th = STORY_THEMES[themeIdx]
+            val acc = Color.parseColor(th.accentHex)
+            val txtCol = Color.parseColor(STORY_TEXT_COLORS[textColorIdx].first)
+            val fontPair = fonts[fontIdx.coerceIn(0, fonts.lastIndex)]
+            val stickerCode = STORY_STICKERS[stickerIdx].first
+
+            previewCardBg.colors = intArrayOf(Color.parseColor(th.gradTopHex), Color.parseColor(th.gradBotHex))
+            previewCardBg.orientation = GradientDrawable.Orientation.TL_BR
+            previewCardBg.setStroke(dp(1), Color.argb(135, Color.red(acc), Color.green(acc), Color.blue(acc)))
+
+            tvPrevBrand.setTextColor(acc)
+            tvPrevTitle.setTextColor(txtCol)
+            tvPrevTitle.typeface = fontPair.second
+
+            if (customCaption.isNotBlank()) {
+                tvPrevCaption.visibility = View.VISIBLE
+                tvPrevCaption.text = "\u201C$customCaption\u201D"
+                tvPrevCaption.setTextColor(txtCol)
+                tvPrevCaption.typeface = fontPair.second
+                tvPrevCaption.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.argb(34, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                    setStroke(dp(1), Color.argb(75, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                }
+            } else {
+                tvPrevCaption.visibility = View.GONE
+            }
+
+            if (stickerCode.isNotBlank()) {
+                ivPrevSticker.visibility = View.VISIBLE
+                ivPrevSticker.setImageDrawable(RoomGlyph(stickerCode, acc))
+                ivPrevSticker.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(40, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                    setStroke(dp(1), Color.argb(95, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                }
+            } else {
+                ivPrevSticker.visibility = View.GONE
+            }
+
+            tvPrevQrBadge.visibility = if (selectedMode == "STORY") View.GONE else View.VISIBLE
+            tvPrevQrBadge.background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#24FFFFFF"))
+            }
+
+            for ((mk, tv) in modeBtns) {
+                val sel = mk == selectedMode
+                tv.setTextColor(if (sel) Color.parseColor("#0B0C10") else Color.parseColor("#CBD5E1"))
+                tv.background = if (sel) GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(acc) } else null
+            }
+
+            themeViews.forEachIndexed { idx, tv ->
+                val sel = idx == themeIdx
+                val c = Color.parseColor(STORY_THEMES[idx].accentHex)
+                tv.setTextColor(if (sel) Color.parseColor("#0B0C10") else Color.WHITE)
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (sel) c else Color.parseColor("#1A1E2B"))
+                    if (!sel) setStroke(dp(1), Color.argb(90, Color.red(c), Color.green(c), Color.blue(c)))
+                }
+            }
+
+            fontViews.forEachIndexed { idx, tv ->
+                val sel = idx == fontIdx
+                tv.setTextColor(if (sel) Color.parseColor("#0B0C10") else Color.WHITE)
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (sel) acc else Color.parseColor("#1A1E2B"))
+                    if (!sel) setStroke(dp(1), Color.parseColor("#26FFFFFF"))
+                }
+            }
+
+            stickerViews.forEachIndexed { idx, box ->
+                val sel = idx == stickerIdx
+                box.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (sel) Color.argb(55, Color.red(acc), Color.green(acc), Color.blue(acc)) else Color.parseColor("#1A1E2B"))
+                    setStroke(dp(1), if (sel) acc else Color.parseColor("#24FFFFFF"))
+                }
+            }
+
+            colorViews.forEachIndexed { idx, dot ->
+                val sel = idx == textColorIdx
+                val cHex = Color.parseColor(STORY_TEXT_COLORS[idx].first)
+                dot.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(cHex)
+                    setStroke(dp(if (sel) 3 else 1), if (sel) acc else Color.parseColor("#44FFFFFF"))
+                }
+            }
+
+            btnPrimary.background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(acc) }
+            btnPrimary.text = when (selectedMode) {
+                "STORY" -> "Post 24H Story"
+                "SQUARE" -> "Share 1:1 Card + QR"
+                else -> "Share IG / WA Story"
+            }
+            tvStudioSub.text = if (selectedMode == "STORY") {
+                "${NovaPremiumSystem.getStoryQuotaLabel(activity)} • 24H Friend Zone Story"
+            } else {
+                "HD ${if (selectedMode == "SQUARE") "1080×1080" else "1080×1920"} PNG • Real Scannable QR"
+            }
+        }
+
+        for ((mk, ml) in modeSpecs) {
+            val tv = TextView(activity).apply {
+                text = ml; textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { selectedMode = mk; syncPreviewAndPills() }
+            }
+            modeBtns[mk] = tv; modeBar.addView(tv)
+        }
+        rootCard.addView(modeBar)
+        rootCard.addView(scroll)
+        rootCard.addView(footerBar)
+
+        STORY_THEMES.forEachIndexed { idx, spec ->
+            val tv = TextView(activity).apply {
+                text = spec.name; textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                setOnClickListener { themeIdx = idx; syncPreviewAndPills() }
+            }
+            themeViews.add(tv); themeRow.addView(tv)
+        }
+
+        fonts.forEachIndexed { idx, (keyAndName, tf) ->
+            val dispName = keyAndName.substringAfter('|', "Font")
+            val tv = TextView(activity).apply {
+                text = dispName; textSize = 11.5f; typeface = tf
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                setOnClickListener { fontIdx = idx; syncPreviewAndPills() }
+            }
+            fontViews.add(tv); fontRow.addView(tv)
+        }
+
+        STORY_STICKERS.forEachIndexed { idx, (code, label) ->
+            val box = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(7), dp(11), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                if (code.isNotBlank()) {
+                    addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(5) }
+                        setImageDrawable(RoomGlyph(code, Color.WHITE))
+                    })
+                }
+                addView(TextView(activity).apply { text = label; setTextColor(Color.WHITE); textSize = 11f; setTypeface(null, Typeface.BOLD) })
+                setOnClickListener { stickerIdx = idx; syncPreviewAndPills() }
+            }
+            stickerViews.add(box); stickerRow.addView(box)
+        }
+
+        STORY_TEXT_COLORS.forEachIndexed { idx, _ ->
+            val dot = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) }
+                setOnClickListener { textColorIdx = idx; syncPreviewAndPills() }
+            }
+            colorViews.add(dot); colorRow.addView(dot)
+        }
+
+        etCaption.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                customCaption = s?.toString()?.trim().orEmpty()
+                syncPreviewAndPills()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+
+        fun ensurePublishedSongCode(onReady: (String, String, String) -> Unit) {
+            if (cachedShareCode.isNotBlank()) {
+                onReady(cachedShareCode, cachedQrUrl, cachedRichUrl)
+                return
+            }
+            publishSharedSongToCloud(activity, track, senderName) { code, qr, rich ->
+                cachedShareCode = code; cachedQrUrl = qr; cachedRichUrl = rich
+                onReady(code, qr, rich)
+            }
+        }
+
+        fun renderAndRun(isStoryMode: Boolean, onBitmapReady: (Bitmap, String, String) -> Unit) {
+            Toast.makeText(activity, "Rendering HD Card + QR...", Toast.LENGTH_SHORT).show()
+            val tIdx = themeIdx
+            val fKey = fonts[fontIdx.coerceIn(0, fonts.lastIndex)].first
+            val tColHex = STORY_TEXT_COLORS[textColorIdx].first
+            val stKind = STORY_STICKERS[stickerIdx].first
+            val capNow = customCaption
+            ensurePublishedSongCode { code, qrUrl, richUrl ->
+                posterExec.execute {
+                    val cachedPath = NovaMusicEngine.getCachedArtPath(activity, track)
+                    val coverBmp = loadCoverBitmapBlocking(activity, cachedPath, track.artworkUrl.orEmpty())
+                    val rendered = renderCustomSongShareCardBitmap(
+                        ctx = activity,
+                        track = track,
+                        coverArt = coverBmp,
+                        caption = capNow,
+                        themeIndex = tIdx,
+                        fontKey = fKey,
+                        textColorHex = tColHex,
+                        stickerKind = stKind,
+                        senderName = senderName,
+                        shareCode = code,
+                        qrUrl = qrUrl,
+                        isStoryAspect = isStoryMode
+                    )
+                    mainHandler.post {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            onBitmapReady(rendered, code, richUrl)
+                        }
+                    }
+                }
+            }
+        }
+
+        btnPrimary.setOnClickListener {
+            if (selectedMode == "STORY") {
+                val (allowed, msg) = NovaPremiumSystem.canPostStoryToday(activity)
+                if (!allowed) {
+                    NovaPremiumSystem.showUpgradePromptDialog(
+                        activity = activity,
+                        featureTitle = "Daily Music Story Limit",
+                        reason = msg,
+                        recommendedTier = NovaPremiumSystem.TIER_PRO
+                    ) {
+                        NovaPremiumSystem.openPremiumPlansDialog(activity)
+                    }
+                    return@setOnClickListener
+                }
+                val fKey = fonts[fontIdx.coerceIn(0, fonts.lastIndex)].first
+                postMusicStoryToCloud(
+                    ctx = activity,
+                    track = track,
+                    caption = customCaption,
+                    themeIdx = themeIdx,
+                    fontKey = fKey,
+                    textColorHex = STORY_TEXT_COLORS[textColorIdx].first,
+                    stickerKind = STORY_STICKERS[stickerIdx].first
+                ) { ok, resMsg, _ ->
+                    Toast.makeText(activity, resMsg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        onStoryPosted?.invoke()
+                        dlg.dismiss()
+                    }
+                }
+            } else {
+                renderAndRun(isStoryMode = (selectedMode == "IG_STORY")) { bmp, code, richUrl ->
+                    val uri = savePosterToGallery(activity, bmp, "Song_$code")
+                    val txt = "Listen to \"${track.title}\" by ${track.artist} on NovaMusic!\nOpen: $richUrl"
+                    try {
+                        if (uri != null) {
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_TEXT, txt)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            activity.startActivity(Intent.createChooser(share, "Share Song Card to IG / WA"))
+                        } else {
+                            activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, txt)
+                            }, "Share Song"))
+                        }
+                    } catch (_: Throwable) {
+                        Toast.makeText(activity, "Saved card! Share link copied.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        btnSecondary.setOnClickListener {
+            renderAndRun(isStoryMode = (selectedMode != "SQUARE")) { bmp, code, _ ->
+                val u = savePosterToGallery(activity, bmp, "Song_$code")
+                Toast.makeText(activity, if (u != null) "HD Song Card saved to Pictures/NovaPulse!" else "Save failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnCopyLnk.setOnClickListener {
+            ensurePublishedSongCode { _, _, richUrl ->
+                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("NovaMusic Song Link", richUrl))
+                Toast.makeText(activity, "Song share link copied!", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        syncPreviewAndPills()
+        dlg.setContentView(rootCard)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, sheetH)
+            setDimAmount(0.75f)
+        }
+        dlg.show()
+        rootCard.translationY = dp(260).toFloat()
+        rootCard.alpha = 0f
+        rootCard.animate().translationY(0f).alpha(1f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    // ================= FULL-SCREEN 144HZ MUSIC STORY VIEWER (TAP LEFT/RIGHT + AUTO-PLAY SONG!) =================
+
+    @SuppressLint("SetTextI18n")
+    fun openMusicStoryViewerDialog(
+        activity: Activity,
+        stories: List<MusicStoryItem>,
+        onPlayFullSong: (NovaTrack) -> Unit,
+        onStoryDeleted: (() -> Unit)? = null
+    ) {
+        if (stories.isEmpty()) return
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val myUid = NovaFriendZone.resolveMyUid(activity)
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        var curIdx = 0
+        var storyAutoAdvance: Runnable? = null
+
+        val root = FrameLayout(activity).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.parseColor("#090A0F"))
+        }
+
+        val bgView = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        root.addView(bgView)
+
+        val mainCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            setPadding(dp(16), dp(36), dp(16), dp(24))
+        }
+
+        // Segmented Progress Bars at Top
+        val segRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)).apply { bottomMargin = dp(12) }
+        }
+        val segFills = ArrayList<View>()
+        for (i in stories.indices) {
+            val seg = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(0, dp(3), 1f).apply { if (i < stories.lastIndex) marginEnd = dp(4) }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#44FFFFFF")) }
+            }
+            val fill = View(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.WHITE) }
+                pivotX = 0f
+                scaleX = 0f
+            }
+            seg.addView(fill); segFills.add(fill); segRow.addView(seg)
+        }
+        mainCol.addView(segRow)
+
+        // Author Header Row
+        val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val tvAuthorName = TextView(activity).apply {
+            setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val tvTimeAgo = TextView(activity).apply {
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.2f
+            setPadding(0, 0, dp(10), 0)
+        }
+        val btnCloseViewer = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#33000000")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                setImageDrawable(RoomGlyph("close", Color.WHITE))
+            })
+            setOnClickListener { dlg.dismiss() }
+        }
+        headRow.addView(tvAuthorName); headRow.addView(tvTimeAgo); headRow.addView(btnCloseViewer)
+        mainCol.addView(headRow)
+
+        // Center Custom Card Stage (Tap Left = Prev, Tap Right = Next!)
+        val stageWrap = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(18); bottomMargin = dp(16) }
+        }
+        val storyCardBg = GradientDrawable().apply { cornerRadius = dp(26).toFloat() }
+        val storyCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = storyCardBg
+            setPadding(dp(22), dp(24), dp(22), dp(24))
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        }
+        val ivStickerTop = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { bottomMargin = dp(12) }
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val ivArt = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(210), dp(210)).apply { bottomMargin = dp(18) }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(22).toFloat()) }
+            }
+            clipToOutline = true
+        }
+        val tvSongTitle = TextView(activity).apply {
+            textSize = 23f; gravity = Gravity.CENTER; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+        }
+        val tvSongArtist = TextView(activity).apply {
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 14f; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
+        }
+        val tvStoryCap = TextView(activity).apply {
+            textSize = 14.5f; gravity = Gravity.CENTER; setPadding(dp(14), dp(8), dp(14), dp(8))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) }
+        }
+        storyCard.addView(ivStickerTop); storyCard.addView(ivArt); storyCard.addView(tvSongTitle); storyCard.addView(tvSongArtist); storyCard.addView(tvStoryCap)
+        stageWrap.addView(storyCard)
+        mainCol.addView(stageWrap)
+
+        // Bottom Controls: [ Play Full Song ]  [ Share Card ]  [ Delete (if mine) ]
+        val botRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val btnPlayFull = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#1ED760")) }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f).apply { marginEnd = dp(8) }
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(7) }
+                setImageDrawable(RoomGlyph("play", Color.BLACK))
+            })
+            addView(TextView(activity).apply { text = "Play Full Song"; setTextColor(Color.BLACK); textSize = 13f; setTypeface(null, Typeface.BOLD) })
+        }
+        val btnShareFromStory = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(8) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#24FFFFFF")); setStroke(dp(1), Color.parseColor("#44FFFFFF")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                setImageDrawable(RoomGlyph("share", Color.WHITE))
+            })
+        }
+        val btnDeleteOwn = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#33EF4444")); setStroke(dp(1), Color.parseColor("#66F87171")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                setImageDrawable(RoomGlyph("trash", Color.parseColor("#FCA5A5")))
+            })
+            visibility = View.GONE
+        }
+        botRow.addView(btnPlayFull); botRow.addView(btnShareFromStory); botRow.addView(btnDeleteOwn)
+        mainCol.addView(botRow)
+        root.addView(mainCol)
+
+        fun showStoryAt(index: Int) {
+            storyAutoAdvance?.let { mainHandler.removeCallbacks(it) }
+            if (index !in stories.indices) {
+                dlg.dismiss()
+                return
+            }
+            curIdx = index
+            val st = stories[index]
+            markStorySeen(activity, st.id)
+
+            val th = STORY_THEMES[st.themeIdx.coerceIn(0, STORY_THEMES.lastIndex)]
+            val acc = Color.parseColor(th.accentHex)
+            val txtCol = try { Color.parseColor(st.textColorHex) } catch (_: Throwable) { Color.WHITE }
+            val tf = resolveStoryTypeface(activity, st.fontKey)
+
+            bgView.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor(th.gradTopHex), Color.parseColor(th.gradBotHex)))
+            storyCardBg.colors = intArrayOf(Color.parseColor("#D811141D"), Color.parseColor("#EA0A0D14"))
+            storyCardBg.setStroke(dp(1), Color.argb(145, Color.red(acc), Color.green(acc), Color.blue(acc)))
+
+            tvAuthorName.text = st.authorName
+            val ageMins = ((System.currentTimeMillis() - st.createdAt) / 60_000L).coerceAtLeast(1L)
+            tvTimeAgo.text = if (ageMins < 60L) "${ageMins}m ago" else "${ageMins / 60L}h ago"
+
+            if (st.stickerKind.isNotBlank()) {
+                ivStickerTop.visibility = View.VISIBLE
+                ivStickerTop.setImageDrawable(RoomGlyph(st.stickerKind, acc))
+                ivStickerTop.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(42, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                    setStroke(dp(1), acc)
+                }
+            } else {
+                ivStickerTop.visibility = View.GONE
+            }
+
+            try {
+                Glide.with(activity).load(st.artworkUrl.ifBlank { R.drawable.img_music_cover_default })
+                    .override(360, 360).centerCrop().dontAnimate().error(R.drawable.img_music_cover_default).into(ivArt)
+            } catch (_: Throwable) { ivArt.setImageResource(R.drawable.img_music_cover_default) }
+
+            tvSongTitle.text = st.songTitle
+            tvSongTitle.setTextColor(txtCol)
+            tvSongTitle.typeface = tf
+            tvSongArtist.text = st.songArtist
+
+            if (st.caption.isNotBlank()) {
+                tvStoryCap.visibility = View.VISIBLE
+                tvStoryCap.text = "\u201C${st.caption}\u201D"
+                tvStoryCap.setTextColor(txtCol)
+                tvStoryCap.typeface = tf
+                tvStoryCap.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.argb(38, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                    setStroke(dp(1), Color.argb(85, Color.red(acc), Color.green(acc), Color.blue(acc)))
+                }
+            } else {
+                tvStoryCap.visibility = View.GONE
+            }
+
+            btnDeleteOwn.visibility = if (st.uid == myUid) View.VISIBLE else View.GONE
+
+            val stTrack = NovaTrack(st.songId, st.songTitle, st.songArtist, "", st.artworkUrl.ifBlank { null }, isLocal = false)
+            btnPlayFull.setOnClickListener {
+                dlg.dismiss()
+                onPlayFullSong(stTrack)
+            }
+            btnShareFromStory.setOnClickListener {
+                dlg.dismiss()
+                openSongShareAndStoryStudio(activity, stTrack, initialMode = "IG_STORY")
+            }
+            btnDeleteOwn.setOnClickListener {
+                deleteMusicStory(activity, st.id) {
+                    Toast.makeText(activity, "Story deleted", Toast.LENGTH_SHORT).show()
+                    onStoryDeleted?.invoke()
+                    dlg.dismiss()
+                }
+            }
+
+            // Auto-play story song gently if not already playing!
+            if (NovaMusicEngine.currentTrack?.id != st.songId && st.songTitle.isNotBlank()) {
+                val q = "${st.songTitle} ${st.songArtist}".trim()
+                NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, 1) { res ->
+                    if (!dlg.isShowing || curIdx != index) return@searchOnlineJioSaavnPaged
+                    val match = res.firstOrNull { it.id == st.songId } ?: res.firstOrNull()
+                    if (match != null) NovaMusicEngine.playFromQueue(activity, listOf(match), 0)
+                }
+            }
+
+            // Animate progress segments (12s per story)
+            segFills.forEachIndexed { i, f ->
+                f.animate().cancel()
+                f.scaleX = if (i < index) 1f else 0f
+            }
+            segFills[index].animate()
+                .scaleX(1f)
+                .setDuration(12_000L)
+                .setInterpolator(android.view.animation.LinearInterpolator())
+                .start()
+
+            val nextRun = Runnable {
+                if (dlg.isShowing) showStoryAt(index + 1)
+            }
+            storyAutoAdvance = nextRun
+            mainHandler.postDelayed(nextRun, 12_000L)
+        }
+
+        stageWrap.setOnTouchListener { v, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                if (ev.x < v.width * 0.34f) {
+                    showStoryAt((curIdx - 1).coerceAtLeast(0))
+                } else {
+                    showStoryAt(curIdx + 1)
+                }
+            }
+            true
+        }
+
+        dlg.setOnDismissListener {
+            storyAutoAdvance?.let { mainHandler.removeCallbacks(it) }
+        }
+        dlg.setContentView(root)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.BLACK))
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        }
+        dlg.show()
+        showStoryAt(0)
     }
 }

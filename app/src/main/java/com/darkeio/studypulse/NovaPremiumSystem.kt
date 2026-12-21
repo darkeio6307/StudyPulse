@@ -157,6 +157,7 @@ object NovaPremiumSystem {
                 "High Audio streaming (160 kbps — clearer than SD)",
                 "Save up to 5 songs to device every week (weekly reset)",
                 "Clean NOVA LITE badge inside your User ID & profile",
+                "Up to 2 Custom Music Stories / day (24H) + IG/WA QR Share",
                 "Lifetime validity — granted once, stays forever"
             )
         ),
@@ -175,6 +176,7 @@ object NovaPremiumSystem {
                 "Studio HD Audio streaming (320 kbps)",
                 "Save up to 15 songs to device every week (weekly reset)",
                 "Edit Profile unlocked (change Display Name & Photo)",
+                "Up to 3 Custom Music Stories / day (24H) + Custom Fonts",
                 "NOVA PLUS badge visible inside your User ID & profile",
                 "Lifetime validity — granted once, stays forever"
             )
@@ -196,6 +198,7 @@ object NovaPremiumSystem {
                 "Edit Profile unlocked (Name, Photo & Special Tag)",
                 "Friend Zone unlocked (add by 5-digit ID & live listening)",
                 "Live Music Rooms unlocked (join & listen in real-time sync)",
+                "Up to 4 Custom Music Stories / day (24H) + Story Studio",
                 "Special Profile Tags + NOVA PRO badge on your ID"
             )
         ),
@@ -215,6 +218,7 @@ object NovaPremiumSystem {
                 "UNLIMITED offline song downloads (zero weekly cap)",
                 "Full Live Rooms Host Power (Create, Rename, Lock & Invite)",
                 "Friend Zone unlocked with glowing Ultra profile ring",
+                "Max 5 Custom Music Stories / day (24H) + All Studio Themes",
                 "Exclusive Rare Tags + Custom Tag + NOVA ULTRA badge",
                 "Lifetime validity — ultimate NovaMusic experience"
             )
@@ -543,6 +547,67 @@ object NovaPremiumSystem {
     fun canHostLiveRooms(ctx: Context): Boolean = tierRank(getMusicPlan(ctx)) >= tierRank(TIER_ULTRA)
     fun canUseSpecialTags(ctx: Context): Boolean = tierRank(getMusicPlan(ctx)) >= tierRank(TIER_PRO)
     fun canUseUltraTags(ctx: Context): Boolean = tierRank(getMusicPlan(ctx)) >= tierRank(TIER_ULTRA)
+
+    // ================= PLAN-BASED DAILY MUSIC STORY LIMITS (MAX 5 / DAY) =================
+
+    fun getDailyStoryLimit(tier: String?): Int = when (normalizeTier(tier)) {
+        TIER_LITE -> 2
+        TIER_PLUS -> 3
+        TIER_PRO -> 4
+        TIER_ULTRA -> 5
+        else -> 1
+    }
+
+    fun getDailyStoryLimit(ctx: Context): Int = getDailyStoryLimit(getMusicPlan(ctx)).coerceIn(1, 5)
+
+    private fun currentDayKey(): String {
+        val cal = Calendar.getInstance()
+        return "${cal.get(Calendar.YEAR)}_${cal.get(Calendar.DAY_OF_YEAR)}"
+    }
+
+    fun getStoriesPostedToday(ctx: Context): Int {
+        val p = sp(ctx)
+        val today = currentDayKey()
+        if (p.getString("story_day_key", "") != today) {
+            p.edit().putString("story_day_key", today).putInt("story_day_count", 0).apply()
+            return 0
+        }
+        return p.getInt("story_day_count", 0).coerceAtLeast(0)
+    }
+
+    fun canPostStoryToday(ctx: Context): Pair<Boolean, String> {
+        val plan = getMusicPlan(ctx)
+        val lim = getDailyStoryLimit(plan)
+        val used = getStoriesPostedToday(ctx)
+        val left = (lim - used).coerceAtLeast(0)
+        return if (left > 0) {
+            true to "${left - 1} of $lim stories left today"
+        } else {
+            val nextHint = when (plan) {
+                TIER_FREE -> "Upgrade to Nova Lite (2/day), Plus (3/day), Pro (4/day) or Ultra (5/day)!"
+                TIER_LITE -> "Upgrade to Nova Plus (3/day), Pro (4/day) or Ultra (5/day)!"
+                TIER_PLUS -> "Upgrade to Nova Pro (4/day) or Ultra (5/day)!"
+                TIER_PRO -> "Upgrade to Nova Ultra for Max 5 stories/day!"
+                else -> "Daily max limit (5/5) reached — resets tomorrow at midnight!"
+            }
+            false to "Daily story limit reached ($used/$lim on ${getPlanDisplayName(plan)}). $nextHint"
+        }
+    }
+
+    fun recordStoryPosted(ctx: Context) {
+        val p = sp(ctx)
+        val today = currentDayKey()
+        val cur = getStoriesPostedToday(ctx)
+        p.edit().putString("story_day_key", today).putInt("story_day_count", cur + 1).apply()
+        notifyPlanChanged()
+    }
+
+    fun getStoryQuotaLabel(ctx: Context): String {
+        val lim = getDailyStoryLimit(ctx)
+        val used = getStoriesPostedToday(ctx)
+        val left = (lim - used).coerceAtLeast(0)
+        return "$left/$lim stories left today"
+    }
 
     fun getUserSpecialTag(ctx: Context): String {
         val plan = getMusicPlan(ctx)

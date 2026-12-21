@@ -141,8 +141,13 @@ class NovaSpotifyMusicUi(
 
     private lateinit var pageHome: FrameLayout
     private lateinit var pageHomeScroll: TactileWaveScrollView
+    private lateinit var homeHeaderDock: LinearLayout
+    private lateinit var searchHeaderDock: LinearLayout
+    private lateinit var libHeaderDock: LinearLayout
+    private lateinit var libHeaderCapsule: LinearLayout
     private lateinit var headerAvatarRing: NovaAvatarRefreshRingLayout
     private lateinit var tvHomeBrandTitle: TextView
+    private lateinit var homeRefreshWaveDots: NovaRefreshingWaveDotsView
     private var isHomeRefreshing = false
     private var refreshStartedAtMs = 0L
     private var currentBrandTitleMode = "BRAND"
@@ -152,7 +157,8 @@ class NovaSpotifyMusicUi(
     private var blockedSubFilter = "ALL"
     private lateinit var pageSearch: FrameLayout
     private lateinit var pageSearchScroll: ScrollView
-    private lateinit var pageLibrary: ScrollView
+    private lateinit var pageLibrary: FrameLayout
+    private lateinit var pageLibraryScroll: TactileWaveScrollView
     private lateinit var pageOwnerDetail: ScrollView
     private lateinit var pageProfileTaste: ScrollView
     private lateinit var pageAlbumDetail: ScrollView
@@ -201,7 +207,7 @@ class NovaSpotifyMusicUi(
     private lateinit var tvFeedHeaderSub: TextView
     private lateinit var homeFeedList: LinearLayout
     private lateinit var tvFeedLoader: TextView
-    private val homeChipButtons = LinkedHashMap<String, TextView>()
+    private val homeChipButtons = LinkedHashMap<String, Triple<LinearLayout, ImageView, TextView>>()
 
     // Search + History + Voice Mic Views
     private lateinit var etSearch: EditText
@@ -652,9 +658,13 @@ class NovaSpotifyMusicUi(
             val targetTop = if (edgeToEdge) stBar + dp(6) else dp(8)
             if (targetTop != resolvedTopPadPx) {
                 resolvedTopPadPx = targetTop
-                homeContent.setPadding(dp(14), targetTop, dp(14), dp(156))
-                searchContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(156))
-                libraryContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(156))
+                val headerClearTop = targetTop + dp(70)
+                if (::homeHeaderDock.isInitialized) homeHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(10))
+                if (::searchHeaderDock.isInitialized) searchHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(10))
+                if (::libHeaderDock.isInitialized) libHeaderDock.setPadding(dp(12), targetTop, dp(12), dp(10))
+                homeContent.setPadding(dp(14), headerClearTop, dp(14), dp(156))
+                searchContent.setPadding(dp(14), headerClearTop, dp(14), dp(156))
+                libraryContent.setPadding(dp(14), headerClearTop, dp(14), dp(156))
                 ownerDetailContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(156))
                 profileTasteContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(156))
                 albumDetailContent.setPadding(dp(14), targetTop + dp(2), dp(14), dp(156))
@@ -865,6 +875,38 @@ class NovaSpotifyMusicUi(
         }
     }
 
+    fun playSharedSongFromDeepLink(code: String, titleHint: String = "", artistHint: String = "") {
+        show(initialSubPage = 0)
+        NovaMotionEngine.showGlassToast(activity, "Opening shared song...", SP_GREEN, bottomClearanceDp = 128)
+        fun resolveAndPlay(targetTitle: String, targetArtist: String, targetId: String = "") {
+            val query = "$targetTitle $targetArtist".trim()
+            if (query.isBlank()) {
+                Toast.makeText(activity, "Shared song not found", Toast.LENGTH_SHORT).show()
+                return
+            }
+            NovaMusicEngine.searchOnlineJioSaavnPaged(activity, query, 1) { res ->
+                val match = res.firstOrNull { targetId.isNotBlank() && it.id == targetId }
+                    ?: res.firstOrNull { it.title.equals(targetTitle, ignoreCase = true) }
+                    ?: res.firstOrNull()
+                if (match != null) {
+                    NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, match)
+                    NovaMotionEngine.showGlassToast(activity, "Playing: ${match.title}", SP_GREEN, bottomClearanceDp = 128)
+                } else {
+                    Toast.makeText(activity, "Could not load "$targetTitle"", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        NovaLiveHub.fetchSharedSongByCode(code) { remote ->
+            if (remote != null) {
+                resolveAndPlay(remote.title, remote.artist, remote.id)
+            } else if (titleHint.isNotBlank()) {
+                resolveAndPlay(titleHint, artistHint)
+            } else {
+                Toast.makeText(activity, "Shared song link expired or unavailable", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     fun hide() {
         if (!npVisible) mainHandler.removeCallbacks(progressTicker)
         if (::rootOverlay.isInitialized) rootOverlay.visibility = View.GONE
@@ -1003,6 +1045,7 @@ class NovaSpotifyMusicUi(
         pullRefreshFinishDelayRunnable?.let { mainHandler.removeCallbacks(it) }
         brandTitleResetRunnable?.let { mainHandler.removeCallbacks(it) }
         if (::headerAvatarRing.isInitialized) headerAvatarRing.setRefreshing(false)
+        if (::homeRefreshWaveDots.isInitialized) homeRefreshWaveDots.setAnimating(false)
         NovaSpotifyTasteEngine.removeUiListener(tasteListener)
         NovaMusicEngine.removeListener(playbackListener)
         NovaFriendZone.removeBadgeListener(friendBadgeListener)
@@ -1010,6 +1053,43 @@ class NovaSpotifyMusicUi(
     }
 
     // ================= SUB-PAGE 0: FLAGSHIP NOVAMUSIC x SPOTIFY HOME =================
+
+    private fun createFloatingGlassHeaderDock(topSafe: Int): Pair<LinearLayout, LinearLayout> {
+        val dock = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+            // Soft top translucent fade fog (exact mirror of bottom floating dock!)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#E60B0C10"),
+                    Color.parseColor("#9C0B0C10"),
+                    Color.TRANSPARENT
+                )
+            )
+            setPadding(dp(12), topSafe, dp(12), dp(10))
+        }
+        val capsule = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#D91E2230"), Color.parseColor("#E611141E"))
+            ).apply {
+                cornerRadius = dp(26).toFloat()
+                setStroke(dp(1), Color.parseColor("#3BFFFFFF"))
+            }
+            elevation = 0f
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52))
+        }
+        dock.addView(capsule)
+        return dock to capsule
+    }
 
     private fun buildHomePage(topSafe: Int): FrameLayout {
         val homeWrap = FrameLayout(activity).apply {
@@ -1027,25 +1107,22 @@ class NovaSpotifyMusicUi(
         homeContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(SP_BG)
-            setPadding(dp(14), topSafe, dp(14), dp(28))
+            setPadding(dp(14), topSafe + dp(70), dp(14), dp(156))
         }
 
-        // Top Bar: [<- Back to App]  [Profile Avatar]  NovaMusic    [Editable Queue Icon]
-        val topBar = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46))
-        }
+        // FLOATING ROUNDED SMOKED-GLASS HEADER CAPSULE (Exact Twin of Bottom Floating Glass Footer!)
+        val (hDock, topBar) = createFloatingGlassHeaderDock(topSafe)
+        homeHeaderDock = hDock
 
         val btnBack = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(SP_CARD_2)
-                setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
+                setColor(Color.parseColor("#22FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
             }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                 setImageDrawable(glyph("back", Color.WHITE))
             })
             visibility = if (isOnlyMusicMode()) View.GONE else View.VISIBLE
@@ -1067,25 +1144,34 @@ class NovaSpotifyMusicUi(
         clipCircle(ivHeaderAvatar)
         avatarRing.addView(ivHeaderAvatar)
 
+        val brandRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
         tvHomeBrandTitle = TextView(activity).apply {
             text = buildBrandTitleSpan()
-            textSize = 20.5f
+            textSize = 19.5f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val tvBrand = tvHomeBrandTitle
+        homeRefreshWaveDots = NovaRefreshingWaveDotsView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(18)).apply { marginStart = dp(4) }
+            visibility = View.GONE
+        }
+        brandRow.addView(tvHomeBrandTitle)
+        brandRow.addView(homeRefreshWaveDots)
 
         val btnTastePill = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(7) }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(SP_CARD_2)
-                setStroke(dp(1), Color.parseColor("#261ED760"))
+                setColor(Color.parseColor("#221ED760"))
+                setStroke(dp(1), Color.parseColor("#441ED760"))
             }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                 setImageDrawable(glyph("sliders", SP_GREEN))
             })
             setOnClickListener { switchSubPage(4) }
@@ -1106,11 +1192,11 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(SP_CARD_2)
-                setStroke(dp(1), Color.parseColor("#2A1ED760"))
+                setColor(Color.parseColor("#22FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#351ED760"))
             }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
                 setImageDrawable(glyph("friends", Color.WHITE))
             })
             addView(friendBadgeDot)
@@ -1123,20 +1209,25 @@ class NovaSpotifyMusicUi(
         applySmoothSpring(btnQueueTop, 0.88f)
         topBar.addView(btnBack)
         topBar.addView(avatarRing)
-        topBar.addView(tvBrand)
+        topBar.addView(brandRow)
         topBar.addView(btnTastePill)
         topBar.addView(btnQueueTop)
-        homeContent.addView(topBar)
 
-        // Filter Chips Row
+        // UPGRADED FROSTED-GLASS FILTER CHIPS ROW WITH CRISP VECTOR MINI-ICONS!
         val chipRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         homeChipButtons.clear()
-        for ((key, lbl) in listOf("ALL" to "All", "MUSIC" to "Music", "OWNER" to "Owner Playlist", "VIBE" to "Vibe Mix", "TASTE" to "My Taste")) {
-            val tv = TextView(activity).apply {
-                text = lbl
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                setPadding(dp(14), dp(7), dp(14), dp(7))
+        val chipSpecs = listOf(
+            Triple("ALL", "All", "ai_sparkle"),
+            Triple("MUSIC", "Music", "headphones"),
+            Triple("OWNER", "Owner Playlist", "crown"),
+            Triple("VIBE", "Vibe Mix", "eq_bars"),
+            Triple("TASTE", "My Taste", "sliders")
+        )
+        for ((key, lbl, iconKind) in chipSpecs) {
+            val pill = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(8), dp(14), dp(8))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(8)
                 }
@@ -1154,14 +1245,26 @@ class NovaSpotifyMusicUi(
                     if (key == "VIBE") loadVibeMixIntoFeed() else loadFreshHomeFeed(reset = true, bypassCache = true)
                 }
             }
-            homeChipButtons[key] = tv
-            chipRow.addView(tv)
+            val iv = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(6) }
+                tag = iconKind
+            }
+            val tv = TextView(activity).apply {
+                text = lbl
+                textSize = 11.8f
+                setTypeface(null, Typeface.BOLD)
+            }
+            pill.addView(iv)
+            pill.addView(tv)
+            applySmoothSpring(pill, 0.92f)
+            homeChipButtons[key] = Triple(pill, iv, tv)
+            chipRow.addView(pill)
         }
         homeContent.addView(HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10)
+                topMargin = dp(4)
             }
             addView(chipRow)
         })
@@ -1541,6 +1644,7 @@ class NovaSpotifyMusicUi(
         )
 
         homeWrap.addView(sv)
+        homeWrap.addView(homeHeaderDock)
         return homeWrap
     }
 
@@ -1557,13 +1661,23 @@ class NovaSpotifyMusicUi(
         currentBrandTitleMode = mode
 
         val nextText: CharSequence = when (mode) {
-            "REFRESHING" -> SpannableString("Refreshing...").apply {
+            "REFRESHING" -> SpannableString("Refreshing").apply {
                 setSpan(ForegroundColorSpan(Color.parseColor("#BAE6FD")), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             "REFRESHED" -> SpannableString("Refreshed").apply {
                 setSpan(ForegroundColorSpan(SP_GREEN), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             else -> buildBrandTitleSpan()
+        }
+
+        if (::homeRefreshWaveDots.isInitialized) {
+            if (mode == "REFRESHING") {
+                homeRefreshWaveDots.visibility = View.VISIBLE
+                homeRefreshWaveDots.setAnimating(true)
+            } else {
+                homeRefreshWaveDots.setAnimating(false)
+                homeRefreshWaveDots.visibility = View.GONE
+            }
         }
 
         tvHomeBrandTitle.animate().cancel()
@@ -1676,12 +1790,48 @@ class NovaSpotifyMusicUi(
     }
 
     private fun styleHomeChips() {
-        for ((k, tv) in homeChipButtons) {
+        for ((k, triple) in homeChipButtons) {
+            val (pill, iv, tv) = triple
             val sel = homeChip == k
-            tv.setTextColor(if (sel) Color.BLACK else Color.WHITE)
-            tv.background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(if (sel) SP_GREEN else SP_CARD_2)
+            val iconKind = iv.tag as? String ?: "headphones"
+            val isOwnerSpecial = k == "OWNER"
+            tv.setTextColor(
+                when {
+                    sel -> Color.parseColor("#0B0C10")
+                    isOwnerSpecial -> Color.parseColor("#FEF08A")
+                    else -> Color.parseColor("#E2E8F0")
+                }
+            )
+            iv.setImageDrawable(
+                glyph(
+                    iconKind,
+                    when {
+                        sel -> Color.parseColor("#0B0C10")
+                        isOwnerSpecial -> Color.parseColor("#FACC15")
+                        k == "VIBE" -> Color.parseColor("#BAE6FD")
+                        k == "TASTE" -> SP_GREEN
+                        else -> Color.parseColor("#CBD5E1")
+                    }
+                )
+            )
+            pill.background = if (sel) {
+                GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(SP_GREEN, Color.parseColor("#4ADE80"))
+                ).apply {
+                    cornerRadius = dp(20).toFloat()
+                }
+            } else {
+                GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#D01A1E2B"), Color.parseColor("#E012151F"))
+                ).apply {
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(
+                        dp(1),
+                        if (isOwnerSpecial) Color.parseColor("#55FACC15") else Color.parseColor("#2AFFFFFF")
+                    )
+                }
             }
         }
     }
@@ -2326,29 +2476,37 @@ class NovaSpotifyMusicUi(
 
         searchContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), topSafe + dp(2), dp(14), dp(24))
+            setPadding(dp(14), topSafe + dp(70), dp(14), dp(156))
         }
         val col = searchContent
 
-        val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val (sDock, headRow) = createFloatingGlassHeaderDock(topSafe)
+        searchHeaderDock = sDock
         val btnBack = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_CARD_2) }
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#22FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+            }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                 setImageDrawable(glyph("back", Color.WHITE))
             })
             visibility = if (isOnlyMusicMode()) View.GONE else View.VISIBLE
             setOnClickListener { onExitToAppHome() }
         }
+        applySmoothSpring(btnBack, 0.88f)
         btnSearchBack = btnBack
         headRow.addView(btnBack)
         headRow.addView(TextView(activity).apply {
             text = "Search"
             setTextColor(Color.WHITE)
-            textSize = 23f
+            textSize = 19.5f
             setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(2)
+            }
         })
         val apiBtn = TextView(activity).apply {
             text = "API"
@@ -2375,7 +2533,7 @@ class NovaSpotifyMusicUi(
         aiInfoTopBtn = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            minimumWidth = dp(72)
+            minimumWidth = dp(70)
             minimumHeight = dp(32)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
@@ -2384,12 +2542,12 @@ class NovaSpotifyMusicUi(
                 cornerRadius = dp(16).toFloat()
                 setStroke(dp(1), Color.parseColor("#C8D4AF37"))
             }
-            setPadding(dp(12), dp(6), dp(13), dp(6))
+            setPadding(dp(11), dp(6), dp(12), dp(6))
             addView(ivAiTopIcon)
             addView(TextView(activity).apply {
                 text = "AI"
                 setTextColor(AI_GOLD_TEXT)
-                textSize = 12.2f
+                textSize = 12f
                 setTypeface(null, Typeface.BOLD)
                 letterSpacing = 0.08f
             })
@@ -2401,7 +2559,6 @@ class NovaSpotifyMusicUi(
         applySmoothSpring(aiInfoTopBtn, 0.90f)
         headRow.addView(apiBtn)
         headRow.addView(aiInfoTopBtn)
-        col.addView(headRow)
 
         val searchPillBgIdle = GradientDrawable().apply {
             cornerRadius = dp(16).toFloat()
@@ -2792,6 +2949,7 @@ class NovaSpotifyMusicUi(
 
         sv.addView(col)
         pageWrap.addView(sv)
+        pageWrap.addView(searchHeaderDock)
         return pageWrap
     }
 
@@ -3343,23 +3501,35 @@ class NovaSpotifyMusicUi(
 
     // ================= SUB-PAGE 2: CARD-BASED "YOUR LIBRARY" + SHAREABLE PLAYLISTS =================
 
-    private fun buildLibraryPage(topSafe: Int): ScrollView {
-        val sv = TactileWaveScrollView(activity).apply {
+    private fun buildLibraryPage(topSafe: Int): FrameLayout {
+        val libWrap = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             visibility = View.GONE
+            setBackgroundColor(SP_BG)
+        }
+        val sv = TactileWaveScrollView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             setBackgroundColor(SP_BG)
         }
+        pageLibraryScroll = sv
         libraryContent = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), topSafe + dp(2), dp(14), dp(156))
+            setPadding(dp(14), topSafe + dp(70), dp(14), dp(156))
         }
         libListContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         libraryContent.addView(libListContainer)
         btnLibBack = FrameLayout(activity)
         sv.addView(libraryContent)
-        return sv
+
+        val (lDock, lCap) = createFloatingGlassHeaderDock(topSafe)
+        libHeaderDock = lDock
+        libHeaderCapsule = lCap
+
+        libWrap.addView(sv)
+        libWrap.addView(lDock)
+        return libWrap
     }
 
     private fun triggerSharePlaylist(title: String, tracks: List<NovaTrack>, existingCode: String = "") {
@@ -3510,31 +3680,35 @@ class NovaSpotifyMusicUi(
     }
 
     private fun renderLibraryCardsHub() {
-        val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        libHeaderCapsule.removeAllViews()
         val backBtn = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_CARD_2) }
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#22FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+            }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                 setImageDrawable(glyph("back", Color.WHITE))
             })
             visibility = if (isOnlyMusicMode()) View.GONE else View.VISIBLE
             setOnClickListener { onExitToAppHome() }
         }
+        applySmoothSpring(backBtn, 0.88f)
         btnLibBack = backBtn
-        head.addView(backBtn)
-        head.addView(TextView(activity).apply {
+        libHeaderCapsule.addView(backBtn)
+        libHeaderCapsule.addView(TextView(activity).apply {
             text = "Your Library"
-            setTextColor(Color.WHITE); textSize = 23f; setTypeface(null, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setTextColor(Color.WHITE); textSize = 19.5f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(2) }
         })
 
-        val btnImport = makeSmallPillBtn("Import", SP_CARD_2, Color.WHITE) { showImportPlaylistDialog() }
-            .apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7) }
+        val btnImport = makeSmallPillBtn("Import", Color.parseColor("#24FFFFFF"), Color.WHITE) { showImportPlaylistDialog() }
+            .apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(6) }
         val btnNew = makeSmallPillBtn("+ New", SP_GREEN, Color.BLACK) { showCreatePlaylistDialog() }
         applySmoothSpring(btnImport, 0.92f); applySmoothSpring(btnNew, 0.92f)
-        head.addView(btnImport); head.addView(btnNew)
-        libListContainer.addView(head)
+        libHeaderCapsule.addView(btnImport); libHeaderCapsule.addView(btnNew)
 
         val ownerCnt = NovaSpotifyTasteEngine.getOwnerPlaylist().size
         val likedCnt = prefs.getLikedTracks().size
@@ -3947,37 +4121,34 @@ class NovaSpotifyMusicUi(
 
         // FLAGSHIP SPOTIFY/APPLE-MUSIC INSIDE PLAYLIST VIEW!
         if (customPl != null) {
-            val top = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
-            }
+            libHeaderCapsule.removeAllViews()
             val btnBackCard = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_CARD_2); setStroke(dp(1), Color.parseColor("#1EFFFFFF")) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22FFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF")) }
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                    layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                     setImageDrawable(glyph("back", Color.WHITE))
                 })
                 setOnClickListener { libActiveCardKey = null; renderLibraryContent() }
             }
             applySmoothSpring(btnBackCard, 0.88f)
-            top.addView(btnBackCard)
-            top.addView(TextView(activity).apply {
-                text = "PLAYLIST"; setTextColor(SP_SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f; gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            libHeaderCapsule.addView(btnBackCard)
+            libHeaderCapsule.addView(TextView(activity).apply {
+                text = customPl.name; setTextColor(Color.WHITE); textSize = 17.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8); marginEnd = dp(8) }
             })
             val btnPlDots = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_CARD_2); setStroke(dp(1), Color.parseColor("#1EFFFFFF")) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22FFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF")) }
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                    layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                     setImageDrawable(glyph("more", Color.WHITE))
                 })
                 setOnClickListener { anchor -> showPlaylistAnchoredMenu(anchor, customPl) }
             }
             applySmoothSpring(btnPlDots, 0.88f)
-            top.addView(btnPlDots)
-            libListContainer.addView(top)
+            libHeaderCapsule.addView(btnPlDots)
 
             val heroCard = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -4111,15 +4282,12 @@ class NovaSpotifyMusicUi(
             else -> "Phone Music"
         }
 
-        val top = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
-        }
+        libHeaderCapsule.removeAllViews()
         val btnBackCard = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_CARD_2); setStroke(dp(1), Color.parseColor("#1EFFFFFF")) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22FFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF")) }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                 setImageDrawable(glyph("back", Color.WHITE))
             })
             setOnClickListener {
@@ -4128,9 +4296,9 @@ class NovaSpotifyMusicUi(
             }
         }
         applySmoothSpring(btnBackCard, 0.88f)
-        top.addView(btnBackCard)
-        top.addView(TextView(activity).apply {
-            text = title; setTextColor(Color.WHITE); textSize = 20f; setTypeface(null, Typeface.BOLD)
+        libHeaderCapsule.addView(btnBackCard)
+        libHeaderCapsule.addView(TextView(activity).apply {
+            text = title; setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         })
@@ -4139,12 +4307,12 @@ class NovaSpotifyMusicUi(
             val btnSharePl = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                 background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#241ED760")); setStroke(dp(1), Color.parseColor("#551ED760")) }
-                setPadding(dp(12), dp(7), dp(12), dp(7))
+                setPadding(dp(11), dp(6), dp(11), dp(6))
                 addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(5) }
+                    layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(5) }
                     setImageDrawable(glyph("share", SP_GREEN))
                 })
-                addView(TextView(activity).apply { text = "Share"; setTextColor(SP_GREEN); textSize = 11.8f; setTypeface(null, Typeface.BOLD) })
+                addView(TextView(activity).apply { text = "Share"; setTextColor(SP_GREEN); textSize = 11.5f; setTypeface(null, Typeface.BOLD) })
                 setOnClickListener {
                     when (key) {
                         "LIKED" -> triggerSharePlaylist("My Liked Songs", prefs.getLikedTracks())
@@ -4158,9 +4326,8 @@ class NovaSpotifyMusicUi(
                 }
             }
             applySmoothSpring(btnSharePl, 0.92f)
-            top.addView(btnSharePl)
+            libHeaderCapsule.addView(btnSharePl)
         }
-        libListContainer.addView(top)
 
         when {
             false -> {}
@@ -7410,6 +7577,9 @@ class NovaSpotifyMusicUi(
             }
         }
         if (!track.isLocal) {
+            addMenuAction("share", "Share / Story Card", AI_GOLD_TEXT) {
+                NovaLiveHub.openSongShareAndStoryStudio(activity, track, initialMode = "IG_STORY")
+            }
             addMenuAction("download", "Save MP3", Color.parseColor("#7DD3FC")) {
                 onDownloadTrack(track)
             }
@@ -7768,6 +7938,22 @@ class NovaSpotifyMusicUi(
         }
         midCol.addView(tvNpContextSub)
 
+        val btnNpShare = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(4) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                setImageDrawable(glyph("share", AI_GOLD_TEXT))
+            })
+            setOnClickListener {
+                val cur = NovaMusicEngine.currentTrack
+                if (cur != null && !cur.isLocal) {
+                    NovaLiveHub.openSongShareAndStoryStudio(activity, cur, initialMode = "IG_STORY")
+                } else {
+                    Toast.makeText(activity, "Play an online song to share a custom QR card!", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        applySmoothSpring(btnNpShare, 0.88f)
         val btnNpMore = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
             addView(ImageView(activity).apply {
@@ -7778,7 +7964,7 @@ class NovaSpotifyMusicUi(
                 NovaMusicEngine.currentTrack?.let { showAnchoredGlassMenu(anchor, it) }
             }
         }
-        topRow.addView(btnMin); topRow.addView(midCol); topRow.addView(btnNpMore)
+        topRow.addView(btnMin); topRow.addView(midCol); topRow.addView(btnNpShare); topRow.addView(btnNpMore)
         npRootCol.addView(topRow)
 
         // 2. Giant Crisp Square Spotify Album Artwork
@@ -9405,6 +9591,73 @@ class NovaSpotifyMusicUi(
                 else -> {
                     canvas.drawCircle(cx, cy, r, idleRingPaint)
                 }
+            }
+        }
+    }
+
+
+    // ================= 144HZ ANIMATED REFRESHING WAVE DOTS (• • • — ZERO IDLE DRAIN!) =================
+
+    private inner class NovaRefreshingWaveDotsView(ctx: Context) : View(ctx) {
+        private var phase = 0f
+        private var anim: ValueAnimator? = null
+        private var active = false
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#BAE6FD")
+        }
+
+        fun setAnimating(running: Boolean) {
+            active = running
+            if (running) startAnim() else stopAnim()
+            postInvalidateOnAnimation()
+        }
+
+        private fun startAnim() {
+            if (anim != null || !isAttachedToWindow) return
+            anim = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
+                duration = 900L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener { a ->
+                    phase = a.animatedValue as Float
+                    postInvalidateOnAnimation()
+                }
+                start()
+            }
+        }
+
+        private fun stopAnim() {
+            anim?.cancel()
+            anim = null
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (active) startAnim()
+        }
+
+        override fun onDetachedFromWindow() {
+            stopAnim()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 4f || h <= 4f) return
+            val r = (2.2f * d).coerceAtLeast(3.0f)
+            val gap = r * 3.1f
+            val baseY = h * 0.64f
+            val amp = (3.4f * d).coerceAtLeast(4.5f)
+            for (i in 0..2) {
+                val wave = kotlin.math.sin((phase - i * 0.92f).toDouble()).toFloat()
+                val lift = wave.coerceAtLeast(0f) * amp
+                val alphaVal = (125 + (wave.coerceAtLeast(0f) * 130f).toInt()).coerceIn(125, 255)
+                dotPaint.color = if (wave > 0.35f) SP_GREEN else Color.parseColor("#BAE6FD")
+                dotPaint.alpha = alphaVal
+                val cx = r + 2f + i * gap
+                canvas.drawCircle(cx, baseY - lift, r, dotPaint)
             }
         }
     }

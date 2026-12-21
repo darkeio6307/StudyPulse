@@ -41,6 +41,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -219,6 +220,10 @@ object NovaFriendZone {
                 attachRealtimeListeners(app)
             }
             for (fUid in friendUids) fetchFriendProfileOnce(fUid)
+            val allStoryUids = (friendUids.toList() + uid).distinct()
+            NovaLiveHub.refreshStoriesForUids(app, allStoryUids) {
+                scheduleUiNotify()
+            }
         }
     }
 
@@ -1429,6 +1434,44 @@ object NovaFriendZone {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(24))
         }
+        val storiesSection = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        val storiesHead = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        storiesHead.addView(TextView(activity).apply {
+            text = "24H MUSIC STORIES"
+            setTextColor(SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val tvStoryQuotaChip = TextView(activity).apply {
+            text = NovaPremiumSystem.getStoryQuotaLabel(activity)
+            setTextColor(Color.parseColor("#D4AF37")); textSize = 9.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(9).toFloat()
+                setColor(Color.parseColor("#1ED4AF37"))
+                setStroke(dp(1), Color.parseColor("#55D4AF37"))
+            }
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+        }
+        storiesHead.addView(tvStoryQuotaChip)
+        storiesSection.addView(storiesHead)
+
+        val storiesRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        storiesSection.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(9)
+            }
+            addView(storiesRow)
+        })
+
         val invitesContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val tvFriendsLabel = TextView(activity).apply {
             text = "FRIENDS"
@@ -1439,6 +1482,7 @@ object NovaFriendZone {
             setPadding(dp(2), dp(6), 0, dp(8))
         }
         val friendsListCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        bodyCol.addView(storiesSection)
         bodyCol.addView(invitesContainer)
         bodyCol.addView(tvFriendsLabel)
         bodyCol.addView(friendsListCol)
@@ -1667,14 +1711,41 @@ object NovaFriendZone {
 
             // Hero Row
             val heroRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val userStories = NovaLiveHub.getActiveStoriesForUid(user.uid)
+            val userHasUnseen = NovaLiveHub.hasUnseenStories(activity, user.uid)
             val avRing = FrameLayout(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(66), dp(66)).apply { marginEnd = dp(14) }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(SOLID_CARD)
-                    setStroke(dp(2), if (user.isActivelyListening()) GREEN else Color.parseColor("#38FFFFFF"))
+                    setStroke(
+                        dp(if (userStories.isNotEmpty()) 3 else 2),
+                        when {
+                            userHasUnseen -> Color.parseColor("#D4AF37")
+                            userStories.isNotEmpty() -> GREEN
+                            user.isActivelyListening() -> GREEN
+                            else -> Color.parseColor("#38FFFFFF")
+                        }
+                    )
                 }
                 setPadding(dp(3), dp(3), dp(3), dp(3))
+                if (userStories.isNotEmpty()) {
+                    setOnClickListener {
+                        closeProfileSheet()
+                        NovaLiveHub.openMusicStoryViewerDialog(
+                            activity = activity,
+                            stories = userStories,
+                            onPlayFullSong = { trk ->
+                                val q = "${trk.title} ${trk.artist}".trim()
+                                NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, 1) { res ->
+                                    val match = res.firstOrNull { it.id == trk.id } ?: res.firstOrNull()
+                                    if (match != null) NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, match)
+                                }
+                            },
+                            onStoryDeleted = { scheduleUiNotify() }
+                        )
+                    }
+                }
             }
             val ivAv = ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -2513,15 +2584,180 @@ object NovaFriendZone {
             addSheet.animate().translationY(0f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
         }
 
+        fun launchCreateStoryFlow(onPostedRefresh: () -> Unit) {
+            val cur = NovaMusicEngine.currentTrack
+            val recents = PrefsManager(activity).getRecentTracks().filterNot { it.isLocal }
+            val candidates = LinkedHashMap<String, NovaTrack>()
+            if (cur != null && !cur.isLocal) candidates[cur.id] = cur
+            recents.take(8).forEach { candidates[it.id] = it }
+            val list = candidates.values.toList()
+            if (list.isEmpty()) {
+                Toast.makeText(activity, "Play any online song first, then create your custom Music Story!", Toast.LENGTH_LONG).show()
+                return
+            }
+            if (list.size == 1) {
+                NovaLiveHub.openSongShareAndStoryStudio(activity, list.first(), initialMode = "STORY") { onPostedRefresh() }
+                return
+            }
+            val labels = list.mapIndexed { idx, t ->
+                val tag = if (idx == 0 && cur?.id == t.id) " (Now Playing)" else ""
+                "${t.title} — ${t.artist}$tag"
+            }.toTypedArray()
+            AlertDialog.Builder(activity)
+                .setTitle("Pick Song for Your 24H Story")
+                .setItems(labels) { _, which ->
+                    NovaLiveHub.openSongShareAndStoryStudio(activity, list[which], initialMode = "STORY") { onPostedRefresh() }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        fun openStoryViewerFor(list: List<NovaLiveHub.MusicStoryItem>, onRefresh: () -> Unit) {
+            NovaLiveHub.openMusicStoryViewerDialog(
+                activity = activity,
+                stories = list,
+                onPlayFullSong = { trk ->
+                    val q = "${trk.title} ${trk.artist}".trim()
+                    NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, 1) { res ->
+                        val match = res.firstOrNull { it.id == trk.id } ?: res.firstOrNull()
+                        if (match != null) NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, match)
+                    }
+                },
+                onStoryDeleted = { onRefresh() }
+            )
+        }
+
         fun renderMainFriendZone() {
             if (activity.isFinishing || activity.isDestroyed) return
             tvMyIdPillText.text = "ID • ${getMyFriendCode(activity)}"
+            tvStoryQuotaChip.text = NovaPremiumSystem.getStoryQuotaLabel(activity)
             addFriendDot.visibility = if (incomingRequests.isNotEmpty()) View.VISIBLE else View.GONE
             if (addBackdrop.visibility == View.VISIBLE) {
                 renderRequestsInsideAddSheet()
                 if (etAddQuery.text.isNotBlank() && !isSearchingUsers) {
                     renderSearchResultsInsideAddSheet()
                 }
+            }
+
+            // ---- RENDER 24H MUSIC STORIES STRIP ----
+            storiesRow.removeAllViews()
+            val myUidNow = resolveMyUid(activity)
+            val myStories = NovaLiveHub.getActiveStoriesForUid(myUidNow)
+            val myPhoto = resolveMyPhotoUrl(activity)
+
+            fun addStoryBubble(
+                label: String,
+                photoUrl: String,
+                seedKey: String,
+                hasStories: Boolean,
+                hasUnseen: Boolean,
+                isMe: Boolean,
+                onTapBubble: () -> Unit,
+                onTapPlus: (() -> Unit)? = null
+            ) {
+                val itemCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(10)
+                    }
+                    setOnClickListener { onTapBubble() }
+                }
+                spring(itemCol, 0.92f)
+                val ringBox = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(62), dp(62))
+                }
+                val ringBorder = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(SOLID_CARD)
+                        setStroke(
+                            dp(if (hasStories) 3 else 1),
+                            when {
+                                hasUnseen -> Color.parseColor("#D4AF37")
+                                hasStories -> GREEN
+                                else -> Color.parseColor("#44FFFFFF")
+                            }
+                        )
+                    }
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                }
+                val iv = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                loadAvatar(iv, photoUrl, seedKey)
+                ringBorder.addView(iv)
+                ringBox.addView(ringBorder)
+
+                if (isMe) {
+                    val plusDot = FrameLayout(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.BOTTOM or Gravity.END)
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(GREEN)
+                            setStroke(dp(2), SOLID_BG)
+                        }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                            setImageDrawable(glyph("plus", Color.BLACK))
+                        })
+                        setOnClickListener { onTapPlus?.invoke() ?: onTapBubble() }
+                    }
+                    ringBox.addView(plusDot)
+                }
+
+                itemCol.addView(ringBox)
+                itemCol.addView(TextView(activity).apply {
+                    text = label
+                    setTextColor(if (hasUnseen || isMe) Color.WHITE else SUB)
+                    textSize = 10.6f
+                    setTypeface(null, if (hasUnseen) Typeface.BOLD else Typeface.NORMAL)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(5), 0, 0)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                })
+                storiesRow.addView(itemCol)
+            }
+
+            addStoryBubble(
+                label = if (myStories.isNotEmpty()) "Your Story (${myStories.size})" else "Add Story",
+                photoUrl = myPhoto,
+                seedKey = myUidNow,
+                hasStories = myStories.isNotEmpty(),
+                hasUnseen = myStories.isNotEmpty(),
+                isMe = true,
+                onTapBubble = {
+                    if (myStories.isNotEmpty()) {
+                        openStoryViewerFor(myStories) { renderMainFriendZone() }
+                    } else {
+                        launchCreateStoryFlow { renderMainFriendZone() }
+                    }
+                },
+                onTapPlus = {
+                    launchCreateStoryFlow { renderMainFriendZone() }
+                }
+            )
+
+            for (fUid in friendUids) {
+                val fStories = NovaLiveHub.getActiveStoriesForUid(fUid)
+                if (fStories.isEmpty()) continue
+                val fp = friendProfiles[fUid]
+                val dispName = fp?.name ?: fStories.first().authorName
+                val pUrl = fp?.photoUrl?.ifBlank { fStories.first().authorPhotoUrl } ?: fStories.first().authorPhotoUrl
+                val unseen = NovaLiveHub.hasUnseenStories(activity, fUid)
+                addStoryBubble(
+                    label = dispName,
+                    photoUrl = pUrl,
+                    seedKey = fUid,
+                    hasStories = true,
+                    hasUnseen = unseen,
+                    isMe = false,
+                    onTapBubble = { openStoryViewerFor(fStories) { renderMainFriendZone() } }
+                )
             }
 
             invitesContainer.removeAllViews()
@@ -2650,14 +2886,27 @@ object NovaFriendZone {
                 }
                 spring(row, 0.97f)
 
+                val fStoriesRow = NovaLiveHub.getActiveStoriesForUid(f.uid)
+                val fHasUnseenStory = NovaLiveHub.hasUnseenStories(activity, f.uid)
                 val avWrap = FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) }
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(SOLID_CARD_2)
-                        setStroke(dp(2), if (listening) GREEN else Color.parseColor("#24FFFFFF"))
+                        setStroke(
+                            dp(if (fStoriesRow.isNotEmpty()) 3 else 2),
+                            when {
+                                fHasUnseenStory -> Color.parseColor("#D4AF37")
+                                fStoriesRow.isNotEmpty() -> GREEN
+                                listening -> GREEN
+                                else -> Color.parseColor("#24FFFFFF")
+                            }
+                        )
                     }
                     setPadding(dp(2), dp(2), dp(2), dp(2))
+                    if (fStoriesRow.isNotEmpty()) {
+                        setOnClickListener { openStoryViewerFor(fStoriesRow) { renderMainFriendZone() } }
+                    }
                 }
                 val iv = ImageView(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -2883,6 +3132,10 @@ object NovaFriendZone {
                 "close" -> {
                     canvas.drawLine(6.5f, 6.5f, 17.5f, 17.5f, stroke)
                     canvas.drawLine(17.5f, 6.5f, 6.5f, 17.5f, stroke)
+                }
+                "plus" -> {
+                    canvas.drawLine(12f, 5.2f, 12f, 18.8f, stroke)
+                    canvas.drawLine(5.2f, 12f, 18.8f, 12f, stroke)
                 }
                 "check" -> {
                     canvas.drawPath(Path().apply { moveTo(5.2f, 12.6f); lineTo(9.8f, 17.2f); lineTo(18.8f, 7.6f) }, stroke)

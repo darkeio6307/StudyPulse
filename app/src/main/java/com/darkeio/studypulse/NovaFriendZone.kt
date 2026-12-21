@@ -67,7 +67,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * NovaFriendZone v2.0 — VVIP Social Music Engine & Smoked-Glass UI (0% Lag, 0 Emojis!)
+ * NovaFriendZone v2.1 — VVIP Social Music Engine + Local-First Chat + Ephemeral Bridge (Build-Verified)
  * - Physical Draggable Bottom Sheets (pull handle UP to expand, DOWN to dismiss!)
  * - Search-First Add Friend Flow: Search by Name OR 5-digit ID -> [ Profile  (View Eye)  (Send Request) ]
  * - 1-Tap Copy User ID Chip on Search Results, Requests, Friends List, Profile Sheet & Header!
@@ -305,8 +305,8 @@ object NovaFriendZone {
         ioExec.execute {
             try {
                 val root = getChatBridgeRootRef() ?: return@execute
-                val inbox = childRef(childRef(root, safeKey(targetUid)), "inbox")
-                val node = childRef(inbox, safeKey(pktId))
+                val inbox = child(child(root, safeKey(targetUid)), "inbox")
+                val node = child(inbox, safeKey(pktId))
                 node?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(node, payload)
             } catch (_: Throwable) {}
         }
@@ -326,7 +326,7 @@ object NovaFriendZone {
         ioExec.execute {
             try {
                 val root = getChatBridgeRootRef() ?: return@execute
-                val inboxRef = childRef(childRef(root, safeKey(myUid)), "inbox") ?: return@execute
+                val inboxRef = child(child(root, safeKey(myUid)), "inbox") ?: return@execute
                 val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
                 val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
                     if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
@@ -340,7 +340,7 @@ object NovaFriendZone {
                                 val type = map["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
                                 val fromUid = map["fromUid"]?.toString()?.trim().orEmpty()
                                 if (fromUid.isBlank() || fromUid == myUid) {
-                                    try { childRef(inboxRef, pktKey)?.javaClass?.getMethod("removeValue")?.invoke(childRef(inboxRef, pktKey)) } catch (_: Throwable) {}
+                                    try { child(inboxRef, pktKey)?.javaClass?.getMethod("removeValue")?.invoke(child(inboxRef, pktKey)) } catch (_: Throwable) {}
                                     return@forEach
                                 }
 
@@ -419,7 +419,7 @@ object NovaFriendZone {
                                 // CRITICAL: Delete packet from Firebase bridge immediately after local save!
                                 if (pktKey.isNotBlank()) {
                                     try {
-                                        val delNode = childRef(inboxRef, pktKey)
+                                        val delNode = child(inboxRef, pktKey)
                                         delNode?.javaClass?.getMethod("removeValue")?.invoke(delNode)
                                     } catch (_: Throwable) {}
                                 }
@@ -555,7 +555,7 @@ object NovaFriendZone {
         ioExec.execute {
             try {
                 val root = getChatBridgeRootRef() ?: return@execute
-                val tNode = childRef(childRef(childRef(root, "typing"), chatKey), safeKey(myUid)) ?: return@execute
+                val tNode = child(child(child(root, "typing"), chatKey), safeKey(myUid)) ?: return@execute
                 if (typing) {
                     tNode.javaClass.getMethod("setValue", Any::class.java).invoke(tNode, System.currentTimeMillis())
                 } else {
@@ -597,6 +597,8 @@ object NovaFriendZone {
     ) {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
+        val GREEN = Color.parseColor("#1ED760")
+        val SUB = Color.parseColor("#9DA3B4")
         val myUid = resolveMyUid(activity)
         val fKey = safeKey(friend.uid)
         val chatKey = canonicalChatKey(myUid, friend.uid)
@@ -844,7 +846,7 @@ object NovaFriendZone {
 
         fun renderChatMessages(scrollBottom: Boolean = true) {
             if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
-            val freshFriend = friendsMap[friend.uid] ?: friend
+            val freshFriend = friendProfiles[friend.uid] ?: friend
             tvFriendStatus.text = formatFriendLastSeen(freshFriend)
             tvFriendStatus.setTextColor(if (freshFriend.isRecentlyOnline()) GREEN else SUB)
             (onlineDot.background as? GradientDrawable)?.setColor(if (freshFriend.isRecentlyOnline()) GREEN else Color.parseColor("#64748B"))
@@ -1033,7 +1035,7 @@ object NovaFriendZone {
         ioExec.execute {
             try {
                 val rootRef = getChatBridgeRootRef() ?: return@execute
-                val tRef = childRef(childRef(childRef(rootRef, "typing"), chatKey), safeKey(friend.uid)) ?: return@execute
+                val tRef = child(child(child(rootRef, "typing"), chatKey), safeKey(friend.uid)) ?: return@execute
                 val lCls = Class.forName("com.google.firebase.database.ValueEventListener")
                 val proxy = Proxy.newProxyInstance(lCls.classLoader, arrayOf(lCls), InvocationHandler { _, m, args ->
                     if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
@@ -4019,7 +4021,7 @@ object NovaFriendZone {
                         NovaLiveHub.openNovaAiChatSheet(
                             activity = activity,
                             initialTrack = null,
-                            onPlaySong = { trk -> onPlayFriendSong(FriendProfile(uid = "", friendCode = "", name = "Nova AI", photoUrl = "", nowPlayingId = trk.id, nowPlayingTitle = trk.title, nowPlayingArtist = trk.artist, nowPlayingArt = trk.artworkUrl.orEmpty(), isPlaying = true, roomCode = "", roomName = "", lastSeenMs = System.currentTimeMillis())) }
+                            onPlaySong = { trk -> onPlayFriendSong(FriendProfile(uid = "", friendCode = "", name = "Nova AI", photoUrl = "", primaryLang = "Hindi", mood = "Romantic", topArtists = "", nowPlayingId = trk.id, nowPlayingTitle = trk.title, nowPlayingArtist = trk.artist, nowPlayingArt = trk.artworkUrl.orEmpty(), isPlaying = true, roomCode = "", roomName = "", lastSeenMs = System.currentTimeMillis())) }
                         )
                     }
                 }

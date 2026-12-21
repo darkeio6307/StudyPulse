@@ -265,26 +265,28 @@ object NovaPremiumSystem {
         if (giftId <= 0L) return true
         if (inMemoryShownGiftIds.contains(giftId)) return true
         val p = sp(ctx)
-        if (p.getLong("seen_gift_id", 0L) >= giftId) return true
-        val shownSet = p.getStringSet("shown_gift_ids_v1", null)
-        return shownSet?.contains(giftId.toString()) == true
+        val openedSet = p.getStringSet("opened_gift_ids_v2", null)
+        if (openedSet?.contains(giftId.toString()) == true) return true
+        if (p.getLong("opened_gift_max_id_v2", 0L) >= giftId) return true
+        return false
     }
 
     private fun recordGiftShownLocally(ctx: Context, giftId: Long) {
         if (giftId <= 0L) return
         inMemoryShownGiftIds.add(giftId)
         val p = sp(ctx)
-        val prevSet = p.getStringSet("shown_gift_ids_v1", null)?.toMutableSet() ?: HashSet()
+        val prevSet = p.getStringSet("opened_gift_ids_v2", null)?.toMutableSet() ?: HashSet()
         prevSet.add(giftId.toString())
-        val trimmed = if (prevSet.size > 30) {
-            prevSet.mapNotNull { it.toLongOrNull() }.sortedDescending().take(30).map { it.toString() }.toSet()
+        val trimmed = if (prevSet.size > 40) {
+            prevSet.mapNotNull { it.toLongOrNull() }.sortedDescending().take(40).map { it.toString() }.toSet()
         } else prevSet
-        val prevSeen = p.getLong("seen_gift_id", 0L)
+        val prevMax = p.getLong("opened_gift_max_id_v2", 0L)
         p.edit()
-            .putLong("seen_gift_id", maxOf(prevSeen, giftId))
-            .putStringSet("shown_gift_ids_v1", trimmed)
+            .putLong("opened_gift_max_id_v2", maxOf(prevMax, giftId))
+            .putLong("seen_gift_id", maxOf(prevMax, giftId))
+            .putStringSet("opened_gift_ids_v2", trimmed)
             .remove("pending_gift_id")
-            .apply()
+            .commit()
     }
 
     fun addPlanListener(listener: () -> Unit) {
@@ -848,7 +850,7 @@ object NovaPremiumSystem {
                     ed.putString("pending_gift_tag", newTag)
                     shouldPopLifafa = true
                 }
-                ed.apply()
+                ed.commit()
             }
 
             cachedPlanTier = if (isAdminUser() && newTier == TIER_FREE) TIER_ULTRA else newTier
@@ -878,34 +880,37 @@ object NovaPremiumSystem {
     }
 
     private fun markGiftOpenedOnCloud(ctx: Context, giftId: Long, planTier: String) {
+        val app = ctx.applicationContext
+        // Mark locally IMMEDIATELY on actual Lifafa open -> NEVER appears again on future launches!
+        recordGiftShownLocally(app, giftId)
         if (giftId <= 0L) return
         if (!sentOpenedReceiptIds.add(giftId)) return
-        val app = ctx.applicationContext
         ioExec.execute {
-            val root = getPremiumRootRef() ?: return@execute
-            val uid = NovaFriendZone.resolveMyUid(app)
-            val code = NovaFriendZone.getMyFriendCode(app)
-            val name = try { WidgetRefreshHelper.resolveFullUserName(app, PrefsManager(app)) } catch (_: Throwable) { "Listener" }
-            val now = System.currentTimeMillis()
-
-            val byUidRef = child(child(root, "by_uid"), uid)
-            val byCodeRef = child(child(root, "by_code"), code)
-            setVal(child(byUidRef, "giftOpenedId"), giftId)
-            setVal(child(byUidRef, "giftOpenedAt"), now)
-            setVal(child(byUidRef, "giftStatus"), "opened")
-            if (code.length == 5) {
-                setVal(child(byCodeRef, "giftOpenedId"), giftId)
-                setVal(child(byCodeRef, "giftOpenedAt"), now)
-                setVal(child(byCodeRef, "giftStatus"), "opened")
-            }
-            val recRef = child(child(root, "gift_receipts"), giftId.toString())
-            setVal(child(recRef, "giftId"), giftId)
-            setVal(child(recRef, "uid"), uid)
-            setVal(child(recRef, "friendCode"), code)
-            setVal(child(recRef, "recipientName"), name)
-            setVal(child(recRef, "plan"), normalizeTier(planTier))
-            setVal(child(recRef, "status"), "opened")
-            setVal(child(recRef, "openedAt"), now)
+            try {
+                val root = FirebaseDatabase.getInstance().getReference("novapulse_music_premium_v2")
+                val uid = NovaFriendZone.resolveMyUid(app)
+                val code = NovaFriendZone.getMyFriendCode(app)
+                val name = try { WidgetRefreshHelper.resolveFullUserName(app, PrefsManager(app)) } catch (_: Throwable) { "Listener" }
+                val now = System.currentTimeMillis()
+                val upd = mapOf<String, Any>(
+                    "giftOpenedId" to giftId,
+                    "giftOpenedAt" to now,
+                    "giftStatus" to "opened"
+                )
+                if (uid.isNotBlank()) root.child("by_uid").child(uid).updateChildren(upd)
+                if (code.length == 5) root.child("by_code").child(code).updateChildren(upd)
+                root.child("gift_receipts").child(giftId.toString()).updateChildren(
+                    mapOf<String, Any>(
+                        "giftId" to giftId,
+                        "uid" to uid,
+                        "friendCode" to code,
+                        "recipientName" to name,
+                        "plan" to normalizeTier(planTier),
+                        "status" to "opened",
+                        "openedAt" to now
+                    )
+                )
+            } catch (_: Throwable) {}
         }
     }
 
@@ -917,34 +922,32 @@ object NovaPremiumSystem {
         sentOpenedReceiptIds.add(giftId)
 
         ioExec.execute {
-            val root = getPremiumRootRef() ?: return@execute
-            val uid = NovaFriendZone.resolveMyUid(app)
-            val code = NovaFriendZone.getMyFriendCode(app)
-            val name = try { WidgetRefreshHelper.resolveFullUserName(app, PrefsManager(app)) } catch (_: Throwable) { "Listener" }
-            val now = System.currentTimeMillis()
-
-            val byUidRef = child(child(root, "by_uid"), uid)
-            val byCodeRef = child(child(root, "by_code"), code)
-            setVal(child(byUidRef, "giftOpenedId"), giftId)
-            setVal(child(byUidRef, "giftClaimedId"), giftId)
-            setVal(child(byUidRef, "giftClaimedAt"), now)
-            setVal(child(byUidRef, "giftStatus"), "claimed")
-            if (code.length == 5) {
-                setVal(child(byCodeRef, "giftOpenedId"), giftId)
-                setVal(child(byCodeRef, "giftClaimedId"), giftId)
-                setVal(child(byCodeRef, "giftClaimedAt"), now)
-                setVal(child(byCodeRef, "giftStatus"), "claimed")
-            }
-            val recPayload = HashMap<String, Any>().apply {
-                put("giftId", giftId)
-                put("uid", uid)
-                put("friendCode", code)
-                put("recipientName", name)
-                put("plan", normalizeTier(planTier))
-                put("status", "claimed")
-                put("claimedAt", now)
-            }
-            setVal(child(child(root, "gift_receipts"), giftId.toString()), recPayload)
+            try {
+                val root = FirebaseDatabase.getInstance().getReference("novapulse_music_premium_v2")
+                val uid = NovaFriendZone.resolveMyUid(app)
+                val code = NovaFriendZone.getMyFriendCode(app)
+                val name = try { WidgetRefreshHelper.resolveFullUserName(app, PrefsManager(app)) } catch (_: Throwable) { "Listener" }
+                val now = System.currentTimeMillis()
+                val upd = mapOf<String, Any>(
+                    "giftOpenedId" to giftId,
+                    "giftClaimedId" to giftId,
+                    "giftClaimedAt" to now,
+                    "giftStatus" to "claimed"
+                )
+                if (uid.isNotBlank()) root.child("by_uid").child(uid).updateChildren(upd)
+                if (code.length == 5) root.child("by_code").child(code).updateChildren(upd)
+                root.child("gift_receipts").child(giftId.toString()).setValue(
+                    hashMapOf<String, Any>(
+                        "giftId" to giftId,
+                        "uid" to uid,
+                        "friendCode" to code,
+                        "recipientName" to name,
+                        "plan" to normalizeTier(planTier),
+                        "status" to "claimed",
+                        "claimedAt" to now
+                    )
+                )
+            } catch (_: Throwable) {}
         }
     }
 
@@ -975,17 +978,16 @@ object NovaPremiumSystem {
             from = p.getString("pending_gift_from", "Mohammad Arshad")?.trim().orEmpty().ifBlank { "Mohammad Arshad" }
             tag = p.getString("pending_gift_tag", "")?.trim().orEmpty()
 
-            // Immediately consume & lock this giftId so it can NEVER appear a second time!
-            recordGiftShownLocally(activity, pendingId)
+            // Do NOT mark opened yet! Keep pending_gift_id alive until user ACTUALLY taps the Wax Seal to open!
             giftCardCurrentlyShowing = true
             currentlyShowingGiftId = pendingId
         }
 
-        mainHandler.postDelayed({
+        mainHandler.post {
             if (activity.isFinishing || activity.isDestroyed) {
                 giftCardCurrentlyShowing = false
                 currentlyShowingGiftId = -1L
-                return@postDelayed
+                return@post
             }
             showPremiumGiftGreetingCard(
                 activity = activity,
@@ -996,7 +998,7 @@ object NovaPremiumSystem {
                 giftId = pendingId,
                 isPreview = false
             )
-        }, 260L)
+        }
     }
 
     // ================= LUXURY 3D LIFAFA (ZERO-LAG, SEAMLESS GEOMETRY, FOIL FINISH) =================
@@ -1981,12 +1983,27 @@ object NovaPremiumSystem {
         val uidNow = NovaFriendZone.resolveMyUid(app)
         val codeNow = NovaFriendZone.getMyFriendCode(app)
 
-        // Fast zero-allocation path when listeners are already attached for this user!
+        // Fast path when listeners are already attached: immediately surface any unopened Lifafa + light sync!
         if (uidNow == attachedUid && (codeNow.length != 5 || codeNow == attachedCode)) {
             val act = activeActivityRef?.get()
             if (act != null && !act.isFinishing && !act.isDestroyed && sp(app).getLong("pending_gift_id", 0L) > 0L) {
                 checkAndShowPendingGiftCard(act)
             }
+            try {
+                val root = FirebaseDatabase.getInstance().getReference("novapulse_music_premium_v2")
+                if (codeNow.length == 5) {
+                    root.child("by_code").child(codeNow).get().addOnSuccessListener { snap ->
+                        val m = snap.value as? Map<*, *>
+                        if (m != null) applySyncedPlanFromMap(app, m, onUpdated)
+                    }
+                }
+                if (uidNow.isNotBlank()) {
+                    root.child("by_uid").child(uidNow).get().addOnSuccessListener { snap ->
+                        val m = snap.value as? Map<*, *>
+                        if (m != null) applySyncedPlanFromMap(app, m, onUpdated)
+                    }
+                }
+            } catch (_: Throwable) {}
             return
         }
 
@@ -2058,7 +2075,8 @@ object NovaPremiumSystem {
         val status: String,
         val declineReason: String,
         val createdAt: Long,
-        val resolvedAt: Long
+        val resolvedAt: Long,
+        val dbKey: String = ""
     )
 
     @Volatile private var cachedCheckoutUrl: String = DEFAULT_CHECKOUT_URL
@@ -2245,24 +2263,30 @@ object NovaPremiumSystem {
         FirebaseDatabase.getInstance().getReference("novapulse_payment_requests")
 
     private fun parsePayReqSnap(ch: DataSnapshot): PaymentRequestItem? {
-        val reqId = ch.child("reqId").getValue(String::class.java)?.trim().orEmpty().ifBlank { ch.key.orEmpty() }
-        if (reqId.isBlank()) return null
+        val snapKeyStr = ch.key.orEmpty().trim()
+        val reqId = ch.child("reqId").getValue(String::class.java)?.trim().orEmpty().ifBlank { snapKeyStr }
+        if (reqId.isBlank() && snapKeyStr.isBlank()) return null
         val planNorm = normalizeTier(ch.child("plan").getValue(String::class.java))
         val amt = (ch.child("amount").value as? Number)?.toInt() ?: planPriceInr(planNorm)
+        val uidStr = ch.child("uid").getValue(String::class.java)?.trim().orEmpty()
+        val codeStr = (ch.child("friendCode").getValue(String::class.java)
+            ?: ch.child("uid5").getValue(String::class.java)
+            ?: "").trim().filter { it.isDigit() }
         return PaymentRequestItem(
             reqId = reqId,
-            uid = ch.child("uid").getValue(String::class.java).orEmpty(),
-            friendCode = ch.child("friendCode").getValue(String::class.java).orEmpty(),
-            name = ch.child("name").getValue(String::class.java)?.ifBlank { "Student" } ?: "Student",
-            email = ch.child("email").getValue(String::class.java).orEmpty(),
+            uid = uidStr,
+            friendCode = codeStr,
+            name = ch.child("name").getValue(String::class.java)?.trim()?.ifBlank { "Student" } ?: "Student",
+            email = ch.child("email").getValue(String::class.java)?.trim().orEmpty(),
             plan = planNorm,
             amount = amt,
-            utr = ch.child("utr").getValue(String::class.java).orEmpty(),
-            upiUsed = ch.child("upiUsed").getValue(String::class.java).orEmpty(),
-            status = ch.child("status").getValue(String::class.java)?.lowercase(Locale.ENGLISH)?.ifBlank { "pending" } ?: "pending",
-            declineReason = ch.child("declineReason").getValue(String::class.java).orEmpty(),
+            utr = ch.child("utr").getValue(String::class.java)?.trim().orEmpty(),
+            upiUsed = ch.child("upiUsed").getValue(String::class.java)?.trim().orEmpty(),
+            status = ch.child("status").getValue(String::class.java)?.trim()?.lowercase(Locale.ENGLISH)?.ifBlank { "pending" } ?: "pending",
+            declineReason = ch.child("declineReason").getValue(String::class.java)?.trim().orEmpty(),
             createdAt = (ch.child("createdAt").value as? Number)?.toLong() ?: 0L,
-            resolvedAt = (ch.child("resolvedAt").value as? Number)?.toLong() ?: 0L
+            resolvedAt = (ch.child("resolvedAt").value as? Number)?.toLong() ?: 0L,
+            dbKey = snapKeyStr.ifBlank { reqId }
         )
     }
 
@@ -2568,8 +2592,17 @@ object NovaPremiumSystem {
             onDone(false, "Admin permission required")
             return
         }
+        val appCtx = ctx.applicationContext
+        val actualKey = req.dbKey.trim().ifBlank { req.reqId }
+        val now = System.currentTimeMillis()
+        val upd = mapOf<String, Any>(
+            "status" to "approved",
+            "resolvedAt" to now,
+            "approvedBy" to (NovaCloudHub.getCurrentUser()?.email ?: "admin")
+        )
+
         adminGrantPlanToUser(
-            ctx = ctx,
+            ctx = appCtx,
             targetUid = req.uid,
             targetCode = req.friendCode,
             targetName = req.name,
@@ -2578,20 +2611,44 @@ object NovaPremiumSystem {
             giftNote = "Payment Approved (UTR ${req.utr})! Welcome to ${getPlanDisplayName(req.plan)} Lifetime!"
         ) { ok, grantMsg ->
             if (!ok) {
-                onDone(false, grantMsg)
+                mainHandler.post { onDone(false, grantMsg) }
                 return@adminGrantPlanToUser
             }
-            val now = System.currentTimeMillis()
-            val upd = mapOf<String, Any>("status" to "approved", "resolvedAt" to now)
-            try { primaryPayRef().child(req.reqId).updateChildren(upd) } catch (_: Throwable) {}
-            try {
-                if (legacyPayMap.containsKey(req.reqId)) legacyPayRef().child(req.reqId).updateChildren(upd)
-            } catch (_: Throwable) {}
-            val resolvedItem = req.copy(status = "approved", resolvedAt = now)
-            primaryPayMap[req.reqId] = resolvedItem
-            if (legacyPayMap.containsKey(req.reqId)) legacyPayMap[req.reqId] = resolvedItem
-            rebuildMergedPaymentCache(ctx.applicationContext, true)
-            mainHandler.post { onDone(true, "Approved! ${getPlanDisplayName(req.plan)} granted to ${req.name} (UID ${req.friendCode})") }
+            val inPrimary = primaryPayMap.containsKey(req.reqId) || primaryPayMap.values.any { it.dbKey == actualKey }
+            val inLegacy = legacyPayMap.containsKey(req.reqId) || legacyPayMap.values.any { it.dbKey == actualKey }
+
+            val targetRef = if (inLegacy && !inPrimary) legacyPayRef().child(actualKey) else primaryPayRef().child(actualKey)
+            targetRef.updateChildren(upd)
+                .addOnSuccessListener {
+                    if (inLegacy && inPrimary) {
+                        try { legacyPayRef().child(actualKey).updateChildren(upd) } catch (_: Throwable) {}
+                    }
+                    if (actualKey != req.reqId && req.reqId.isNotBlank()) {
+                        try { primaryPayRef().child(req.reqId).updateChildren(upd) } catch (_: Throwable) {}
+                    }
+                    val resolvedItem = req.copy(status = "approved", resolvedAt = now)
+                    primaryPayMap[req.reqId] = resolvedItem
+                    if (legacyPayMap.containsKey(req.reqId)) legacyPayMap[req.reqId] = resolvedItem
+                    rebuildMergedPaymentCache(appCtx, true)
+                    mainHandler.post { onDone(true, "Approved! ${getPlanDisplayName(req.plan)} + Lifafa sent to ${req.name} (UID ${req.friendCode})") }
+                }
+                .addOnFailureListener { err ->
+                    // Even if status write needed legacy fallback, try legacy directly
+                    try {
+                        legacyPayRef().child(actualKey).updateChildren(upd)
+                            .addOnSuccessListener {
+                                val resolvedItem = req.copy(status = "approved", resolvedAt = now)
+                                legacyPayMap[req.reqId] = resolvedItem
+                                rebuildMergedPaymentCache(appCtx, true)
+                                mainHandler.post { onDone(true, "Approved! ${getPlanDisplayName(req.plan)} granted to ${req.name}") }
+                            }
+                            .addOnFailureListener { err2 ->
+                                mainHandler.post { onDone(false, "Plan granted, status update failed: ${err2.localizedMessage ?: err.localizedMessage}") }
+                            }
+                    } catch (_: Throwable) {
+                        mainHandler.post { onDone(false, "Status update failed: ${err.localizedMessage ?: "Check Firebase rules"}") }
+                    }
+                }
         }
     }
 
@@ -2600,19 +2657,24 @@ object NovaPremiumSystem {
             onDone(false, "Admin permission required")
             return
         }
+        val appCtx = ctx.applicationContext
+        val actualKey = req.dbKey.trim().ifBlank { req.reqId }
         val cleanReason = reason.trim().ifBlank { "UTR could not be verified — please check and resubmit." }
         val now = System.currentTimeMillis()
         val upd = mapOf<String, Any>("status" to "declined", "declineReason" to cleanReason, "resolvedAt" to now)
+        val inPrimary = primaryPayMap.containsKey(req.reqId) || primaryPayMap.values.any { it.dbKey == actualKey }
+        val inLegacy = legacyPayMap.containsKey(req.reqId) || legacyPayMap.values.any { it.dbKey == actualKey }
+        val targetRef = if (inLegacy && !inPrimary) legacyPayRef().child(actualKey) else primaryPayRef().child(actualKey)
         try {
-            primaryPayRef().child(req.reqId).updateChildren(upd)
+            targetRef.updateChildren(upd)
                 .addOnSuccessListener {
-                    try {
-                        if (legacyPayMap.containsKey(req.reqId)) legacyPayRef().child(req.reqId).updateChildren(upd)
-                    } catch (_: Throwable) {}
+                    if (inLegacy && inPrimary) {
+                        try { legacyPayRef().child(actualKey).updateChildren(upd) } catch (_: Throwable) {}
+                    }
                     val resolvedItem = req.copy(status = "declined", declineReason = cleanReason, resolvedAt = now)
                     primaryPayMap[req.reqId] = resolvedItem
                     if (legacyPayMap.containsKey(req.reqId)) legacyPayMap[req.reqId] = resolvedItem
-                    rebuildMergedPaymentCache(ctx.applicationContext, true)
+                    rebuildMergedPaymentCache(appCtx, true)
                     mainHandler.post { onDone(true, "Declined payment request for UID ${req.friendCode}") }
                 }
                 .addOnFailureListener { e ->
@@ -2678,16 +2740,17 @@ object NovaPremiumSystem {
         val cleanCode = targetCode.filter { it.isDigit() }
         val cleanTag = customSpecialTag.trim().uppercase(Locale.ENGLISH).take(22)
 
+        val appCtx = ctx.applicationContext
         ioExec.execute {
             try {
-                val root = getPremiumRootRef()
-                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-                val friendsRoot = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_friends_v1")
+                val db = FirebaseDatabase.getInstance()
+                val root = db.getReference("novapulse_music_premium_v2")
+                val friendsRoot = db.getReference("novapulse_friends_v1")
 
                 fun writeGrant(resolvedUid: String, resolvedCode: String) {
                     val nowTs = System.currentTimeMillis()
                     val senderName = try {
-                        WidgetRefreshHelper.resolveFullUserName(ctx, PrefsManager(ctx)).takeIf { it.isNotBlank() }
+                        WidgetRefreshHelper.resolveFullUserName(appCtx, PrefsManager(appCtx)).takeIf { it.isNotBlank() }
                     } catch (_: Throwable) { null } ?: "Mohammad Arshad"
 
                     val payload = HashMap<String, Any>().apply {
@@ -2708,50 +2771,62 @@ object NovaPremiumSystem {
                         put("grantedAt", nowTs)
                         put("grantedBy", NovaCloudHub.getCurrentUser()?.email ?: "admin")
                     }
-                    if (resolvedUid.isNotBlank()) {
-                        setVal(child(child(root, "by_uid"), resolvedUid), payload)
-                        val profRef = child(child(child(friendsRoot, "users"), resolvedUid), "profile")
-                        setVal(child(profRef, "planTier"), cleanTier)
-                        if (cleanTag.isNotBlank()) setVal(child(profRef, "specialTag"), cleanTag)
-                    }
-                    if (resolvedCode.length == 5) {
-                        setVal(child(child(root, "by_code"), resolvedCode), payload)
-                    }
-                    if (cleanTier != TIER_FREE) {
-                        setVal(
-                            child(child(root, "gift_receipts"), nowTs.toString()),
-                            HashMap<String, Any>().apply {
-                                put("giftId", nowTs)
-                                put("uid", resolvedUid)
-                                put("friendCode", resolvedCode)
-                                put("recipientName", targetName.ifBlank { "Listener #$resolvedCode" })
-                                put("plan", cleanTier)
-                                put("status", "sent")
-                                put("sentAt", nowTs)
-                            }
-                        )
+
+                    val primaryWriteRef = when {
+                        resolvedCode.length == 5 -> root.child("by_code").child(resolvedCode)
+                        resolvedUid.isNotBlank() -> root.child("by_uid").child(resolvedUid)
+                        else -> {
+                            mainHandler.post { onDone(false, "Missing valid UID or 5-digit code") }
+                            return
+                        }
                     }
 
-                    val myUid = NovaFriendZone.resolveMyUid(ctx)
-                    val myCode = NovaFriendZone.getMyFriendCode(ctx)
-                    if (resolvedUid == myUid || (resolvedCode.isNotBlank() && resolvedCode == myCode)) {
-                        applySyncedPlanFromMap(ctx, payload)
-                    }
-                    val planLbl = getPlanDisplayName(cleanTier)
-                    val dispTarget = if (targetName.isNotBlank()) "$targetName (UID: $resolvedCode)" else "UID: $resolvedCode"
-                    mainHandler.post { onDone(true, "Granted $planLbl (Lifetime) + Lifafa sent to $dispTarget!") }
+                    primaryWriteRef.setValue(payload)
+                        .addOnSuccessListener {
+                            if (resolvedUid.isNotBlank()) {
+                                root.child("by_uid").child(resolvedUid).setValue(payload)
+                                val profRef = friendsRoot.child("users").child(resolvedUid).child("profile")
+                                profRef.child("planTier").setValue(cleanTier)
+                                if (cleanTag.isNotBlank()) profRef.child("specialTag").setValue(cleanTag)
+                            }
+                            if (cleanTier != TIER_FREE) {
+                                root.child("gift_receipts").child(nowTs.toString()).setValue(
+                                    hashMapOf<String, Any>(
+                                        "giftId" to nowTs,
+                                        "uid" to resolvedUid,
+                                        "friendCode" to resolvedCode,
+                                        "recipientName" to targetName.ifBlank { "Listener #$resolvedCode" },
+                                        "plan" to cleanTier,
+                                        "status" to "sent",
+                                        "sentAt" to nowTs
+                                    )
+                                )
+                            }
+                            val myUid = NovaFriendZone.resolveMyUid(appCtx)
+                            val myCode = NovaFriendZone.getMyFriendCode(appCtx)
+                            if (resolvedUid == myUid || (resolvedCode.isNotBlank() && resolvedCode == myCode)) {
+                                applySyncedPlanFromMap(appCtx, payload)
+                            }
+                            val planLbl = getPlanDisplayName(cleanTier)
+                            val dispTarget = if (targetName.isNotBlank()) "$targetName (UID: $resolvedCode)" else "UID: $resolvedCode"
+                            mainHandler.post { onDone(true, "Granted $planLbl (Lifetime) + Lifafa sent to $dispTarget!") }
+                        }
+                        .addOnFailureListener { err ->
+                            mainHandler.post { onDone(false, "Firebase write failed: ${err.localizedMessage ?: "Check internet"}") }
+                        }
                 }
 
-                if (targetUid.isNotBlank()) {
+                if (targetUid.isNotBlank() && targetUid != "web_guest") {
                     writeGrant(targetUid, cleanCode)
                 } else if (cleanCode.length == 5) {
-                    singleListen(
-                        child(child(friendsRoot, "codes"), cleanCode),
-                        onError = { writeGrant("", cleanCode) }
-                    ) { snap ->
-                        val resolvedUid = snapValue(snap)?.toString().orEmpty()
-                        writeGrant(resolvedUid, cleanCode)
-                    }
+                    friendsRoot.child("codes").child(cleanCode).get()
+                        .addOnSuccessListener { snap ->
+                            val resolvedUid = snap.getValue(String::class.java)?.trim().orEmpty()
+                            writeGrant(resolvedUid, cleanCode)
+                        }
+                        .addOnFailureListener {
+                            writeGrant("", cleanCode)
+                        }
                 } else {
                     mainHandler.post { onDone(false, "Select a user or enter a valid 5-digit User ID") }
                 }
@@ -3801,8 +3876,14 @@ object NovaPremiumSystem {
                             background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#1ED760")) }
                             setPadding(dp(10), dp(10), dp(10), dp(10))
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
-                            setOnClickListener {
+                            setOnClickListener { v ->
+                                val tvBtn = v as TextView
+                                if (!tvBtn.isEnabled) return@setOnClickListener
+                                tvBtn.isEnabled = false
+                                tvBtn.text = "Approving..."
                                 approvePaymentRequest(activity, req) { ok, msg ->
+                                    tvBtn.isEnabled = true
+                                    tvBtn.text = "Approve & Grant"
                                     Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
                                     if (ok) { onPremiumChanged(); renderList() }
                                 }

@@ -892,7 +892,7 @@ class NovaSpotifyMusicUi(
                     NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, match)
                     NovaMotionEngine.showGlassToast(activity, "Playing: ${match.title}", SP_GREEN, bottomClearanceDp = 128)
                 } else {
-                    Toast.makeText(activity, "Could not load "$targetTitle"", Toast.LENGTH_LONG).show()
+                    Toast.makeText(activity, "Could not load \"$targetTitle\"", Toast.LENGTH_LONG).show()
                 }
             }
         }

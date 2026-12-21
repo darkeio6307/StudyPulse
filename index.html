@@ -2,6 +2,40 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <script>
+    // novapulse_instant_app_jump — 0ms pre-paint direct launch into NovaPulse Android App (skips HTML screen!)
+    (function () {
+      try {
+        if (!/Android/i.test(navigator.userAgent || "")) return;
+        if (window.location.hash === "#fb" || window.location.hash === "#store" || window.location.hash === "#download") return;
+        var sp = new URLSearchParams(window.location.search);
+        var sCode = (sp.get("s") || sp.get("song") || "").trim();
+        var rCode = (sp.get("r") || sp.get("room") || "").trim();
+        var plCode = (sp.get("pl") || sp.get("playlist") || "").trim();
+        var pyqId = (sp.get("p") || sp.get("pyq") || "").trim();
+        var pathIntent = "";
+        if (sCode) {
+          var t = (sp.get("t") || "").trim();
+          var a = (sp.get("a") || "").trim();
+          pathIntent = "song?code=" + encodeURIComponent(sCode) + (t ? "&t=" + encodeURIComponent(t) : "") + (a ? "&a=" + encodeURIComponent(a) : "");
+        } else if (rCode) {
+          pathIntent = "room/" + encodeURIComponent(rCode);
+        } else if (plCode) {
+          pathIntent = "playlist?id=" + encodeURIComponent(plCode);
+        } else if (pyqId) {
+          var pt = (sp.get("t") || sp.get("title") || "").trim();
+          pathIntent = "pyq/" + encodeURIComponent(pyqId) + (pt ? "?title=" + encodeURIComponent(pt) : "");
+        }
+        if (pathIntent) {
+          var fbUrl = window.location.origin + window.location.pathname + window.location.search + "#fb";
+          var intentUrl = "intent://" + pathIntent +
+            "#Intent;scheme=novapulse;package=com.darkeio.studypulse;S.browser_fallback_url=" +
+            encodeURIComponent(fbUrl) + ";end";
+          window.location.replace(intentUrl);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#040814" />
   <title>NovaPulse — Official NovaStore &amp; APK Download</title>
@@ -2177,11 +2211,11 @@
       var songArtistParam = (params.get("a") || params.get("artist") || "").trim();
       var songArtParam = (params.get("img") || "").trim();
       var songByParam = (params.get("by") || "").trim();
-      var playlistCode = (params.get("playlist") || "").trim();
+      var playlistCode = (params.get("playlist") || params.get("pl") || "").trim();
       var pyqId = (params.get("p") || params.get("pyq") || "").trim();
       var pyqTitle = (params.get("title") || "").trim();
       var pyqKind = (params.get("kind") || "pyq").trim().toLowerCase();
-      var roomCode = (params.get("room") || "").trim();
+      var roomCode = (params.get("room") || params.get("r") || "").trim();
       var isSharedLink = Boolean(songCode || playlistCode || pyqId || roomCode);
       var isAndroid = /Android/i.test(navigator.userAgent || "");
 

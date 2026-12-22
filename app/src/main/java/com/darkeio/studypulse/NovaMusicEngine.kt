@@ -87,6 +87,12 @@ data class NovaAiLyricsConfig(
     val fallbackApis: List<NovaAiApiEndpoint> = emptyList()
 )
 
+data class NovaLyricHypothesis(
+    val song: String,
+    val artist: String = "",
+    val confidence: Int = 85
+)
+
 data class NovaSearchIntentAnalysis(
     val intent: String, // "lyrics_search", "song_title", "artist_search", "album_search"
     val originalQuery: String,
@@ -94,7 +100,8 @@ data class NovaSearchIntentAnalysis(
     val language: String,
     val script: String,
     val searchVariants: List<String>,
-    val usedGroq: Boolean = false
+    val usedGroq: Boolean = false,
+    val hypotheses: List<NovaLyricHypothesis> = emptyList()
 )
 
 data class NovaLyricsCandidate(
@@ -219,6 +226,7 @@ object NovaMusicEngine {
     private var fastestWorkingMirror: String? = null
     private val mirrorCooldownUntil = ConcurrentHashMap<String, Long>()
     @Volatile private var lrclibCooldownUntil: Long = 0L
+    private val lrclibConsecutiveFails = AtomicInteger(0)
     @Volatile private var itunesCooldownUntil: Long = 0L
     @Volatile private var geniusCooldownUntil: Long = 0L
     @Volatile private var ytSuggestCooldownUntil: Long = 0L
@@ -3091,7 +3099,7 @@ object NovaMusicEngine {
                 try { candidates.add(JSONObject(cleaned.substring(s, e + 1))) } catch (_: Throwable) {}
             }
         }
-        return candidates.lastOrNull { it.has("song") || it.has("found") } ?: candidates.lastOrNull()
+        return candidates.lastOrNull { it.has("intent") || it.has("hypotheses") || it.has("song") || it.has("found") } ?: candidates.lastOrNull()
     }
 
     private val PHONETIC_LYRIC_STOPWORDS = setOf(
@@ -3468,7 +3476,9 @@ object NovaMusicEngine {
     }
 
     /**
-     * Validates Groq's JSON response so Groq can NEVER sneak in an invented song title or artist!
+     * Validates Groq's JSON response:
+     * - Keeps normalized_query & search_variants strictly faithful to the user's words
+     * - Extracts untrusted song hypotheses (NEVER shown to user unless verified in Stage 2!)
      */
     private fun validateAndSanitizeGroqIntentJson(
         parsed: JSONObject,
@@ -3527,6 +3537,28 @@ object NovaMusicEngine {
             }
         }
 
+        // Parse UNTRUSTED hypotheses (verified against real LRCLIB lyrics / YouTube / JioSaavn in Stage 2!)
+        val hyps = mutableListOf<NovaLyricHypothesis>()
+        val hArr = parsed.optJSONArray("hypotheses")
+        if (hArr != null && finalIntent == "lyrics_search") {
+            val seenH = HashSet<String>()
+            for (i in 0 until minOf(hArr.length(), 3)) {
+                val ho = hArr.optJSONObject(i) ?: continue
+                val sName = ho.optString("song", "").trim()
+                    .replace(Regex("""\s*\(From\s+["“']?.*?["”']?\)""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                val aName = ho.optString("artist", "").trim()
+                val conf = ho.optInt("confidence", 80).coerceIn(0, 100)
+                if (sName.length < 2 || conf < 65) continue
+                val lowMeta = "$sName $aName".lowercase(Locale.ENGLISH)
+                if (LYRIC_COVER_OR_SPAM_MARKERS.any { lowMeta.contains(it) }) continue
+                val key = "${normalizeTitleKey(sName)}|${normalizeTitleKey(extractPrimaryArtist(aName))}"
+                if (seenH.add(key)) {
+                    hyps.add(NovaLyricHypothesis(song = sName, artist = aName, confidence = conf))
+                }
+            }
+        }
+
         val rawLang = parsed.optString("language", "").trim().lowercase(Locale.ENGLISH)
         val safeLang = if (rawLang in setOf("hindi", "hinglish", "english", "punjabi", "urdu", "other")) rawLang else heuristic.language
         val rawScript = parsed.optString("script", "").trim().lowercase(Locale.ENGLISH)
@@ -3539,18 +3571,97 @@ object NovaMusicEngine {
             language = safeLang,
             script = safeScript,
             searchVariants = safeVariants.take(3),
-            usedGroq = true
+            usedGroq = true,
+            hypotheses = hyps
         )
     }
 
     /**
-     * Separated Groq AI Query Understanding Layer:
-     * ONLY classifies intent, detects language/script, normalizes query & produces <= 3 spelling variants.
-     * NEVER invents or guesses song titles or artist names!
+     * Fast, zero-Cloudflare YouTube Autocomplete Hint (~120ms on Jio 5G / Wi-Fi).
+     * Often returns "<user lyric fragment> <actual song name>"!
+     */
+    private fun fetchYouTubeSuggestLinesSync(variants: List<String>, originalQuery: String): List<String> {
+        val now = System.currentTimeMillis()
+        if (now < ytSuggestCooldownUntil) return emptyList()
+        val out = LinkedHashSet<String>()
+        val tries = LinkedHashSet<String>().apply {
+            variants.firstOrNull()?.let { add(it.take(68)) }
+            if (originalQuery.isNotBlank()) add(originalQuery.take(68))
+        }
+        for (q in tries) {
+            if (q.length < 4) continue
+            val enc = URLEncoder.encode(q, "UTF-8")
+            val body = httpGetWithTimeout("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=$enc", 1800, 2200)
+            if (body == null) {
+                ytSuggestCooldownUntil = System.currentTimeMillis() + 60_000L
+                break
+            }
+            try {
+                val arr = JSONArray(body)
+                val suggs = arr.optJSONArray(1) ?: continue
+                for (i in 0 until minOf(suggs.length(), 6)) {
+                    val s = suggs.optString(i, "").trim()
+                    if (s.isNotBlank() && !s.equals(q, ignoreCase = true)) out.add(s)
+                }
+            } catch (_: Throwable) {}
+            if (out.size >= 5) break
+        }
+        return out.take(6)
+    }
+
+    /**
+     * Extracts candidate song titles appended by users in YouTube Autocomplete
+     * (e.g. "mujhko itna bataye koi kesariya song" -> "kesariya").
+     */
+    private fun extractSongCandidatesFromYouTubeSuggest(
+        queryNorm: String,
+        ytLines: List<String>
+    ): List<NovaLyricHypothesis> {
+        if (ytLines.isEmpty()) return emptyList()
+        val qFoldSet = queryNorm.split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 }
+            .map { phoneticFoldStrict(it) }
+            .toHashSet()
+        val noiseWords = setOf(
+            "song", "songs", "lyrics", "lyric", "status", "whatsapp", "video", "official", "full",
+            "audio", "hd", "4k", "ringtone", "remix", "lofi", "slowed", "reverb", "cover", "shorts",
+            "short", "reel", "reels", "karaoke", "live", "version", "female", "male", "new", "2024", "2025", "2026"
+        )
+        val out = LinkedHashMap<String, NovaLyricHypothesis>()
+        for (line in ytLines) {
+            val roman = if (line.any { it in '\u0900'..'\u097F' }) {
+                transliterateDevanagariToLatin(stripLyricsPunctuation(line)).lowercase(Locale.ENGLISH)
+            } else {
+                stripLyricsPunctuation(line).lowercase(Locale.ENGLISH)
+            }
+            val extraWords = roman.split(Regex("[^a-z0-9]+"))
+                .filter { w ->
+                    w.length >= 3 &&
+                        w !in noiseWords &&
+                        !qFoldSet.contains(phoneticFoldStrict(w))
+                }
+            if (extraWords.size in 1..4) {
+                val titleCand = extraWords.joinToString(" ")
+                val key = normalizeTitleKey(titleCand)
+                if (key.length >= 3 && !out.containsKey(key)) {
+                    out[key] = NovaLyricHypothesis(song = titleCand, artist = "", confidence = 78)
+                }
+            }
+        }
+        return out.values.take(3)
+    }
+
+    /**
+     * Separated Groq Query Analyzer + Untrusted Hypothesis Proposer:
+     * - Classifies intent, language, script & safe spelling variants
+     * - When intent == "lyrics_search", proposes up to 3 UNTRUSTED candidate (song, artist) hypotheses
+     *   which MUST then be verified against real LRCLIB lyrics bodies (or corroborated evidence) in Stage 2!
+     * - Uses capable 70B/120B Groq model (with smart fallback) for accurate Hindi/Bollywood/English lyric understanding.
      */
     private fun analyzeSearchQueryWithGroqSync(
         cfg: NovaAiLyricsConfig,
-        rawQuery: String
+        rawQuery: String,
+        ytHintLines: List<String> = emptyList()
     ): Pair<NovaSearchIntentAnalysis?, String?> {
         val heuristic = normalizeLyricsSearchQuery(rawQuery)
         if (heuristic.originalQuery.isBlank()) return heuristic to null
@@ -3575,110 +3686,136 @@ object NovaMusicEngine {
         }
         if (readyEndpoints.isEmpty()) return heuristic to "AI cooling down (using local normalizer)"
 
-        val sysPrompt = """You are a music search query analyzer and normalizer.
-Your ONLY job is to classify user search intent and normalize spelling/script.
-STRICT RULES (VIOLATION IS FORBIDDEN):
-1. NEVER guess, invent, or output any song title, artist name, album name, or metadata that the user did NOT write!
-2. NEVER convert a lyric phrase into a song title! Keep normalized_query and search_variants strictly as spelling/script variants of the user's actual words.
-3. Classify intent strictly as one of: "lyrics_search", "song_title", "artist_search", "album_search".
-4. Output ONLY one compact valid JSON object with NO markdown and NO extra text:
-{"intent":"lyrics_search","original_query":"...","normalized_query":"...","language":"hindi","script":"roman","search_variants":["variant 1","variant 2"]}
-Maximum 3 items in search_variants."""
+        val sysPrompt = """You are a precision Indian (Bollywood, Hindi, Punjabi, Urdu, Indie) & Global music search analyzer.
+Your job:
+1. Classify intent strictly as one of: "lyrics_search", "song_title", "artist_search", "album_search".
+2. Normalize the user's query into "normalized_query" and <= 3 "search_variants" (spelling/script variants ONLY of the user's actual words — NEVER replace lyrics with a song title in normalized_query!).
+3. ONLY when intent is "lyrics_search": populate "hypotheses" with up to 3 candidate real official studio/film songs whose REAL lyrics contain this exact line (for downstream verification against LRCLIB lyrics database).
+STRICT ANTI-HALLUCINATION RULES:
+- If the lyrics look made-up, random nonsense, or you do NOT genuinely recognize the exact song, return "hypotheses":[]! NEVER guess a random famous song!
+- NEVER propose cover singers, karaoke, ghazals, or tributes when the lyrics belong to an official song.
+Output ONLY one compact valid JSON object with NO markdown and NO extra text:
+{"intent":"lyrics_search","original_query":"...","normalized_query":"...","language":"hindi","script":"roman","search_variants":["..."],"hypotheses":[{"song":"Clean Official Title","artist":"Primary Singer","confidence":95}]}"""
 
-        val userMsg = "Analyze and normalize this music search query:\n${heuristic.originalQuery}"
+        val userMsg = buildString {
+            append("Query: ").append(heuristic.originalQuery).append('\n')
+            if (heuristic.normalizedQuery.isNotBlank() && !heuristic.normalizedQuery.equals(heuristic.originalQuery, ignoreCase = true)) {
+                append("Normalized Roman: ").append(heuristic.normalizedQuery).append('\n')
+            }
+            if (ytHintLines.isNotEmpty()) {
+                append("Live Autocomplete Hints: ").append(ytHintLines.take(4).joinToString(" | "))
+            }
+        }
+
         var lastErr: String? = null
         var attempts = 0
 
         for (ep in readyEndpoints) {
             if (attempts >= 3) break
-            attempts++
             val coolKey = "${ep.baseUrl}|${ep.apiKey.takeLast(8)}"
-            val model = if (ep.baseUrl.contains("groq.com", ignoreCase = true)) {
-                "llama-3.1-8b-instant"
-            } else {
-                ep.model.ifBlank { "llama-3.3-70b-versatile" }
+            val modelsToTry = LinkedHashSet<String>().apply {
+                if (ep.baseUrl.contains("groq.com", ignoreCase = true)) {
+                    // Use llama-3.3-70b-versatile first (fast ~450ms + top Hindi lyrics knowledge), fallback to configured model
+                    add("llama-3.3-70b-versatile")
+                    if (ep.model.isNotBlank()) add(ep.model)
+                } else {
+                    add(ep.model.ifBlank { "llama-3.3-70b-versatile" })
+                }
             }
-            var conn: HttpURLConnection? = null
-            try {
-                val payload = JSONObject().apply {
-                    put("model", model)
-                    put("temperature", 0.0)
-                    put("max_tokens", 220)
-                    put("messages", JSONArray().apply {
-                        put(JSONObject().put("role", "system").put("content", sysPrompt))
-                        put(JSONObject().put("role", "user").put("content", userMsg))
-                    })
-                }
-                val endpointUrl = "${ep.baseUrl.trimEnd('/')}/chat/completions"
-                conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 3500
-                    readTimeout = 6000
-                    doOutput = true
-                    setRequestProperty("Authorization", "Bearer ${ep.apiKey}")
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("User-Agent", "NovaPulse/16.0 (Android)")
-                }
-                conn.outputStream.use { os -> os.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                val body = if (code in 200..299) {
-                    conn.inputStream.bufferedReader().use { it.readText() }
-                } else {
-                    conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                }
-                if (code == 429) {
-                    aiEndpointCooldownUntil[coolKey] = System.currentTimeMillis() + 60_000L
-                    lastErr = "Rate limit (429)"
-                    continue
-                }
-                if (code == 401 || code == 403) {
-                    aiEndpointCooldownUntil[coolKey] = System.currentTimeMillis() + 180_000L
-                    lastErr = "Auth error ($code)"
-                    continue
-                }
-                if (code in 200..299 && body.isNotBlank()) {
-                    val content = JSONObject(body)
-                        .optJSONArray("choices")?.optJSONObject(0)
-                        ?.optJSONObject("message")?.optString("content", "").orEmpty()
-                    val parsed = extractBestAiJson(content)
-                    if (parsed != null) {
-                        val validated = validateAndSanitizeGroqIntentJson(parsed, heuristic)
-                        if (validated != null) {
-                            aiEndpointCooldownUntil.remove(coolKey)
-                            focusAppContext?.let { recordEndpointHealth(it, ep, true, 0L, "LIVE • Query OK") }
-                            synchronized(aiCacheLock) {
-                                intentAnalysisMemCache[cacheKey] = CachedIntentEntry(System.currentTimeMillis(), validated)
-                                if (intentAnalysisMemCache.size > 64) {
-                                    intentAnalysisMemCache.keys.firstOrNull()?.let { intentAnalysisMemCache.remove(it) }
-                                }
-                            }
-                            return validated to null
+
+            for (model in modelsToTry) {
+                if (attempts >= 3) break
+                attempts++
+                var conn: HttpURLConnection? = null
+                try {
+                    val mLow = model.lowercase(Locale.ENGLISH)
+                    val isReasoning = mLow.contains("gpt-oss") || mLow.contains("qwen3") || mLow.contains("deepseek") || mLow.contains("r1")
+                    val payload = JSONObject().apply {
+                        put("model", model)
+                        put("temperature", 0.0)
+                        if (isReasoning) {
+                            if (mLow.contains("gpt-oss")) put("reasoning_effort", "low")
+                            put("max_completion_tokens", 900)
+                        } else {
+                            put("max_tokens", 320)
                         }
+                        put("messages", JSONArray().apply {
+                            put(JSONObject().put("role", "system").put("content", sysPrompt))
+                            put(JSONObject().put("role", "user").put("content", userMsg))
+                        })
                     }
-                    lastErr = "Invalid JSON schema from Groq"
-                } else {
-                    lastErr = "HTTP $code"
+                    val endpointUrl = "${ep.baseUrl.trimEnd('/')}/chat/completions"
+                    conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 4500
+                        readTimeout = 8500
+                        doOutput = true
+                        setRequestProperty("Authorization", "Bearer ${ep.apiKey}")
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("User-Agent", "NovaPulse/16.0 (Android)")
+                    }
+                    conn.outputStream.use { os -> os.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    val body = if (code in 200..299) {
+                        conn.inputStream.bufferedReader().use { it.readText() }
+                    } else {
+                        conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    }
+                    if (code == 429) {
+                        aiEndpointCooldownUntil[coolKey] = System.currentTimeMillis() + 50_000L
+                        lastErr = "Rate limit (429)"
+                        break
+                    }
+                    if (code == 401 || code == 403) {
+                        aiEndpointCooldownUntil[coolKey] = System.currentTimeMillis() + 180_000L
+                        lastErr = "Auth error ($code)"
+                        break
+                    }
+                    if (code in 200..299 && body.isNotBlank()) {
+                        val msgObj = JSONObject(body).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+                        val content = msgObj?.optString("content", "").orEmpty()
+                        val reasoning = msgObj?.optString("reasoning", "").orEmpty()
+                        val parsed = extractBestAiJson(content) ?: extractBestAiJson(reasoning)
+                        if (parsed != null) {
+                            val validated = validateAndSanitizeGroqIntentJson(parsed, heuristic)
+                            if (validated != null) {
+                                aiEndpointCooldownUntil.remove(coolKey)
+                                focusAppContext?.let { recordEndpointHealth(it, ep, true, 0L, "LIVE • Lyrics OK") }
+                                synchronized(aiCacheLock) {
+                                    intentAnalysisMemCache[cacheKey] = CachedIntentEntry(System.currentTimeMillis(), validated)
+                                    if (intentAnalysisMemCache.size > 64) {
+                                        intentAnalysisMemCache.keys.firstOrNull()?.let { intentAnalysisMemCache.remove(it) }
+                                    }
+                                }
+                                return validated to null
+                            }
+                        }
+                        lastErr = "Invalid JSON schema from Groq"
+                    } else {
+                        lastErr = "HTTP $code"
+                    }
+                } catch (t: Throwable) {
+                    lastErr = t.message ?: "Network timeout"
+                } finally {
+                    try { conn?.disconnect() } catch (_: Throwable) {}
                 }
-            } catch (t: Throwable) {
-                lastErr = t.message ?: "Network timeout"
-            } finally {
-                try { conn?.disconnect() } catch (_: Throwable) {}
             }
         }
 
-        synchronized(aiCacheLock) {
-            intentAnalysisMemCache[cacheKey] = CachedIntentEntry(System.currentTimeMillis(), heuristic)
-        }
         return heuristic to lastErr
     }
 
     /**
-     * Real Lyrics Provider 1: LRCLIB Public API (GET /api/search?q=... + GET /api/get/{id})
-     * Retrieves actual plainLyrics / syncedLyrics bodies (NEVER substitutes track title as lyrics!).
+     * Real Lyrics Provider 1: LRCLIB Public API
+     * IMPORTANT: LRCLIB `/api/search` indexes `track_name`, `artist_name`, and `album_name` (NOT lyric bodies!).
+     * Therefore:
+     *   - For verified lyrics matching, we fetch FULL `plainLyrics`/`syncedLyrics` via
+     *     `GET /api/search?track_name={song}&artist_name={artist}` (and `GET /api/get/{id}` when needed)
+     *   - We ALSO support `GET /api/search?q={query}` for hook/chorus lines that match the song title.
      */
     private fun fetchLrclibLyricsByIdSync(id: Long): Pair<String, String>? {
         if (id <= 0L || System.currentTimeMillis() < lrclibCooldownUntil) return null
-        val body = httpGetWithTimeout("https://lrclib.net/api/get/$id", 2200, 2600) ?: return null
+        val body = httpGetWithTimeout("https://lrclib.net/api/get/$id", 3200, 3800) ?: return null
         return try {
             val o = JSONObject(body)
             val plain = o.optString("plainLyrics", "").trim()
@@ -3691,6 +3828,101 @@ Maximum 3 items in search_variants."""
         }
     }
 
+    private fun parseLrclibJsonArrayIntoCandidates(
+        body: String,
+        maxItems: Int = 8,
+        allowDetailFetch: Boolean = true
+    ): List<NovaLyricsCandidate> {
+        val out = LinkedHashMap<String, NovaLyricsCandidate>()
+        var detailFetches = 0
+        try {
+            val arr = JSONArray(body)
+            for (i in 0 until minOf(arr.length(), maxItems)) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optLong("id", 0L)
+                val trackName = o.optString("trackName", "").trim()
+                val artistName = o.optString("artistName", "").trim()
+                var albumName = o.optString("albumName", "").trim()
+                val duration = o.optInt("duration", 0)
+                val instrumental = o.optBoolean("instrumental", false)
+                if (trackName.isBlank() || instrumental) continue
+
+                val plain = o.optString("plainLyrics", "").trim()
+                val synced = stripLrcTimestamps(o.optString("syncedLyrics", "")).trim()
+                var lyricsBody = if (plain.length >= synced.length) plain else synced
+
+                if (lyricsBody.length < 25 && allowDetailFetch && id > 0L && detailFetches < 2) {
+                    detailFetches++
+                    val fetched = fetchLrclibLyricsByIdSync(id)
+                    if (fetched != null) {
+                        lyricsBody = fetched.first
+                        if (albumName.isBlank()) albumName = fetched.second
+                    }
+                }
+                if (lyricsBody.length < 20) continue
+
+                val dedupKey = "lrc_${normalizeTitleKey(trackName)}_${normalizeTitleKey(extractPrimaryArtist(artistName))}"
+                val prev = out[dedupKey]
+                if (prev == null || lyricsBody.length > prev.lyricsBody.length) {
+                    out[dedupKey] = NovaLyricsCandidate(
+                        provider = "lrclib",
+                        providerId = id.toString(),
+                        trackName = trackName,
+                        artistName = artistName,
+                        albumName = albumName,
+                        lyricsBody = lyricsBody,
+                        durationSec = duration,
+                        instrumental = false
+                    )
+                }
+            }
+        } catch (_: Throwable) {}
+        return out.values.toList()
+    }
+
+    /**
+     * Fetches REAL full lyrics from LRCLIB for a candidate `(song, artist)` hypothesis.
+     * Returns Pair(candidatesWithRealLyrics, lrclibNetworkFailed).
+     */
+    private fun fetchLrclibLyricsForHypothesisSync(
+        hyp: NovaLyricHypothesis,
+        searchToken: Long
+    ): Pair<List<NovaLyricsCandidate>, Boolean> {
+        if (System.currentTimeMillis() < lrclibCooldownUntil) return emptyList<NovaLyricsCandidate>() to true
+        if (searchToken > 0L && activeUnifiedSearchToken.get() != searchToken) return emptyList<NovaLyricsCandidate>() to false
+
+        val encTrack = URLEncoder.encode(hyp.song.take(64), "UTF-8")
+        val primArtist = extractPrimaryArtist(hyp.artist)
+        val encArtist = URLEncoder.encode(primArtist.take(44), "UTF-8")
+
+        val urlsToTry = LinkedHashSet<String>().apply {
+            if (encArtist.isNotBlank()) {
+                add("https://lrclib.net/api/search?track_name=$encTrack&artist_name=$encArtist")
+            }
+            add("https://lrclib.net/api/search?track_name=$encTrack")
+        }
+
+        var gotAnyHttp = false
+        for (url in urlsToTry) {
+            if (searchToken > 0L && activeUnifiedSearchToken.get() != searchToken) return emptyList<NovaLyricsCandidate>() to false
+            val body = httpGetWithTimeout(url, 3400, 4200)
+            if (body != null) {
+                gotAnyHttp = true
+                lrclibConsecutiveFails.set(0)
+                val parsed = parseLrclibJsonArrayIntoCandidates(body, maxItems = 6, allowDetailFetch = true)
+                if (parsed.isNotEmpty()) return parsed to false
+            }
+        }
+
+        if (!gotAnyHttp) {
+            if (lrclibConsecutiveFails.incrementAndGet() >= 2) {
+                lrclibCooldownUntil = System.currentTimeMillis() + 30_000L
+            }
+            return emptyList<NovaLyricsCandidate>() to true
+        }
+        return emptyList<NovaLyricsCandidate>() to false
+    }
+
     private fun searchLrclibLyricsCandidatesSync(
         variants: List<String>,
         searchToken: Long
@@ -3698,68 +3930,31 @@ Maximum 3 items in search_variants."""
         val now = System.currentTimeMillis()
         if (now < lrclibCooldownUntil) return emptyList()
         val out = LinkedHashMap<String, NovaLyricsCandidate>()
-        var detailFetches = 0
 
         for (q in variants.take(2)) {
             if (searchToken > 0L && activeUnifiedSearchToken.get() != searchToken) return emptyList()
             if (q.length < 4) continue
             val enc = URLEncoder.encode(q.take(100), "UTF-8")
-            val body = httpGetWithTimeout("https://lrclib.net/api/search?q=$enc", 2300, 2800)
+            val body = httpGetWithTimeout("https://lrclib.net/api/search?q=$enc", 3200, 3800)
             if (body == null) {
-                lrclibCooldownUntil = System.currentTimeMillis() + 90_000L
+                if (lrclibConsecutiveFails.incrementAndGet() >= 2) {
+                    lrclibCooldownUntil = System.currentTimeMillis() + 30_000L
+                }
                 break
             }
-            try {
-                val arr = JSONArray(body)
-                for (i in 0 until minOf(arr.length(), 10)) {
-                    if (searchToken > 0L && activeUnifiedSearchToken.get() != searchToken) return emptyList()
-                    val o = arr.optJSONObject(i) ?: continue
-                    val id = o.optLong("id", 0L)
-                    val trackName = o.optString("trackName", "").trim()
-                    val artistName = o.optString("artistName", "").trim()
-                    var albumName = o.optString("albumName", "").trim()
-                    val duration = o.optInt("duration", 0)
-                    val instrumental = o.optBoolean("instrumental", false)
-                    if (trackName.isBlank() || instrumental) continue
-
-                    val plain = o.optString("plainLyrics", "").trim()
-                    val synced = stripLrcTimestamps(o.optString("syncedLyrics", "")).trim()
-                    var lyricsBody = if (plain.length >= synced.length) plain else synced
-
-                    if (lyricsBody.length < 25 && id > 0L && detailFetches < 2) {
-                        detailFetches++
-                        val fetched = fetchLrclibLyricsByIdSync(id)
-                        if (fetched != null) {
-                            lyricsBody = fetched.first
-                            if (albumName.isBlank()) albumName = fetched.second
-                        }
-                    }
-                    if (lyricsBody.length < 20) continue
-
-                    val dedupKey = "lrc_${normalizeTitleKey(trackName)}_${normalizeTitleKey(extractPrimaryArtist(artistName))}"
-                    if (!out.containsKey(dedupKey)) {
-                        out[dedupKey] = NovaLyricsCandidate(
-                            provider = "lrclib",
-                            providerId = id.toString(),
-                            trackName = trackName,
-                            artistName = artistName,
-                            albumName = albumName,
-                            lyricsBody = lyricsBody,
-                            durationSec = duration,
-                            instrumental = false
-                        )
-                    }
-                }
-            } catch (_: Throwable) {}
-            if (out.size >= 8) break
+            lrclibConsecutiveFails.set(0)
+            for (c in parseLrclibJsonArrayIntoCandidates(body, maxItems = 8, allowDetailFetch = false)) {
+                val k = "${normalizeTitleKey(c.trackName)}|${normalizeTitleKey(extractPrimaryArtist(c.artistName))}"
+                if (!out.containsKey(k)) out[k] = c
+            }
+            if (out.size >= 6) break
         }
         return out.values.toList()
     }
 
     /**
      * Real Lyrics Provider 2: Genius Public Lyric-Body Search API (GET /api/search/lyric?q=...)
-     * Only accepts hits that return actual matched lyric snippet highlights (`highlights[].value`).
-     * Zero unauthorized full-page HTML scraping!
+     * Only accepts hits with actual matched lyric highlights (`highlights[].value`). Gracefully degrades if 403.
      */
     private fun searchGeniusLyricsCandidatesSync(
         variants: List<String>,
@@ -3775,7 +3970,7 @@ Maximum 3 items in search_variants."""
             val enc = URLEncoder.encode(q.take(110), "UTF-8")
             val body = httpGetWebBrowserSync("https://genius.com/api/search/lyric?q=$enc&per_page=6", 2400, 3000)
             if (body == null) {
-                geniusCooldownUntil = System.currentTimeMillis() + 90_000L
+                geniusCooldownUntil = System.currentTimeMillis() + 120_000L
                 break
             }
             try {
@@ -3827,41 +4022,6 @@ Maximum 3 items in search_variants."""
             if (out.size >= 6) break
         }
         return out.values.toList()
-    }
-
-    /**
-     * Cross-verify a Genius highlight candidate with LRCLIB by (track_name, artist_name) to enrich
-     * full lyrics body + album/duration metadata whenever available (respecting rate limits & timeout).
-     */
-    private fun enrichCandidateWithLrclibMetadataSync(cand: NovaLyricsCandidate): NovaLyricsCandidate {
-        if (cand.provider == "lrclib" || System.currentTimeMillis() < lrclibCooldownUntil) return cand
-        val encTrack = URLEncoder.encode(cand.trackName.take(60), "UTF-8")
-        val encArtist = URLEncoder.encode(extractPrimaryArtist(cand.artistName).take(40), "UTF-8")
-        val url = if (encArtist.isNotBlank()) {
-            "https://lrclib.net/api/search?track_name=$encTrack&artist_name=$encArtist"
-        } else {
-            "https://lrclib.net/api/search?track_name=$encTrack"
-        }
-        val body = httpGetWithTimeout(url, 1800, 2200) ?: return cand
-        return try {
-            val arr = JSONArray(body)
-            for (i in 0 until minOf(arr.length(), 3)) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (o.optBoolean("instrumental", false)) continue
-                val plain = o.optString("plainLyrics", "").trim()
-                val synced = stripLrcTimestamps(o.optString("syncedLyrics", "")).trim()
-                val lrcBody = if (plain.length >= synced.length) plain else synced
-                if (lrcBody.length >= 40) {
-                    val mergedLyrics = "${cand.lyricsBody}\n$lrcBody"
-                    val alb = o.optString("albumName", "").trim().ifBlank { cand.albumName }
-                    val dur = o.optInt("duration", 0).takeIf { it > 0 } ?: cand.durationSec
-                    return cand.copy(lyricsBody = mergedLyrics, albumName = alb, durationSec = dur)
-                }
-            }
-            cand
-        } catch (_: Throwable) {
-            cand
-        }
     }
 
     /**
@@ -4027,10 +4187,10 @@ Maximum 3 items in search_variants."""
             // Strict False Positive Gate: NEVER accept weak/title-only matches!
             val lyricEvidence = exactScore + sequenceScore
             val minTokensReq = if (distinctiveQ.size <= 3) 2 else 3
-            val passedGate = lyricEvidence >= 24.0 &&
+            val passedGate = lyricEvidence >= 22.0 &&
                 (matchedDistinct >= minTokensReq || exactScore >= 34.0) &&
-                (tokRatio >= 0.45 || exactScore >= 34.0) &&
-                total >= 52.0
+                (tokRatio >= 0.42 || exactScore >= 34.0) &&
+                total >= 50.0
 
             if (passedGate) {
                 scored.add(
@@ -4059,12 +4219,21 @@ Maximum 3 items in search_variants."""
     }
 
     /**
-     * Executes real Lyrics Providers (LRCLIB + Genius Lyric Highlights) in parallel,
-     * ranks strictly on actual retrieved lyrics bodies, and resolves verified matches on JioSaavn.
+     * Stage-2 Retrieve-and-Verify Lyrics Engine:
+     * 1. Collects REAL lyrics candidates in parallel:
+     *    - LRCLIB `track_name` + `artist_name` lookup for each untrusted hypothesis (Groq + YouTube Suggest)
+     *    - LRCLIB direct `?q=` lookup (for chorus/hook lines matching titles)
+     *    - Genius `/api/search/lyric` highlight lookup (when unblocked)
+     * 2. Scores EVERY retrieved lyrics body strictly via 100-Point `scoreAndRankLyricsCandidates()`!
+     *    - If LRCLIB returned lyrics for a proposed song and the user's lyrics DO NOT match -> PROVEN HALLUCINATION -> HARD REJECT!
+     * 3. Secondary Corroborated Fallback ONLY when LRCLIB had NO lyrics record for that song (or ISP blocked LRCLIB):
+     *    - Corroborated by YouTube Suggest OR (LRCLIB network error + high-confidence >=90 hypothesis verified on JioSaavn).
+     * 4. Resolves verified match strictly on JioSaavn (exact title + artist verification, zero unrelated songs!).
      */
     private fun executeLyricsFirstSearchSync(
         appCtx: Context,
         analysis: NovaSearchIntentAnalysis,
+        ytSuggestLines: List<String>,
         mirrors: List<String>,
         searchToken: Long
     ): NovaUnifiedSearchResult {
@@ -4077,60 +4246,65 @@ Maximum 3 items in search_variants."""
             }
         }
 
-        val latch = CountDownLatch(2)
-        val lrcRef = AtomicReference<List<NovaLyricsCandidate>>(emptyList())
-        val genRef = AtomicReference<List<NovaLyricsCandidate>>(emptyList())
+        // Build deduplicated list of untrusted hypotheses (Groq proposals + YouTube Suggest suffix extractions)
+        val hypotheses = LinkedHashMap<String, NovaLyricHypothesis>()
+        for (h in analysis.hypotheses) {
+            val k = "${normalizeTitleKey(h.song)}|${normalizeTitleKey(extractPrimaryArtist(h.artist))}"
+            if (!hypotheses.containsKey(k)) hypotheses[k] = h
+        }
+        for (yh in extractSongCandidatesFromYouTubeSuggest(analysis.normalizedQuery, ytSuggestLines)) {
+            val k = "${normalizeTitleKey(yh.song)}|"
+            if (hypotheses.size < 4 && hypotheses.values.none { normalizeTitleKey(it.song) == normalizeTitleKey(yh.song) }) {
+                hypotheses[k] = yh
+            }
+        }
+        val hypList = hypotheses.values.take(3)
 
+        // Fetch REAL lyrics bodies in parallel: (1) LRCLIB by track_name+artist_name for each hypothesis,
+        // (2) LRCLIB direct ?q=, (3) Genius /api/search/lyric
+        val totalTasks = hypList.size + 2
+        val latch = CountDownLatch(totalTasks)
+        val combinedCandidates = CopyOnWriteArrayList<NovaLyricsCandidate>()
+        val hypHadLrclibLyrics = ConcurrentHashMap<String, Boolean>()
+        val lrclibAnyNetFail = AtomicBoolean(false)
+
+        for (hyp in hypList) {
+            val hKey = "${normalizeTitleKey(hyp.song)}|${normalizeTitleKey(extractPrimaryArtist(hyp.artist))}"
+            webEvidenceExecutor.execute {
+                try {
+                    val (cands, netFail) = fetchLrclibLyricsForHypothesisSync(hyp, searchToken)
+                    if (netFail) lrclibAnyNetFail.set(true)
+                    if (cands.isNotEmpty()) {
+                        hypHadLrclibLyrics[hKey] = true
+                        combinedCandidates.addAll(cands)
+                    } else {
+                        hypHadLrclibLyrics[hKey] = false
+                    }
+                } catch (_: Throwable) {
+                    lrclibAnyNetFail.set(true)
+                } finally {
+                    latch.countDown()
+                }
+            }
+        }
         webEvidenceExecutor.execute {
-            try { lrcRef.set(searchLrclibLyricsCandidatesSync(analysis.searchVariants, searchToken)) } catch (_: Throwable) {}
+            try { combinedCandidates.addAll(searchLrclibLyricsCandidatesSync(analysis.searchVariants, searchToken)) } catch (_: Throwable) {}
             finally { latch.countDown() }
         }
         webEvidenceExecutor.execute {
-            try { genRef.set(searchGeniusLyricsCandidatesSync(analysis.searchVariants, searchToken)) } catch (_: Throwable) {}
+            try { combinedCandidates.addAll(searchGeniusLyricsCandidatesSync(analysis.searchVariants, searchToken)) } catch (_: Throwable) {}
             finally { latch.countDown() }
         }
-        try { latch.await(3600L, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+        try { latch.await(5200L, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
 
         if (searchToken > 0L && activeUnifiedSearchToken.get() != searchToken) {
             return NovaUnifiedSearchResult(emptyList(), searchIntent = "lyrics_search", isLyricsSearch = true, statusNote = "CANCELLED")
         }
 
-        val combined = mutableListOf<NovaLyricsCandidate>()
-        combined.addAll(lrcRef.get() ?: emptyList())
-        combined.addAll(genRef.get() ?: emptyList())
+        // Score strictly against REAL retrieved lyrics bodies!
+        val rankedRealLyrics = scoreAndRankLyricsCandidates(analysis, combinedCandidates.toList())
 
-        var ranked = scoreAndRankLyricsCandidates(analysis, combined)
-
-        if (ranked.isNotEmpty() && ranked.first().candidate.provider == "genius") {
-            val enrichedTop = enrichCandidateWithLrclibMetadataSync(ranked.first().candidate)
-            if (enrichedTop !== ranked.first().candidate) {
-                val updatedList = combined.map { if (it === ranked.first().candidate) enrichedTop else it }
-                val reranked = scoreAndRankLyricsCandidates(analysis, updatedList)
-                if (reranked.isNotEmpty()) ranked = reranked
-            }
-        }
-
-        // FALSE POSITIVE PREVENTION: No verified lyrics match -> return clean empty state (ZERO unrelated JioSaavn songs!)
-        if (ranked.isEmpty()) {
-            return NovaUnifiedSearchResult(
-                tracks = emptyList(),
-                aiTrackIds = emptySet(),
-                resolvedByAi = false,
-                matchedSongLabel = "",
-                modelUsed = if (analysis.usedGroq) "groq+lyrics-verified" else "lyrics-verified",
-                fromCache = false,
-                statusNote = "NO_LYRICS_MATCH",
-                matchedSongUnavailable = false,
-                searchIntent = "lyrics_search",
-                isLyricsSearch = true
-            )
-        }
-
-        val topMatch = ranked.first()
-        val topSong = topMatch.candidate.trackName
-        val topArtist = extractPrimaryArtist(topMatch.candidate.artistName)
-        val topAlbum = topMatch.candidate.albumName
-
+        // Helper: resolve a verified (song, artist, album) strictly on JioSaavn
         fun matchesTargetTitleStrictly(trackTitle: String, expectedSong: String): Boolean {
             val expNorm = normalizeTitleKey(expectedSong)
             val trkNorm = normalizeTitleKey(trackTitle)
@@ -4160,10 +4334,8 @@ Maximum 3 items in search_variants."""
             return expTokens.any { tokenMatchesTextFuzzy(it, trkLow) }
         }
 
-        fun resolveVerifiedCandidateOnJioSaavn(match: NovaRankedLyricMatch, maxPick: Int): List<NovaTrack> {
-            val sName = match.candidate.trackName
-            val pArtist = extractPrimaryArtist(match.candidate.artistName)
-            val alb = match.candidate.albumName
+        fun resolveSongOnJioSaavnStrictly(sName: String, rawArtist: String, alb: String, maxPick: Int): List<NovaTrack> {
+            val pArtist = extractPrimaryArtist(rawArtist)
             val pool = LinkedHashMap<String, NovaTrack>()
             val lookups = LinkedHashSet<String>().apply {
                 if (pArtist.isNotBlank()) add("$sName $pArtist".trim())
@@ -4185,66 +4357,121 @@ Maximum 3 items in search_variants."""
                 forceStrictOfficial = true
             )
             val titleVerified = qualityRanked.filter { matchesTargetTitleStrictly(it.title, sName) }
-            val titleAndArtistVerified = titleVerified.filter { matchesTargetArtistCompatibly(it.artist, match.candidate.artistName) }
+            val titleAndArtistVerified = titleVerified.filter { matchesTargetArtistCompatibly(it.artist, rawArtist) }
             val chosen = if (titleAndArtistVerified.isNotEmpty()) {
                 titleAndArtistVerified
             } else {
                 titleVerified.filter { trk ->
                     val meta = trackQualityMetaMap[trk.id]
-                    normalizeTitleKey(sName).length >= 6 && (isOfficialLabel(meta?.label.orEmpty()) || (meta?.playCount ?: 0L) >= 100_000L)
+                    normalizeTitleKey(sName).length >= 5 && (isOfficialLabel(meta?.label.orEmpty()) || (meta?.playCount ?: 0L) >= 100_000L)
                 }
             }
             return chosen.take(maxPick)
         }
 
-        val finalTracks = LinkedHashMap<String, NovaTrack>()
-        val verifiedIds = LinkedHashSet<String>()
+        // PATH 1 (PRIMARY): 100% REAL LYRICS-BODY VERIFIED MATCH (LRCLIB / Genius)!
+        if (rankedRealLyrics.isNotEmpty()) {
+            val topMatch = rankedRealLyrics.first()
+            val topSong = topMatch.candidate.trackName
+            val topArtist = extractPrimaryArtist(topMatch.candidate.artistName)
+            val topAlbum = topMatch.candidate.albumName
 
-        val primaryResolved = resolveVerifiedCandidateOnJioSaavn(topMatch, maxPick = 3)
-        for (t in primaryResolved) {
-            if (!finalTracks.containsKey(t.id)) {
-                finalTracks[t.id] = t
-                verifiedIds.add(t.id)
+            val finalTracks = LinkedHashMap<String, NovaTrack>()
+            val verifiedIds = LinkedHashSet<String>()
+            for (t in resolveSongOnJioSaavnStrictly(topSong, topMatch.candidate.artistName, topAlbum, maxPick = 3)) {
+                if (!finalTracks.containsKey(t.id)) {
+                    finalTracks[t.id] = t
+                    verifiedIds.add(t.id)
+                }
             }
-        }
-
-        for (alt in ranked.drop(1).take(1)) {
-            if (alt.totalScore >= topMatch.totalScore - 10.0 && !alt.isCoverOrVariant) {
-                for (t in resolveVerifiedCandidateOnJioSaavn(alt, maxPick = 1)) {
-                    if (!finalTracks.containsKey(t.id)) {
-                        finalTracks[t.id] = t
-                        verifiedIds.add(t.id)
+            for (alt in rankedRealLyrics.drop(1).take(1)) {
+                if (alt.totalScore >= topMatch.totalScore - 10.0 && !alt.isCoverOrVariant) {
+                    for (t in resolveSongOnJioSaavnStrictly(alt.candidate.trackName, alt.candidate.artistName, alt.candidate.albumName, maxPick = 1)) {
+                        if (!finalTracks.containsKey(t.id)) {
+                            finalTracks[t.id] = t
+                            verifiedIds.add(t.id)
+                        }
                     }
                 }
             }
+
+            val label = buildString {
+                append(topSong)
+                if (topArtist.isNotBlank()) append(" • ").append(topArtist)
+                else if (topAlbum.isNotBlank()) append(" • ").append(topAlbum)
+            }
+            val unavailable = finalTracks.isEmpty() && topSong.isNotBlank()
+            val resultObj = NovaUnifiedSearchResult(
+                tracks = finalTracks.values.toList(),
+                aiTrackIds = verifiedIds,
+                resolvedByAi = true,
+                matchedSongLabel = label,
+                modelUsed = if (analysis.usedGroq) "groq+${topMatch.candidate.provider}-verified" else "${topMatch.candidate.provider}-verified",
+                fromCache = false,
+                statusNote = if (unavailable) "CATALOG_UNAVAILABLE" else "LYRICS_VERIFIED",
+                matchedSongUnavailable = unavailable,
+                searchIntent = "lyrics_search",
+                isLyricsSearch = true
+            )
+            synchronized(aiCacheLock) {
+                verifiedLyricsSearchCache[cacheKey] = CachedVerifiedLyricsEntry(System.currentTimeMillis(), resultObj)
+                if (verifiedLyricsSearchCache.size > 48) {
+                    verifiedLyricsSearchCache.keys.firstOrNull()?.let { verifiedLyricsSearchCache.remove(it) }
+                }
+            }
+            return resultObj
         }
 
-        val label = buildString {
-            append(topSong)
-            if (topArtist.isNotBlank()) append(" • ").append(topArtist)
-            else if (topAlbum.isNotBlank()) append(" • ").append(topAlbum)
+        // PATH 2 (CORROBORATED FALLBACK ONLY WHEN LRCLIB HAD NO LYRICS RECORD / ISP TIMEOUT):
+        // STRICT ANTI-HALLUCINATION RULE: If LRCLIB *did* return lyrics for a hypothesis and it failed the 100-pt check,
+        // that hypothesis is 100% REJECTED as a hallucination!
+        val ytCombinedCompact = ytSuggestLines.joinToString(" ").lowercase(Locale.ENGLISH).replace(Regex("[^a-z0-9]"), "")
+        val uncontradictedHyp = analysis.hypotheses.firstOrNull { hyp ->
+            val hKey = "${normalizeTitleKey(hyp.song)}|${normalizeTitleKey(extractPrimaryArtist(hyp.artist))}"
+            val hadLyricsThatFailed = hypHadLrclibLyrics[hKey] == true
+            if (hadLyricsThatFailed) return@firstOrNull false // Caught hallucination! Never allow!
+            val songNorm = normalizeTitleKey(hyp.song)
+            val ytCorroborated = songNorm.length >= 4 && ytCombinedCompact.contains(songNorm)
+            ytCorroborated || (hyp.confidence >= 90 && (lrclibAnyNetFail.get() || hypHadLrclibLyrics[hKey] == false))
         }
-        val unavailable = finalTracks.isEmpty() && topSong.isNotBlank()
-        val resultObj = NovaUnifiedSearchResult(
-            tracks = finalTracks.values.toList(),
-            aiTrackIds = verifiedIds,
-            resolvedByAi = true,
-            matchedSongLabel = label,
-            modelUsed = if (analysis.usedGroq) "groq+${topMatch.candidate.provider}" else topMatch.candidate.provider,
+
+        if (uncontradictedHyp != null) {
+            val resolved = resolveSongOnJioSaavnStrictly(uncontradictedHyp.song, uncontradictedHyp.artist, "", maxPick = 2)
+            if (resolved.isNotEmpty()) {
+                val pArtist = extractPrimaryArtist(uncontradictedHyp.artist)
+                val label = if (pArtist.isNotBlank()) "${uncontradictedHyp.song} • $pArtist" else uncontradictedHyp.song
+                val resultObj = NovaUnifiedSearchResult(
+                    tracks = resolved,
+                    aiTrackIds = resolved.map { it.id }.toSet(),
+                    resolvedByAi = true,
+                    matchedSongLabel = label,
+                    modelUsed = if (lrclibAnyNetFail.get()) "groq+corroborated" else "groq+yt-verified",
+                    fromCache = false,
+                    statusNote = "CORROBORATED_MATCH",
+                    matchedSongUnavailable = false,
+                    searchIntent = "lyrics_search",
+                    isLyricsSearch = true
+                )
+                synchronized(aiCacheLock) {
+                    verifiedLyricsSearchCache[cacheKey] = CachedVerifiedLyricsEntry(System.currentTimeMillis(), resultObj)
+                }
+                return resultObj
+            }
+        }
+
+        // FALSE POSITIVE PREVENTION: No verified lyrics match -> clean empty state (ZERO unrelated songs!)
+        return NovaUnifiedSearchResult(
+            tracks = emptyList(),
+            aiTrackIds = emptySet(),
+            resolvedByAi = false,
+            matchedSongLabel = "",
+            modelUsed = if (analysis.usedGroq) "groq+lyrics-verified" else "lyrics-verified",
             fromCache = false,
-            statusNote = if (unavailable) "CATALOG_UNAVAILABLE" else "LYRICS_VERIFIED",
-            matchedSongUnavailable = unavailable,
+            statusNote = "NO_LYRICS_MATCH",
+            matchedSongUnavailable = false,
             searchIntent = "lyrics_search",
             isLyricsSearch = true
         )
-
-        synchronized(aiCacheLock) {
-            verifiedLyricsSearchCache[cacheKey] = CachedVerifiedLyricsEntry(System.currentTimeMillis(), resultObj)
-            if (verifiedLyricsSearchCache.size > 48) {
-                verifiedLyricsSearchCache.keys.firstOrNull()?.let { verifiedLyricsSearchCache.remove(it) }
-            }
-        }
-        return resultObj
     }
 
     /**
@@ -4338,14 +4565,19 @@ Maximum 3 items in search_variants."""
 
         aiExecutor.execute {
             if (activeUnifiedSearchToken.get() != myToken) return@execute
+            val ytLines = if (heuristic.intent == "lyrics_search" || wordCount >= 4) {
+                fetchYouTubeSuggestLinesSync(heuristic.searchVariants, cleanedRaw)
+            } else emptyList()
+
+            if (activeUnifiedSearchToken.get() != myToken) return@execute
             val cfg = getActiveAiLyricsConfig(appCtx)
-            val (analyzed, _) = analyzeSearchQueryWithGroqSync(cfg, cleanedRaw)
+            val (analyzed, _) = analyzeSearchQueryWithGroqSync(cfg, cleanedRaw, ytLines)
             val analysis = analyzed ?: heuristic
 
             if (activeUnifiedSearchToken.get() != myToken) return@execute
 
             if (analysis.intent == "lyrics_search") {
-                val lyricRes = executeLyricsFirstSearchSync(appCtx, analysis, mirrors, myToken)
+                val lyricRes = executeLyricsFirstSearchSync(appCtx, analysis, ytLines, mirrors, myToken)
                 if (activeUnifiedSearchToken.get() != myToken) return@execute
                 mainHandler.post { onResult(lyricRes) }
                 return@execute

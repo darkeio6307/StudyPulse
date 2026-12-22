@@ -629,6 +629,144 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun scrollHomeToExamScheduleCard() {
+        switchTab(0)
+        tabHome.post {
+            val examCard = tabHome.findViewWithTag<View>("home_exam_sheet_card") ?: homeExamSheetContainer
+            val sv = when (tabHome) {
+                is ScrollView -> tabHome as ScrollView
+                is ViewGroup -> {
+                    var found: ScrollView? = null
+                    val vg = tabHome as ViewGroup
+                    for (i in 0 until vg.childCount) {
+                        val ch = vg.getChildAt(i)
+                        if (ch is ScrollView) { found = ch; break }
+                    }
+                    found
+                }
+                else -> null
+            }
+            if (sv != null && examCard != null) {
+                var targetY = 0
+                var cur: View? = examCard
+                while (cur != null && cur !== sv) {
+                    targetY += cur.top
+                    cur = cur.parent as? View
+                }
+                sv.smoothScrollTo(0, (targetY - dp(12)).coerceAtLeast(0))
+            }
+        }
+    }
+
+    /**
+     * Universal In-App Deep-Link Router (novapulse://...):
+     * Works identically from Notification Inbox buttons, News/Ads cards, Startup Popups & System Deep-Links!
+     */
+    private fun handleNovaPulseDeepLink(rawLink: String): Boolean {
+        val clean = rawLink.trim()
+        if (clean.isBlank()) return false
+        val uri = try { Uri.parse(clean) } catch (_: Throwable) { return false }
+        if (!uri.scheme.equals("novapulse", ignoreCase = true)) return false
+
+        val host = (uri.host ?: "").trim().lowercase(Locale.ENGLISH)
+        val pathSeg = (uri.pathSegments?.firstOrNull() ?: "").trim().lowercase(Locale.ENGLISH)
+        val route = host.ifBlank { pathSeg }
+
+        when (route) {
+            "home", "dashboard" -> {
+                switchTab(0)
+                (tabHome as? ScrollView)?.smoothScrollTo(0, 0)
+            }
+            "exam", "exams", "datesheet", "date_sheet", "schedule", "exam_schedule", "preboard", "board" -> {
+                scrollHomeToExamScheduleCard()
+            }
+            "past_exams", "exam_archive", "past_schedules" -> {
+                switchTab(0)
+                showPastExamSchedulesSheet()
+            }
+            "exam_options" -> {
+                switchTab(0)
+                showExamScheduleOptionsSheet()
+            }
+            "pyq", "pyqs", "papers", "pdfs", "pdf" -> switchTab(1)
+            "music", "novamusic", "songs" -> switchTab(2)
+            "study", "studyhub", "study_hub", "hub" -> switchTab(3)
+            "settings", "account", "preferences" -> switchTab(4)
+            "widgets", "widget", "widget_studio", "studio" -> switchTab(5)
+            "profile", "myprofile", "my_profile", "music_profile", "taste" -> {
+                switchTab(2)
+                ensureSpotifyMusicUi()?.openTasteProfile()
+            }
+            "friends", "friendzone", "friend_zone", "chat", "chats" -> {
+                switchTab(2)
+                ensureSpotifyMusicUi()?.openFriendZone()
+            }
+            "novaai", "nova_ai", "ai", "assistant" -> {
+                NovaAiAssistant.openNovaAiChatSheet(this)
+            }
+            "library", "playlists", "playlist" -> {
+                val plId = uri.getQueryParameter("id") ?: uri.getQueryParameter("pl") ?: ""
+                switchTab(2)
+                if (plId.isNotBlank()) {
+                    ensureSpotifyMusicUi()?.importAndOpenSharedPlaylist(plId)
+                } else {
+                    ensureSpotifyMusicUi()?.openLibrarySection("playlists")
+                }
+            }
+            "liked", "favorites", "favourites" -> {
+                switchTab(2)
+                ensureSpotifyMusicUi()?.openLibrarySection("liked")
+            }
+            "owner_playlist", "ownerplaylist" -> {
+                switchTab(2)
+                ensureSpotifyMusicUi()?.openOwnerPlaylist()
+            }
+            "quiz", "quiz_arena", "mcq", "mcqs" -> openQuizArena()
+            "formula", "formulas", "formula_bank" -> showFormulaBankDialog()
+            "notes", "note", "scratchpad" -> showScratchpadDialog()
+            "weather", "aqi", "forecast" -> {
+                switchTab(0)
+                fetchAndDisplayWeather()
+                showDetailedWeatherDialog()
+            }
+            "rooms", "liverooms", "live_rooms", "radio" -> openLiveRoomsAndRadio(0)
+            "room" -> {
+                openLiveRoomsAndRadio(0)
+                val rCode = uri.getQueryParameter("room") ?: uri.getQueryParameter("r") ?: uri.lastPathSegment.orEmpty()
+                if (rCode.isNotBlank()) {
+                    NovaLiveHub.joinRoomByInviteInput(this, clean) { _, msg ->
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            "inbox", "notifications", "notification", "notices" -> openNotificationInbox()
+            "sidebar", "menu" -> openSidebar()
+            "help", "guide", "support" -> openHelpSection()
+            "about", "developer", "owner" -> showAboutDeveloperDialog()
+            "terms", "privacy" -> showTermsDialog(mandatory = false)
+            "premium", "plans", "upgrade", "vip", "ultra", "pro" -> {
+                NovaPremiumSystem.openPremiumPlansDialog(
+                    activity = this,
+                    onOpenAdminGrant = if (NovaPremiumSystem.isAdminUser()) ({ openAdminPremiumManager() }) else null,
+                    onUpdated = { syncCloudAuthUiState() }
+                )
+            }
+            "watermark" -> {
+                NovaPremiumSystem.showWatermarkEditorDialog(this) {
+                    widgetPreviewCache.evictAll()
+                    refreshWidgetsAsync(force = true)
+                }
+            }
+            "admin", "admin_panel" -> openAdminPanel()
+            "admin_payments", "payments" -> {
+                if (NovaPremiumSystem.isAdminUser()) openAdminPaymentApprovals() else openNotificationInbox()
+            }
+            "admin_premium", "give_premium" -> openAdminPremiumManager()
+            else -> return false
+        }
+        return true
+    }
+
     private fun openNewsAdLink(rawUrl: String) {
         val clean = rawUrl.trim()
         if (clean.isBlank()) return
@@ -640,8 +778,8 @@ class MainActivity : AppCompatActivity() {
                 NovaPyqHub.openSharedPdfById(this, sharedPyq.first, sharedPyq.second)
                 return
             }
-            val isRoom = (uri.scheme.equals("novapulse", true) && uri.host.equals("room", true)) ||
-                !uri.getQueryParameter("room").isNullOrBlank()
+            if (handleNovaPulseDeepLink(clean)) return
+            val isRoom = !uri.getQueryParameter("room").isNullOrBlank()
             if (isRoom) {
                 openLiveRoomsAndRadio(0)
                 NovaLiveHub.joinRoomByInviteInput(this, clean) { _, msg ->
@@ -4695,9 +4833,13 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(8) }
                 setOnClickListener {
-                    val hrsRem = ((item.dateMillis - System.currentTimeMillis()) / 3_600_000L).coerceIn(1L, 24L)
+                    val remMs = (item.dateMillis - System.currentTimeMillis()).coerceAtLeast(60_000L)
+                    val hrsRem = ((remMs + 1_800_000L) / 3_600_000L).coerceAtLeast(1L)
                     ExamReminderManager.triggerTest24hNotification(this@MainActivity, subject = item.subject, hoursFromNow = hrsRem)
-                    Toast.makeText(this@MainActivity, "Live alert pinned for ${item.subject}!", Toast.LENGTH_SHORT).show()
+                    val dRem = remMs / (24L * 3_600_000L)
+                    val hRem = (remMs % (24L * 3_600_000L)) / 3_600_000L
+                    val etaTxt = if (dRem > 0L) "${dRem}d ${hRem}h left" else "${hrsRem}h left"
+                    Toast.makeText(this@MainActivity, "Live alert pinned for ${item.subject} ($etaTxt)!", Toast.LENGTH_SHORT).show()
                 }
             }
             val btnOk = TextView(this).apply {
@@ -6490,16 +6632,8 @@ class MainActivity : AppCompatActivity() {
             makeBackBtn = makeBack,
             onActionLink = { link ->
                 closeNotificationInbox()
-                val low = link.trim().lowercase(Locale.ENGLISH)
-                when {
-                    low.startsWith("novapulse://quiz") -> openQuizArena()
-                    low.startsWith("novapulse://premium") -> NovaPremiumSystem.openPremiumPlansDialog(
-                        activity = this,
-                        onOpenAdminGrant = if (NovaPremiumSystem.isAdminUser()) ({ openAdminPremiumManager() }) else null,
-                        onUpdated = { syncCloudAuthUiState() }
-                    )
-                    low.startsWith("novapulse://admin_payments") -> openAdminPaymentApprovals()
-                    else -> openNewsAdLink(link)
+                if (!handleNovaPulseDeepLink(link)) {
+                    openNewsAdLink(link)
                 }
             },
             onPremiumChanged = {
@@ -12873,6 +13007,12 @@ class MainActivity : AppCompatActivity() {
                 NovaLiveHub.joinRoomByInviteInput(this, rawLink) { _, msg ->
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 }
+                return
+            }
+
+            // 3. Universal In-App NovaPulse Deep-Link Catch-All (novapulse://exam, profile, friends, novaai, pyq, etc.)
+            if (scheme == "novapulse" && handleNovaPulseDeepLink(incomingData.toString())) {
+                intent.data = null
                 return
             }
         }

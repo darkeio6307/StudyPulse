@@ -1462,28 +1462,8 @@ object NovaLiveHub {
                     strokeColor = Color.parseColor("#661ED760"),
                     sizeDp = 40
                 ) {
-                    val friends = NovaFriendZone.getFriendsList()
-                    if (friends.isEmpty()) {
-                        Toast.makeText(activity, "No friends added yet — open Friend Zone (top-right) to add by 5-digit ID!", Toast.LENGTH_LONG).show()
-                    } else {
-                        val labels = friends.map { f ->
-                            val st = when {
-                                f.isActivelyListening() -> "Listening: ${f.nowPlayingTitle}"
-                                f.isRecentlyOnline() -> "Online"
-                                else -> "Offline"
-                            }
-                            "${f.name}  •  $st"
-                        }.toTypedArray()
-                        AlertDialog.Builder(activity)
-                            .setTitle("Invite Friend to \"${curRoom.name}\"")
-                            .setItems(labels) { _, which ->
-                                val target = friends[which]
-                                NovaFriendZone.inviteFriendToSpecificRoom(activity, target, curRoom.code, curRoom.name) { _, msg ->
-                                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            .setNegativeButton("Close", null)
-                            .show()
+                    openRoomInviteFriendsSheet(activity, curRoom) {
+                        openPosterShareStudio?.invoke(curRoom)
                     }
                 }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8) }
 
@@ -6399,6 +6379,442 @@ object NovaLiveHub {
         addShareCircleAction("Share", Color.parseColor("#1D2130"), Color.parseColor("#38FFFFFF"), null, "share", Color.WHITE) {
             dlg.dismiss()
             instantShareSongCardToApp(activity, track, null, "Share")
+        }
+
+        rootCard.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            addView(appsRow)
+        })
+
+        renderFriendsGrid()
+        dlg.setContentView(rootCard)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, normalH)
+            setDimAmount(0.72f)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dlg.show()
+        rootCard.translationY = dp(240).toFloat()
+        rootCard.alpha = 0f
+        rootCard.animate().translationY(0f).alpha(1f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    /**
+     * SHARE-CARD STYLE DRAGGABLE OBSIDIAN-GOLD ROOM INVITE SHEET (Zero ugly grey AlertDialog!)
+     * Matches openQuickSongShareSheet 1:1: Search Friends + 3-Col Avatar Grid + Multi-Select Gold Check + Bottom Quick Share Dock!
+     */
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    fun openRoomInviteFriendsSheet(
+        activity: Activity,
+        room: LiveRoom,
+        onOpenPosterCard: (() -> Unit)? = null
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+
+        fun springTap(v: View, down: Float = 0.92f) {
+            v.setOnTouchListener { t, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(down).scaleY(down).setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(1f).scaleY(1f).setDuration(175L).setInterpolator(OvershootInterpolator(1.7f)).start()
+                    }
+                }
+                false
+            }
+        }
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val screenH = activity.resources.displayMetrics.heightPixels
+        val normalH = (screenH * 0.70f).toInt().coerceIn(dp(440), (screenH * 0.84f).toInt())
+        val maxH = (screenH * 0.92f).toInt()
+        val minH = (screenH * 0.48f).toInt()
+
+        val rootCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FC141824"), Color.parseColor("#FE090B11"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#4AD4AF37"))
+            }
+            setPadding(dp(15), dp(6), dp(15), dp(14))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, normalH)
+        }
+
+        // Draggable Handle + Room Preview Strip
+        val handlePill = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(46), dp(4), Gravity.CENTER)
+            background = GradientDrawable().apply { cornerRadius = dp(3).toFloat(); setColor(Color.parseColor("#77D4AF37")) }
+        }
+        val dragZone = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; isClickable = true; isFocusable = true }
+        dragZone.addView(FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(22))
+            addView(handlePill)
+        })
+
+        val roomStrip = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(15).toFloat(); setColor(Color.parseColor("#11141D")); setStroke(dp(1), Color.parseColor("#2E1ED760"))
+            }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        val iconCircle = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#221ED760")); setStroke(dp(1), Color.parseColor("#551ED760"))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                setImageDrawable(RoomGlyph("headphones", Color.parseColor("#1ED760")))
+            })
+        }
+        val rCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) } }
+        rCol.addView(TextView(activity).apply {
+            text = "Invite to ${room.name}"
+            setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        })
+        rCol.addView(TextView(activity).apply {
+            text = "LIVE • Code ${room.code} • ${room.memberCount} listening"
+            setTextColor(Color.parseColor("#1ED760")); textSize = 10.8f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        })
+        val btnPosterPill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#22D4AF37")); setStroke(dp(1), Color.parseColor("#66D4AF37")) }
+            setPadding(dp(9), dp(6), dp(10), dp(6))
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(4) }
+                setImageDrawable(RoomGlyph("sparkle", Color.parseColor("#F5D67B")))
+            })
+            addView(TextView(activity).apply { text = "Pass Card"; setTextColor(Color.parseColor("#F5D67B")); textSize = 10.4f; setTypeface(null, Typeface.BOLD) })
+            setOnClickListener {
+                dlg.dismiss()
+                onOpenPosterCard?.invoke()
+            }
+        }
+        springTap(btnPosterPill, 0.92f)
+        roomStrip.addView(iconCircle); roomStrip.addView(rCol); roomStrip.addView(btnPosterPill)
+        dragZone.addView(roomStrip)
+        rootCard.addView(dragZone)
+
+        // Smooth Draggable Up/Down Controller
+        var dStartY = 0f; var dStartH = normalH; var dDownAt = 0L
+        dragZone.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dStartY = ev.rawY
+                    dStartH = dlg.window?.attributes?.height?.takeIf { it > 0 } ?: normalH
+                    dDownAt = System.currentTimeMillis()
+                    rootCard.animate().cancel()
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.rawY - dStartY
+                    val candH = dStartH - dy.toInt()
+                    if (candH >= minH) {
+                        val hClamped = candH.coerceAtMost(maxH)
+                        rootCard.translationY = 0f
+                        dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, hClamped)
+                        rootCard.layoutParams = rootCard.layoutParams?.apply { height = hClamped }
+                    } else {
+                        dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, minH)
+                        rootCard.layoutParams = rootCard.layoutParams?.apply { height = minH }
+                        rootCard.translationY = (minH - candH).toFloat()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dy = ev.rawY - dStartY
+                    val dt = (System.currentTimeMillis() - dDownAt).coerceAtLeast(1L)
+                    val fastDown = dy > dp(56) && dt < 240L
+                    if (rootCard.translationY > dp(85) || (fastDown && dStartH <= normalH + dp(18))) {
+                        rootCard.animate().translationY(dp(340).toFloat()).setDuration(160L).withEndAction { dlg.dismiss() }.start()
+                    } else {
+                        rootCard.animate().translationY(0f).setDuration(170L).start()
+                        val curH = dlg.window?.attributes?.height?.takeIf { it > 0 } ?: normalH
+                        val target = if (dy < -dp(56) && dt < 240L) maxH else if (curH > (normalH + maxH) / 2) maxH else normalH
+                        dlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, target)
+                        rootCard.layoutParams = rootCard.layoutParams?.apply { height = target }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        // Search Friends Bar
+        val searchBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#161A26")); setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+            }
+            setPadding(dp(12), dp(2), dp(12), dp(2))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply { bottomMargin = dp(10) }
+        }
+        searchBox.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
+            setImageDrawable(RoomGlyph("search", Color.parseColor("#9DA3B4")))
+        })
+        val etSearchFr = EditText(activity).apply {
+            hint = "Search friends to invite..."
+            setHintTextColor(Color.parseColor("#7D8597")); setTextColor(Color.WHITE); textSize = 13.4f; setSingleLine(true)
+            background = null
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        }
+        searchBox.addView(etSearchFr)
+        rootCard.addView(searchBox)
+
+        // 3-Column Circular Friends Avatar Grid (Multi-Select!)
+        val selectedFriends = LinkedHashMap<String, NovaFriendZone.FriendProfile>()
+        val friendsScroll = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val friendsGrid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        friendsScroll.addView(friendsGrid)
+        rootCard.addView(friendsScroll)
+
+        // Slide-In Golden Send Invite Button Bar
+        val btnSendInv = TextView(activity).apply {
+            text = "Send Room Invite"; setTextColor(Color.parseColor("#0B0C10")); textSize = 13.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            visibility = View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#FDE68A"), Color.parseColor("#D4AF37"))
+            ).apply { cornerRadius = dp(16).toFloat() }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8); bottomMargin = dp(8)
+            }
+        }
+        springTap(btnSendInv, 0.94f)
+        rootCard.addView(btnSendInv)
+
+        fun renderFriendsGrid(filter: String = "") {
+            friendsGrid.removeAllViews()
+            val q = filter.trim().lowercase(Locale.ENGLISH)
+            val friends = NovaFriendZone.getFriendsList().filter { f ->
+                q.isEmpty() || f.name.lowercase(Locale.ENGLISH).contains(q) || f.friendCode.contains(q)
+            }
+            btnSendInv.visibility = if (selectedFriends.isNotEmpty()) View.VISIBLE else View.GONE
+            btnSendInv.text = if (selectedFriends.size > 1) "Send Room Invite (${selectedFriends.size})" else "Send Room Invite"
+
+            if (friends.isEmpty()) {
+                friendsGrid.addView(TextView(activity).apply {
+                    text = if (q.isNotEmpty()) "No friend matching \"$filter\"" else "No friends added yet — open Friend Zone to add by 5-digit ID, or share the invite code below!"
+                    setTextColor(Color.parseColor("#8E98AE")); textSize = 12f; gravity = Gravity.CENTER
+                    setPadding(dp(16), dp(24), dp(16), dp(24))
+                })
+                return
+            }
+
+            val cols = 3
+            for (r in friends.indices step cols) {
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(12)
+                    }
+                }
+                for (c in 0 until cols) {
+                    val idx = r + c
+                    if (idx >= friends.size) {
+                        row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                        continue
+                    }
+                    val f = friends[idx]
+                    val isSel = selectedFriends.containsKey(f.uid)
+                    val cell = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        setPadding(dp(4), dp(4), dp(4), dp(4))
+                        setOnClickListener {
+                            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            if (selectedFriends.containsKey(f.uid)) selectedFriends.remove(f.uid)
+                            else selectedFriends[f.uid] = f
+                            renderFriendsGrid(etSearchFr.text.toString())
+                        }
+                    }
+                    springTap(cell, 0.90f)
+
+                    val avRing = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(62), dp(62))
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(Color.parseColor("#191D2A"))
+                            setStroke(dp(if (isSel) 3 else 1), if (isSel) Color.parseColor("#D4AF37") else Color.parseColor("#2AFFFFFF"))
+                        }
+                        setPadding(dp(3), dp(3), dp(3), dp(3))
+                    }
+                    val ivAv = ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) }
+                        }
+                        clipToOutline = true
+                    }
+                    if (f.photoUrl.startsWith("http")) {
+                        Glide.with(activity).load(f.photoUrl).override(120, 120).centerCrop().into(ivAv)
+                    } else {
+                        ivAv.setImageDrawable(RoomGlyph("headphones", Color.parseColor("#BAE6FD")))
+                    }
+                    avRing.addView(ivAv)
+
+                    if (isSel) {
+                        avRing.addView(FrameLayout(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.BOTTOM or Gravity.END)
+                            background = GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#D4AF37")); setStroke(dp(2), Color.parseColor("#0B0D14"))
+                            }
+                            addView(TextView(activity).apply {
+                                text = "✓"; setTextColor(Color.parseColor("#0B0C10")); textSize = 10f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                            })
+                        })
+                    } else if (f.isRecentlyOnline()) {
+                        avRing.addView(View(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.BOTTOM or Gravity.END)
+                            background = GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1ED760")); setStroke(dp(2), Color.parseColor("#0B0D14"))
+                            }
+                        })
+                    }
+
+                    cell.addView(avRing)
+                    cell.addView(TextView(activity).apply {
+                        text = f.name
+                        setTextColor(if (isSel) Color.parseColor("#F5D67B") else Color.WHITE)
+                        textSize = 11.4f; setTypeface(null, if (isSel) Typeface.BOLD else Typeface.NORMAL)
+                        gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        setPadding(dp(2), dp(5), dp(2), 0)
+                    })
+                    cell.addView(TextView(activity).apply {
+                        text = when {
+                            f.isActivelyListening() -> "Listening"
+                            f.isRecentlyOnline() -> "Online"
+                            else -> "Offline"
+                        }
+                        setTextColor(if (f.isRecentlyOnline()) Color.parseColor("#1ED760") else Color.parseColor("#7D8597"))
+                        textSize = 9.5f; gravity = Gravity.CENTER; maxLines = 1
+                    })
+                    row.addView(cell)
+                }
+                friendsGrid.addView(row)
+            }
+        }
+
+        etSearchFr.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { renderFriendsGrid(s?.toString().orEmpty()) }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        btnSendInv.setOnClickListener {
+            val targets = selectedFriends.values.toList()
+            if (targets.isEmpty()) return@setOnClickListener
+            for (t in targets) {
+                NovaFriendZone.inviteFriendToSpecificRoom(activity, t, room.code, room.name) { _, _ -> }
+            }
+            val msgTxt = if (targets.size == 1) "Room invite sent to ${targets.first().name}!" else "Room invite sent to ${targets.size} friends!"
+            Toast.makeText(activity, msgTxt, Toast.LENGTH_SHORT).show()
+            dlg.dismiss()
+        }
+
+        // Divider + Bottom Quick Share Dock (Matches Song Share Sheet 1:1!)
+        rootCard.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(4); bottomMargin = dp(10) }
+            setBackgroundColor(Color.parseColor("#1AFFFFFF"))
+        })
+
+        val appsRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun addDockAction(label: String, bgCol: Int, strokeCol: Int, glyphKind: String, glyphTint: Int, onTap: () -> Unit) {
+            val col = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(dp(70), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
+                setOnClickListener { onTap() }
+            }
+            springTap(col, 0.88f)
+            val circle = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bgCol); setStroke(dp(1), strokeCol) }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+                    setImageDrawable(RoomGlyph(glyphKind, glyphTint))
+                })
+            }
+            col.addView(circle)
+            col.addView(TextView(activity).apply {
+                text = label; setTextColor(Color.parseColor("#E2E8F0")); textSize = 10.4f; gravity = Gravity.CENTER
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(6), 0, 0)
+            })
+            appsRow.addView(col)
+        }
+
+        val invUrl = roomInviteUrl(room.code)
+        val invText = "🎧 Join my Live Music Room \"${room.name}\" on NovaPulse!\n🔑 Code: ${room.code}\n🔗 $invUrl"
+
+        addDockAction("Copy code", Color.parseColor("#1D2130"), Color.parseColor("#32FFFFFF"), "copy", Color.WHITE) {
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Room Code", room.code))
+            Toast.makeText(activity, "Room code ${room.code} copied!", Toast.LENGTH_SHORT).show()
+            dlg.dismiss()
+        }
+        addDockAction("Copy link", Color.parseColor("#1D2130"), Color.parseColor("#32FFFFFF"), "link", Color.WHITE) {
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("Room Link", invUrl))
+            Toast.makeText(activity, "Invite link copied!", Toast.LENGTH_SHORT).show()
+            dlg.dismiss()
+        }
+        addDockAction("Pass card", Color.parseColor("#241F13"), Color.parseColor("#66D4AF37"), "sparkle", Color.parseColor("#F5D67B")) {
+            dlg.dismiss()
+            onOpenPosterCard?.invoke()
+        }
+        addDockAction("WhatsApp", Color.parseColor("#183825"), Color.parseColor("#8825D366"), "whatsapp", Color.parseColor("#25D366")) {
+            dlg.dismiss()
+            try {
+                activity.startActivity(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, invText); setPackage("com.whatsapp")
+                })
+            } catch (_: Throwable) {
+                activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, invText)
+                }, "Share Room Invite"))
+            }
+        }
+        addDockAction("Telegram", Color.parseColor("#122B3E"), Color.parseColor("#8829A9EB"), "telegram", Color.parseColor("#29A9EB")) {
+            dlg.dismiss()
+            try {
+                activity.startActivity(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, invText); setPackage("org.telegram.messenger")
+                })
+            } catch (_: Throwable) {
+                activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, invText)
+                }, "Share Room Invite"))
+            }
+        }
+        addDockAction("Share", Color.parseColor("#1D2130"), Color.parseColor("#38FFFFFF"), "share", Color.WHITE) {
+            dlg.dismiss()
+            try {
+                activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, invText)
+                }, "Share Room Invite"))
+            } catch (_: Throwable) {}
         }
 
         rootCard.addView(HorizontalScrollView(activity).apply {

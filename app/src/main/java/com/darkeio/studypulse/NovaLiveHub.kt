@@ -61,6 +61,11 @@ import androidx.appcompat.app.AlertDialog
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
 import java.io.File
 import java.io.FileOutputStream
 import java.lang.reflect.InvocationHandler
@@ -99,7 +104,10 @@ object NovaLiveHub {
         val isPlaying: Boolean,
         val positionMs: Long,
         val updatedAt: Long,
-        val byName: String
+        val byName: String,
+        val trackStreamUrl: String = "",
+        val byUid: String = "",
+        val syncSeq: Long = 0L
     )
 
     private val RANDOM_ROOM_NAMES = listOf(
@@ -120,18 +128,31 @@ object NovaLiveHub {
     @Volatile private var publicRooms: List<LiveRoom> = emptyList()
     @Volatile private var currentRoomCode: String? = null
     @Volatile private var applyingRemoteSync = false
-    @Volatile private var lastSyncedTrackKey = ""
+    @Volatile private var lastPushedTrackId = ""
+    @Volatile private var lastPushedPlaying = false
+    @Volatile private var lastPushedPosMs = -1L
+    @Volatile private var lastPushedAtMs = 0L
+    @Volatile private var lastAppliedRemoteKey = ""
+    @Volatile private var lastAppliedRemoteTrackId = ""
+    @Volatile private var hasSeenCloudRoomSnapshot = false
     @Volatile private var directoryAttached = false
 
     private var roomStatusListener: (() -> Unit)? = null
     private var uiRefreshCallback: (() -> Unit)? = null
     private var musicListenerAttached = false
 
-    // Active RTDB reflection listener handles for clean detach
-    private var directoryRefObj: Any? = null
-    private var directoryListenerObj: Any? = null
-    private var activeRoomRefObj: Any? = null
-    private var activeRoomListenerObj: Any? = null
+    // Active direct Firebase RTDB listener handles for clean detach
+    private var activeRoomRef: DatabaseReference? = null
+    private var activeRoomListener: ValueEventListener? = null
+    private var remoteSyncClearTask: Runnable? = null
+
+    private fun markApplyingRemoteSync(holdMs: Long) {
+        applyingRemoteSync = true
+        remoteSyncClearTask?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable { applyingRemoteSync = false }
+        remoteSyncClearTask = r
+        mainHandler.postDelayed(r, holdMs)
+    }
 
     private val musicSyncListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
         val ctx = appCtx
@@ -140,11 +161,24 @@ object NovaLiveHub {
             val myUid = resolveUserUid(ctx)
             val canControl = !room.locked || room.hostUid == myUid
             if (canControl && track != null && !track.isLocal) {
-                val posMs = NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
-                val key = "${track.id}|$playing|${posMs / 4000L}"
-                if (key != lastSyncedTrackKey) {
-                    lastSyncedTrackKey = key
-                    pushRoomPlaybackState(ctx, room.code, track, playing, posMs)
+                val isLoadingNow = NovaMusicEngine.isLoading
+                val trackChanged = track.id != lastPushedTrackId
+                // CRITICAL: When user taps a new song, MediaPlayer fires (playing=false, isLoading=true) before preparing!
+                // NEVER push a fake "paused" state while a new song is still buffering — push playing=true intent instead!
+                val effectivePlaying = if (trackChanged && isLoadingNow && !playing) true else playing
+                val posMs = if (trackChanged && isLoadingNow) 0L else NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
+                val now = System.currentTimeMillis()
+                val stateChanged = effectivePlaying != lastPushedPlaying
+                val seekedSignificantly = !trackChanged && !isLoadingNow && lastPushedPosMs >= 0L &&
+                    kotlin.math.abs(posMs - (lastPushedPosMs + if (lastPushedPlaying) (now - lastPushedAtMs) else 0L)) > 4500L
+
+                val shouldPush = trackChanged || (!isLoadingNow && (stateChanged || seekedSignificantly))
+                if (shouldPush) {
+                    lastPushedTrackId = track.id
+                    lastPushedPlaying = effectivePlaying
+                    lastPushedPosMs = posMs
+                    lastPushedAtMs = now
+                    pushRoomPlaybackState(ctx, room.code, track, effectivePlaying, posMs)
                 }
             }
         }
@@ -173,15 +207,19 @@ object NovaLiveHub {
     }
 
     private fun resolveUserUid(ctx: Context): String {
-        val u = try { NovaCloudHub.getCurrentUser() } catch (_: Throwable) { null }
-        val email = u?.email?.trim()?.lowercase(Locale.ENGLISH)
-        if (!email.isNullOrBlank()) return safeKey(email)
-        val sp = ctx.applicationContext.getSharedPreferences("novapulse_room_id_v1", Context.MODE_PRIVATE)
-        val cached = sp.getString("anon_uid", null)
-        if (!cached.isNullOrBlank()) return cached
-        val gen = "u_${System.currentTimeMillis().toString(36)}"
-        sp.edit().putString("anon_uid", gen).apply()
-        return gen
+        return try {
+            NovaFriendZone.resolveMyUid(ctx)
+        } catch (_: Throwable) {
+            val u = try { NovaCloudHub.getCurrentUser() } catch (_: Throwable) { null }
+            val email = u?.email?.trim()?.lowercase(Locale.ENGLISH)
+            if (!email.isNullOrBlank()) return safeKey(email)
+            val sp = ctx.applicationContext.getSharedPreferences("novapulse_room_id_v1", Context.MODE_PRIVATE)
+            val cached = sp.getString("anon_uid", null)
+            if (!cached.isNullOrBlank()) return cached
+            val gen = "u_${System.currentTimeMillis().toString(36)}"
+            sp.edit().putString("anon_uid", gen).apply()
+            gen
+        }
     }
 
     private fun resolveUserName(ctx: Context): String {
@@ -209,41 +247,39 @@ object NovaLiveHub {
     private fun roomInviteUrl(code: String): String =
         "https://getnovapulse.vercel.app/?r=${code.uppercase(Locale.ENGLISH)}"
 
-    // ================= FIREBASE RTDB REFLECTION ENGINE =================
+    // ================= DIRECT FIREBASE RTDB SDK ENGINE (ZERO REFLECTION, 100% REAL-TIME) =================
 
-    private fun getRoomsRootRef(): Any? {
+    private fun getRoomsRootRef(): DatabaseReference? {
         return try {
-            val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-            db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_live_rooms")
+            FirebaseDatabase.getInstance().getReference("novapulse_live_rooms")
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun childRef(parent: Any?, child: String): Any? {
+    private fun parseRoomSnapshot(snap: DataSnapshot): LiveRoom? {
         return try {
-            parent?.javaClass?.getMethod("child", String::class.java)?.invoke(parent, child)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun parseRoomSnapshot(snap: Any?): LiveRoom? {
-        if (snap == null) return null
-        return try {
-            val map = snap.javaClass.getMethod("getValue").invoke(snap) as? Map<*, *> ?: return null
-            val code = map["code"]?.toString()?.trim()?.uppercase(Locale.ENGLISH).orEmpty()
+            if (!snap.exists()) return null
+            val map = snap.value as? Map<*, *> ?: return null
+            val code = map["code"]?.toString()?.trim()?.uppercase(Locale.ENGLISH)
+                ?.takeIf { it.length >= 4 }
+                ?: snap.key?.trim()?.uppercase(Locale.ENGLISH).orEmpty()
             if (code.length < 4) return null
             val activeFlag = map["active"] as? Boolean ?: true
             if (!activeFlag) return null
 
             val updatedAt = (map["updatedAt"] as? Number)?.toLong() ?: 0L
-            // Ignore stale ghost rooms older than 6 hours
             if (updatedAt > 0L && (System.currentTimeMillis() - updatedAt) > 6L * 3_600_000L) return null
 
             val membersMap = map["members"] as? Map<*, *>
-            val memberNames = membersMap?.values?.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }?.distinct().orEmpty()
-            val memberCount = maxOf(memberNames.size, (map["memberCount"] as? Number)?.toInt() ?: 1)
+            val memberNames = membersMap?.entries
+                ?.mapNotNull { (_, v) -> v?.toString()?.trim()?.takeIf { it.isNotBlank() } }
+                .orEmpty()
+            // Count actual unique UIDs in members map (NEVER collapse users with same display name!)
+            val memberCount = when {
+                membersMap != null && membersMap.isNotEmpty() -> membersMap.size
+                else -> ((map["memberCount"] as? Number)?.toInt() ?: 1).coerceAtLeast(1)
+            }
 
             LiveRoom(
                 code = code,
@@ -260,7 +296,10 @@ object NovaLiveHub {
                 isPlaying = map["isPlaying"] as? Boolean ?: false,
                 positionMs = (map["positionMs"] as? Number)?.toLong() ?: 0L,
                 updatedAt = updatedAt,
-                byName = map["byName"]?.toString().orEmpty()
+                byName = map["byName"]?.toString().orEmpty(),
+                trackStreamUrl = map["trackStreamUrl"]?.toString().orEmpty(),
+                byUid = map["byUid"]?.toString().orEmpty(),
+                syncSeq = (map["syncSeq"] as? Number)?.toLong() ?: updatedAt
             )
         } catch (_: Throwable) {
             null
@@ -268,93 +307,169 @@ object NovaLiveHub {
     }
 
     fun attachDirectoryListeners() {
-        // Zero-waste Firebase policy: Public room directory is removed, so NEVER open idle root listeners!
-        // Firebase connects ONLY to the specific room code when creating/joining a room, and detaches on leave.
+        // Zero-waste Firebase policy: connects ONLY to the active room code when creating/joining a room.
     }
 
     private fun detachActiveRoomListener() {
-        val ref = activeRoomRefObj
-        val lst = activeRoomListenerObj
-        activeRoomRefObj = null
-        activeRoomListenerObj = null
+        val ref = activeRoomRef
+        val lst = activeRoomListener
+        activeRoomRef = null
+        activeRoomListener = null
+        hasSeenCloudRoomSnapshot = false
         if (ref != null && lst != null) {
-            ioExec.execute {
-                try {
-                    val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                    ref.javaClass.getMethod("removeEventListener", listenerCls).invoke(ref, lst)
-                } catch (_: Throwable) {}
-            }
+            try { ref.removeEventListener(lst) } catch (_: Throwable) {}
+            try { ref.keepSynced(false) } catch (_: Throwable) {}
         }
     }
 
     private fun attachActiveRoomListener(ctx: Context, code: String) {
         detachActiveRoomListener()
         val app = ctx.applicationContext
-        ioExec.execute {
-            try {
-                val ref = childRef(getRoomsRootRef(), code) ?: return@execute
-                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
-                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                        val parsed = parseRoomSnapshot(args[0])
-                        if (parsed == null) {
-                            if (currentRoomCode == code) {
-                                activeRoom = null
-                                currentRoomCode = null
-                                detachActiveRoomListener()
-                                notifyStatusAndUi()
-                            }
-                        } else {
-                            val prev = activeRoom
-                            activeRoom = parsed
-                            maybeApplyRemoteTrackSync(app, prev, parsed)
-                            notifyStatusAndUi()
-                        }
+        val ref = getRoomsRootRef()?.child(code) ?: return
+        try { ref.keepSynced(true) } catch (_: Throwable) {}
+
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (currentRoomCode != code) return
+                val parsed = parseRoomSnapshot(snapshot)
+                if (parsed == null) {
+                    // Only close room if we ALREADY saw it live on server (never drop due to initial empty cache!)
+                    if (hasSeenCloudRoomSnapshot && currentRoomCode == code) {
+                        activeRoom = null
+                        currentRoomCode = null
+                        detachActiveRoomListener()
+                        notifyStatusAndUi()
                     }
-                    null
-                })
-                ref.javaClass.getMethod("addValueEventListener", listenerCls).invoke(ref, proxy)
-                activeRoomRefObj = ref
-                activeRoomListenerObj = proxy
-            } catch (_: Throwable) {}
+                } else {
+                    hasSeenCloudRoomSnapshot = true
+                    val prev = activeRoom
+                    activeRoom = parsed
+                    maybeApplyRemoteTrackSync(app, prev, parsed)
+                    notifyStatusAndUi()
+                }
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
         }
+        activeRoomRef = ref
+        activeRoomListener = listener
+        ref.addValueEventListener(listener)
+    }
+
+    private fun cleanTitleForFallbackLookup(rawTitle: String): String {
+        return rawTitle
+            .replace(Regex("""\s*\(From\s+["“']?.*?["”']?\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*\[[^\]]*\]"""), "")
+            .trim()
+            .ifBlank { rawTitle.trim() }
     }
 
     private fun maybeApplyRemoteTrackSync(ctx: Context, prev: LiveRoom?, next: LiveRoom) {
-        if (next.trackTitle.isBlank()) return
-        val myName = resolveUserName(ctx)
-        if (next.byName.equals(myName, ignoreCase = true)) return
+        if (next.trackTitle.isBlank() && next.trackId.isBlank()) return
+        val myUid = resolveUserUid(ctx)
+        // Strict UID check (NEVER use byName — two users can share the same display name!)
+        if (next.byUid.isNotBlank() && next.byUid == myUid) return
+        if (next.byUid.isBlank()) {
+            val myName = resolveUserName(ctx)
+            if (next.byName.equals(myName, ignoreCase = true) && !myName.equals("Listener", true)) return
+        }
+
+        val syncKey = "${next.trackId}|${next.isPlaying}|${next.syncSeq}"
+        if (syncKey == lastAppliedRemoteKey && NovaMusicEngine.currentTrack?.id == next.trackId) return
 
         val curTrack = NovaMusicEngine.currentTrack
-        val trackChanged = next.trackId.isNotBlank() && curTrack?.id != next.trackId && prev?.trackId != next.trackId
-        val playStateChanged = prev != null && prev.isPlaying != next.isPlaying
+        val needsTrackStart = next.trackId.isNotBlank() &&
+            (curTrack?.id != next.trackId || lastAppliedRemoteTrackId != next.trackId)
 
-        if (trackChanged) {
-            applyingRemoteSync = true
-            NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, "${next.trackTitle} ${next.trackArtist}".trim(), 1) { res ->
-                val match = res.firstOrNull { it.id == next.trackId }
-                    ?: res.firstOrNull { it.title.equals(next.trackTitle, true) }
-                    ?: res.firstOrNull()
-                if (match != null) {
-                    NovaMusicEngine.playFromQueue(ctx, listOf(match), 0)
-                    val elapsed = (System.currentTimeMillis() - next.updatedAt).coerceIn(0L, 12_000L)
-                    val targetPos = (next.positionMs + if (next.isPlaying) elapsed else 0L).toInt()
-                    if (targetPos > 2500) {
-                        mainHandler.postDelayed({ NovaMusicEngine.seekTo(targetPos) }, 900L)
-                    }
-                    if (!next.isPlaying) {
-                        mainHandler.postDelayed({ if (NovaMusicEngine.isPlaying) NovaMusicEngine.togglePlayPause(ctx) }, 950L)
-                    }
+        val elapsed = (System.currentTimeMillis() - next.updatedAt).coerceIn(0L, 180_000L)
+        val targetPos = (next.positionMs + if (next.isPlaying) elapsed else 0L).toInt().coerceAtLeast(0)
+
+        if (needsTrackStart) {
+            lastAppliedRemoteKey = syncKey
+            lastAppliedRemoteTrackId = next.trackId
+            lastPushedTrackId = next.trackId
+            lastPushedPlaying = next.isPlaying
+            markApplyingRemoteSync(2800L)
+
+            fun startSyncedTrack(resolved: NovaTrack) {
+                NovaMusicEngine.playTrackAtPosition(ctx, resolved, if (targetPos > 2000) targetPos else 0)
+                if (!next.isPlaying) {
+                    mainHandler.postDelayed({
+                        if (activeRoom?.trackId == resolved.id && activeRoom?.isPlaying == false && NovaMusicEngine.isPlaying) {
+                            markApplyingRemoteSync(1000L)
+                            NovaMusicEngine.togglePlayPause(ctx)
+                        }
+                    }, 1200L)
                 }
-                mainHandler.postDelayed({ applyingRemoteSync = false }, 1600L)
             }
-        } else if (playStateChanged && curTrack?.id == next.trackId) {
-            applyingRemoteSync = true
-            mainHandler.post {
-                if (NovaMusicEngine.isPlaying != next.isPlaying) {
-                    NovaMusicEngine.togglePlayPause(ctx)
+
+            // FAST PATH (0ms): Play direct synced streamUrl immediately!
+            if (next.trackStreamUrl.startsWith("http")) {
+                val directTrack = NovaTrack(
+                    id = next.trackId,
+                    title = next.trackTitle.ifBlank { "Synced Track" },
+                    artist = next.trackArtist,
+                    streamUrl = next.trackStreamUrl,
+                    artworkUrl = next.trackArtworkUrl.ifBlank { null },
+                    isLocal = false
+                )
+                startSyncedTrack(directTrack)
+                return
+            }
+
+            // FALLBACK PATH: Multi-query clean JioSaavn resolution (handles multi-artist & "(From ...)" titles cleanly!)
+            ioExec.execute {
+                val cleanTitle = cleanTitleForFallbackLookup(next.trackTitle)
+                val primaryArtist = next.trackArtist.split(",", "&").firstOrNull()?.trim().orEmpty()
+                val queries = LinkedHashSet<String>().apply {
+                    if (primaryArtist.isNotBlank()) add("$cleanTitle $primaryArtist".trim())
+                    add(cleanTitle)
+                    add("${next.trackTitle} ${next.trackArtist}".trim())
                 }
-                mainHandler.postDelayed({ applyingRemoteSync = false }, 900L)
+                var bestMatch: NovaTrack? = null
+                for (q in queries) {
+                    if (q.isBlank()) continue
+                    val hits = NovaMusicEngine.searchCatalogTracksListSync(ctx, q, 6)
+                    bestMatch = hits.firstOrNull { it.id == next.trackId }
+                        ?: hits.firstOrNull { it.title.equals(next.trackTitle, true) || it.title.equals(cleanTitle, true) }
+                        ?: hits.firstOrNull()
+                    if (bestMatch != null && bestMatch.streamUrl.startsWith("http")) break
+                }
+                val finalMatch = bestMatch
+                mainHandler.post {
+                    if (finalMatch != null && currentRoomCode == next.code && activeRoom?.trackId == next.trackId) {
+                        startSyncedTrack(finalMatch)
+                    } else {
+                        lastAppliedRemoteTrackId = ""
+                    }
+                }
+            }
+            return
+        }
+
+        // SAME TRACK: Sync Play / Pause & Seek drift!
+        if (curTrack?.id == next.trackId) {
+            lastAppliedRemoteKey = syncKey
+            val myPlaying = NovaMusicEngine.isPlaying
+            val myLoading = NovaMusicEngine.isLoading
+            if (!myLoading && myPlaying != next.isPlaying) {
+                markApplyingRemoteSync(1200L)
+                lastPushedPlaying = next.isPlaying
+                mainHandler.post {
+                    if (NovaMusicEngine.isPlaying != next.isPlaying) {
+                        NovaMusicEngine.togglePlayPause(ctx)
+                    }
+                }
+            }
+            if (!myLoading && next.isPlaying) {
+                val myPos = NovaMusicEngine.getCurrentPositionMs()
+                val drift = kotlin.math.abs(targetPos - myPos)
+                if (drift > 5500 && targetPos > 1000) {
+                    markApplyingRemoteSync(1000L)
+                    lastPushedPosMs = targetPos.toLong()
+                    lastPushedAtMs = System.currentTimeMillis()
+                    mainHandler.post { NovaMusicEngine.seekTo(targetPos) }
+                }
             }
         }
     }
@@ -363,14 +478,16 @@ object NovaLiveHub {
 
     fun createInstantRoom(ctx: Context, customName: String? = null, onDone: ((LiveRoom) -> Unit)? = null) {
         ensureMusicSyncAttached(ctx)
+        val app = ctx.applicationContext
         val code = generateRoomCode()
         val roomName = customName?.trim()?.takeIf { it.isNotBlank() } ?: pickRandomRoomName()
-        val uid = resolveUserUid(ctx)
-        val userName = resolveUserName(ctx)
+        val uid = resolveUserUid(app)
+        val userName = resolveUserName(app)
         val cur = NovaMusicEngine.currentTrack
         val now = System.currentTimeMillis()
-        val playing = NovaMusicEngine.isPlaying && cur != null && !cur.isLocal
-        val posMs = if (cur != null && !cur.isLocal) NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L) else 0L
+        val isOnlineCur = cur != null && !cur.isLocal
+        val playing = isOnlineCur && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading)
+        val posMs = if (isOnlineCur) NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L) else 0L
 
         val room = LiveRoom(
             code = code,
@@ -380,18 +497,28 @@ object NovaLiveHub {
             locked = false,
             memberCount = 1,
             members = listOf(userName),
-            trackId = if (cur != null && !cur.isLocal) cur.id else "",
-            trackTitle = if (cur != null && !cur.isLocal) cur.title else "",
-            trackArtist = if (cur != null && !cur.isLocal) cur.artist else "",
-            trackArtworkUrl = if (cur != null && !cur.isLocal) (cur.artworkUrl ?: "") else "",
+            trackId = if (isOnlineCur) cur!!.id else "",
+            trackTitle = if (isOnlineCur) cur!!.title else "",
+            trackArtist = if (isOnlineCur) cur!!.artist else "",
+            trackArtworkUrl = if (isOnlineCur) (cur!!.artworkUrl ?: "") else "",
             isPlaying = playing,
             positionMs = posMs,
             updatedAt = now,
-            byName = userName
+            byName = userName,
+            trackStreamUrl = if (isOnlineCur) cur!!.streamUrl else "",
+            byUid = uid,
+            syncSeq = now
         )
 
         activeRoom = room
         currentRoomCode = code
+        hasSeenCloudRoomSnapshot = false
+        lastPushedTrackId = room.trackId
+        lastPushedPlaying = room.isPlaying
+        lastPushedPosMs = room.positionMs
+        lastPushedAtMs = now
+        lastAppliedRemoteKey = ""
+        lastAppliedRemoteTrackId = room.trackId
         notifyStatusAndUi()
         onDone?.invoke(room)
 
@@ -408,50 +535,50 @@ object NovaLiveHub {
             put("trackTitle", room.trackTitle)
             put("trackArtist", room.trackArtist)
             put("trackArtworkUrl", room.trackArtworkUrl)
+            put("trackStreamUrl", room.trackStreamUrl)
             put("isPlaying", room.isPlaying)
             put("positionMs", room.positionMs)
             put("updatedAt", now)
             put("byName", userName)
+            put("byUid", uid)
+            put("syncSeq", now)
         }
 
-        ioExec.execute {
-            try {
-                val ref = childRef(getRoomsRootRef(), code)
-                ref?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(ref, payload)
-            } catch (_: Throwable) {}
-            attachActiveRoomListener(ctx, code)
-        }
+        val ref = getRoomsRootRef()?.child(code) ?: return
+        try { ref.keepSynced(true) } catch (_: Throwable) {}
+        ref.setValue(payload)
+            .addOnSuccessListener {
+                if (currentRoomCode == code) {
+                    attachActiveRoomListener(app, code)
+                    try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
+                }
+            }
+            .addOnFailureListener {
+                if (currentRoomCode == code) {
+                    attachActiveRoomListener(app, code)
+                }
+            }
     }
 
     fun renameActiveRoom(ctx: Context, newName: String) {
         val clean = newName.trim().take(28)
         val room = activeRoom ?: return
         if (clean.isBlank()) return
-        val updated = room.copy(name = clean, updatedAt = System.currentTimeMillis())
-        activeRoom = updated
+        val now = System.currentTimeMillis()
+        activeRoom = room.copy(name = clean, updatedAt = now)
         notifyStatusAndUi()
-        ioExec.execute {
-            try {
-                val ref = childRef(getRoomsRootRef(), room.code)
-                val patch = hashMapOf<String, Any>("name" to clean, "updatedAt" to updated.updatedAt)
-                ref?.javaClass?.getMethod("updateChildren", Map::class.java)?.invoke(ref, patch)
-            } catch (_: Throwable) {}
-        }
+        val patch = hashMapOf<String, Any>("name" to clean, "updatedAt" to now)
+        getRoomsRootRef()?.child(room.code)?.updateChildren(patch)
     }
 
     fun toggleLockActiveRoom(ctx: Context) {
         val room = activeRoom ?: return
         val nextLocked = !room.locked
-        val updated = room.copy(locked = nextLocked, updatedAt = System.currentTimeMillis())
-        activeRoom = updated
+        val now = System.currentTimeMillis()
+        activeRoom = room.copy(locked = nextLocked, updatedAt = now)
         notifyStatusAndUi()
-        ioExec.execute {
-            try {
-                val ref = childRef(getRoomsRootRef(), room.code)
-                val patch = hashMapOf<String, Any>("locked" to nextLocked, "updatedAt" to updated.updatedAt)
-                ref?.javaClass?.getMethod("updateChildren", Map::class.java)?.invoke(ref, patch)
-            } catch (_: Throwable) {}
-        }
+        val patch = hashMapOf<String, Any>("locked" to nextLocked, "updatedAt" to now)
+        getRoomsRootRef()?.child(room.code)?.updateChildren(patch)
     }
 
     fun leaveActiveRoom(ctx: Context) {
@@ -460,24 +587,23 @@ object NovaLiveHub {
         val code = room.code
         activeRoom = null
         currentRoomCode = null
+        lastPushedTrackId = ""
+        lastAppliedRemoteKey = ""
+        lastAppliedRemoteTrackId = ""
         detachActiveRoomListener()
         notifyStatusAndUi()
+        try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
 
-        ioExec.execute {
-            try {
-                val ref = childRef(getRoomsRootRef(), code)
-                if (room.hostUid == uid && room.memberCount <= 1) {
-                    ref?.javaClass?.getMethod("removeValue")?.invoke(ref)
-                } else {
-                    val mRef = childRef(childRef(ref, "members"), uid)
-                    mRef?.javaClass?.getMethod("removeValue")?.invoke(mRef)
-                    val patch = hashMapOf<String, Any>(
-                        "memberCount" to (room.memberCount - 1).coerceAtLeast(1),
-                        "updatedAt" to System.currentTimeMillis()
-                    )
-                    ref?.javaClass?.getMethod("updateChildren", Map::class.java)?.invoke(ref, patch)
-                }
-            } catch (_: Throwable) {}
+        val ref = getRoomsRootRef()?.child(code) ?: return
+        if (room.hostUid == uid && room.memberCount <= 1) {
+            ref.removeValue()
+        } else {
+            val patch = hashMapOf<String, Any?>(
+                "members/$uid" to null,
+                "memberCount" to (room.memberCount - 1).coerceAtLeast(1),
+                "updatedAt" to System.currentTimeMillis()
+            )
+            ref.updateChildren(patch)
         }
     }
 
@@ -486,46 +612,47 @@ object NovaLiveHub {
         val code = room.code
         activeRoom = null
         currentRoomCode = null
+        lastPushedTrackId = ""
+        lastAppliedRemoteKey = ""
+        lastAppliedRemoteTrackId = ""
         detachActiveRoomListener()
         notifyStatusAndUi()
-        ioExec.execute {
-            try {
-                val ref = childRef(getRoomsRootRef(), code)
-                ref?.javaClass?.getMethod("removeValue")?.invoke(ref)
-            } catch (_: Throwable) {}
-        }
+        try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
+        getRoomsRootRef()?.child(code)?.removeValue()
     }
 
     private fun pushRoomPlaybackState(ctx: Context, code: String, track: NovaTrack, playing: Boolean, posMs: Long) {
         val byName = resolveUserName(ctx)
+        val byUid = resolveUserUid(ctx)
         val now = System.currentTimeMillis()
         activeRoom = activeRoom?.copy(
             trackId = track.id,
             trackTitle = track.title,
             trackArtist = track.artist,
             trackArtworkUrl = track.artworkUrl ?: "",
+            trackStreamUrl = track.streamUrl,
             isPlaying = playing,
             positionMs = posMs,
             updatedAt = now,
-            byName = byName
+            byName = byName,
+            byUid = byUid,
+            syncSeq = now
         )
         notifyStatusAndUi()
-        ioExec.execute {
-            try {
-                val ref = childRef(getRoomsRootRef(), code)
-                val patch = hashMapOf<String, Any>(
-                    "trackId" to track.id,
-                    "trackTitle" to track.title,
-                    "trackArtist" to track.artist,
-                    "trackArtworkUrl" to (track.artworkUrl ?: ""),
-                    "isPlaying" to playing,
-                    "positionMs" to posMs,
-                    "updatedAt" to now,
-                    "byName" to byName
-                )
-                ref?.javaClass?.getMethod("updateChildren", Map::class.java)?.invoke(ref, patch)
-            } catch (_: Throwable) {}
-        }
+        val patch = hashMapOf<String, Any>(
+            "trackId" to track.id,
+            "trackTitle" to track.title,
+            "trackArtist" to track.artist,
+            "trackArtworkUrl" to (track.artworkUrl ?: ""),
+            "trackStreamUrl" to track.streamUrl,
+            "isPlaying" to playing,
+            "positionMs" to posMs,
+            "updatedAt" to now,
+            "byName" to byName,
+            "byUid" to byUid,
+            "syncSeq" to now
+        )
+        getRoomsRootRef()?.child(code)?.updateChildren(patch)
     }
 
     private fun extractCodeFromInput(raw: String): String {
@@ -544,68 +671,70 @@ object NovaLiveHub {
 
     fun joinRoomByInviteInput(ctx: Context, rawInput: String, onDone: (Boolean, String) -> Unit) {
         ensureMusicSyncAttached(ctx)
+        val app = ctx.applicationContext
         val code = extractCodeFromInput(rawInput)
         if (code.length < 4) {
             mainHandler.post { onDone(false, "Invalid room code") }
             return
         }
-        val uid = resolveUserUid(ctx)
-        val userName = resolveUserName(ctx)
+        val uid = resolveUserUid(app)
+        val userName = resolveUserName(app)
 
-        ioExec.execute {
-            try {
-                val ref = childRef(getRoomsRootRef(), code)
-                if (ref == null) {
-                    mainHandler.post { onDone(false, "Cloud sync unavailable") }
-                    return@execute
-                }
-                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
-                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                        val parsed = parseRoomSnapshot(args[0])
-                        if (parsed == null) {
-                            mainHandler.post { onDone(false, "Room \"$code\" not found or closed") }
-                        } else {
-                            val mRef = childRef(childRef(ref, "members"), uid)
-                            try { mRef?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(mRef, userName) } catch (_: Throwable) {}
-                            val updatedMembers = (parsed.members + userName).distinct()
-                            val joined = parsed.copy(members = updatedMembers, memberCount = updatedMembers.size)
-                            activeRoom = joined
-                            currentRoomCode = code
-                            try {
-                                val patch = hashMapOf<String, Any>("memberCount" to updatedMembers.size, "updatedAt" to System.currentTimeMillis())
-                                ref.javaClass.getMethod("updateChildren", Map::class.java).invoke(ref, patch)
-                            } catch (_: Throwable) {}
-                            attachActiveRoomListener(ctx, code)
-                            maybeApplyRemoteTrackSync(ctx, null, joined)
-                            notifyStatusAndUi()
-                            mainHandler.post { onDone(true, "Joined \"${joined.name}\"!") }
-                        }
-                    }
-                    null
-                })
-                ref.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(ref, proxy)
-            } catch (_: Throwable) {
-                mainHandler.post { onDone(false, "Could not connect to room") }
-            }
+        val ref = getRoomsRootRef()?.child(code)
+        if (ref == null) {
+            mainHandler.post { onDone(false, "Cloud sync unavailable") }
+            return
         }
+        try { ref.keepSynced(true) } catch (_: Throwable) {}
+
+        ref.addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val parsed = parseRoomSnapshot(snapshot)
+                if (parsed == null) {
+                    mainHandler.post { onDone(false, "Room \"$code\" not found or closed") }
+                    return
+                }
+                val rawMembers = (snapshot.child("members").value as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
+                rawMembers[uid] = userName
+                val updatedMemberNames = rawMembers.values.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
+                val updatedCount = rawMembers.size.coerceAtLeast(1)
+                val now = System.currentTimeMillis()
+
+                val joinPatch = hashMapOf<String, Any>(
+                    "members/$uid" to userName,
+                    "memberCount" to updatedCount,
+                    "updatedAt" to now
+                )
+                ref.updateChildren(joinPatch)
+                    .addOnSuccessListener {
+                        val joined = parsed.copy(members = updatedMemberNames, memberCount = updatedCount)
+                        activeRoom = joined
+                        currentRoomCode = code
+                        hasSeenCloudRoomSnapshot = true
+                        lastAppliedRemoteKey = ""
+                        lastAppliedRemoteTrackId = ""
+                        lastPushedTrackId = joined.trackId
+                        lastPushedPlaying = joined.isPlaying
+                        attachActiveRoomListener(app, code)
+                        maybeApplyRemoteTrackSync(app, null, joined)
+                        notifyStatusAndUi()
+                        try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
+                        mainHandler.post { onDone(true, "Joined \"${joined.name}\"!") }
+                    }
+                    .addOnFailureListener { err ->
+                        mainHandler.post { onDone(false, "Join failed: ${err.message ?: "Network error"}") }
+                    }
+            }
+
+            override fun onCancelled(error: DatabaseError) {
+                mainHandler.post { onDone(false, "Room error: ${error.message}") }
+            }
+        })
     }
 
     fun shutdown() {
         detachActiveRoomListener()
-        val dRef = directoryRefObj
-        val dLst = directoryListenerObj
-        directoryRefObj = null
-        directoryListenerObj = null
         directoryAttached = false
-        if (dRef != null && dLst != null) {
-            ioExec.execute {
-                try {
-                    val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                    dRef.javaClass.getMethod("removeEventListener", listenerCls).invoke(dRef, dLst)
-                } catch (_: Throwable) {}
-            }
-        }
         if (musicListenerAttached) {
             musicListenerAttached = false
             NovaMusicEngine.removeListener(musicSyncListener)
@@ -3234,15 +3363,15 @@ object NovaLiveHub {
 
     // ================= FIREBASE SHARED SONGS (ULTRA-SHORT LINKS!) & 24H STORIES SYNC =================
 
-    private fun getSharedSongsRootRef(): Any? = try {
-        val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-        db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_shared_songs")
+    private fun getSharedSongsRootRef(): DatabaseReference? = try {
+        FirebaseDatabase.getInstance().getReference("novapulse_shared_songs")
     } catch (_: Throwable) { null }
 
-    private fun getStoriesRootRef(): Any? = try {
-        val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-        db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_music_stories")
+    private fun getStoriesRootRef(): DatabaseReference? = try {
+        FirebaseDatabase.getInstance().getReference("novapulse_music_stories")
     } catch (_: Throwable) { null }
+
+    private fun childRef(parent: DatabaseReference?, child: String): DatabaseReference? = parent?.child(child)
 
     private fun generateSongShareCode(): String {
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -3274,11 +3403,11 @@ object NovaLiveHub {
             "senderName" to senderName,
             "ts" to System.currentTimeMillis()
         )
-        ioExec.execute {
-            try {
-                val ref = childRef(getSharedSongsRootRef(), code)
-                ref?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(ref, payload)
-            } catch (_: Throwable) {}
+        val ref = getSharedSongsRootRef()?.child(code)
+        if (ref != null) {
+            ref.setValue(payload)
+                .addOnCompleteListener { mainHandler.post { onDone(code, shortUrl, shortUrl) } }
+        } else {
             mainHandler.post { onDone(code, shortUrl, shortUrl) }
         }
     }
@@ -3289,39 +3418,31 @@ object NovaLiveHub {
             mainHandler.post { onResult(null) }
             return
         }
-        ioExec.execute {
-            try {
-                val ref = childRef(getSharedSongsRootRef(), clean)
-                if (ref == null) {
-                    mainHandler.post { onResult(null) }
-                    return@execute
-                }
-                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
-                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                        val map = try { args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *> } catch (_: Throwable) { null }
-                        val trk = if (map != null) {
-                            val title = map["title"]?.toString().orEmpty()
-                            if (title.isBlank()) null else NovaTrack(
-                                id = map["id"]?.toString().orEmpty().ifBlank { "shared_$clean" },
-                                title = title,
-                                artist = map["artist"]?.toString().orEmpty(),
-                                streamUrl = "",
-                                artworkUrl = map["artworkUrl"]?.toString()?.takeIf { it.isNotBlank() },
-                                isLocal = false
-                            )
-                        } else null
-                        mainHandler.post { onResult(trk) }
-                    } else if (method.name == "onCancelled") {
-                        mainHandler.post { onResult(null) }
-                    }
-                    null
-                })
-                ref.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(ref, proxy)
-            } catch (_: Throwable) {
+        val ref = getSharedSongsRootRef()?.child(clean)
+        if (ref == null) {
+            mainHandler.post { onResult(null) }
+            return
+        }
+        ref.addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val map = snapshot.value as? Map<*, *>
+                val trk = if (map != null) {
+                    val title = map["title"]?.toString().orEmpty()
+                    if (title.isBlank()) null else NovaTrack(
+                        id = map["id"]?.toString().orEmpty().ifBlank { "shared_$clean" },
+                        title = title,
+                        artist = map["artist"]?.toString().orEmpty(),
+                        streamUrl = "",
+                        artworkUrl = map["artworkUrl"]?.toString()?.takeIf { it.isNotBlank() },
+                        isLocal = false
+                    )
+                } else null
+                mainHandler.post { onResult(trk) }
+            }
+            override fun onCancelled(error: DatabaseError) {
                 mainHandler.post { onResult(null) }
             }
-        }
+        })
     }
 
     fun postMusicStoryToCloud(
@@ -3443,14 +3564,13 @@ object NovaLiveHub {
         storiesByUidCache[uid] = curList
         notifyStoriesChanged()
 
-        ioExec.execute {
-            try {
-                val ref = childRef(childRef(getStoriesRootRef(), uid), storyId)
-                ref?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(ref, payload)
-                mainHandler.post { onDone(true, "Story posted for 24H! ($quotaMsg)", item) }
-            } catch (t: Throwable) {
-                mainHandler.post { onDone(false, "Could not sync story: ${t.message}", item) }
-            }
+        val ref = getStoriesRootRef()?.child(uid)?.child(storyId)
+        if (ref != null) {
+            ref.setValue(payload)
+                .addOnSuccessListener { mainHandler.post { onDone(true, "Story posted for 24H! ($quotaMsg)", item) } }
+                .addOnFailureListener { t -> mainHandler.post { onDone(false, "Could not sync story: ${t.message}", item) } }
+        } else {
+            mainHandler.post { onDone(false, "Cloud sync unavailable", item) }
         }
     }
 
@@ -3459,13 +3579,8 @@ object NovaLiveHub {
         val filtered = getActiveStoriesForUid(uid).filterNot { it.id == storyId }
         storiesByUidCache[uid] = filtered
         notifyStoriesChanged()
-        ioExec.execute {
-            try {
-                val ref = childRef(childRef(getStoriesRootRef(), uid), storyId)
-                ref?.javaClass?.getMethod("removeValue")?.invoke(ref)
-            } catch (_: Throwable) {}
-            mainHandler.post { onDone?.invoke() }
-        }
+        getStoriesRootRef()?.child(uid)?.child(storyId)?.removeValue()
+        mainHandler.post { onDone?.invoke() }
     }
 
     fun refreshStoriesForUids(ctx: Context, uids: Collection<String>, onDone: (() -> Unit)? = null) {

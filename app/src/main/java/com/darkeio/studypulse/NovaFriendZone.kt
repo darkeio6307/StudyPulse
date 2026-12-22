@@ -53,6 +53,11 @@ import android.widget.TextView
 import android.widget.Toast
 import android.text.SpannableString
 import android.text.Spanned
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import androidx.appcompat.app.AlertDialog
@@ -70,6 +75,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /**
@@ -153,6 +159,8 @@ object NovaFriendZone {
     private val sentRequests = ConcurrentHashMap<String, FriendRequestItem>()
     private val roomInvites = ConcurrentHashMap<String, RoomInviteItem>()
     private val notifiedInviteIds = ConcurrentHashMap.newKeySet<String>()
+    private val notifiedFriendReqIds = ConcurrentHashMap.newKeySet<String>()
+    private val activeFriendListeners = CopyOnWriteArrayList<Pair<DatabaseReference, ValueEventListener>>()
 
     private val badgeListeners = LinkedHashSet<() -> Unit>()
     private var uiRefreshCallback: (() -> Unit)? = null
@@ -252,8 +260,8 @@ object NovaFriendZone {
         chatInboxRefObj = null
         chatInboxListenerObj = null
         chatBridgeAttachedUid = ""
-        listenersAttached = false
-        listenersUid = ""
+        detachRealtimeListeners()
+        notifiedFriendReqIds.clear()
         lastPushedPresenceKey = ""
         directoryCacheTs = 0L
     }
@@ -1811,8 +1819,9 @@ object NovaFriendZone {
             pushMyProfileAndPresence(app)
             val uid = resolveMyUid(app)
             if (!listenersAttached || listenersUid != uid) {
-                listenersAttached = false
                 attachRealtimeListeners(app)
+            } else {
+                forcePullMySocialStateOnce(app, uid)
             }
             attachEphemeralChatBridgeListener(app)
             for (fUid in friendUids) fetchFriendProfileOnce(fUid)
@@ -1821,6 +1830,15 @@ object NovaFriendZone {
                 scheduleUiNotify()
             }
         }
+    }
+
+    private fun detachRealtimeListeners() {
+        for ((ref, lst) in activeFriendListeners.toList()) {
+            try { ref.removeEventListener(lst) } catch (_: Throwable) {}
+        }
+        activeFriendListeners.clear()
+        listenersAttached = false
+        listenersUid = ""
     }
 
     // ================= 5-DIGIT UNIQUE USER ID =================
@@ -1876,100 +1894,72 @@ object NovaFriendZone {
     private fun safeKey(raw: String): String =
         raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(48).ifBlank { "user" }
 
-    // ================= FIREBASE RTDB REFLECTION HELPERS =================
+    // ================= DIRECT FIREBASE RTDB SDK HELPERS (ZERO REFLECTION, 100% R8-SAFE) =================
 
-    private fun getRootRef(): Any? {
+    private fun getRootRef(): DatabaseReference? {
         return try {
-            val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-            db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_friends_v1")
+            FirebaseDatabase.getInstance().getReference("novapulse_friends_v1")
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun child(parent: Any?, key: String): Any? {
-        return try {
-            parent?.javaClass?.getMethod("child", String::class.java)?.invoke(parent, key)
-        } catch (_: Throwable) {
-            null
-        }
+    private fun child(parent: DatabaseReference?, key: String): DatabaseReference? = parent?.child(key)
+
+    private fun setVal(ref: DatabaseReference?, value: Any?) {
+        try { ref?.setValue(value) } catch (_: Throwable) {}
     }
 
-    private fun setVal(ref: Any?, value: Any?) {
-        try {
-            ref?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(ref, value)
-        } catch (_: Throwable) {}
+    private fun removeVal(ref: DatabaseReference?) {
+        try { ref?.removeValue() } catch (_: Throwable) {}
     }
 
-    private fun removeVal(ref: Any?) {
-        try {
-            ref?.javaClass?.getMethod("removeValue")?.invoke(ref)
-        } catch (_: Throwable) {}
-    }
-
-    private fun singleListen(ref: Any?, onError: (() -> Unit)? = null, onSnap: (Any?) -> Unit) {
+    private fun singleListen(ref: DatabaseReference?, onError: (() -> Unit)? = null, onSnap: (DataSnapshot) -> Unit) {
         if (ref == null) {
             onError?.invoke()
             return
         }
-        try {
-            val cls = Class.forName("com.google.firebase.database.ValueEventListener")
-            val proxy = Proxy.newProxyInstance(cls.classLoader, arrayOf(cls), InvocationHandler { _, m, args ->
-                when (m.name) {
-                    "onDataChange" -> if (args != null && args.isNotEmpty()) {
-                        try { onSnap(args[0]) } catch (_: Throwable) { onError?.invoke() }
-                    }
-                    "onCancelled" -> {
-                        try { onError?.invoke() } catch (_: Throwable) {}
-                    }
-                }
-                null
-            })
-            ref.javaClass.getMethod("addListenerForSingleValueEvent", cls).invoke(ref, proxy)
-        } catch (_: Throwable) {
-            onError?.invoke()
+        ref.addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                try { onSnap(snapshot) } catch (_: Throwable) { onError?.invoke() }
+            }
+            override fun onCancelled(error: DatabaseError) {
+                try { onError?.invoke() } catch (_: Throwable) {}
+            }
+        })
+    }
+
+    private fun liveListen(ref: DatabaseReference?, trackForDetach: Boolean = true, onSnap: (DataSnapshot) -> Unit) {
+        if (ref == null) return
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                try { onSnap(snapshot) } catch (_: Throwable) {}
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        ref.addValueEventListener(listener)
+        if (trackForDetach) {
+            activeFriendListeners.add(ref to listener)
         }
     }
 
-    private fun liveListen(ref: Any?, onSnap: (Any?) -> Unit) {
-        if (ref == null) return
-        try {
-            val cls = Class.forName("com.google.firebase.database.ValueEventListener")
-            val proxy = Proxy.newProxyInstance(cls.classLoader, arrayOf(cls), InvocationHandler { _, m, args ->
-                if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                    try { onSnap(args[0]) } catch (_: Throwable) {}
-                }
-                null
-            })
-            ref.javaClass.getMethod("addValueEventListener", cls).invoke(ref, proxy)
-        } catch (_: Throwable) {}
-    }
-
-    private fun snapValue(snap: Any?): Any? {
-        return try { snap?.javaClass?.getMethod("getValue")?.invoke(snap) } catch (_: Throwable) { null }
-    }
-
-    private fun snapChildren(snap: Any?): Iterable<*>? {
-        return try { snap?.javaClass?.getMethod("getChildren")?.invoke(snap) as? Iterable<*> } catch (_: Throwable) { null }
-    }
-
-    private fun snapKey(snap: Any?): String {
-        return try { snap?.javaClass?.getMethod("getKey")?.invoke(snap)?.toString().orEmpty() } catch (_: Throwable) { "" }
-    }
+    private fun snapValue(snap: DataSnapshot?): Any? = snap?.value
+    private fun snapChildren(snap: DataSnapshot?): Iterable<DataSnapshot>? = snap?.children
+    private fun snapKey(snap: DataSnapshot?): String = snap?.key.orEmpty()
 
     private fun ensureMyCodeRegistered(ctx: Context) {
         val root = getRootRef() ?: return
         val uid = resolveMyUid(ctx)
         val initialCode = getMyFriendCode(ctx)
-        val codeRef = child(child(root, "codes"), initialCode)
+        val codeRef = root.child("codes").child(initialCode)
         singleListen(codeRef) { snap ->
-            val owner = snapValue(snap)?.toString().orEmpty()
+            val owner = snap.value?.toString().orEmpty()
             if (owner.isBlank() || owner == uid) {
-                setVal(codeRef, uid)
+                codeRef.setValue(uid)
             } else {
                 val fresh = (10000 + Random().nextInt(90000)).toString()
                 fPrefs(ctx).edit().putString("code_owner_uid", uid).putString("my_5digit_code", fresh).apply()
-                setVal(child(child(root, "codes"), fresh), uid)
+                root.child("codes").child(fresh).setValue(uid)
                 pushMyProfileAndPresence(ctx)
                 scheduleUiNotify()
             }
@@ -2023,14 +2013,18 @@ object NovaFriendZone {
                 put("specialTag", specialTag)
                 put("lastSeenMs", System.currentTimeMillis())
             }
-            setVal(child(child(child(root, "users"), uid), "profile"), payload)
-            setVal(child(child(root, "codes"), code), uid)
+            val atomic = HashMap<String, Any>().apply {
+                put("users/$uid/profile", payload)
+                put("codes/$code", uid)
+            }
+            root.updateChildren(atomic)
         }
     }
 
     private fun parseProfile(fallbackUid: String, map: Map<*, *>): FriendProfile {
+        val canonicalUid = fallbackUid.takeIf { it.isNotBlank() } ?: map["uid"]?.toString().orEmpty()
         return FriendProfile(
-            uid = map["uid"]?.toString()?.takeIf { it.isNotBlank() } ?: fallbackUid,
+            uid = canonicalUid,
             friendCode = map["friendCode"]?.toString().orEmpty(),
             name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Listener",
             photoUrl = map["photoUrl"]?.toString().orEmpty(),
@@ -2050,18 +2044,108 @@ object NovaFriendZone {
         )
     }
 
+    private fun applyIncomingRequestsSnap(ctx: Context, snap: DataSnapshot) {
+        val now = System.currentTimeMillis()
+        incomingRequests.clear()
+        for (ch in snap.children) {
+            val map = ch.value as? Map<*, *> ?: continue
+            val fromUid = ch.key?.takeIf { it.isNotBlank() } ?: map["uid"]?.toString().orEmpty()
+            if (fromUid.isNotBlank() && !blockedUsers.containsKey(fromUid) && !friendUids.contains(fromUid)) {
+                val item = FriendRequestItem(
+                    uid = fromUid,
+                    code = map["code"]?.toString().orEmpty(),
+                    name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Listener",
+                    photoUrl = map["photoUrl"]?.toString().orEmpty(),
+                    ts = (map["ts"] as? Number)?.toLong() ?: 0L
+                )
+                incomingRequests[fromUid] = item
+                if (notifiedFriendReqIds.add(fromUid) && item.ts > 0L && (now - item.ts) < 10L * 60_000L) {
+                    postFriendRequestNotification(ctx, item)
+                }
+            }
+        }
+        scheduleUiNotify()
+    }
+
+    private fun applySentRequestsSnap(snap: DataSnapshot) {
+        sentRequests.clear()
+        for (ch in snap.children) {
+            val map = ch.value as? Map<*, *> ?: continue
+            val toUid = ch.key?.takeIf { it.isNotBlank() } ?: map["uid"]?.toString().orEmpty()
+            if (toUid.isNotBlank() && !friendUids.contains(toUid)) {
+                sentRequests[toUid] = FriendRequestItem(
+                    uid = toUid,
+                    code = map["code"]?.toString().orEmpty(),
+                    name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Listener",
+                    photoUrl = map["photoUrl"]?.toString().orEmpty(),
+                    ts = (map["ts"] as? Number)?.toLong() ?: 0L
+                )
+            }
+        }
+        scheduleUiNotify()
+    }
+
+    private fun forcePullMySocialStateOnce(ctx: Context, myUid: String) {
+        val myNode = getRootRef()?.child("users")?.child(myUid) ?: return
+        singleListen(myNode.child("incomingRequests")) { applyIncomingRequestsSnap(ctx, it) }
+        singleListen(myNode.child("sentRequests")) { applySentRequestsSnap(it) }
+        singleListen(myNode.child("friends")) { snap ->
+            val freshUids = HashSet<String>()
+            for (ch in snap.children) {
+                val fUid = ch.key.orEmpty()
+                if (fUid.isNotBlank() && fUid != myUid) freshUids.add(fUid)
+            }
+            friendUids.clear()
+            friendUids.addAll(freshUids)
+            for (fUid in freshUids) observeFriendProfile(fUid)
+            scheduleUiNotify()
+        }
+    }
+
+    private fun postFriendRequestNotification(ctx: Context, req: FriendRequestItem) {
+        try {
+            ensureInviteNotificationChannel(ctx)
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("open_friend_zone", true)
+            }
+            val pi = PendingIntent.getActivity(
+                ctx,
+                (req.uid.hashCode() and 0x7FFF) + 400,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(ctx, INVITE_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION") Notification.Builder(ctx)
+            }
+            val n = builder
+                .setSmallIcon(R.drawable.ic_clock)
+                .setContentTitle("New Friend Request")
+                .setContentText("${req.name} (ID ${req.code}) wants to connect in Friend Zone")
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify((req.uid.hashCode() and 0x7FFF) + 8200, n)
+        } catch (_: Throwable) {}
+    }
+
     private fun attachRealtimeListeners(ctx: Context) {
         val myUid = resolveMyUid(ctx)
         if (listenersAttached && listenersUid == myUid) return
         val root = getRootRef() ?: return
+        detachRealtimeListeners()
         listenersAttached = true
         listenersUid = myUid
-        val myNode = child(child(root, "users"), myUid)
+        val myNode = root.child("users").child(myUid)
+        try { myNode.keepSynced(true) } catch (_: Throwable) {}
 
-        liveListen(child(myNode, "friends")) { snap ->
+        liveListen(myNode.child("friends")) { snap ->
             val freshUids = HashSet<String>()
-            snapChildren(snap)?.forEach { ch ->
-                val fUid = snapKey(ch)
+            for (ch in snap.children) {
+                val fUid = ch.key.orEmpty()
                 if (fUid.isNotBlank() && fUid != myUid) freshUids.add(fUid)
             }
             friendUids.clear()
@@ -2070,59 +2154,33 @@ object NovaFriendZone {
                 if (oldKey !in freshUids) friendProfiles.remove(oldKey)
             }
             for (fUid in freshUids) {
+                incomingRequests.remove(fUid)
+                sentRequests.remove(fUid)
                 observeFriendProfile(fUid)
             }
             scheduleUiNotify()
         }
 
-        liveListen(child(myNode, "incomingRequests")) { snap ->
-            incomingRequests.clear()
-            snapChildren(snap)?.forEach { ch ->
-                val map = snapValue(ch) as? Map<*, *> ?: return@forEach
-                val fromUid = map["uid"]?.toString()?.takeIf { it.isNotBlank() } ?: snapKey(ch)
-                if (fromUid.isNotBlank() && !blockedUsers.containsKey(fromUid)) {
-                    incomingRequests[fromUid] = FriendRequestItem(
-                        uid = fromUid,
-                        code = map["code"]?.toString().orEmpty(),
-                        name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Listener",
-                        photoUrl = map["photoUrl"]?.toString().orEmpty(),
-                        ts = (map["ts"] as? Number)?.toLong() ?: 0L
-                    )
-                }
-            }
-            scheduleUiNotify()
+        liveListen(myNode.child("incomingRequests")) { snap ->
+            applyIncomingRequestsSnap(ctx, snap)
         }
 
-        liveListen(child(myNode, "sentRequests")) { snap ->
-            sentRequests.clear()
-            snapChildren(snap)?.forEach { ch ->
-                val map = snapValue(ch) as? Map<*, *> ?: return@forEach
-                val toUid = map["uid"]?.toString()?.takeIf { it.isNotBlank() } ?: snapKey(ch)
-                if (toUid.isNotBlank()) {
-                    sentRequests[toUid] = FriendRequestItem(
-                        uid = toUid,
-                        code = map["code"]?.toString().orEmpty(),
-                        name = map["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Listener",
-                        photoUrl = map["photoUrl"]?.toString().orEmpty(),
-                        ts = (map["ts"] as? Number)?.toLong() ?: 0L
-                    )
-                }
-            }
-            scheduleUiNotify()
+        liveListen(myNode.child("sentRequests")) { snap ->
+            applySentRequestsSnap(snap)
         }
 
-        liveListen(child(myNode, "roomInvites")) { snap ->
+        liveListen(myNode.child("roomInvites")) { snap ->
             val now = System.currentTimeMillis()
             roomInvites.clear()
-            snapChildren(snap)?.forEach { ch ->
-                val map = snapValue(ch) as? Map<*, *> ?: return@forEach
-                val invId = map["id"]?.toString()?.takeIf { it.isNotBlank() } ?: snapKey(ch)
+            for (ch in snap.children) {
+                val map = ch.value as? Map<*, *> ?: continue
+                val invId = map["id"]?.toString()?.takeIf { it.isNotBlank() } ?: ch.key.orEmpty()
                 val ts = (map["ts"] as? Number)?.toLong() ?: 0L
                 val rCode = map["roomCode"]?.toString().orEmpty()
-                if (invId.isBlank() || rCode.isBlank()) return@forEach
+                if (invId.isBlank() || rCode.isBlank()) continue
                 if (ts > 0L && (now - ts) > 30L * 60_000L) {
-                    removeVal(child(child(myNode, "roomInvites"), invId))
-                    return@forEach
+                    myNode.child("roomInvites").child(invId).removeValue()
+                    continue
                 }
                 val item = RoomInviteItem(
                     id = invId,
@@ -2141,16 +2199,16 @@ object NovaFriendZone {
             scheduleUiNotify()
         }
 
-        liveListen(child(myNode, "blockedUsers")) { snap ->
+        liveListen(myNode.child("blockedUsers")) { snap ->
             blockedUsers.clear()
-            snapChildren(snap)?.forEach { ch ->
-                val bUid = snapKey(ch)
-                val map = snapValue(ch) as? Map<*, *>
+            for (ch in snap.children) {
+                val bUid = ch.key.orEmpty()
+                val map = ch.value as? Map<*, *>
                 if (bUid.isNotBlank()) {
                     blockedUsers[bUid] = BlockedUserItem(
                         uid = bUid,
                         code = map?.get("code")?.toString().orEmpty(),
-                        name = map?.get("name")?.toString()?.takeIf { it.isNotBlank() } ?: "User",
+                        name = map?.get("name"]?.toString()?.takeIf { it.isNotBlank() } ?: "User",
                         ts = (map?.get("ts") as? Number)?.toLong() ?: 0L
                     )
                     incomingRequests.remove(bUid)
@@ -2163,9 +2221,9 @@ object NovaFriendZone {
     private fun observeFriendProfile(friendUid: String) {
         if (!observedFriendProfiles.add(friendUid)) return
         val root = getRootRef() ?: return
-        val pRef = child(child(child(root, "users"), friendUid), "profile")
+        val pRef = root.child("users").child(friendUid).child("profile")
         liveListen(pRef) { snap ->
-            val map = snapValue(snap) as? Map<*, *> ?: return@liveListen
+            val map = snap.value as? Map<*, *> ?: return@liveListen
             friendProfiles[friendUid] = parseProfile(friendUid, map)
             scheduleUiNotify()
         }
@@ -2173,28 +2231,30 @@ object NovaFriendZone {
 
     private fun fetchFriendProfileOnce(friendUid: String) {
         val root = getRootRef() ?: return
-        val pRef = child(child(child(root, "users"), friendUid), "profile")
-        singleListen(pRef) { snap ->
-            val map = snapValue(snap) as? Map<*, *> ?: return@singleListen
+        singleListen(root.child("users").child(friendUid).child("profile")) { snap ->
+            val map = snap.value as? Map<*, *> ?: return@singleListen
             friendProfiles[friendUid] = parseProfile(friendUid, map)
             scheduleUiNotify()
         }
     }
 
-    // ================= SEARCH USERS DIRECTORY (BY 5-DIGIT ID OR NAME, TTL CACHED!) =================
+    // ================= FAST LIVE USER SEARCH (BY 5-DIGIT ID OR NAME) =================
 
     private fun filterProfiles(list: List<FriendProfile>, rawQuery: String, myUid: String): List<FriendProfile> {
         val q = rawQuery.trim().lowercase(Locale.ENGLISH)
-        val qDigits = q.filter { it.isDigit() }
         if (q.isEmpty()) return emptyList()
+        val qDigits = q.filter { it.isDigit() }
         return list.filter { p ->
-            p.name.lowercase(Locale.ENGLISH).contains(q) ||
-                (qDigits.isNotEmpty() && p.friendCode.contains(qDigits)) ||
-                p.friendCode.lowercase(Locale.ENGLISH).contains(q)
+            !blockedUsers.containsKey(p.uid) && (
+                p.name.lowercase(Locale.ENGLISH).contains(q) ||
+                    (qDigits.isNotEmpty() && p.friendCode.contains(qDigits)) ||
+                    p.uid.lowercase(Locale.ENGLISH).contains(q)
+                )
         }.sortedWith(
             compareByDescending<FriendProfile> { it.friendCode == qDigits && qDigits.length == 5 }
-                .thenByDescending { it.uid != myUid }
-                .thenByDescending { it.isActivelyListening() }
+                .thenByDescending { it.name.equals(q, ignoreCase = true) }
+                .thenByDescending { it.name.lowercase(Locale.ENGLISH).startsWith(q) }
+                .thenBy { it.uid == myUid }
                 .thenByDescending { it.isRecentlyOnline() }
                 .thenBy { it.name.lowercase(Locale.ENGLISH) }
         ).take(20)
@@ -2220,7 +2280,6 @@ object NovaFriendZone {
         val digitsOnly = q.filter { it.isDigit() }
         val isExactCode = digitsOnly.length == 5 && q.all { it.isDigit() }
 
-        // Fast path: cached directory hit (unless forceRefresh or exact 5-digit lookup miss!)
         val cacheValid = !forceRefresh && directoryCache.isNotEmpty() &&
             (System.currentTimeMillis() - directoryCacheTs) < DIRECTORY_CACHE_TTL_MS
         if (cacheValid) {
@@ -2231,70 +2290,66 @@ object NovaFriendZone {
             }
         }
 
-        ioExec.execute {
-            if (isExactCode) {
-                // Instant O(1) lookup via /codes/{code}
+        if (isExactCode) {
+            singleListen(
+                root.child("codes").child(digitsOnly),
+                onError = { mainHandler.post { onResult(emptyList(), "Could not search right now") } }
+            ) { snap ->
+                val targetUid = snap.value?.toString().orEmpty()
+                if (targetUid.isBlank()) {
+                    fetchDirectoryAndFilter(root, q, myUid, onResult)
+                    return@singleListen
+                }
                 singleListen(
-                    child(child(root, "codes"), digitsOnly),
-                    onError = { mainHandler.post { onResult(emptyList(), "Could not search right now") } }
-                ) { snap ->
-                    val targetUid = snapValue(snap)?.toString().orEmpty()
-                    if (targetUid.isBlank()) {
-                        // Fall back to full directory scan in case code node was not indexed
-                        fetchDirectoryAndFilter(root, q, myUid, onResult)
-                        return@singleListen
-                    }
-                    singleListen(
-                        child(child(child(root, "users"), targetUid), "profile"),
-                        onError = { mainHandler.post { onResult(emptyList(), "Could not load profile") } }
-                    ) { pSnap ->
-                        val pMap = snapValue(pSnap) as? Map<*, *>
-                        if (pMap != null) {
-                            val prof = parseProfile(targetUid, pMap)
-                            mainHandler.post { onResult(listOf(prof), null) }
-                        } else {
-                            val placeholder = FriendProfile(
-                                uid = targetUid,
-                                friendCode = digitsOnly,
-                                name = "Listener #$digitsOnly",
-                                photoUrl = "",
-                                primaryLang = "Hindi",
-                                mood = "Romantic",
-                                topArtists = "",
-                                nowPlayingId = "",
-                                nowPlayingTitle = "",
-                                nowPlayingArtist = "",
-                                nowPlayingArt = "",
-                                isPlaying = false,
-                                roomCode = "",
-                                roomName = "",
-                                lastSeenMs = 0L
-                            )
-                            mainHandler.post { onResult(listOf(placeholder), null) }
-                        }
+                    root.child("users").child(targetUid).child("profile"),
+                    onError = { mainHandler.post { onResult(emptyList(), "Could not load profile") } }
+                ) { pSnap ->
+                    val pMap = pSnap.value as? Map<*, *>
+                    if (pMap != null) {
+                        val prof = parseProfile(targetUid, pMap)
+                        mainHandler.post { onResult(listOf(prof), null) }
+                    } else {
+                        val placeholder = FriendProfile(
+                            uid = targetUid,
+                            friendCode = digitsOnly,
+                            name = "Listener #$digitsOnly",
+                            photoUrl = "",
+                            primaryLang = "Hindi",
+                            mood = "Romantic",
+                            topArtists = "",
+                            nowPlayingId = "",
+                            nowPlayingTitle = "",
+                            nowPlayingArtist = "",
+                            nowPlayingArt = "",
+                            isPlaying = false,
+                            roomCode = "",
+                            roomName = "",
+                            lastSeenMs = 0L
+                        )
+                        mainHandler.post { onResult(listOf(placeholder), null) }
                     }
                 }
-            } else {
-                fetchDirectoryAndFilter(root, q, myUid, onResult)
             }
+        } else {
+            fetchDirectoryAndFilter(root, q, myUid, onResult)
         }
     }
 
     private fun fetchDirectoryAndFilter(
-        root: Any,
+        root: DatabaseReference,
         q: String,
         myUid: String,
         onResult: (List<FriendProfile>, String?) -> Unit
     ) {
         singleListen(
-            child(root, "users"),
+            root.child("users"),
             onError = { mainHandler.post { onResult(emptyList(), "Could not load users list") } }
         ) { snap ->
             val fresh = ArrayList<FriendProfile>()
-            snapChildren(snap)?.forEach { userNode ->
-                val uid = snapKey(userNode)
-                val uMap = snapValue(userNode) as? Map<*, *> ?: return@forEach
-                val pMap = uMap["profile"] as? Map<*, *> ?: return@forEach
+            for (userNode in snap.children) {
+                val uid = userNode.key.orEmpty()
+                val uMap = userNode.value as? Map<*, *> ?: continue
+                val pMap = uMap["profile"] as? Map<*, *> ?: continue
                 if (uid.isNotBlank()) fresh.add(parseProfile(uid, pMap))
             }
             directoryCache = fresh
@@ -2304,11 +2359,12 @@ object NovaFriendZone {
         }
     }
 
-    // ================= FRIEND ACTIONS =================
+    // ================= FRIEND ACTIONS (ATOMIC RTDB WRITES + REAL SUCCESS/FAILURE CALLBACKS) =================
 
     fun sendFriendRequestToProfile(ctx: Context, target: FriendProfile, onDone: (Boolean, String) -> Unit) {
-        val myUid = resolveMyUid(ctx)
-        val myCode = getMyFriendCode(ctx)
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myCode = getMyFriendCode(app)
         if (target.uid == myUid || (target.friendCode.isNotBlank() && target.friendCode == myCode)) {
             onDone(false, "That is your own User ID")
             return
@@ -2321,6 +2377,11 @@ object NovaFriendZone {
             onDone(false, "Already in your Friend Zone")
             return
         }
+        val existingIncoming = incomingRequests[target.uid]
+        if (existingIncoming != null) {
+            acceptFriendRequest(app, existingIncoming) { msg -> onDone(true, msg) }
+            return
+        }
         if (sentRequests.containsKey(target.uid)) {
             onDone(false, "Request already pending")
             return
@@ -2330,29 +2391,59 @@ object NovaFriendZone {
             onDone(false, "Network unavailable")
             return
         }
-        val now = System.currentTimeMillis()
-        val myReqPayload = HashMap<String, Any>().apply {
-            put("uid", myUid)
-            put("code", myCode)
-            put("name", resolveMyName(ctx))
-            put("photoUrl", resolveMyPhotoUrl(ctx))
-            put("ts", now)
+
+        pushMyProfileAndPresence(app)
+        if (!listenersAttached || listenersUid != myUid) attachRealtimeListeners(app)
+
+        fun dispatchAtomicWrite(resolvedTargetUid: String) {
+            if (resolvedTargetUid.isBlank() || resolvedTargetUid == myUid) {
+                mainHandler.post { onDone(false, "Invalid target user") }
+                return
+            }
+            val now = System.currentTimeMillis()
+            val myReqPayload = HashMap<String, Any>().apply {
+                put("uid", myUid)
+                put("code", myCode)
+                put("name", resolveMyName(app))
+                put("photoUrl", resolveMyPhotoUrl(app))
+                put("ts", now)
+            }
+            val sentPayload = HashMap<String, Any>().apply {
+                put("uid", resolvedTargetUid)
+                put("code", target.friendCode)
+                put("name", target.name)
+                put("photoUrl", target.photoUrl)
+                put("ts", now)
+            }
+            sentRequests[resolvedTargetUid] = FriendRequestItem(resolvedTargetUid, target.friendCode, target.name, target.photoUrl, now)
+            scheduleUiNotify()
+
+            val atomicUpdates = hashMapOf<String, Any>(
+                "users/$resolvedTargetUid/incomingRequests/$myUid" to myReqPayload,
+                "users/$myUid/sentRequests/$resolvedTargetUid" to sentPayload
+            )
+            root.updateChildren(atomicUpdates)
+                .addOnSuccessListener {
+                    mainHandler.post { onDone(true, "Friend request sent to ${target.name}!") }
+                }
+                .addOnFailureListener { err ->
+                    sentRequests.remove(resolvedTargetUid)
+                    scheduleUiNotify()
+                    mainHandler.post { onDone(false, "Request failed: ${err.message ?: "Check internet / DB rules"}") }
+                }
         }
-        val sentPayload = HashMap<String, Any>().apply {
-            put("uid", target.uid)
-            put("code", target.friendCode)
-            put("name", target.name)
-            put("photoUrl", target.photoUrl)
-            put("ts", now)
-        }
-        // Optimistic local insert -> instant UI feedback, zero duplicate taps!
-        sentRequests[target.uid] = FriendRequestItem(target.uid, target.friendCode, target.name, target.photoUrl, now)
-        scheduleUiNotify()
-        ioExec.execute {
-            val usersRef = child(root, "users")
-            setVal(child(child(child(usersRef, target.uid), "incomingRequests"), myUid), myReqPayload)
-            setVal(child(child(child(usersRef, myUid), "sentRequests"), target.uid), sentPayload)
-            mainHandler.post { onDone(true, "Request sent to ${target.name}") }
+
+        val cleanCode = target.friendCode.filter { it.isDigit() }
+        if (cleanCode.length == 5) {
+            singleListen(
+                root.child("codes").child(cleanCode),
+                onError = { dispatchAtomicWrite(target.uid) }
+            ) { snap ->
+                val canonical = snap.value?.toString()?.takeIf { it.isNotBlank() } ?: target.uid
+                dispatchAtomicWrite(canonical)
+            }
+        } else {
+            dispatchAtomicWrite(target.uid)
         }
     }
 
@@ -2376,15 +2467,28 @@ object NovaFriendZone {
     fun acceptFriendRequest(ctx: Context, req: FriendRequestItem, onDone: (String) -> Unit) {
         val root = getRootRef() ?: return
         val myUid = resolveMyUid(ctx)
-        ioExec.execute {
-            val usersRef = child(root, "users")
-            setVal(child(child(child(usersRef, myUid), "friends"), req.uid), true)
-            setVal(child(child(child(usersRef, req.uid), "friends"), myUid), true)
-            removeVal(child(child(child(usersRef, myUid), "incomingRequests"), req.uid))
-            removeVal(child(child(child(usersRef, req.uid), "sentRequests"), myUid))
-            observeFriendProfile(req.uid)
-            mainHandler.post { onDone("${req.name} added to Friend Zone") }
-        }
+        incomingRequests.remove(req.uid)
+        sentRequests.remove(req.uid)
+        friendUids.add(req.uid)
+        scheduleUiNotify()
+
+        val updates = hashMapOf<String, Any?>(
+            "users/$myUid/friends/${req.uid}" to true,
+            "users/${req.uid}/friends/$myUid" to true,
+            "users/$myUid/incomingRequests/${req.uid}" to null,
+            "users/${req.uid}/sentRequests/$myUid" to null,
+            "users/$myUid/sentRequests/${req.uid}" to null,
+            "users/${req.uid}/incomingRequests/$myUid" to null
+        )
+        root.updateChildren(updates)
+            .addOnSuccessListener {
+                observeFriendProfile(req.uid)
+                fetchFriendProfileOnce(req.uid)
+                mainHandler.post { onDone("${req.name} added to Friend Zone!") }
+            }
+            .addOnFailureListener { err ->
+                mainHandler.post { onDone("Accept failed: ${err.message ?: "Network error"}") }
+            }
     }
 
     fun declineFriendRequest(ctx: Context, req: FriendRequestItem) {
@@ -2392,11 +2496,11 @@ object NovaFriendZone {
         val myUid = resolveMyUid(ctx)
         incomingRequests.remove(req.uid)
         scheduleUiNotify()
-        ioExec.execute {
-            val usersRef = child(root, "users")
-            removeVal(child(child(child(usersRef, myUid), "incomingRequests"), req.uid))
-            removeVal(child(child(child(usersRef, req.uid), "sentRequests"), myUid))
-        }
+        val updates = hashMapOf<String, Any?>(
+            "users/$myUid/incomingRequests/${req.uid}" to null,
+            "users/${req.uid}/sentRequests/$myUid" to null
+        )
+        root.updateChildren(updates)
     }
 
     fun cancelSentRequest(ctx: Context, req: FriendRequestItem) {
@@ -2404,11 +2508,11 @@ object NovaFriendZone {
         val myUid = resolveMyUid(ctx)
         sentRequests.remove(req.uid)
         scheduleUiNotify()
-        ioExec.execute {
-            val usersRef = child(root, "users")
-            removeVal(child(child(child(usersRef, myUid), "sentRequests"), req.uid))
-            removeVal(child(child(child(usersRef, req.uid), "incomingRequests"), myUid))
-        }
+        val updates = hashMapOf<String, Any?>(
+            "users/$myUid/sentRequests/${req.uid}" to null,
+            "users/${req.uid}/incomingRequests/$myUid" to null
+        )
+        root.updateChildren(updates)
     }
 
     fun removeFriend(ctx: Context, friendUid: String, onDone: () -> Unit) {
@@ -2417,12 +2521,11 @@ object NovaFriendZone {
         friendUids.remove(friendUid)
         friendProfiles.remove(friendUid)
         scheduleUiNotify()
-        ioExec.execute {
-            val usersRef = child(root, "users")
-            removeVal(child(child(child(usersRef, myUid), "friends"), friendUid))
-            removeVal(child(child(child(usersRef, friendUid), "friends"), myUid))
-            mainHandler.post { onDone() }
-        }
+        val updates = hashMapOf<String, Any?>(
+            "users/$myUid/friends/$friendUid" to null,
+            "users/$friendUid/friends/$myUid" to null
+        )
+        root.updateChildren(updates).addOnCompleteListener { mainHandler.post { onDone() } }
     }
 
     fun blockUser(ctx: Context, target: FriendProfile, onDone: () -> Unit) {
@@ -2435,23 +2538,22 @@ object NovaFriendZone {
         sentRequests.remove(target.uid)
         blockedUsers[target.uid] = BlockedUserItem(target.uid, target.friendCode, target.name, now)
         scheduleUiNotify()
-        ioExec.execute {
-            val usersRef = child(root, "users")
-            removeVal(child(child(child(usersRef, myUid), "friends"), target.uid))
-            removeVal(child(child(child(usersRef, target.uid), "friends"), myUid))
-            removeVal(child(child(child(usersRef, myUid), "incomingRequests"), target.uid))
-            removeVal(child(child(child(usersRef, target.uid), "sentRequests"), myUid))
-            removeVal(child(child(child(usersRef, myUid), "sentRequests"), target.uid))
-            removeVal(child(child(child(usersRef, target.uid), "incomingRequests"), myUid))
-            val payload = HashMap<String, Any>().apply {
-                put("uid", target.uid)
-                put("code", target.friendCode)
-                put("name", target.name)
-                put("ts", now)
-            }
-            setVal(child(child(child(usersRef, myUid), "blockedUsers"), target.uid), payload)
-            mainHandler.post { onDone() }
-        }
+        val payload = hashMapOf<String, Any>(
+            "uid" to target.uid,
+            "code" to target.friendCode,
+            "name" to target.name,
+            "ts" to now
+        )
+        val updates = hashMapOf<String, Any?>(
+            "users/$myUid/friends/${target.uid}" to null,
+            "users/${target.uid}/friends/$myUid" to null,
+            "users/$myUid/incomingRequests/${target.uid}" to null,
+            "users/$myUid/sentRequests/${target.uid}" to null,
+            "users/${target.uid}/sentRequests/$myUid" to null,
+            "users/${target.uid}/incomingRequests/$myUid" to null,
+            "users/$myUid/blockedUsers/${target.uid}" to payload
+        )
+        root.updateChildren(updates).addOnCompleteListener { mainHandler.post { onDone() } }
     }
 
     fun unblockUser(ctx: Context, targetUid: String, onDone: () -> Unit = {}) {
@@ -2459,11 +2561,9 @@ object NovaFriendZone {
         val myUid = resolveMyUid(ctx)
         blockedUsers.remove(targetUid)
         scheduleUiNotify()
-        ioExec.execute {
-            val usersRef = child(root, "users")
-            removeVal(child(child(child(usersRef, myUid), "blockedUsers"), targetUid))
-            mainHandler.post { onDone() }
-        }
+        root.child("users").child(myUid).child("blockedUsers").child(targetUid)
+            .removeValue()
+            .addOnCompleteListener { mainHandler.post { onDone() } }
     }
 
     fun dismissRoomInvite(ctx: Context, inviteId: String) {
@@ -4170,6 +4270,7 @@ object NovaFriendZone {
         }
 
         openAddFriendSheet = {
+            refreshNow(activity)
             renderSearchResultsInsideAddSheet()
             renderRequestsInsideAddSheet()
             addSheet.layoutParams = (addSheet.layoutParams as FrameLayout.LayoutParams).apply { height = addBaseH }
@@ -4608,6 +4709,64 @@ object NovaFriendZone {
             }
 
             invitesContainer.removeAllViews()
+            val pendingFriendReqs = incomingRequests.values.sortedByDescending { it.ts }
+            for (req in pendingFriendReqs) {
+                val rCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#2638BDF8"), Color.parseColor("#181A22"))
+                    ).apply {
+                        cornerRadius = dp(16).toFloat()
+                        setStroke(dp(1), Color.parseColor("#667DD3FC"))
+                    }
+                    setPadding(dp(11), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) }
+                }
+                val ivReq = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                loadAvatar(ivReq, req.photoUrl, req.uid)
+                val rCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                }
+                rCol.addView(TextView(activity).apply {
+                    text = "${req.name} sent a Friend Request"
+                    setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                rCol.addView(TextView(activity).apply {
+                    text = if (req.code.isNotBlank()) "ID • ${req.code}  •  Tap Accept to connect" else "Tap Accept to connect"
+                    setTextColor(SKY); textSize = 10.8f; maxLines = 1
+                })
+                val btnAccMain = TextView(activity).apply {
+                    text = "Accept"; setTextColor(Color.BLACK); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(GREEN) }
+                    setPadding(dp(11), dp(7), dp(11), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        acceptFriendRequest(activity, req) { msg ->
+                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                            renderMainFriendZone()
+                        }
+                    }
+                }
+                val btnDecMain = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#24EF4444")) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                        setImageDrawable(glyph("close", Color.parseColor("#FCA5A5")))
+                    })
+                    setOnClickListener {
+                        declineFriendRequest(activity, req)
+                        renderMainFriendZone()
+                    }
+                }
+                spring(btnAccMain, 0.90f)
+                rCard.addView(ivReq); rCard.addView(rCol); rCard.addView(btnAccMain); rCard.addView(btnDecMain)
+                invitesContainer.addView(rCard)
+            }
             val invList = roomInvites.values.sortedByDescending { it.ts }
             for (inv in invList) {
                 val card = LinearLayout(activity).apply {

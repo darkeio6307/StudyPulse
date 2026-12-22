@@ -10,6 +10,8 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -59,10 +61,14 @@ import com.bumptech.glide.Glide
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import android.view.animation.LinearInterpolator
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -385,6 +391,53 @@ object NovaAiAssistant {
                     canvas.drawLine(5f, 7.5f, 19f, 7.5f, stroke)
                     canvas.drawLine(5f, 12f, 15.5f, 12f, stroke)
                     canvas.drawLine(5f, 16.5f, 12f, 16.5f, stroke)
+                }
+                "external_link" -> {
+                    canvas.drawPath(Path().apply {
+                        moveTo(14.5f, 5f); lineTo(19f, 5f); lineTo(19f, 9.5f)
+                        moveTo(19f, 5f); lineTo(11f, 13f)
+                    }, stroke)
+                    canvas.drawPath(Path().apply {
+                        moveTo(18f, 13f); lineTo(18f, 18.2f)
+                        quadTo(18f, 19f, 17.2f, 19f); lineTo(5.8f, 19f)
+                        quadTo(5f, 19f, 5f, 18.2f); lineTo(5f, 6.8f)
+                        quadTo(5f, 6f, 5.8f, 6f); lineTo(11f, 6f)
+                    }, stroke)
+                }
+                "globe" -> {
+                    canvas.drawCircle(12f, 12f, 8.2f, stroke)
+                    canvas.drawOval(RectF(8.2f, 3.8f, 15.8f, 20.2f), stroke)
+                    canvas.drawLine(4.2f, 9.2f, 19.8f, 9.2f, stroke)
+                    canvas.drawLine(4.2f, 14.8f, 19.8f, 14.8f, stroke)
+                }
+                "grid" -> {
+                    canvas.drawRoundRect(RectF(4.8f, 4.8f, 10.6f, 10.6f), 1.8f, 1.8f, stroke)
+                    canvas.drawRoundRect(RectF(13.4f, 4.8f, 19.2f, 10.6f), 1.8f, 1.8f, stroke)
+                    canvas.drawRoundRect(RectF(4.8f, 13.4f, 10.6f, 19.2f), 1.8f, 1.8f, stroke)
+                    canvas.drawRoundRect(RectF(13.4f, 13.4f, 19.2f, 19.2f), 1.8f, 1.8f, stroke)
+                }
+                "clock_hud" -> {
+                    canvas.drawCircle(12f, 12.6f, 7.6f, stroke)
+                    canvas.drawLine(9.5f, 3.6f, 14.5f, 3.6f, stroke)
+                    canvas.drawLine(12f, 12.6f, 12f, 8.8f, stroke)
+                    canvas.drawLine(12f, 12.6f, 15.2f, 14.2f, stroke)
+                }
+                "verified_circle" -> {
+                    canvas.drawCircle(12f, 12f, 8.4f, stroke)
+                    canvas.drawPath(Path().apply { moveTo(8.2f, 12.2f); lineTo(10.8f, 14.8f); lineTo(15.8f, 9.4f) }, stroke)
+                }
+                "shield" -> {
+                    val sh = Path().apply {
+                        moveTo(12f, 3.2f)
+                        lineTo(18.8f, 5.8f)
+                        lineTo(18.8f, 11.4f)
+                        cubicTo(18.8f, 15.8f, 15.8f, 19.0f, 12f, 20.8f)
+                        cubicTo(8.2f, 19.0f, 5.2f, 15.8f, 5.2f, 11.4f)
+                        lineTo(5.2f, 5.8f)
+                        close()
+                    }
+                    canvas.drawPath(sh, stroke)
+                    canvas.drawPath(Path().apply { moveTo(9.0f, 12.1f); lineTo(11.1f, 14.2f); lineTo(15.3f, 9.8f) }, stroke)
                 }
             }
             canvas.restore()
@@ -804,7 +857,435 @@ object NovaAiAssistant {
         return keptLines.joinToString("\n").trim() to outBlocks
     }
 
-    // ================= MULTI-MODEL GROQ ROUTER & SYSTEM PROMPT =================
+    // ================= NOVA AI v4.0 REBUILT BRAIN: KNOWLEDGE BASE + INTENT ROUTER + GROQ ENGINE =================
+
+    private enum class UserLang { DEVANAGARI, HINGLISH, ENGLISH }
+
+    private enum class NovaIntent {
+        OWNER_DEVELOPER,
+        POLICY_PRIVACY_TERMS,
+        APP_INFO,
+        ACCOUNT_PROFILE,
+        PLANS_PRICING_QUOTA,
+        PLAYLISTS_VIEW,
+        EXAM_SCHEDULE,
+        CASUAL_GREETING,
+        LLM_FULL_BRAIN
+    }
+
+    private fun detectUserLanguage(raw: String): UserLang {
+        if (raw.any { it in '\u0900'..'\u097F' }) return UserLang.DEVANAGARI
+        val low = " " + raw.lowercase(Locale.ENGLISH).replace(Regex("""[^\p{L}\p{N}\s]"""), " ") + " "
+        val hinglishCues = listOf(
+            " kya ", " hai ", " hain ", " bhai ", " kaise ", " kaisa ", " kaisi ", " kaun ", " kisne ",
+            " mera ", " meri ", " mere ", " tera ", " teri ", " tere ", " tum ", " tumhara ", " mujhe ",
+            " bata ", " batao ", " kar ", " karo ", " nahi ", " nhi ", " wala ", " wali ", " wagera ",
+            " wagarah ", " chahiye ", " dena ", " dedo ", " sunao ", " chalao ", " bajao ", " kab ",
+            " kyu ", " kyon ", " sahi ", " accha ", " acha ", " mast ", " thik ", " theek ", " haal ",
+            " yaar ", " dost ", " kitna ", " kitni ", " kitne ", " abhi ", " yahan ", " sab ", " pura ",
+            " bhi ", " toh ", " bachi ", " bacha ", " dikhao ", " dikha ", " konsa ", " kaunsa ",
+            " shukriya ", " namaste ", " salam ", " bana ", " banaya ", " malik ", " bare ", " baare ",
+            " mein ", " me ", " pe ", " par ", " ke ", " ki ", " ka ", " ko ", " se ", " ho ", " hun ", " hoon "
+        )
+        val strongHinglish = listOf(
+            " kya ", " hai ", " hain ", " bhai ", " kaise ", " kaisa ", " kaun ", " kisne ",
+            " mera ", " meri ", " tera ", " teri ", " tumhara ", " mujhe ", " bata ", " batao ",
+            " nahi ", " nhi ", " wagera ", " chahiye ", " sunao ", " chalao ", " bajao ", " kab ",
+            " kyu ", " kyon ", " accha ", " acha ", " mast ", " thik ", " theek ", " haal ",
+            " yaar ", " dost ", " kitna ", " kitni ", " kitne ", " dikhao ", " konsa ", " kaunsa ",
+            " shukriya ", " namaste ", " banaya ", " malik ", " baare ", " bachi ", " bacha ", " hoon ", " hun "
+        )
+        if (strongHinglish.any { low.contains(it) }) return UserLang.HINGLISH
+        val cueHits = hinglishCues.count { low.contains(it) }
+        return if (cueHits >= 2) UserLang.HINGLISH else UserLang.ENGLISH
+    }
+
+    private fun buildAuthoritativeNovaPulseKnowledgeBlock(): String = """
+=== AUTHORITATIVE NOVAPULSE ENCYCLOPEDIA (100% OFFICIAL TRUTH — NEVER CONTRADICT!) ===
+1. IDENTITY & OWNERSHIP:
+   - App Name: NovaPulse (Android package: com.darkeio.studypulse, Platform: Android 8.0+, 144Hz Ready, Free · Zero Ads).
+   - Founder, Owner & Lead Developer: Mohammad Arshad (@Dark_eio), independent developer from Uttar Pradesh, India.
+   - Official Website: https://getnovapulse.vercel.app
+   - UP Board Quiz Arena: https://getnovapulse.vercel.app/quiz.html
+   - Premium UPI Checkout: https://getnovapulse.vercel.app/novamusic-premium.html
+   - NEVER claim "I don't have an owner", "just a team of developers", "made by OpenAI/Meta/Groq", or "no owner". Nova AI is built into NovaPulse by Mohammad Arshad (@Dark_eio).
+
+2. CORE MODULES & FEATURES:
+   - NovaMusic Studio: Ad-free online streaming + offline local MP3 player, Smart Taste Engine, AI Lyrics Search (Genius + LRCLIB + Web + AI), Custom Playlists, 24H Music Stories, Friend Zone (5-digit UID, live listening, Local-First Private Chat with @NovaAI mentions), Live Synced Music Rooms, Quick Share Sheet (WhatsApp/Telegram/Instagram/Nova AI/Copy Link).
+   - PYQ & Study Hub: UP Board Class 12 PYQ PDFs (year & subject organized), Native HD PDF Reader with per-PDF study timer, Class 12 Formula Bank, Rough Scratchpad, UP Board Quiz Arena, Exam Schedule & Past Schedules Archive.
+   - 36 Glass Widgets (100% FREE FOREVER): Clocks, Dynamic Island, Google Search Dock, Weather, Exam Countdown, Motion Polaroid Widget (Photo/GIF/Video), Color Wheel & Custom Watermark — ALL 36 widgets are completely FREE.
+   - Focus & HUD: Floating Pill Overlay (study/music HUD over apps), 24H Live Exam Alerts, Satellite Weather & AQI, Night Shield.
+
+3. NOVAMUSIC LIFETIME PLANS & EXACT PRICING (ONE-TIME PAYMENT — ZERO MONTHLY RECURRING!):
+   - Free (₹0): 96 kbps SD audio, 1 Music Story/day, offline downloads locked, ALL 36 widgets & Study/PYQ features 100% FREE.
+   - Nova Lite (₹49 Lifetime): 160 kbps High audio, 5 offline downloads/week, 2 Stories/day, Blue Verified badge.
+   - Nova Plus (₹99 Lifetime): 320 kbps HD audio, 15 offline downloads/week, 3 Stories/day, Edit Profile (Name & Photo), Blue Verified badge.
+   - Nova Pro (₹499 Lifetime): 320 kbps HD audio, 35 offline downloads/week, 4 Stories/day, Friend Zone + Join Live Rooms + Special Profile Tags, Gold Verified badge.
+   - Nova Ultra (₹9,999 Lifetime): 320 kbps Ultra HD + Studio FX, UNLIMITED offline downloads, 5 Stories/day, Host/Create/Lock Live Rooms + Exclusive Rare/Custom Tags, Red Verified badge.
+   - Weekly download quotas reset every Monday. Daily story quotas reset at midnight.
+
+4. PRIVACY POLICY, DATA SAFETY & TERMS OF USE:
+   - Zero Ads & Zero Data Selling: NovaPulse has ZERO third-party ads and NEVER sells or rents user data.
+   - Local-First Private Friend Chat: Direct 1-on-1 friend messages are stored ONLY on the user's phone (local storage). Messages pass briefly through an ephemeral Firebase delivery bridge and are immediately deleted from Firebase the instant they are delivered — ZERO cloud chat history!
+   - Per-Account Isolation: Switching Google accounts keeps Nova AI chats, playlists, likes, and friend data strictly isolated per UID.
+   - Cloud Data Stored (Minimal & Functional): Google Sign-In identity (name/email/photo), 5-digit Friend UID & live presence, Premium plan & Lifafa gift receipts, shared songs/playlists/24H stories, Live Rooms state, and cloud PYQs/notices.
+   - Permissions Used Transparently: Notifications (exam alerts, payment approvals, room invites), Storage/Media (reading user's PDFs/MP3s & saving offline songs to Music/NovaPulse), Display Over Apps (optional Floating Pill HUD), Usage Access (optional local study timer tracking), Location (optional live weather, IP fallback works without GPS).
+   - Payments & Terms: Payments are manual UPI transfers verified via 12-digit UTR by Admin; once approved, lifetime plan + animated Golden Lifafa activates immediately. Users can Unfriend or Block anyone anytime in Friend Zone. Educational PYQs & notes are strictly for personal study preparation.
+""".trimIndent()
+
+    private fun classifyNovaIntent(rawMsg: String, attachedTrack: NovaTrack?): NovaIntent {
+        val clean = rawMsg.trim()
+        val low = clean.lowercase(Locale.ENGLISH)
+        val norm = low.replace(Regex("""[^\p{L}\p{N}\s]"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val words = norm.split(" ").filter { it.isNotBlank() }
+        val wc = words.size
+
+        if (attachedTrack != null) return NovaIntent.LLM_FULL_BRAIN
+
+        // Reject deterministic shortcut if user is asking a multi-topic / study / song-play combined question
+        val asksPlaySong = Regex("""(?i)\b(play|chalao|bajao|sunao|song|gaana|gana|lyrics|lyric)\b""").containsMatchIn(norm)
+        val asksMathStudy = listOf(
+            "math", "physics", "chemistry", "formula", "derive", "derivation", "numerical",
+            "equation", "integral", "matrix", "vector", "theorem", "proof", "code", "kotlin", "python"
+        ).any { norm.contains(it) }
+
+        // 1. OWNER / DEVELOPER IDENTITY (HIGHEST PRIORITY — NEVER let LLM deny owner!)
+        val ownerPatterns = listOf(
+            "who is your owner", "your owner", "who owns you", "who owns novapulse", "who owns nova",
+            "who made you", "who created you", "who built you", "who built novapulse", "who made novapulse",
+            "your creator", "your developer", "who is developer", "developer info", "about developer",
+            "official developer", "owner info", "owner kaun", "malik kaun", "creator kaun", "developer kaun",
+            "tumhara owner", "tera owner", "tumhara malik", "tera malik", "kisne banaya", "banane wala",
+            "founder of novapulse", "novapulse owner", "novapulse developer", "novapulse founder",
+            "who is dark eio", "who is arshad", "mohammad arshad"
+        )
+        if (!asksMathStudy && !asksPlaySong && (ownerPatterns.any { norm.contains(it) } || norm == "owner" || norm == "developer" || norm == "creator" || norm == "founder")) {
+            if (wc <= 14) return NovaIntent.OWNER_DEVELOPER
+        }
+
+        // 2. PRIVACY POLICY, TERMS, DATA SAFETY, PERMISSIONS & REFUND POLICY
+        val policyPatterns = listOf(
+            "privacy policy", "privacy", "policy", "terms", "terms of service", "terms and conditions",
+            "data safety", "data safe", "data policy", "chat safe", "chat save", "cloud history",
+            "cloud me save", "kya data", "data leta", "secure hai", "safe hai", "refund policy",
+            "refund", "app rules", "community rules", "permissions", "permission kyu", "ads aate", "zero ads"
+        )
+        if (!asksMathStudy && !asksPlaySong && policyPatterns.any { norm.contains(it) } && wc <= 16) {
+            return NovaIntent.POLICY_PRIVACY_TERMS
+        }
+
+        // 3. APP INFO / FEATURES (Explicitly NEVER confused with User Account Info!)
+        val explicitlyNotAccount = norm.contains("not my account") || norm.contains("account nahi") || norm.contains("meri nahi")
+        val appInfoPatterns = listOf(
+            "app info", "about app", "about this app", "about novapulse", "novapulse info", "novapulse app",
+            "app details", "app features", "app specs", "app ke bare", "app ke baare", "is app ke",
+            "ye app kya", "novapulse kya hai", "novapulse features", "features of novapulse", "kya kya feature"
+        )
+        if (!asksMathStudy && !asksPlaySong && (explicitlyNotAccount || appInfoPatterns.any { norm.contains(it) }) && wc <= 14) {
+            return NovaIntent.APP_INFO
+        }
+
+        // 4. USER'S OWN ACCOUNT / PROFILE SUMMARY (Only when explicitly asking about themselves!)
+        val selfAccountPatterns = listOf(
+            "about me", "my account", "my profile", "my info", "my details", "my uid", "my id",
+            "meri info", "mera account", "mera profile", "meri details", "mera uid", "meri id", "mere bare", "mere baare"
+        )
+        if (!explicitlyNotAccount && !asksMathStudy && !asksPlaySong && selfAccountPatterns.any { norm.contains(it) } && wc <= 10) {
+            return NovaIntent.ACCOUNT_PROFILE
+        }
+
+        // 5. PLANS, PRICING & QUOTA (Downloads / Stories / Upgrade / Compare Plans)
+        val planPatterns = listOf(
+            "my plan", "mera plan", "active plan", "subscription", "all plans", "plan price", "plans price",
+            "pricing", "plan comparison", "compare plans", "premium plans", "kitne ka", "upgrade",
+            "story limit", "stories left", "kitni story", "story bachi", "download limit", "downloads left",
+            "kitne download", "download bacha", "nova lite", "nova plus", "nova pro", "nova ultra", "lifafa"
+        )
+        if (!asksMathStudy && !asksPlaySong && (planPatterns.any { norm.contains(it) } || norm == "plan" || norm == "plans" || norm == "premium") && wc <= 14) {
+            return NovaIntent.PLANS_PRICING_QUOTA
+        }
+
+        // 6. USER PLAYLISTS VIEW
+        val playlistViewPatterns = listOf(
+            "my playlist", "my playlists", "meri playlist", "mere playlists", "show playlist", "show playlists", "playlists dikhao"
+        )
+        if (!asksPlaySong && (playlistViewPatterns.any { norm.contains(it) } || norm == "playlists") && wc <= 8) {
+            return NovaIntent.PLAYLISTS_VIEW
+        }
+
+        // 7. LIVE EXAM SCHEDULE & COUNTDOWN
+        val examPatterns = listOf(
+            "exam date", "datesheet", "date sheet", "exam schedule", "exam kab", "next paper", "agla paper",
+            "pre board", "preboard", "board exam kab", "kitne din bache", "exam countdown", "mera exam"
+        )
+        if (!asksMathStudy && !asksPlaySong && examPatterns.any { norm.contains(it) } && wc <= 12) {
+            return NovaIntent.EXAM_SCHEDULE
+        }
+
+        // 8. SHORT CASUAL GREETINGS / ACKNOWLEDGMENTS (0ms warm dost reply, zero dumb echo!)
+        val exactGreetings = setOf(
+            "hi", "hii", "hiii", "hello", "hey", "heyy", "yo", "sup", "wassup", "namaste", "salam", "assalamualaikum",
+            "kaise ho", "kaise ho bhai", "tum kaise ho", "kya haal hai", "kya hal hai", "kaisa hai", "aur batao",
+            "good morning", "good afternoon", "good evening", "good night", "gm", "gn",
+            "thanks", "thank you", "thx", "shukriya", "dhanyawad", "ok", "okay", "okk", "thik hai", "theek hai", "nice", "mast", "awesome", "cool"
+        )
+        if (wc <= 4 && norm in exactGreetings) {
+            return NovaIntent.CASUAL_GREETING
+        }
+
+        return NovaIntent.LLM_FULL_BRAIN
+    }
+
+    private fun buildDeterministicIntentReply(appCtx: Context, intent: NovaIntent, rawMsg: String, lang: UserLang): NovaAiAssistantReply? {
+        val low = rawMsg.lowercase(Locale.ENGLISH)
+        val prefs = PrefsManager(appCtx)
+        val userName = try { WidgetRefreshHelper.resolveFullUserName(appCtx, prefs) } catch (_: Throwable) { "Dost" }
+        val uid5 = try { NovaFriendZone.getMyFriendCode(appCtx) } catch (_: Throwable) { "-----" }
+
+        return when (intent) {
+            NovaIntent.OWNER_DEVELOPER -> {
+                val reply = when (lang) {
+                    UserLang.DEVANAGARI -> "NovaPulse और मुझे **Mohammad Arshad (@Dark_eio)** ने बनाया है भाई—नीचे ऑफिशियल डेवलपर कार्ड देख ले!"
+                    UserLang.HINGLISH -> "NovaPulse aur mujhe **Mohammad Arshad (@Dark_eio)** ne banaya hai bhai—neeche official developer card dekh le!"
+                    UserLang.ENGLISH -> "NovaPulse & Nova AI are founded, built, and owned by **Mohammad Arshad (@Dark_eio)**."
+                }
+                NovaAiAssistantReply(
+                    replyText = reply,
+                    richBlocksJson = JSONArray().put(JSONObject().put("type", "developer_info")).toString(),
+                    routeReason = "Instant Identity"
+                )
+            }
+
+            NovaIntent.POLICY_PRIVACY_TERMS -> {
+                val asksChat = low.contains("chat") || low.contains("message") || low.contains("cloud")
+                val asksRefund = low.contains("refund") || low.contains("payment") || low.contains("upi") || low.contains("paisa")
+                val asksPerm = low.contains("permission")
+                val reply = when {
+                    asksChat -> when (lang) {
+                        UserLang.DEVANAGARI -> "तेरी Friend Chat **100% लोकल-फर्स्ट** है—मैसेज सिर्फ तेरे फोन में सेव होते हैं और डिलीवर होते ही Firebase ब्रिज से तुरंत डिलीट हो जाते हैं (ज़ीरो क्लाउड चैट हिस्ट्री)!"
+                        UserLang.HINGLISH -> "Teri Friend Chat **100% Local-First** hai bhai—messages sirf phone me save hote hain aur deliver hote hi Firebase bridge se turant delete ho jaate hain (zero cloud chat history)!"
+                        UserLang.ENGLISH -> "Your Friend Chat is **100% Local-First**—messages stay on your device and are immediately deleted from the ephemeral Firebase bridge right after delivery (zero cloud chat history)."
+                    }
+                    asksRefund -> when (lang) {
+                        UserLang.DEVANAGARI -> "NovaMusic प्लान्स **वन-टाइम Lifetime** हैं (कोई मंथली ऑटो-डेबिट नहीं)। 12-डिजिट UTR से Admin वेरिफिकेशन के बाद प्लान तुरंत एक्टिवेट होता है, और सभी 36 विजेट्स व स्टडी टूल्स हमेशा 100% फ्री हैं।"
+                        UserLang.HINGLISH -> "NovaMusic ke saare plans **one-time Lifetime** hain (koi monthly auto-debit nahi). 12-digit UTR verify hote hi plan + Golden Lifafa turant milta hai, aur saare 36 widgets + PYQ Hub hamesha 100% Free hain."
+                        UserLang.ENGLISH -> "All NovaMusic plans are **one-time Lifetime** memberships (zero recurring auto-debit) verified manually via 12-digit UPI UTR. All 36 widgets and Study/PYQ features remain 100% Free forever."
+                    }
+                    asksPerm -> when (lang) {
+                        UserLang.DEVANAGARI -> "NovaPulse सिर्फ ज़रूरी परमिशन ही लेता है—Storage (PDFs/MP3s), Overlay (वैकल्पिक Floating Pill), Notifications (एग्ज़ाम/पेमेंट अलर्ट) और Location (वैकल्पिक मौसम)।"
+                        UserLang.HINGLISH -> "NovaPulse sirf kaam ki permissions hi maangta hai—Storage (tere PDFs/MP3s ke liye), Overlay (optional Floating Pill), Notifications (Exam/Payment alerts), aur Location (optional Weather)."
+                        UserLang.ENGLISH -> "NovaPulse only requests functional permissions: Storage (local PDFs/MP3s), Overlay (optional Floating Pill), Notifications (Exam/Payment alerts), and optional Location for Weather."
+                    }
+                    else -> when (lang) {
+                        UserLang.DEVANAGARI -> "ये रही **NovaPulse की पूरी Privacy Policy और Terms**—ज़ीरो ऐड्स, लोकल-फर्स्ट प्राइवेट चैट और पूरी डेटा ट्रांसपेरेंसी!"
+                        UserLang.HINGLISH -> "Ye le bhai **NovaPulse ki puri Privacy Policy & Terms**—Zero Ads, Local-First Private Chat, aur full data safety ek card me!"
+                        UserLang.ENGLISH -> "Here's the complete **NovaPulse Privacy Policy & Terms of Use**—Zero Ads, Local-First Private Chat, and full data transparency."
+                    }
+                }
+                NovaAiAssistantReply(
+                    replyText = reply,
+                    richBlocksJson = JSONArray().put(JSONObject().put("type", "policy_info")).toString(),
+                    routeReason = "Instant Policy"
+                )
+            }
+
+            NovaIntent.APP_INFO -> {
+                val reply = when (lang) {
+                    UserLang.DEVANAGARI -> "ये रही **NovaPulse** ऐप की पूरी जानकारी—ज़ीरो-ऐड्स म्यूज़िक, क्लास 12 स्टडी हब और 36 ग्लास विजेट्स एक ही ऐप में!"
+                    UserLang.HINGLISH -> "Ye le bhai **NovaPulse** app ki puri info—Zero-Ads NovaMusic, Class 12 Study/PYQ Hub aur 36 Glass Widgets ek hi app me!"
+                    UserLang.ENGLISH -> "Here's the complete overview of **NovaPulse**—ad-free music, Class 12 PYQ & study tools, and 36 glass widgets in one 144Hz-ready app."
+                }
+                NovaAiAssistantReply(
+                    replyText = reply,
+                    richBlocksJson = JSONArray().put(JSONObject().put("type", "app_info")).toString(),
+                    routeReason = "Instant App Info"
+                )
+            }
+
+            NovaIntent.ACCOUNT_PROFILE -> {
+                val plan = NovaPremiumSystem.getMusicPlan(appCtx)
+                val planName = NovaPremiumSystem.getPlanDisplayName(plan)
+                val audioTag = NovaPremiumSystem.getAudioQualityShortTag(appCtx)
+                val dlLim = NovaPremiumSystem.getWeeklyDownloadLimit(plan)
+                val dlUsed = NovaPremiumSystem.getWeeklyDownloadsUsed(appCtx)
+                val dlVal = when {
+                    dlLim <= 0 -> "Locked (Lite+)"
+                    dlLim == Int.MAX_VALUE -> "Unlimited"
+                    else -> "${(dlLim - dlUsed).coerceAtLeast(0)} / $dlLim left"
+                }
+                val sUsed = NovaPremiumSystem.getStoriesPostedToday(appCtx)
+                val sLim = NovaPremiumSystem.getDailyStoryLimit(appCtx)
+                val lp = try { NovaSpotifyTasteEngine.getLanguageProfile(appCtx) } catch (_: Throwable) { null }
+                val tasteTxt = if (lp != null) "${lp.primaryLanguage}, ${NovaSpotifyTasteEngine.moodLabel(NovaSpotifyTasteEngine.getActiveMoodCode(appCtx))}" else "Hindi"
+
+                val kvItems = JSONArray().apply {
+                    put(JSONObject().put("k", "Name").put("v", userName))
+                    put(JSONObject().put("k", "5-Digit UID").put("v", uid5).put("pill", "blue"))
+                    put(JSONObject().put("k", "Active Plan").put("v", "$planName ($audioTag)").put("pill", if (plan == NovaPremiumSystem.TIER_FREE) "neutral" else "gold"))
+                    put(JSONObject().put("k", "Downloads Quota").put("v", dlVal).put("pill", if (dlLim > 0) "green" else "amber"))
+                    put(JSONObject().put("k", "Stories Today").put("v", "$sUsed / $sLim used").put("pill", "blue"))
+                    put(JSONObject().put("k", "Music Taste").put("v", tasteTxt).put("pill", "green"))
+                }
+                val blk = JSONArray().put(JSONObject().put("type", "kv").put("title", "Your Account Overview").put("items", kvItems))
+                val reply = when (lang) {
+                    UserLang.DEVANAGARI -> "ये रहा तेरे अकाउंट का लाइव स्नैपशॉट, **$userName**!"
+                    UserLang.HINGLISH -> "Ye le **$userName**, tere account ka live snapshot!"
+                    UserLang.ENGLISH -> "Hey **$userName**, here's your live account overview!"
+                }
+                NovaAiAssistantReply(replyText = reply, richBlocksJson = blk.toString(), routeReason = "Instant Account")
+            }
+
+            NovaIntent.PLANS_PRICING_QUOTA -> {
+                val plan = NovaPremiumSystem.getMusicPlan(appCtx)
+                val planName = NovaPremiumSystem.getPlanDisplayName(plan)
+                val sUsed = NovaPremiumSystem.getStoriesPostedToday(appCtx)
+                val sLim = NovaPremiumSystem.getDailyStoryLimit(appCtx)
+                val sLeft = (sLim - sUsed).coerceAtLeast(0)
+                val dlLim = NovaPremiumSystem.getWeeklyDownloadLimit(plan)
+                val dlUsed = NovaPremiumSystem.getWeeklyDownloadsUsed(appCtx)
+                val dlLeftTxt = when {
+                    dlLim <= 0 -> "Locked (Nova Lite ₹49 se unlock)"
+                    dlLim == Int.MAX_VALUE -> "Unlimited"
+                    else -> "${(dlLim - dlUsed).coerceAtLeast(0)}/$dlLim bache hain"
+                }
+
+                val blocks = JSONArray().put(JSONObject().put("type", "subscription"))
+                val wantsTable = listOf("all plans", "price", "pricing", "kitne ka", "compare", "lite", "plus", "pro", "ultra", "upgrade").any { low.contains(it) }
+                if (wantsTable) {
+                    blocks.put(JSONObject().apply {
+                        put("type", "table")
+                        put("title", "NovaMusic Lifetime Plans")
+                        put("pill", "gold:One-Time")
+                        put("headers", JSONArray(listOf("Plan", "Price", "Audio", "DL / Wk", "Stories")))
+                        put("rows", JSONArray().apply {
+                            put(JSONArray(listOf("Free", "₹0", "96k SD", "—", "1/day")))
+                            put(JSONArray(listOf("Lite", "₹49", "160k", "5", "2/day")))
+                            put(JSONArray(listOf("Plus", "₹99", "320k HD", "15", "3/day")))
+                            put(JSONArray(listOf("Pro", "₹499", "320k HD", "35", "4/day")))
+                            put(JSONArray(listOf("Ultra", "₹9,999", "Ultra HD", "Unlimited", "5/day")))
+                        })
+                    })
+                }
+                val reply = when {
+                    low.contains("story") || low.contains("stories") -> when (lang) {
+                        UserLang.DEVANAGARI -> "आज के लिए तेरी **$sLeft स्टोरी** बची हैं ($sUsed/$sLim उपयोग — **$planName**)।"
+                        UserLang.HINGLISH -> "Aaj ke liye teri **$sLeft stories** bachi hain ($sUsed/$sLim used — **$planName**)."
+                        UserLang.ENGLISH -> "You have **$sLeft stories remaining** today ($sUsed/$sLim used on **$planName**)."
+                    }
+                    low.contains("download") -> when (lang) {
+                        UserLang.DEVANAGARI -> "तेरा **$planName** प्लान एक्टिव है—इस हफ्ते का डाउनलोड कोटा: **$dlLeftTxt**।"
+                        UserLang.HINGLISH -> "Tera **$planName** plan active hai—is hafte ka download quota: **$dlLeftTxt**."
+                        UserLang.ENGLISH -> "Your **$planName** plan is active—weekly download quota: **$dlLeftTxt**."
+                    }
+                    else -> when (lang) {
+                        UserLang.DEVANAGARI -> "ये रहा तेरा एक्टिव **$planName** प्लान और सारे Lifetime प्लान्स का डिटेल—सभी 36 विजेट्स हमेशा 100% फ्री हैं!"
+                        UserLang.HINGLISH -> "Ye le tera active **$planName** plan aur live quota—yaad rakhna saare 36 widgets & Study Hub hamesha 100% Free hain!"
+                        UserLang.ENGLISH -> "Here's your active **$planName** membership and live quota—all 36 widgets & Study Hub tools are 100% Free forever."
+                    }
+                }
+                NovaAiAssistantReply(replyText = reply, action = "OPEN_PLANS", richBlocksJson = blocks.toString(), routeReason = "Instant Plans")
+            }
+
+            NovaIntent.PLAYLISTS_VIEW -> {
+                val pls = NovaSpotifyTasteEngine.getUserPlaylists(appCtx)
+                val reply = when (lang) {
+                    UserLang.DEVANAGARI -> if (pls.isEmpty()) "अभी कोई कस्टम प्लेलिस्ट नहीं बनी है—नीचे से तुरंत नई बना ले!" else "तेरी **${pls.size} प्लेलिस्ट्स** तैयार हैं—किसी पर भी टैप करके खोल ले!"
+                    UserLang.HINGLISH -> if (pls.isEmpty()) "Abhi koi custom playlist nahi bani hai—neeche button se turant bana le!" else "Ye rahi teri **${pls.size} playlists**—seedha view ya copy kar le!"
+                    UserLang.ENGLISH -> if (pls.isEmpty()) "You don't have any custom playlists yet—tap below to create your first one!" else "Here are your **${pls.size} playlists** ready to open or copy."
+                }
+                NovaAiAssistantReply(
+                    replyText = reply,
+                    action = "SHOW_PLAYLISTS",
+                    richBlocksJson = JSONArray().put(JSONObject().put("type", "playlists")).toString(),
+                    routeReason = "Instant Playlists"
+                )
+            }
+
+            NovaIntent.EXAM_SCHEDULE -> {
+                val cloudList = try { NovaCloudHub.getGlobalDateSheet() } catch (_: Throwable) { emptyList() }
+                val list = (if (cloudList.isNotEmpty()) cloudList else prefs.getExamSheetList()).sortedBy { it.dateMillis }
+                val now = System.currentTimeMillis()
+                val upcoming = list.filter { it.dateMillis > now }
+                val fmt = SimpleDateFormat("d MMM • h:mm a", Locale.ENGLISH)
+                val schedName = try {
+                    appCtx.getSharedPreferences("novapulse_exam_archive_v1", Context.MODE_PRIVATE)
+                        .getString("active_schedule_name", "Exam Schedule")?.takeIf { it.isNotBlank() } ?: "Exam Schedule"
+                } catch (_: Throwable) { "Exam Schedule" }
+
+                val blocks = JSONArray()
+                val reply = if (upcoming.isNotEmpty()) {
+                    val nextPaper = upcoming.first()
+                    val remMs = (nextPaper.dateMillis - now).coerceAtLeast(0L)
+                    val dLeft = remMs / (24L * 3_600_000L)
+                    val hLeft = (remMs % (24L * 3_600_000L)) / 3_600_000L
+                    val rows = JSONArray()
+                    for (p in upcoming.take(6)) {
+                        val pd = ((p.dateMillis - now).coerceAtLeast(0L) / (24L * 3_600_000L))
+                        rows.put(JSONArray(listOf(p.subject, fmt.format(Date(p.dateMillis)), "${pd}d left")))
+                    }
+                    blocks.put(JSONObject().apply {
+                        put("type", "table")
+                        put("title", schedName)
+                        put("pill", "blue:${upcoming.size} Left")
+                        put("headers", JSONArray(listOf("Subject", "Date & Time", "Left")))
+                        put("rows", rows)
+                    })
+                    when (lang) {
+                        UserLang.DEVANAGARI -> "तेरा अगला पेपर **${nextPaper.subject}** है (**${dLeft} दिन ${hLeft} घंटे** बचे हैं)—पूरा शेड्यूल नीचे है!"
+                        UserLang.HINGLISH -> "Tera agla paper **${nextPaper.subject}** hai (**${dLeft}d ${hLeft}h** bache hain)—pura $schedName neeche dekh le!"
+                        UserLang.ENGLISH -> "Your next paper is **${nextPaper.subject}** (**${dLeft}d ${hLeft}h left**)—full $schedName below."
+                    }
+                } else {
+                    val bDays = try { prefs.getDaysUntilExam() } catch (_: Throwable) { 0 }
+                    val bTitle = try { prefs.boardExamTitle } catch (_: Throwable) { "UP Board Class 12 Exam" }
+                    val bDate = try { prefs.getFormattedExamDate() } catch (_: Throwable) { "Feb 2027" }
+                    val kv = JSONArray().apply {
+                        put(JSONObject().put("k", "Target Exam").put("v", bTitle))
+                        put(JSONObject().put("k", "Target Date").put("v", bDate).put("pill", "blue"))
+                        put(JSONObject().put("k", "Countdown").put("v", "$bDays Days Left").put("pill", "gold"))
+                    }
+                    blocks.put(JSONObject().put("type", "kv").put("title", "Board Exam Countdown").put("items", kv))
+                    when (lang) {
+                        UserLang.DEVANAGARI -> "**$bTitle** के लिए अभी **$bDays दिन** बचे हैं ($bDate)!"
+                        UserLang.HINGLISH -> "**$bTitle** ke liye abhi **$bDays din** bache hain ($bDate)!"
+                        UserLang.ENGLISH -> "**$bDays days left** for **$bTitle** ($bDate)."
+                    }
+                }
+                NovaAiAssistantReply(replyText = reply, richBlocksJson = blocks.toString(), routeReason = "Instant Exam")
+            }
+
+            NovaIntent.CASUAL_GREETING -> {
+                val asksHow = listOf("kaise ho", "kya haal", "kya hal", "kaisa hai", "aur batao", "sup", "wassup").any { low.contains(it) }
+                val isThanks = listOf("thanks", "thank you", "thx", "shukriya", "dhanyawad").any { low.contains(it) }
+                val isOk = listOf("ok", "okay", "okk", "thik hai", "theek hai", "nice", "mast", "awesome", "cool").any { low.trim() == it }
+                val reply = when {
+                    asksHow -> when (lang) {
+                        UserLang.DEVANAGARI -> "मैं एकदम मस्त हूँ भाई! तू बता, आज क्या सीन है—कोई गाना सुनना है या पढ़ाई में मदद चाहिए?"
+                        UserLang.HINGLISH -> "Main ekdum mast hoon bhai! Tu bata, aaj kya scene hai—koi gaana sunna hai ya padhai me help chahiye?"
+                        UserLang.ENGLISH -> "Doing awesome! What's the vibe today—wanna play some music, check your schedule, or dive into study?"
+                    }
+                    isThanks -> when (lang) {
+                        UserLang.DEVANAGARI -> "अरे कोई बात नहीं भाई! जब भी ज़रूरत हो, सीधा मैसेज कर देना।"
+                        UserLang.HINGLISH -> "Arre koi baat nahi bhai! Jab bhi kaam ho, seedha bol dena."
+                        UserLang.ENGLISH -> "Anytime! Ping me whenever you need music, study help, or anything in NovaPulse."
+                    }
+                    isOk -> when (lang) {
+                        UserLang.DEVANAGARI -> "बढ़िया भाई! कुछ और चाहिए हो तो बता देना।"
+                        UserLang.HINGLISH -> "Badhiya bhai! Kuch aur chahiye ho to bata dena."
+                        UserLang.ENGLISH -> "Got it! Let me know whenever you want to do something next."
+                    }
+                    else -> when (lang) {
+                        UserLang.DEVANAGARI -> "हे **$userName**! बोल भाई, आज कौन सा गाना चलाऊँ या किस टॉपिक पर बात करनी है?"
+                        UserLang.HINGLISH -> "Hey **$userName**! Bol bhai, aaj kaunsa gaana chalau ya kis topic pe help chahiye?"
+                        UserLang.ENGLISH -> "Hey **$userName**! What can I help you with—music, study formulas, plans, or NovaPulse features?"
+                    }
+                }
+                NovaAiAssistantReply(replyText = reply, routeReason = "Instant Chat")
+            }
+
+            NovaIntent.LLM_FULL_BRAIN -> null
+        }
+    }
 
     private fun selectSmartGroqModelForTask(
         ep: NovaAiApiEndpoint,
@@ -822,8 +1303,8 @@ object NovaAiAssistant {
             "equation", "integral", "differentiation", "matrix", "vector", "theorem", "proof",
             "up board", "class 12", "ncert", "solve", "explain", "reaction", "mechanism", "table", "compare"
         ).any { low.contains(it) }
-        val isComplex = userMessage.length > 120 || isStudyMathScience ||
-            listOf("playlist", "recommend", "suggest", "similar", "mood", "vibe", "compare", "difference", "plan").any { low.contains(it) }
+        val isComplex = userMessage.length > 110 || isStudyMathScience ||
+            listOf("playlist", "recommend", "suggest", "similar", "mood", "vibe", "compare", "difference", "plan", "policy", "privacy").any { low.contains(it) }
 
         return when {
             isStudyMathScience -> "openai/gpt-oss-120b" to "Deep Study"
@@ -832,9 +1313,10 @@ object NovaAiAssistant {
         }
     }
 
-    private fun buildRichNovaAiSystemPrompt(appCtx: Context, attachedTrack: NovaTrack?): String {
+    private fun buildRichNovaAiSystemPrompt(appCtx: Context, attachedTrack: NovaTrack?, detectedLang: UserLang): String {
         val prefs = PrefsManager(appCtx)
         val userName = try { WidgetRefreshHelper.resolveFullUserName(appCtx, prefs) } catch (_: Throwable) { "Dost" }
+        val uid5 = try { NovaFriendZone.getMyFriendCode(appCtx) } catch (_: Throwable) { "-----" }
         val plan = try { NovaPremiumSystem.getMusicPlan(appCtx) } catch (_: Throwable) { "free" }
         val planName = try { NovaPremiumSystem.getPlanDisplayName(plan) } catch (_: Throwable) { "Free" }
         val audioTag = try { NovaPremiumSystem.getAudioQualityShortTag(appCtx) } catch (_: Throwable) { "SD 96k" }
@@ -846,7 +1328,7 @@ object NovaAiAssistant {
         val dlLimit = try { NovaPremiumSystem.getWeeklyDownloadLimit(plan) } catch (_: Throwable) { 0 }
         val dlUsed = try { NovaPremiumSystem.getWeeklyDownloadsUsed(appCtx) } catch (_: Throwable) { 0 }
         val dlExact = when {
-            dlLimit <= 0 -> "Locked (unlocks in Nova Lite+)"
+            dlLimit <= 0 -> "Locked (unlocks in Nova Lite ₹49+)"
             dlLimit == Int.MAX_VALUE -> "Unlimited (0 cap)"
             else -> "${(dlLimit - dlUsed).coerceAtLeast(0)} left this week ($dlUsed/$dlLimit used)"
         }
@@ -859,49 +1341,44 @@ object NovaAiAssistant {
             prefs.getRecentTracks().take(5).joinToString(" | ") { "${it.title} - ${it.artist}" }.ifBlank { "None" }
         } catch (_: Throwable) { "None" }
 
+        val langDirective = when (detectedLang) {
+            UserLang.DEVANAGARI -> "Reply 100% in natural conversational Devanagari Hindi (use friendly dost tone 'तू/तेरा/भाई', NEVER formal 'आप/आपके')."
+            UserLang.HINGLISH -> "Reply 100% in natural, warm, friend-like Roman Hinglish (use 'tu/tera/bhai', NEVER formal 'aap/aapke/aapki', NEVER switch to pure English!)."
+            UserLang.ENGLISH -> "Reply in natural, warm, concise English."
+        }
+
         return buildString {
-            append("You are Nova AI — an ultra-smart, warm, witty best-friend AI assistant inside NovaPulse & NovaMusic.\n")
-            append("=== CONVERSATION & LANGUAGE RULES (ZERO ROBOTIC / ZERO ECHO!) ===\n")
-            append("1. STRICT LANGUAGE MIRRORING: Match the user's exact language & script!\n")
-            append("   - Hinglish input ('kaise ho', 'tum kaise ho', 'kaisa song hai', 'guzarish song', 'mujhe math formula do') -> Reply 100% in natural, warm, friend-like Hinglish (NEVER reply in pure English or formal textbook Hindi!).\n")
-            append("   - Devanagari Hindi input -> Reply in natural conversational Devanagari Hindi.\n")
-            append("   - Pure English input -> Reply in natural friendly English.\n")
-            append("2. NEVER ECHO OR PARROT: If user asks 'kaise ho' or 'tum kaise ho', NEVER reply 'Kaise ho?' or 'Main hamesha ready hoon!'. Answer like a real human dost: e.g. 'Main ekdum mast hoon bhai! Tu bata, aaj kya mood hai — koi gaana sunna hai ya padhai?'\n")
-            append("3. BE SHARP & ACCURATE: Zero hallucination. Answer directly in sentence 1.\n\n")
-            append("=== LIVE USER CONTEXT (EXACT FACTS — NEVER CONTRADICT OR GUESS!) ===\n")
-            append("User Name: $userName\n")
-            append("Active Plan: $planName ($audioTag, Lifetime)\n")
-            append("Downloads Quota: $dlExact\n")
-            append("Stories Quota TODAY (EXACT): Used=$storyUsed, DailyLimit=$storyLimit, RemainingLeft=$storyLeft\n")
-            if (lp != null) append("Music Taste: Primary=${lp.primaryLanguage}, Mood=${NovaSpotifyTasteEngine.moodLabel(NovaSpotifyTasteEngine.getActiveMoodCode(appCtx))}\n")
-            append("User Custom Playlists: $plSummary\n")
-            append("Currently Playing Song: ${if (cur != null) "${cur.title} by ${cur.artist}" else "Nothing playing right now"}\n")
-            if (attachedTrack != null) append("Attached Song In Chat: ${attachedTrack.title} by ${attachedTrack.artist}\n")
+            append("You are Nova AI — the official, super-smart, warm best-friend AI built inside NovaPulse & NovaMusic by Mohammad Arshad (@Dark_eio).\n")
+            append("MANDATORY LANGUAGE DIRECTIVE: $langDirective\n\n")
+            append(buildAuthoritativeNovaPulseKnowledgeBlock())
+            append("\n\n=== CURRENT USER SNAPSHOT (REFERENCE ONLY — DO NOT DUMP ACCOUNT SUMMARY UNLESS USER ASKS ABOUT THEIR OWN ACCOUNT!) ===\n")
+            append("User Name: $userName | 5-Digit UID: $uid5\n")
+            append("Active Plan: $planName ($audioTag, Lifetime) | Downloads: $dlExact | Stories Today: $storyUsed/$storyLimit ($storyLeft remaining)\n")
+            if (lp != null) append("Music Taste: ${lp.primaryLanguage}, Mood: ${NovaSpotifyTasteEngine.moodLabel(NovaSpotifyTasteEngine.getActiveMoodCode(appCtx))}\n")
+            append("Custom Playlists: $plSummary\n")
+            append("Now Playing: ${if (cur != null) "${cur.title} by ${cur.artist}" else "Nothing playing"}\n")
+            if (attachedTrack != null) append("Attached Song Card: ${attachedTrack.title} by ${attachedTrack.artist}\n")
             append("Recent 5 Songs: $recentStr\n\n")
-            append("=== CRITICAL ACTION & FORMATTING RULES ===\n")
-            append("1. NEVER say 'song is not available in our streaming catalog' or mention Spotify/Apple/YouTube Music! The app searches the live catalog automatically.\n")
-            append("2. EXACT SONG MATCHING: When user asks for a specific song ('guzarish song', 'new guzarish', 'play tu hi yaar mera'), put THAT EXACT requested song in \"songs\":[{\"title\":\"Exact Song\",\"artist\":\"\"}] — NEVER substitute Currently Playing Song! Set \"action\":\"PLAY_SONG\" when they say play/chalao/bajao/sunao.\n")
-            append("3. LYRICS IDENTIFICATION: When user gives song lyrics to identify a song, identify the exact official Bollywood/Indian/English song title & singer in \"songs\" and set \"action\":\"RECOMMEND_SONGS\" (or \"PLAY_SONG\" if they asked to play it).\n")
-            append("4. SONG REVIEWS & INFO ('kaisa song hai', 'about this song', or attached song question): Reply in user's language (Hinglish if asked in Hinglish!) with a short 1-line punchy intro in \"reply\" AND a rich \"kv\" block (title: Song Title, items: Vibe, Vocals, Mood, Best For, Rating with pill 'gold') + a short \"card\" (style 'takeaway'). NEVER write plain raw bullets or raw *asterisks*!\n")
+            append("=== STRICT ACTION & RICH-CARD RULES ===\n")
+            append("1. NEVER confuse 'App Info' with 'User Account Info'! For App Info use block {\"type\":\"app_info\"}. For Owner/Developer use block {\"type\":\"developer_info\"}. For Privacy/Policy/Terms use block {\"type\":\"policy_info\"}.\n")
+            append("2. NEVER say 'song is not available in our streaming catalog' or mention Spotify/Apple/YouTube Music! The app searches the live catalog automatically.\n")
+            append("3. EXACT SONG MATCHING: When user asks for a specific song (Hindi, Punjabi, or English like 'Mood 24kGoldn'), put THAT EXACT requested song in \"songs\":[{\"title\":\"Exact Song\",\"artist\":\"Exact Artist\"}] — NEVER substitute Now Playing! Set \"action\":\"PLAY_SONG\" when they say play/chalao/bajao/sunao.\n")
+            append("4. SONG REVIEWS & INFO ('kaisa song hai', 'about this song', or attached song question): Give a punchy 1-line intro in \"reply\" + a rich \"kv\" block (Vibe, Vocals, Mood, Best For, Rating with pill 'gold') + a short \"card\" (style 'takeaway').\n")
             append("5. RECOMMENDATIONS: Return 3 to 5 mainstream hits in \"songs\" and set \"action\":\"RECOMMEND_SONGS\".\n")
             append("6. SHARE LINK: Set \"action\":\"SHARE_SONG\", \"target\":\"song title\", and ONE SHARE_SONG + ONE COPY_LINK button.\n")
-            append("7. PLANS / QUOTA: Set \"action\":\"OPEN_PLANS\" and report exact numbers (app auto-renders Subscription Card).\n")
-            append("8. PLAYLISTS: Set \"action\":\"SHOW_PLAYLISTS\" (app auto-renders Playlists Card).\n")
-            append("9. ULTRA-RICH FORMATTING & MATH: Casual greetings ('hi', 'kaise ho', 'thik hun') -> warm short reply with \"blocks\":[]. For math/physics/chemistry formulas, comparisons, study notes, song reviews, schedules, or code -> ALWAYS use rich native \"blocks\" + inline pills [[green:Active]] [[gold:Pro Tip]] [[blue:Formula]]. NEVER use \\( \\) or \\[ \\] delimiters — ALWAYS use \$...\$ for inline math and \$\$...\$\$ for display formulas!\n\n")
+            append("7. STUDY / MATH / PHYSICS / CHEMISTRY / CODE: Answer accurately step-by-step with native rich blocks (\"table\", \"kv\", \"card\", \"code\", \"timeline\") and inline pills [[green:Active]] [[gold:Pro Tip]] [[blue:Formula]]. Use \$...\$ for inline math and \$\$...\$\$ for display formulas (NEVER \\( \\) or \\[ \\]).\n\n")
             append("=== AVAILABLE RICH BLOCKS IN \"blocks\":[...] ===\n")
-            append("- Table: {\"type\":\"table\",\"title\":\"Plan Comparison\",\"pill\":\"green:Updated\",\"headers\":[\"Feature\",\"Basic\",\"Pro\"],\"rows\":[[\"AI Chat\",\"✓\",\"✓\"],[\"HD Audio\",\"-\",\"✓\"]]}\n")
-            append("- Key-Value Card: {\"type\":\"kv\",\"title\":\"Song Breakdown\",\"items\":[{\"k\":\"Vibe\",\"v\":\"Romantic & Peppy\",\"pill\":\"green\"},{\"k\":\"Vocals\",\"v\":\"Shreya Ghoshal & Arijit\"}]}\n")
-            append("- Stat Grid (2-3 cols): {\"type\":\"stats\",\"items\":[{\"value\":\"9.2/10\",\"label\":\"Vibe Score\",\"tone\":\"gold\"},{\"value\":\"Hit\",\"label\":\"Status\",\"tone\":\"green\"}]}\n")
-            append("- Feature Rows: {\"type\":\"rows\",\"title\":\"Highlights\",\"items\":[{\"title\":\"Hook\",\"sub\":\"Instant catchy melody\",\"pill\":\"green:Top\"}]}\n")
-            append("- Compare Cards: {\"type\":\"compare_cards\",\"items\":[{\"title\":\"OPTION A\",\"price\":\"Fast\",\"badge\":\"Basic\",\"sub\":\"Details\",\"highlight\":false},{\"title\":\"OPTION B\",\"price\":\"Best\",\"badge\":\"Pro\",\"sub\":\"Details\",\"highlight\":true}]}\n")
-            append("- Styled Card: {\"type\":\"card\",\"style\":\"info|success|warning|crimson|verdict|quote|takeaway|accent|emerald|frost\",\"pill\":\"blue:FORMULA\",\"title\":\"Hero Formula\",\"body\":\"\$\$A = (1/2) \\times b \\times h\$\$\",\"footerLeft\":\"CLASS 12\",\"footerRight\":\"VERIFIED\"}\n")
-            append("- Diff Card: {\"type\":\"diff\",\"before\":\"Old approach\",\"after\":\"Better approach\"}\n")
-            append("- Expandable Section: {\"type\":\"expandable\",\"title\":\"More Details\",\"body\":\"Extra notes...\"}\n")
-            append("- Timeline: {\"type\":\"timeline\",\"title\":\"Steps\",\"steps\":[{\"title\":\"Step 1\",\"sub\":\"Detail\"}],\"statusPill\":\"green:Done\"}\n")
-            append("- Code / Terminal: {\"type\":\"code\",\"lang\":\"KOTLIN\",\"code\":\"val x = 10\"} or {\"type\":\"terminal\",\"code\":\"> Done\"}\n\n")
+            append("- Special App Cards: {\"type\":\"app_info\"} | {\"type\":\"developer_info\"} | {\"type\":\"policy_info\"} | {\"type\":\"subscription\"} | {\"type\":\"playlists\"}\n")
+            append("- Table: {\"type\":\"table\",\"title\":\"Comparison\",\"pill\":\"green:Updated\",\"headers\":[\"Col1\",\"Col2\"],\"rows\":[[\"A\",\"B\"]]}\n")
+            append("- Key-Value Card: {\"type\":\"kv\",\"title\":\"Breakdown\",\"items\":[{\"k\":\"Key\",\"v\":\"Value\",\"pill\":\"green\"}]}\n")
+            append("- Stat Grid: {\"type\":\"stats\",\"items\":[{\"value\":\"9.5/10\",\"label\":\"Score\",\"tone\":\"gold\"}]}\n")
+            append("- Feature Rows: {\"type\":\"rows\",\"title\":\"Highlights\",\"items\":[{\"title\":\"Point\",\"sub\":\"Detail\",\"pill\":\"green:Top\"}]}\n")
+            append("- Compare Cards: {\"type\":\"compare_cards\",\"items\":[{\"title\":\"A\",\"price\":\"Fast\",\"badge\":\"Basic\",\"sub\":\"Info\",\"highlight\":false},{\"title\":\"B\",\"price\":\"Best\",\"badge\":\"Pro\",\"sub\":\"Info\",\"highlight\":true}]}\n")
+            append("- Styled Card: {\"type\":\"card\",\"style\":\"info|success|warning|crimson|verdict|quote|takeaway|accent|emerald|frost\",\"pill\":\"blue:FORMULA\",\"title\":\"Title\",\"body\":\"Text\",\"footerLeft\":\"LEFT\",\"footerRight\":\"RIGHT\"}\n")
+            append("- Diff / Expandable / Timeline / Code / Terminal: {\"type\":\"diff\",\"before\":\"...\",\"after\":\"...\"} | {\"type\":\"expandable\",\"title\":\"...\",\"body\":\"...\"} | {\"type\":\"timeline\",\"title\":\"...\",\"steps\":[{\"title\":\"...\",\"sub\":\"...\"}],\"statusPill\":\"green:Done\"} | {\"type\":\"code\",\"lang\":\"KOTLIN\",\"code\":\"...\"}\n\n")
             append("=== STRICT JSON OUTPUT FORMAT ===\n")
             append("Return ONLY valid JSON with these exact keys:\n")
-            append("{\"reply\":\"natural text matching user's exact language\",\"action\":\"NONE\",\"target\":\"\",\"buttons\":[],\"songs\":[],\"blocks\":[]}\n")
+            append("{\"reply\":\"natural text\",\"action\":\"NONE\",\"target\":\"\",\"buttons\":[],\"songs\":[],\"blocks\":[]}\n")
             append("Valid actions: NONE, RECOMMEND_SONGS, PLAY_SONG, ADD_QUEUE, SHARE_SONG, SHOW_PLAYLISTS, OPEN_PLAYLIST, OPEN_PLANS, OPEN_FRIENDS, OPEN_STORY.\n")
             append("Valid button types: VIEW_PLANS, SHARE_SONG, COPY_LINK, ADD_STORY, OPEN_PLAYLIST, OPEN_FRIENDS, EXPLAIN_MORE, SUMMARIZE.")
         }
@@ -916,6 +1393,17 @@ object NovaAiAssistant {
         val s = cleaned.indexOf('{')
         val e = cleaned.lastIndexOf('}')
         return if (s >= 0 && e > s) cleaned.substring(s, e + 1) else cleaned
+    }
+
+    private fun softenFormalHinglish(text: String): String {
+        return text
+            .replace(Regex("""(?i)\byahan aapke\b"""), "Ye le tere")
+            .replace(Regex("""(?i)\byahan aapki\b"""), "Ye le teri")
+            .replace(Regex("""(?i)\baapke\b"""), "tere")
+            .replace(Regex("""(?i)\baapki\b"""), "teri")
+            .replace(Regex("""(?i)\baapka\b"""), "tera")
+            .replace(Regex("""(?i)\baapko\b"""), "tujhe")
+            .replace(Regex("""(?i)\baap\b"""), "tu")
     }
 
     /**
@@ -946,7 +1434,6 @@ object NovaAiAssistant {
         val latch = CountDownLatch(1)
         val holder = AtomicReference<NovaUnifiedSearchResult?>(null)
         try {
-            // Pad to 5 tokens if user explicitly said "lyrics: <3-4 words>" so searchSongsUnifiedWithAi triggers Genius+LRCLIB+AI resolver!
             val words = finalQ.split(Regex("""\s+""")).filter { it.isNotBlank() }
             val queryForEngine = if (words.size in 3..4) "$finalQ song lyrics" else finalQ
             NovaMusicEngine.searchSongsUnifiedWithAi(appCtx, queryForEngine, fromVoice = false) { res ->
@@ -968,8 +1455,20 @@ object NovaAiAssistant {
         val appCtx = context.applicationContext
         val cleanMsg = userMessage.trim()
         if (cleanMsg.isBlank() && attachedTrack == null) {
-            mainHandler.post { onResult(NovaAiAssistantReply("Kuch poochh bhai — gaane, share link, plan, ya padhai ka koi bhi topic!")) }
+            mainHandler.post { onResult(NovaAiAssistantReply("Kuch poochh bhai — gaane, policy, app info, exam schedule, ya padhai ka koi bhi topic!")) }
             return
+        }
+
+        val detectedLang = detectUserLanguage(cleanMsg)
+        val intent = classifyNovaIntent(cleanMsg, attachedTrack)
+
+        // FAST DETERMINISTIC BRAIN: 0ms latency, 100% factual accuracy, ZERO LLM hallucinations!
+        if (intent != NovaIntent.LLM_FULL_BRAIN) {
+            val instantReply = buildDeterministicIntentReply(appCtx, intent, cleanMsg, detectedLang)
+            if (instantReply != null) {
+                mainHandler.postDelayed({ onResult(instantReply) }, 220L)
+                return
+            }
         }
 
         val cfg = NovaMusicEngine.getActiveAiLyricsConfig(appCtx)
@@ -988,12 +1487,12 @@ object NovaAiAssistant {
 
         aiExec.execute {
             val promptMsg = cleanMsg.ifBlank { "Is song ke baare me batao aur iske jaise 4 badhiya songs suggest karo." }
-            val sysPrompt = buildRichNovaAiSystemPrompt(appCtx, attachedTrack)
+            val sysPrompt = buildRichNovaAiSystemPrompt(appCtx, attachedTrack, detectedLang)
             val messagesArr = JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", sysPrompt))
-                for (turn in history.takeLast(10)) {
+                for (turn in history.takeLast(8)) {
                     val r = if (turn.role.equals("assistant", true)) "assistant" else "user"
-                    put(JSONObject().put("role", r).put("content", turn.text.take(460)))
+                    put(JSONObject().put("role", r).put("content", turn.text.take(420)))
                 }
                 val finalUserPrompt = if (attachedTrack != null) {
                     "[User Shared Song Card: \"${attachedTrack.title}\" by ${attachedTrack.artist}]\n$promptMsg"
@@ -1016,7 +1515,7 @@ object NovaAiAssistant {
                         val isReasoning = lowM.contains("gpt-oss") || lowM.contains("qwen3") || lowM.contains("deepseek")
                         val payload = JSONObject().apply {
                             put("model", m)
-                            put("temperature", if (isReasoning) 0.35 else 0.55)
+                            put("temperature", if (isReasoning) 0.30 else 0.50)
                             if (isReasoning) put("max_completion_tokens", 1600) else put("max_tokens", 1350)
                             if (lowM.contains("gpt-oss")) put("reasoning_effort", "low")
                             put("messages", messagesArr)
@@ -1113,12 +1612,35 @@ object NovaAiAssistant {
             val lowPrompt = promptMsg.lowercase(Locale.ENGLISH)
             val lowReply = replyText.lowercase(Locale.ENGLISH)
 
+            // POST-LLM ANTI-HALLUCINATION SANITIZER
+            val deniedOwner = listOf(
+                "don't have an owner", "do not have an owner", "no owner", "koi owner nahi",
+                "team of developers", "created by openai", "made by openai", "built by meta"
+            ).any { lowReply.contains(it) }
+            if (deniedOwner) {
+                replyText = when (detectedLang) {
+                    UserLang.ENGLISH -> "NovaPulse & Nova AI are founded and built by **Mohammad Arshad (@Dark_eio)**."
+                    UserLang.DEVANAGARI -> "NovaPulse और Nova AI को **Mohammad Arshad (@Dark_eio)** ने बनाया है!"
+                    UserLang.HINGLISH -> "NovaPulse aur Nova AI ke Founder & Developer **Mohammad Arshad (@Dark_eio)** hain bhai!"
+                }
+                val hasDev = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "developer_info" }
+                if (!hasDev) parsedBlocks.put(JSONObject().put("type", "developer_info"))
+            }
+
+            if (detectedLang == UserLang.HINGLISH) {
+                replyText = softenFormalHinglish(replyText)
+            }
+
             val llmWronglyRefused = lowReply.contains("not available in our streaming catalog") ||
                 lowReply.contains("streaming catalog mein available nahi") ||
                 lowReply.contains("spotify, apple music")
 
             val asksShareLink = listOf("share link", "link share", "link de", "link do", "share kar", "song ka link", "iska link").any { lowPrompt.contains(it) }
-            val asksPlanOrQuota = listOf("plan", "subscription", "limit", "story", "stories", "download", "upgrade", "premium", "ultra", "kitni bachi", "kitna bacha").any { lowPrompt.contains(it) }
+            val asksAppInfo = listOf("app info", "about app", "about novapulse", "novapulse info", "app details", "app features", "app ke bare", "app ke baare", "novapulse kya hai").any { lowPrompt.contains(it) }
+            val asksOwnerInfo = listOf("who is your owner", "your owner", "who owns", "who made you", "who created you", "developer info", "owner kaun", "kisne banaya", "founder").any { lowPrompt.contains(it) }
+            val asksPolicyInfo = listOf("privacy", "policy", "terms", "data safety", "chat safe", "refund", "permissions").any { lowPrompt.contains(it) }
+            val asksPlanOrQuota = !asksAppInfo && !asksOwnerInfo && !asksPolicyInfo &&
+                listOf("plan", "subscription", "limit", "story", "stories", "download", "upgrade", "premium", "ultra", "kitni bachi", "kitna bacha").any { lowPrompt.contains(it) }
             val asksPlaylists = listOf("playlist", "playlists", "my playlist", "meri playlist").any { lowPrompt.contains(it) }
             val asksStudyOrGeneral = listOf(
                 "math", "physics", "chemistry", "formula", "derive", "derivation", "numerical",
@@ -1135,7 +1657,6 @@ object NovaAiAssistant {
                 "koi song", "koi gaana", "acche song", "ache song", "mast song", "new song", "latest song"
             ).any { lowPrompt.contains(it) }
 
-            // Deterministic Lyrics Search Detector (explicit lyrics query OR 5+ word Hindi/Hinglish lyric line!)
             val explicitLyricsCue = listOf(
                 "lyrics", "lyric", "konsa song", "kaun sa song", "kaunsa song", "konsa gaana",
                 "kaun sa gaana", "which song", "song batao", "gaana batao", "ye line", "yeh line",
@@ -1150,6 +1671,7 @@ object NovaAiAssistant {
             )
             val promptWords = lowPrompt.replace(Regex("""[^\p{L}\p{N}\s]"""), " ").trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
             val looksLikePastedLyrics = !asksStudyOrGeneral && !asksPlanOrQuota && !asksPlaylists && !asksShareLink && !isGenericMoodAsk &&
+                !asksPolicyInfo && !asksAppInfo && !asksOwnerInfo &&
                 attachedTrack == null && promptWords.size >= 5 && promptWords.size <= 24 &&
                 lyricCueWords.any { lowPrompt.contains(it) }
             val isLyricsSearchAsk = !asksStudyOrGeneral && !asksPlanOrQuota && !asksPlaylists && !asksShareLink &&
@@ -1164,6 +1686,7 @@ object NovaAiAssistant {
                 .split(" ")
                 .filter { it.length >= 3 && it !in setOf("new", "old", "latest", "remix", "lofi", "slowed", "reverb", "official", "full", "audio", "video", "2024", "2025", "2026", "2027", "original", "version", "hindi", "punjabi", "kaisa", "kaisi", "kaise", "about", "review") }
             val isSpecificNamedSongAsk = !isLyricsSearchAsk && !asksStudyOrGeneral && !asksShareLink && !asksPlanOrQuota && !asksPlaylists && !isGenericMoodAsk &&
+                !asksPolicyInfo && !asksAppInfo && !asksOwnerInfo &&
                 coreSongTokens.isNotEmpty() && coreSongTokens.size <= 5 &&
                 (asksExplicitPlay || mentionsSongWord || action == "PLAY_SONG")
             val asksSongDirectly = asksExplicitPlay || isSpecificNamedSongAsk ||
@@ -1171,7 +1694,19 @@ object NovaAiAssistant {
 
             val activeSongRef = attachedTrack ?: NovaMusicEngine.currentTrack
 
-            // 1. Exact Quota Correction Guard + Auto Rich Subscription Card
+            // Attach official cards cleanly when combined prompts ask about App / Owner / Policy / Plans / Playlists
+            if (asksAppInfo) {
+                val hasApp = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "app_info" }
+                if (!hasApp) parsedBlocks.put(JSONObject().put("type", "app_info"))
+            }
+            if (asksOwnerInfo) {
+                val hasDev = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "developer_info" }
+                if (!hasDev) parsedBlocks.put(JSONObject().put("type", "developer_info"))
+            }
+            if (asksPolicyInfo) {
+                val hasPol = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "policy_info" }
+                if (!hasPol) parsedBlocks.put(JSONObject().put("type", "policy_info"))
+            }
             if (asksPlanOrQuota) {
                 val sUsed = NovaPremiumSystem.getStoriesPostedToday(appCtx)
                 val sLim = NovaPremiumSystem.getDailyStoryLimit(appCtx)
@@ -1183,28 +1718,16 @@ object NovaAiAssistant {
                         replyText = "Aaj ke liye teri **$sLeft $word** ($sUsed/$sLim used — **${NovaPremiumSystem.getPlanDisplayName(NovaPremiumSystem.getMusicPlan(appCtx))}**)."
                     }
                 }
-                var hasSubBlock = false
-                for (i in 0 until parsedBlocks.length()) {
-                    if (parsedBlocks.optJSONObject(i)?.optString("type") == "subscription") hasSubBlock = true
-                }
-                if (!hasSubBlock) {
-                    parsedBlocks.put(JSONObject().put("type", "subscription"))
-                }
+                val hasSub = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "subscription" }
+                if (!hasSub) parsedBlocks.put(JSONObject().put("type", "subscription"))
             }
-
-            // 2. Auto Rich Playlists Card when asking about playlists
             if (asksPlaylists || action == "SHOW_PLAYLISTS") {
                 action = "SHOW_PLAYLISTS"
-                var hasPlBlock = false
-                for (i in 0 until parsedBlocks.length()) {
-                    if (parsedBlocks.optJSONObject(i)?.optString("type") == "playlists") hasPlBlock = true
-                }
-                if (!hasPlBlock) {
-                    parsedBlocks.put(JSONObject().put("type", "playlists"))
-                }
+                val hasPl = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "playlists" }
+                if (!hasPl) parsedBlocks.put(JSONObject().put("type", "playlists"))
             }
 
-            // 3. Verify & fetch real playable songs from live JioSaavn catalog (with Anti-Hallucination Ground-Truth Guard!)
+            // Music Ground-Truth Verification Engine (supports English, Hindi, Punjabi, Lyrics & Multi-Pass Search!)
             val verifiedTracks = LinkedHashMap<String, NovaTrack>()
             fun trackMatchesCoreTokens(t: NovaTrack): Boolean {
                 if (coreSongTokens.isEmpty()) return true
@@ -1242,7 +1765,6 @@ object NovaAiAssistant {
                     }
                 }
             } else if (isSpecificNamedSongAsk) {
-                // Ground-truth multi-pass catalog search (catches BOTH latest/new version + classic version, NEVER random Tum Hi Ho!)
                 val coreQuery = coreSongTokens.joinToString(" ").ifBlank { cleanedSpecificSongQ }
                 val wantsNew = Regex("""(?i)\b(new|latest|2025|2026)\b""").containsMatchIn(lowPrompt)
                 val combinedHits = LinkedHashMap<String, NovaTrack>()
@@ -1271,7 +1793,6 @@ object NovaAiAssistant {
                 val pickLimit = if (asksExplicitPlay && prioritized.size == 1) 1 else 4
                 for (t in prioritized.take(pickLimit)) verifiedTracks[t.id] = t
 
-                // Also fix LLM reply text if it hallucinated a completely different song name
                 val llmMatchedAny = requestedSongs.any { (st, sa) ->
                     val hay = "$st $sa".lowercase(Locale.ENGLISH)
                     coreSongTokens.any { hay.contains(it) }
@@ -1314,12 +1835,10 @@ object NovaAiAssistant {
                 }
             }
 
-            // Force PLAY_SONG action if user explicitly asked to play a song and we found one!
             if (asksExplicitPlay && verifiedTracks.isNotEmpty() && !asksShareLink) {
                 action = "PLAY_SONG"
             }
 
-            // 4. Share Song / Share Link Smart Buttons (single deduplicated pair!)
             if (asksShareLink || action == "SHARE_SONG") {
                 val shareTargetTrack = verifiedTracks.values.firstOrNull() ?: activeSongRef
                 if (shareTargetTrack != null) {
@@ -1340,20 +1859,9 @@ object NovaAiAssistant {
                 parsedButtons.add(NovaAiActionChip("OPEN_PLAYLIST", "Open $target", target))
             }
 
-            // If Subscription card is shown, remove redundant VIEW_PLANS chip outside the card
             val hasSubCard = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "subscription" }
             val filteredButtons = if (hasSubCard) parsedButtons.filter { it.type != "VIEW_PLANS" } else parsedButtons
 
-            // Deterministic Anti-Echo Guard for casual greetings (zero dumb "Kaise ho?" echo!)
-            val trimmedLowPrompt = lowPrompt.replace(Regex("""[?!.,]+"""), "").trim()
-            val trimmedLowReply = replyText.lowercase(Locale.ENGLISH).replace(Regex("""[^a-z\s]"""), "").trim()
-            if (trimmedLowPrompt in setOf("kaise ho", "kaise ho bhai", "tum kaise ho", "kaisa hai", "kya haal hai", "kya hal hai", "aur batao", "btw kaise ho bhai") &&
-                (trimmedLowReply == "kaise ho" || trimmedLowReply.startsWith("kaise ho") || trimmedLowReply.contains("hamesha ready") || trimmedLowReply.contains("humming along"))
-            ) {
-                replyText = "Main ekdum mast hoon bhai! Tu bata, aaj kya scene hai — koi gaana sunna hai ya padhai me help chahiye?"
-            }
-
-            // Auto-extract markdown tables / fenced code blocks from replyText
             val (cleanReplyText, finalBlocks) = extractAutoBlocksFromMarkdown(replyText, parsedBlocks)
 
             val finalReply = NovaAiAssistantReply(
@@ -1427,6 +1935,710 @@ object NovaAiAssistant {
 
     fun formatRichTextPublic(raw: String, density: Float): CharSequence =
         buildRichFormattedText(raw, density)
+
+    private fun openOfficialWebsite(activity: Activity) {
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://getnovapulse.vercel.app")))
+        } catch (_: Throwable) {
+            Toast.makeText(activity, "https://getnovapulse.vercel.app", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun computeInstalledApkSizeMb(ctx: Context): String {
+        return try {
+            val srcPath = ctx.applicationInfo?.sourceDir ?: return "31 MB"
+            val bytes = File(srcPath).length()
+            if (bytes <= 0L) "31 MB"
+            else "${((bytes.toDouble() / (1024.0 * 1024.0)) + 0.5).toInt().coerceAtLeast(1)} MB"
+        } catch (_: Throwable) { "31 MB" }
+    }
+
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    private fun buildAppInfoCardView(activity: Activity): LinearLayout {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        fun springTap(v: View) {
+            v.setOnTouchListener { t, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(0.95f).scaleY(0.95f).setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(1f).scaleY(1f).setDuration(165L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                    }
+                }
+                false
+            }
+        }
+
+        val GOLD = Color.parseColor("#D4AF37")
+        val GOLD_LIGHT = Color.parseColor("#F5D67B")
+        val GREEN = Color.parseColor("#22C55E")
+        val SUB = Color.parseColor("#9DA3B4")
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#11141E"), Color.parseColor("#0A0D14"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#38D4AF37"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+        }
+
+        // Top App Header Row: [Logo] [NovaPulse / Official Android App / Free · Zero Ads] [4.9]
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(16)
+            }
+        }
+        val logoFrame = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(12) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#151926"))
+                setStroke(dp(1), Color.parseColor("#66D4AF37"))
+            }
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                setImageResource(R.drawable.ic_app_logo)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            })
+        }
+        val headInfo = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        headInfo.addView(TextView(activity).apply {
+            text = "NovaPulse"; setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
+        })
+        headInfo.addView(TextView(activity).apply {
+            text = "Official Android App"; setTextColor(SUB); textSize = 11.4f
+            setPadding(0, dp(2), 0, dp(6))
+        })
+        headInfo.addView(TextView(activity).apply {
+            text = "Free · Zero Ads"
+            setTextColor(Color.parseColor("#4ADE80")); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#1E22C55E"))
+                setStroke(dp(1), Color.parseColor("#4D22C55E"))
+            }
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        val ratingTv = TextView(activity).apply {
+            text = "4.9"; setTextColor(GREEN); textSize = 22f; setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.TOP or Gravity.END
+        }
+        topRow.addView(logoFrame); topRow.addView(headInfo); topRow.addView(ratingTv)
+        card.addView(topRow)
+
+        // 3-Column Metrics Strip: 36 Widgets | Live APK Size | 144Hz Ready
+        val statsRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#131825"))
+                setStroke(dp(1), Color.parseColor("#1AFFFFFF"))
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(15)
+            }
+        }
+        fun addMetric(big: String, lbl: String, accent: Int = Color.WHITE) {
+            statsRow.addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(activity).apply { text = big; setTextColor(accent); textSize = 19.5f; setTypeface(null, Typeface.BOLD) })
+                addView(TextView(activity).apply { text = lbl; setTextColor(SUB); textSize = 11f; setPadding(0, dp(3), 0, 0) })
+            })
+        }
+        addMetric("36", "Widgets", GOLD_LIGHT)
+        addMetric(computeInstalledApkSizeMb(activity), "APK Size", Color.WHITE)
+        addMetric("144Hz", "Ready", Color.parseColor("#7DD3FC"))
+        card.addView(statsRow)
+
+        // Core Features List
+        card.addView(TextView(activity).apply {
+            text = "Core Features"; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
+            setPadding(dp(2), 0, 0, dp(10))
+        })
+        val features = listOf(
+            Triple("music", "NovaMusic Studio", "HD Music, AI Lyrics, Stories, Live Rooms"),
+            Triple("book", "PYQ & Study Hub", "Class 12 UP Board papers, Formula Bank, Quiz"),
+            Triple("grid", "36 Glass Widgets", "Clock, Dynamic Island, Google Dock, Color Wheel"),
+            Triple("clock_hud", "Focus & HUD", "Exam Countdown, Weather, Night Shield")
+        )
+        for ((ic, fTitle, fSub) in features) {
+            val fRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(11)
+                }
+            }
+            fRow.addView(FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(11) }
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(Color.parseColor("#1CD4AF37"))
+                    setStroke(dp(1), Color.parseColor("#35D4AF37"))
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                    setImageDrawable(AiGlyph(ic, GOLD_LIGHT))
+                })
+            })
+            val fCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            fCol.addView(TextView(activity).apply { text = fTitle; setTextColor(Color.WHITE); textSize = 13.6f; setTypeface(null, Typeface.BOLD) })
+            fCol.addView(TextView(activity).apply { text = fSub; setTextColor(SUB); textSize = 11.2f; setPadding(0, dp(1), 0, 0) })
+            fRow.addView(fCol)
+            card.addView(fRow)
+        }
+
+        // Divider + Spec Rows
+        card.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                topMargin = dp(4); bottomMargin = dp(11)
+            }
+            setBackgroundColor(Color.parseColor("#1AFFFFFF"))
+        })
+        val specs = listOf(
+            "Developer" to "Mohammad Arshad · @Dark_eio",
+            "Platform" to "Android 8.0+",
+            "Package" to "com.darkeio.studypulse"
+        )
+        for ((k, v) in specs) {
+            val sRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(9)
+                }
+            }
+            sRow.addView(TextView(activity).apply {
+                text = k; setTextColor(SUB); textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            sRow.addView(TextView(activity).apply {
+                text = v
+                setTextColor(if (k == "Package") Color.parseColor("#CBD5E1") else Color.WHITE)
+                textSize = if (k == "Package") 11.5f else 12.6f
+                setTypeface(if (k == "Package") Typeface.MONOSPACE else null, if (k == "Package") Typeface.NORMAL else Typeface.BOLD)
+            })
+            card.addView(sRow)
+        }
+
+        // Full-Width Bright Pill CTA: [↗ Open Official Website]
+        val btnWeb = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor("#F8FAFC"))
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
+                setImageDrawable(AiGlyph("external_link", Color.parseColor("#0A0C12")))
+            })
+            addView(TextView(activity).apply {
+                text = "Open Official Website"; setTextColor(Color.parseColor("#0A0C12")); textSize = 13.5f; setTypeface(null, Typeface.BOLD)
+            })
+            setOnClickListener { openOfficialWebsite(activity) }
+        }
+        springTap(btnWeb)
+        card.addView(btnWeb)
+        return card
+    }
+
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    private fun buildDeveloperInfoCardView(activity: Activity): LinearLayout {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        fun springTap(v: View) {
+            v.setOnTouchListener { t, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(0.94f).scaleY(0.94f).setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(1f).scaleY(1f).setDuration(165L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                    }
+                }
+                false
+            }
+        }
+
+        val GOLD_LIGHT = Color.parseColor("#F5D67B")
+        val SUB = Color.parseColor("#9DA3B4")
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#11141E"), Color.parseColor("#090B12"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#44D4AF37"))
+            }
+            setPadding(dp(13), dp(13), dp(13), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+        }
+
+        // Inner Nested Official Developer Identity Box
+        val innerBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#1A1F2E"), Color.parseColor("#121622"))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+            }
+            setPadding(dp(13), dp(11), dp(13), dp(13))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14)
+            }
+        }
+
+        val badgeTop = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        badgeTop.addView(TextView(activity).apply {
+            text = "OFFICIAL DEVELOPER"
+            setTextColor(Color.parseColor("#4ADE80")); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#1E22C55E"))
+                setStroke(dp(1), Color.parseColor("#5522C55E"))
+            }
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+        })
+        badgeTop.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        val ownerSeal = NovaPremiumSystem.createVerifiedBadgeDrawable(NovaPremiumSystem.TIER_ULTRA, isOwner = true)
+            ?: AiGlyph("verified_circle", GOLD_LIGHT)
+        badgeTop.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+            setImageDrawable(ownerSeal)
+        })
+        innerBox.addView(badgeTop)
+
+        val devRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val devBadge = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(13) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#0A0D14"))
+                setStroke(dp(1), Color.parseColor("#55D4AF37"))
+            }
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                setImageResource(R.drawable.ic_app_logo)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            })
+        }
+        val devMeta = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        devMeta.addView(TextView(activity).apply {
+            text = "Mohammad Arshad"; setTextColor(Color.WHITE); textSize = 18.2f; setTypeface(null, Typeface.BOLD)
+        })
+        devMeta.addView(TextView(activity).apply {
+            text = "@Dark_eio"; setTextColor(SUB); textSize = 12.2f
+            setPadding(0, dp(2), 0, dp(4))
+        })
+        devMeta.addView(TextView(activity).apply {
+            text = "FOUNDER & LEAD DEVELOPER"
+            setTextColor(GOLD_LIGHT); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+        })
+        devRow.addView(devBadge); devRow.addView(devMeta)
+        innerBox.addView(devRow)
+        card.addView(innerBox)
+
+        // Brand Identity Section
+        card.addView(TextView(activity).apply {
+            text = "NovaPulse"; setTextColor(Color.WHITE); textSize = 20f; setTypeface(null, Typeface.BOLD)
+            setPadding(dp(2), 0, 0, dp(4))
+        })
+        card.addView(TextView(activity).apply {
+            text = "An independent app project, built with creativity and technology."
+            setTextColor(Color.parseColor("#B8C1D4")); textSize = 12.4f
+            setPadding(dp(2), 0, dp(2), dp(12))
+        })
+
+        card.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { bottomMargin = dp(12) }
+            setBackgroundColor(Color.parseColor("#1AFFFFFF"))
+        })
+
+        // Creator Row
+        val creatorRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        creatorRow.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(11) }
+            setImageDrawable(AiGlyph("code", GOLD_LIGHT))
+        })
+        creatorRow.addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(activity).apply { text = "Creator"; setTextColor(Color.WHITE); textSize = 13.4f; setTypeface(null, Typeface.BOLD) })
+            addView(TextView(activity).apply { text = "Mohammad Arshad"; setTextColor(SUB); textSize = 11.4f })
+        })
+        card.addView(creatorRow)
+
+        // Official Website Row + Right-Aligned Visit Pill
+        val webRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(13)
+            }
+        }
+        webRow.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(11) }
+            setImageDrawable(AiGlyph("globe", GOLD_LIGHT))
+        })
+        webRow.addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            addView(TextView(activity).apply { text = "Official Website"; setTextColor(Color.WHITE); textSize = 13.4f; setTypeface(null, Typeface.BOLD) })
+            addView(TextView(activity).apply { text = "getnovapulse.vercel.app"; setTextColor(SUB); textSize = 11.4f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        })
+        val btnVisit = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor("#161B29"))
+                setStroke(dp(1), Color.parseColor("#40FFFFFF"))
+            }
+            setPadding(dp(13), dp(7), dp(13), dp(7))
+            addView(TextView(activity).apply {
+                text = "Visit"; setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+            })
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(6) }
+                setImageDrawable(AiGlyph("external_link", Color.WHITE))
+            })
+            setOnClickListener { openOfficialWebsite(activity) }
+        }
+        springTap(btnVisit)
+        webRow.addView(btnVisit)
+        card.addView(webRow)
+
+        // Vision Tagline Footer
+        val visionRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, 0)
+        }
+        visionRow.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(10) }
+            setImageDrawable(AiGlyph("crown", GOLD_LIGHT))
+        })
+        visionRow.addView(TextView(activity).apply {
+            text = "One Vision. Multiple Experiences."
+            setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+        })
+        card.addView(visionRow)
+
+        return card
+    }
+
+
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    private fun buildPolicyPrivacyCardView(activity: Activity): LinearLayout {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        fun springTap(v: View) {
+            v.setOnTouchListener { t, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(0.95f).scaleY(0.95f).setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(1f).scaleY(1f).setDuration(165L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                    }
+                }
+                false
+            }
+        }
+
+        val GOLD_LIGHT = Color.parseColor("#F5D67B")
+        val GREEN = Color.parseColor("#4ADE80")
+        val SUB = Color.parseColor("#9DA3B4")
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#111623"), Color.parseColor("#0A0D14"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#441ED760"))
+            }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10)
+            }
+        }
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(13)
+            }
+        }
+        topRow.addView(FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(11) }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(13).toFloat()
+                setColor(Color.parseColor("#201ED760"))
+                setStroke(dp(1), Color.parseColor("#551ED760"))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+                setImageDrawable(AiGlyph("shield", GREEN))
+            })
+        })
+        val headCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        headCol.addView(TextView(activity).apply {
+            text = "Privacy Policy & Terms"; setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+        })
+        headCol.addView(TextView(activity).apply {
+            text = "NovaPulse Official Safety Guarantee"; setTextColor(SUB); textSize = 11f
+        })
+        topRow.addView(headCol)
+        topRow.addView(TextView(activity).apply {
+            text = "ZERO ADS"
+            setTextColor(GREEN); textSize = 9.4f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
+            background = GradientDrawable().apply {
+                cornerRadius = dp(9).toFloat()
+                setColor(Color.parseColor("#1E22C55E"))
+                setStroke(dp(1), Color.parseColor("#5022C55E"))
+            }
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        })
+        card.addView(topRow)
+
+        val pillars = listOf(
+            Triple("shield", "Zero Ads & Zero Data Selling", "100% ad-free experience. We never sell, rent, or share personal data with ad networks."),
+            Triple("info", "Local-First Private Friend Chat", "Messages stay on your phone. Ephemeral Firebase delivery bridge deletes packets immediately after delivery — zero cloud chat history."),
+            Triple("verified_circle", "Strict Per-Account Isolation", "Switching Google accounts keeps Nova AI chats, playlists, likes & history isolated per UID."),
+            Triple("crown", "One-Time Lifetime Plans & Fair Use", "Plans (₹49–₹9,999) are one-time Lifetime with zero monthly auto-debit. All 36 Widgets, PYQ Hub & PDF Reader stay 100% Free forever."),
+            Triple("globe", "Minimal Functional Permissions", "Only used for local PDFs/MP3s, optional Floating Pill HUD, Exam/Payment alerts, and optional live weather.")
+        )
+        pillars.forEachIndexed { idx, (ic, title, desc) ->
+            if (idx > 0) {
+                card.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                        topMargin = dp(8); bottomMargin = dp(8)
+                    }
+                    setBackgroundColor(Color.parseColor("#14FFFFFF"))
+                })
+            }
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+            row.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { topMargin = dp(2); marginEnd = dp(10) }
+                setImageDrawable(AiGlyph(ic, if (idx % 2 == 0) GREEN else GOLD_LIGHT))
+            })
+            val c = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            c.addView(TextView(activity).apply { text = title; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD) })
+            c.addView(TextView(activity).apply {
+                text = desc; setTextColor(SUB); textSize = 11.2f
+                setLineSpacing(dp(2).toFloat(), 1.12f); setPadding(0, dp(2), 0, 0)
+            })
+            row.addView(c)
+            card.addView(row)
+        }
+
+        val btnWeb = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor("#182132"))
+                setStroke(dp(1), Color.parseColor("#441ED760"))
+            }
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(13)
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(7) }
+                setImageDrawable(AiGlyph("external_link", GREEN))
+            })
+            addView(TextView(activity).apply {
+                text = "Read Full Policy on Official Website"; setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
+            })
+            setOnClickListener { openOfficialWebsite(activity) }
+        }
+        springTap(btnWeb)
+        card.addView(btnWeb)
+        return card
+    }
+
+    /**
+     * Clip-Free, 144Hz GPU-Smooth Thinking Wave Pill (Custom Canvas — ZERO top/bottom clipping!)
+     * Draws a softly pulsing Golden Nova Sparkle + 3 smooth sinusoidal liquid-glow dots + "Thinking" shimmer.
+     */
+    private class NovaThinkingWaveView(ctx: Context) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private fun dpF(v: Float): Float = v * d
+
+        private var phase = 0f
+        private var anim: ValueAnimator? = null
+
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#141A29")
+        }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(1f)
+            color = Color.parseColor("#44D4AF37")
+        }
+        private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#F5D67B")
+        }
+        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = dpF(12.2f)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        private val rect = RectF()
+        private val sparkPath = Path()
+        private val dotColors = intArrayOf(
+            Color.parseColor("#F5D67B"),
+            Color.parseColor("#7DD3FC"),
+            Color.parseColor("#FDE68A")
+        )
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(dpF(146f).toInt(), dpF(40f).toInt())
+        }
+
+        fun startWave() {
+            stopWave()
+            anim = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
+                duration = 1250L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.RESTART
+                interpolator = LinearInterpolator()
+                addUpdateListener {
+                    phase = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        fun stopWave() {
+            anim?.cancel()
+            anim = null
+        }
+
+        override fun onDetachedFromWindow() {
+            stopWave()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val pad = dpF(1f)
+            rect.set(pad, pad, w - pad, h - pad)
+            val rad = h / 2f
+            canvas.drawRoundRect(rect, rad, rad, bgPaint)
+            canvas.drawRoundRect(rect, rad, rad, rimPaint)
+
+            val cy = h / 2f
+
+            // 1. Breathing 4-point Golden Nova Sparkle on left (plenty of vertical margin — ZERO clip!)
+            val scx = dpF(20f)
+            val sBreath = 0.84f + 0.16f * kotlin.math.sin(phase.toDouble()).toFloat()
+            val sr = dpF(6.2f) * sBreath
+            haloPaint.color = Color.argb((44 + 28 * sBreath).toInt(), 245, 214, 123)
+            canvas.drawCircle(scx, cy, sr * 1.45f, haloPaint)
+
+            sparkPath.reset()
+            sparkPath.moveTo(scx, cy - sr)
+            sparkPath.quadTo(scx + sr * 0.22f, cy - sr * 0.22f, scx + sr, cy)
+            sparkPath.quadTo(scx + sr * 0.22f, cy + sr * 0.22f, scx, cy + sr)
+            sparkPath.quadTo(scx - sr * 0.22f, cy + sr * 0.22f, scx - sr, cy)
+            sparkPath.quadTo(scx - sr * 0.22f, cy - sr * 0.22f, scx, cy - sr)
+            sparkPath.close()
+            canvas.drawPath(sparkPath, sparkPaint)
+
+            // 2. Crisp "Thinking" soft shimmer text
+            val textAlpha = (165 + 75 * (0.5f + 0.5f * kotlin.math.sin((phase - 0.5f).toDouble()).toFloat())).toInt().coerceIn(140, 245)
+            textPaint.color = Color.argb(textAlpha, 226, 232, 240)
+            val fm = textPaint.fontMetrics
+            val textBaseline = cy - (fm.ascent + fm.descent) / 2f
+            canvas.drawText("Thinking", dpF(34f), textBaseline, textPaint)
+
+            // 3. 3 Smooth Sine-Wave Glowing Dots on right (±3.2dp float inside 40dp height -> ZERO clipping!)
+            val startX = dpF(101f)
+            val gapX = dpF(12.5f)
+            val maxAmp = dpF(3.2f)
+            for (i in 0 until 3) {
+                val wave = kotlin.math.sin((phase - i * 1.05f).toDouble()).toFloat()
+                val norm = (wave + 1f) * 0.5f // 0..1
+                val cx = startX + i * gapX
+                val dy = -wave * maxAmp
+                val dotR = dpF(2.7f) + dpF(1.0f) * norm
+                val col = dotColors[i]
+                haloPaint.color = Color.argb((30 + 55 * norm).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+                canvas.drawCircle(cx, cy + dy, dotR * 1.9f, haloPaint)
+                dotPaint.color = Color.argb((125 + 130 * norm).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+                canvas.drawCircle(cx, cy + dy, dotR, dotPaint)
+            }
+        }
+    }
 
     /**
      * Renders Nova AI's full rich-formatted reply (rich text, playable song cards, tables, KV, stats,
@@ -1713,6 +2925,9 @@ object NovaAiAssistant {
                     })
                     bubble.addView(blockCard)
                 }
+                "app_info" -> bubble.addView(buildAppInfoCardView(activity))
+                "developer_info" -> bubble.addView(buildDeveloperInfoCardView(activity))
+                "policy_info" -> bubble.addView(buildPolicyPrivacyCardView(activity))
             }
         }
     }
@@ -2967,6 +4182,9 @@ object NovaAiAssistant {
             return when (type) {
                 "subscription" -> buildSubscriptionCard()
                 "playlists" -> buildPlaylistsCard(onRefreshNeeded)
+                "app_info" -> buildAppInfoCardView(activity)
+                "developer_info" -> buildDeveloperInfoCardView(activity)
+                "policy_info" -> buildPolicyPrivacyCardView(activity)
 
                 "table" -> {
                     val headers = block.optJSONArray("headers") ?: return null
@@ -3647,7 +4865,7 @@ object NovaAiAssistant {
 
         var isThinking = false
         var thinkingTick = 0
-        var typingPillAnimSet: AnimatorSet? = null
+        var activeThinkingWaveView: NovaThinkingWaveView? = null
 
         val thinkingAnim = object : Runnable {
             override fun run() {
@@ -3660,8 +4878,8 @@ object NovaAiAssistant {
         }
 
         fun stopTypingPillAnim() {
-            typingPillAnimSet?.cancel()
-            typingPillAnimSet = null
+            activeThinkingWaveView?.stopWave()
+            activeThinkingWaveView = null
         }
 
         fun createAnimatedTypingPillView(): LinearLayout {
@@ -3669,52 +4887,19 @@ object NovaAiAssistant {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.START
+                clipChildren = false
+                clipToPadding = false
+                setPadding(0, dp(2), 0, dp(2))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(10)
                 }
             }
-            val pill = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(Color.parseColor("#141927"))
-                    setStroke(dp(1), Color.parseColor("#36D4AF37"))
-                }
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+            val waveView = NovaThinkingWaveView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
-            val dotViews = List(3) { i ->
-                View(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply {
-                        if (i < 2) marginEnd = dp(6)
-                    }
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(if (i == 1) Color.parseColor("#7DD3FC") else Color.parseColor("#F5D67B"))
-                    }
-                }
-            }
-            dotViews.forEach { pill.addView(it) }
-            row.addView(pill)
-
-            val anims = mutableListOf<Animator>()
-            dotViews.forEachIndexed { i, dv ->
-                val delay = i * 140L
-                val ty = ObjectAnimator.ofFloat(dv, "translationY", 0f, -dp(5).toFloat(), 0f).apply {
-                    duration = 620L; startDelay = delay
-                    repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.RESTART
-                    interpolator = DecelerateInterpolator()
-                }
-                val al = ObjectAnimator.ofFloat(dv, "alpha", 0.35f, 1f, 0.35f).apply {
-                    duration = 620L; startDelay = delay
-                    repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.RESTART
-                }
-                anims.add(ty); anims.add(al)
-            }
-            typingPillAnimSet = AnimatorSet().apply {
-                playTogether(anims)
-                start()
-            }
+            row.addView(waveView)
+            waveView.startWave()
+            activeThinkingWaveView = waveView
             return row
         }
 

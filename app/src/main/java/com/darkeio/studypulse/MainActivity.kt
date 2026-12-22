@@ -864,6 +864,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetInMemorySingletonsForAccountSwitch() {
         try { NovaPremiumSystem.resetForAccountSwitch(this) } catch (_: Throwable) {}
+        try { NovaAiAssistant.resetForAccountSwitch(this) } catch (_: Throwable) {}
+        try { NovaFriendZone.resetForAccountSwitch() } catch (_: Throwable) {}
 
         // 2. Reset NovaFriendZone in-memory friend/block/invite caches so new account starts 100% clean!
         try {
@@ -10789,16 +10791,7 @@ class MainActivity : AppCompatActivity() {
             NovaCloudHub.checkForAppUpdate(this@MainActivity, silentOnLatest = false)
         }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(7) })
         accBtnRow.addView(makePastelPillBtn("Log Out", "#24FDA4AF", "#48FDA4AF", "#FDA4AF") {
-            NovaCloudHub.signOut(this@MainActivity) {
-                performFullAccountSwitchReset(newAccountKey = "", clearMusicPlayback = true)
-                tabSettings.animate().cancel()
-                tabSettings.alpha = 1f; tabSettings.scaleX = 1f; tabSettings.scaleY = 1f
-                syncCloudAuthUiState()
-                renderDeveloperProfile()
-                refreshWidgetsAsync(force = true)
-                loginOverlay?.let { lov -> showOverlayClean(lov) }
-                Toast.makeText(this@MainActivity, "Signed out — Your data is safely vaulted!", Toast.LENGTH_SHORT).show()
-            }
+            performFullUserSignOut(hideMusicUiFirst = false)
         })
         accountCard.addView(accBtnRow)
         settingsInner.addView(accountCard)
@@ -11436,6 +11429,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun performFullUserSignOut(hideMusicUiFirst: Boolean = false) {
+        if (hideMusicUiFirst) {
+            try { spotifyMusicUi?.hide() } catch (_: Throwable) {}
+        }
+        NovaCloudHub.signOut(this@MainActivity) {
+            performFullAccountSwitchReset(newAccountKey = "", clearMusicPlayback = true)
+            tabSettings.animate().cancel()
+            tabSettings.alpha = 1f; tabSettings.scaleX = 1f; tabSettings.scaleY = 1f
+            syncCloudAuthUiState()
+            renderDeveloperProfile()
+            refreshWidgetsAsync(force = true)
+            loginOverlay?.let { lov -> showOverlayClean(lov) }
+            Toast.makeText(this@MainActivity, "Signed out — Your data is safely vaulted!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun ensureSpotifyMusicUi(): NovaSpotifyMusicUi? {
         spotifyMusicUi?.let { return it }
         val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
@@ -11502,6 +11511,9 @@ class MainActivity : AppCompatActivity() {
                     pendingMusicVoiceCallback = null
                     Toast.makeText(this, "Voice search not available on this device", Toast.LENGTH_SHORT).show()
                 }
+            },
+            onLogoutAccount = {
+                performFullUserSignOut(hideMusicUiFirst = true)
             }
         )
         ui.build(rootFrame, fullPlayerOverlay)

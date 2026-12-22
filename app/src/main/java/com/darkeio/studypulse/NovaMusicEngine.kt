@@ -3688,7 +3688,7 @@ object NovaMusicEngine {
 
         val sysPrompt = """You are a precision Indian (Bollywood, Hindi, Punjabi, Urdu, Indie) & Global music search analyzer.
 Your job:
-1. Classify intent strictly as one of: "lyrics_search", "song_title", "artist_search", "album_search".
+1. Classify intent strictly as one of: "lyrics_search", "song_title", "artist_search", "album_search". IMPORTANT: 4-6 word song titles (e.g. "I met her again", "Jo tum mere ho", "Agar tum saath ho", "We dont talk anymore") MUST be "song_title" — choose "lyrics_search" ONLY for an actual verse/chorus lyric line or explicit lyrics query.
 2. Normalize the user's query into "normalized_query" and <= 3 "search_variants" (spelling/script variants ONLY of the user's actual words — NEVER replace lyrics with a song title in normalized_query!).
 3. ONLY when intent is "lyrics_search": populate "hypotheses" with up to 3 candidate real official studio/film songs whose REAL lyrics contain this exact line (for downstream verification against LRCLIB lyrics database).
 STRICT ANTI-HALLUCINATION RULES:
@@ -4516,6 +4516,48 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
      *       Zero silent fallback to unrelated title search!
      *     * If `song_title` / `artist_search` / `album_search`: Fast JioSaavn search with intent-tuned ranking!
      */
+    /**
+     * Checks whether JioSaavn returned a genuine exact/near-exact SONG TITLE match for `rawQuery`.
+     * Prevents 4-6 word song titles (e.g. "I Met Her Again", "Jo Tum Mere Ho", "Agar Tum Saath Ho")
+     * from being misrouted into lyrics-only mode while STILL keeping true verse/lyric lines out!
+     */
+    private fun findStrictDirectTitleMatch(tracks: List<NovaTrack>, rawQuery: String): NovaTrack? {
+        if (tracks.isEmpty()) return null
+        val qClean = stripLyricsPunctuation(rawQuery).lowercase(Locale.ENGLISH).trim()
+        val qNorm = normalizeTitleKey(rawQuery)
+        if (qClean.length < 3 || qNorm.length < 3) return null
+        val qWords = qClean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val qDistinct = qWords.filter { it.length >= 2 }
+
+        return tracks.firstOrNull { trk ->
+            val rawBaseTitle = trk.title
+                .replace(Regex("""\s*\([^)]*\)"""), " ")
+                .replace(Regex("""\s*\[[^\]]*\]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            val cClean = stripLyricsPunctuation(rawBaseTitle).lowercase(Locale.ENGLISH).trim()
+            val cFullClean = stripLyricsPunctuation(trk.title).lowercase(Locale.ENGLISH).trim()
+            val cNorm = normalizeTitleKey(rawBaseTitle).ifBlank { normalizeTitleKey(trk.title) }
+            if (cClean.isBlank() || cNorm.isBlank()) return@firstOrNull false
+
+            // 1. Exact title match (e.g., "I Met Her Again" == "i met her again")
+            if (cClean == qClean || cFullClean == qClean || cNorm == qNorm) return@firstOrNull true
+
+            // 2. Clean prefix match (e.g. "I Met Her Again - Official" or "I Met Her Again (Female Version)")
+            val cWords = cClean.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (cClean.startsWith("$qClean ") && cWords.size <= qWords.size + 3) return@firstOrNull true
+
+            // 3. 100% multi-word title coverage (handles slight punctuation/spelling diffs without matching random mashups)
+            if (qWords.size in 2..6 && cWords.size <= qWords.size + 3 && qDistinct.isNotEmpty()) {
+                val allWordsInTitle = qWords.all { qw ->
+                    cWords.any { cw -> cw == qw || (qw.length >= 4 && cw.length >= 4 && levenshteinDistanceAtMost1(cw, qw)) }
+                }
+                if (allWordsInTitle) return@firstOrNull true
+            }
+            false
+        }
+    }
+
     fun searchSongsUnifiedWithAi(
         context: Context,
         rawQuery: String,
@@ -4535,6 +4577,7 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
         val wordCount = heuristic.normalizedQuery.split(Regex("\\s+")).count { it.isNotBlank() }
         val hasDevanagari = heuristic.script != "roman"
         val mirrors = getBaseApiMirrors(appCtx)
+        val hasExplicitLyricsCue = LYRICS_SEARCH_EXPLICIT_CUES.any { cleanedRaw.lowercase(Locale.ENGLISH).contains(it) }
 
         val shouldConsultGroq = wordCount >= 4 || hasDevanagari || heuristic.intent == "lyrics_search"
 
@@ -4565,6 +4608,43 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
 
         aiExecutor.execute {
             if (activeUnifiedSearchToken.get() != myToken) return@execute
+
+            // FAST TITLE-FIRST GUARD:
+            // For 4-6 word queries without explicit "lyrics" cue, check JioSaavn directly FIRST!
+            // If an exact/strong song title exists in the catalog (e.g. "I Met Her Again" by Maan Panu),
+            // return it immediately instead of letting Groq misclassify it as lyrics_search!
+            val fastLookupQuery = heuristic.normalizedQuery.ifBlank { stripped }
+            var cachedDirectRaw: List<NovaTrack>? = null
+            if (!hasExplicitLyricsCue && wordCount <= 6) {
+                val rawFastHits = searchOnlineSync(mirrors, fastLookupQuery, 18, 1)
+                cachedDirectRaw = rawFastHits
+                if (activeUnifiedSearchToken.get() != myToken) return@execute
+                val strictHit = findStrictDirectTitleMatch(rawFastHits, fastLookupQuery)
+                    ?: if (stripped != fastLookupQuery) findStrictDirectTitleMatch(rawFastHits, stripped) else null
+                if (strictHit != null) {
+                    val rankedDirect = rankAndFilterTracksForQuality(
+                        context = appCtx,
+                        tracks = rawFastHits,
+                        rawQuery = fastLookupQuery,
+                        targetSong = strictHit.title,
+                        forceStrictOfficial = false
+                    )
+                    if (rankedDirect.isNotEmpty()) {
+                        mainHandler.post {
+                            onResult(
+                                NovaUnifiedSearchResult(
+                                    tracks = rankedDirect,
+                                    searchIntent = "song_title",
+                                    isLyricsSearch = false
+                                )
+                            )
+                        }
+                        return@execute
+                    }
+                }
+            }
+
+            if (activeUnifiedSearchToken.get() != myToken) return@execute
             val ytLines = if (heuristic.intent == "lyrics_search" || wordCount >= 4) {
                 fetchYouTubeSuggestLinesSync(heuristic.searchVariants, cleanedRaw)
             } else emptyList()
@@ -4579,6 +4659,41 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
             if (analysis.intent == "lyrics_search") {
                 val lyricRes = executeLyricsFirstSearchSync(appCtx, analysis, ytLines, mirrors, myToken)
                 if (activeUnifiedSearchToken.get() != myToken) return@execute
+
+                // STRICT-TITLE RESCUE: If lyrics search found 0 tracks, check if the query itself is an exact
+                // song title in JioSaavn (never rescues random unrelated lyrics — ONLY strict title matches!)
+                if (lyricRes.tracks.isEmpty() && !lyricRes.matchedSongUnavailable) {
+                    val rescueQuery = analysis.normalizedQuery.ifBlank { fastLookupQuery }
+                    val rawRescue = if (rescueQuery.equals(fastLookupQuery, true) && cachedDirectRaw != null) {
+                        cachedDirectRaw!!
+                    } else {
+                        searchOnlineSync(mirrors, rescueQuery, 18, 1)
+                    }
+                    val strictRescue = findStrictDirectTitleMatch(rawRescue, rescueQuery)
+                        ?: findStrictDirectTitleMatch(rawRescue, stripped)
+                    if (strictRescue != null) {
+                        val rankedRescue = rankAndFilterTracksForQuality(
+                            context = appCtx,
+                            tracks = rawRescue,
+                            rawQuery = rescueQuery,
+                            targetSong = strictRescue.title,
+                            forceStrictOfficial = false
+                        )
+                        if (rankedRescue.isNotEmpty()) {
+                            mainHandler.post {
+                                onResult(
+                                    NovaUnifiedSearchResult(
+                                        tracks = rankedRescue,
+                                        searchIntent = "song_title",
+                                        isLyricsSearch = false
+                                    )
+                                )
+                            }
+                            return@execute
+                        }
+                    }
+                }
+
                 mainHandler.post { onResult(lyricRes) }
                 return@execute
             }

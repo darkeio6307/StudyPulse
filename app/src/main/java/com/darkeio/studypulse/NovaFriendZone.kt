@@ -51,7 +51,13 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
@@ -189,7 +195,10 @@ object NovaFriendZone {
         val songTitle: String = "",
         val songArtist: String = "",
         val songArtUrl: String = "",
-        val songStreamUrl: String = ""
+        val songStreamUrl: String = "",
+        val isAiReply: Boolean = false,
+        val aiBlocksJson: String = "[]",
+        val aiSongsJson: String = "[]"
     )
 
     private const val LOCAL_CHAT_PREFS = "novapulse_local_chats_v1"
@@ -273,7 +282,10 @@ object NovaFriendZone {
                         songTitle = o.optString("songTitle", ""),
                         songArtist = o.optString("songArtist", ""),
                         songArtUrl = o.optString("songArtUrl", ""),
-                        songStreamUrl = o.optString("songStreamUrl", "")
+                        songStreamUrl = o.optString("songStreamUrl", ""),
+                        isAiReply = o.optBoolean("isAiReply", false),
+                        aiBlocksJson = o.optString("aiBlocksJson", "[]"),
+                        aiSongsJson = o.optString("aiSongsJson", "[]")
                     )
                 )
             }
@@ -305,6 +317,9 @@ object NovaFriendZone {
                         put("songArtist", m.songArtist)
                         put("songArtUrl", m.songArtUrl)
                         put("songStreamUrl", m.songStreamUrl)
+                        if (m.isAiReply) put("isAiReply", true)
+                        if (m.aiBlocksJson.isNotBlank() && m.aiBlocksJson != "[]") put("aiBlocksJson", m.aiBlocksJson)
+                        if (m.aiSongsJson.isNotBlank() && m.aiSongsJson != "[]") put("aiSongsJson", m.aiSongsJson)
                     })
                 }
                 chatPrefs(app).edit().putString("chat_$key", arr.toString()).apply()
@@ -386,9 +401,10 @@ object NovaFriendZone {
                                         val msgId = map["msgId"]?.toString().orEmpty().ifBlank { pktKey }
                                         if (curList.none { it.id == msgId }) {
                                             val isOpenNow = activeOpenChatFriendUid == fKey
+                                            val isAiMsg = (map["isAiReply"] as? Boolean) == true
                                             val msg = DirectChatMessage(
                                                 id = msgId,
-                                                senderUid = fromUid,
+                                                senderUid = if (isAiMsg) "__nova_ai__" else fromUid,
                                                 text = map["text"]?.toString().orEmpty(),
                                                 tsMs = (map["tsMs"] as? Number)?.toLong() ?: now,
                                                 deliveredAtMs = now,
@@ -397,7 +413,10 @@ object NovaFriendZone {
                                                 songTitle = map["songTitle"]?.toString().orEmpty(),
                                                 songArtist = map["songArtist"]?.toString().orEmpty(),
                                                 songArtUrl = map["songArtUrl"]?.toString().orEmpty(),
-                                                songStreamUrl = map["songStreamUrl"]?.toString().orEmpty()
+                                                songStreamUrl = map["songStreamUrl"]?.toString().orEmpty(),
+                                                isAiReply = isAiMsg,
+                                                aiBlocksJson = map["aiBlocksJson"]?.toString().orEmpty().ifBlank { "[]" },
+                                                aiSongsJson = map["aiSongsJson"]?.toString().orEmpty().ifBlank { "[]" }
                                             )
                                             curList.add(msg)
                                             saveLocalMessagesWith(app, fKey, curList)
@@ -519,6 +538,52 @@ object NovaFriendZone {
         return msg
     }
 
+    private fun sendAiReplyMessageInFriendChat(
+        ctx: Context,
+        friend: FriendProfile,
+        reply: NovaAiAssistantReply
+    ): DirectChatMessage {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val now = System.currentTimeMillis()
+        val msgId = "ai_${now}_${(100..999).random()}"
+        val songsJson = NovaAiAssistant.serializeTracksToJson(reply.songs)
+        val blocksJson = reply.richBlocksJson.ifBlank { "[]" }
+        val msg = DirectChatMessage(
+            id = msgId,
+            senderUid = "__nova_ai__",
+            text = reply.replyText,
+            tsMs = now,
+            deliveredAtMs = now,
+            readAtMs = now,
+            isAiReply = true,
+            aiBlocksJson = blocksJson,
+            aiSongsJson = songsJson
+        )
+        val fKey = safeKey(friend.uid)
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        cur.add(msg)
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+
+        // Bridge ephemerally to friend too so BOTH friends see Nova AI's rich reply in the chat!
+        pushEphemeralBridgePacket(
+            targetUid = friend.uid,
+            pktId = msgId,
+            payload = hashMapOf(
+                "type" to "MSG",
+                "msgId" to msgId,
+                "fromUid" to myUid,
+                "text" to reply.replyText,
+                "tsMs" to now,
+                "isAiReply" to true,
+                "aiBlocksJson" to blocksJson,
+                "aiSongsJson" to songsJson
+            )
+        )
+        return msg
+    }
+
     private fun editLocalAndBridgeMessage(ctx: Context, friendUid: String, msgId: String, newText: String) {
         val clean = newText.trim()
         if (clean.isBlank()) return
@@ -623,7 +688,7 @@ object NovaFriendZone {
     /**
      * PRO OBSIDIAN-GLASS FRIEND CHAT DIALOG (Local-First Storage + Ephemeral Firebase Bridge + Typing + Read At + Edit + Clean Song Cards!)
      */
-    @SuppressLint("SetTextI18n")
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     fun openFriendChatDialog(
         activity: Activity,
         friend: FriendProfile,
@@ -632,7 +697,24 @@ object NovaFriendZone {
     ) {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
+        fun springTap(v: View, down: Float = 0.92f) {
+            v.setOnTouchListener { t, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(down).scaleY(down).setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        t.animate().cancel()
+                        t.animate().scaleX(1f).scaleY(1f).setDuration(165L).setInterpolator(OvershootInterpolator(1.6f)).start()
+                    }
+                }
+                false
+            }
+        }
+
         val GREEN = Color.parseColor("#1ED760")
+        val GOLD = Color.parseColor("#F5D67B")
         val SUB = Color.parseColor("#9DA3B4")
         val myUid = resolveMyUid(activity)
         val fKey = safeKey(friend.uid)
@@ -643,38 +725,338 @@ object NovaFriendZone {
         val dlg = Dialog(activity)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#080A0F"))
+        // Root FrameLayout so Floating Glass Header & Footer overlay smoothly (Exact Twin of Nova AI Studio!)
+        val rootFrame = FrameLayout(activity).apply {
+            setBackgroundColor(Color.parseColor("#07090F"))
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
-        // 1. PROFESSIONAL HEADER: [ <- ] [ PFP + Dot ] [ Name / Online or Last Seen ] [ 3-Dots ]
+        // 1. FULL-BLEED MESSAGE SCROLL AREA (glides smoothly behind floating glass header & footer!)
+        val msgScroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val msgCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(84), dp(12), dp(104))
+        }
+        msgScroll.addView(msgCol)
+        rootFrame.addView(msgScroll)
+
+        // 2. IN-CHAT FROSTED-GLASS FRIEND PROFILE INFO SHEET (Opens right ON TOP of chat dialog!)
+        fun openInChatFriendProfileInfo() {
+            val fresh = friendProfiles[friend.uid] ?: friend
+            val pDlg = Dialog(activity)
+            pDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val sheet = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#FA151B2A"), Color.parseColor("#FC0B0E17"))
+                ).apply {
+                    val r = dp(28).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), Color.parseColor("#55D4AF37"))
+                }
+                setPadding(dp(20), dp(12), dp(20), dp(22))
+            }
+            sheet.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply { bottomMargin = dp(16) }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+            })
+
+            val bigAvWrap = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(78), dp(78)).apply { bottomMargin = dp(12) }
+            }
+            val ivBig = ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) }
+                }
+                clipToOutline = true
+            }
+            if (fresh.photoUrl.startsWith("http")) {
+                Glide.with(activity).load(fresh.photoUrl).override(180, 180).centerCrop().into(ivBig)
+            } else {
+                ivBig.setBackgroundColor(Color.parseColor("#1C2233"))
+                ivBig.setImageDrawable(FzGlyph("user_avatar", Color.parseColor("#BAE6FD")))
+            }
+            bigAvWrap.addView(ivBig)
+            bigAvWrap.addView(View(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.BOTTOM or Gravity.END).apply {
+                    marginEnd = dp(3); bottomMargin = dp(3)
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (fresh.isRecentlyOnline()) GREEN else Color.parseColor("#64748B"))
+                    setStroke(dp(3), Color.parseColor("#0B0E17"))
+                }
+            })
+            sheet.addView(bigAvWrap)
+
+            val nmRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            nmRow.addView(TextView(activity).apply {
+                text = fresh.name; setTextColor(Color.WHITE); textSize = 20.5f; setTypeface(null, Typeface.BOLD)
+            })
+            val verDraw = NovaPremiumSystem.createVerifiedBadgeDrawable(fresh.plan, isOwner = false)
+            if (verDraw != null) {
+                nmRow.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginStart = dp(6) }
+                    setImageDrawable(verDraw)
+                })
+            }
+            sheet.addView(nmRow)
+
+            sheet.addView(TextView(activity).apply {
+                text = formatFriendLastSeen(fresh)
+                setTextColor(if (fresh.isRecentlyOnline()) GREEN else SUB)
+                textSize = 12f
+                setPadding(0, dp(4), 0, dp(10))
+            })
+
+            // Plan + Copyable 5-Digit User ID Strip
+            val badgeRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(14)
+                }
+            }
+            val planCol = NovaPremiumSystem.getPlanAccentColor(fresh.plan)
+            badgeRow.addView(TextView(activity).apply {
+                text = NovaPremiumSystem.getPlanBadgeText(fresh.plan)
+                setTextColor(planCol); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.argb(30, Color.red(planCol), Color.green(planCol), Color.blue(planCol)))
+                    setStroke(dp(1), Color.argb(90, Color.red(planCol), Color.green(planCol), Color.blue(planCol)))
+                }
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(8)
+                }
+            })
+            if (fresh.friendCode.isNotBlank()) {
+                val idPill = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#1D2333"))
+                        setStroke(dp(1), Color.parseColor("#381ED760"))
+                    }
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    addView(TextView(activity).apply {
+                        text = "ID • ${fresh.friendCode}"
+                        setTextColor(Color.WHITE); textSize = 10.8f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                    })
+                    addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(6) }
+                        setImageDrawable(FzGlyph("copy", GREEN))
+                    })
+                    setOnClickListener {
+                        val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Friend ID", fresh.friendCode))
+                        Toast.makeText(activity, "Copied ID ${fresh.friendCode}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                springTap(idPill, 0.92f)
+                badgeRow.addView(idPill)
+            }
+            sheet.addView(badgeRow)
+
+            // Currently Listening Live Card (if playing!)
+            if (fresh.nowPlayingTitle.isNotBlank()) {
+                val npCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#131A26"))
+                        setStroke(dp(1), Color.parseColor("#441ED760"))
+                    }
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(12)
+                    }
+                    setOnClickListener {
+                        val trk = NovaTrack(
+                            id = fresh.nowPlayingId.ifBlank { "fp_${fresh.uid}" },
+                            title = fresh.nowPlayingTitle,
+                            artist = fresh.nowPlayingArtist,
+                            streamUrl = "",
+                            artworkUrl = fresh.nowPlayingArt.takeIf { it.isNotBlank() },
+                            isLocal = false
+                        )
+                        pDlg.dismiss()
+                        onPlaySong(trk)
+                    }
+                }
+                val ivNp = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat()) }
+                    }
+                    clipToOutline = true
+                }
+                if (fresh.nowPlayingArt.startsWith("http")) {
+                    Glide.with(activity).load(fresh.nowPlayingArt).override(96, 96).centerCrop().into(ivNp)
+                } else {
+                    ivNp.setBackgroundColor(Color.parseColor("#1D2333"))
+                    ivNp.setImageDrawable(FzGlyph("headphones", GREEN))
+                }
+                val npCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                }
+                npCol.addView(TextView(activity).apply {
+                    text = if (fresh.isActivelyListening()) "LISTENING NOW" else "LAST PLAYED"
+                    setTextColor(GREEN); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+                })
+                npCol.addView(TextView(activity).apply {
+                    text = fresh.nowPlayingTitle; setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                npCol.addView(TextView(activity).apply {
+                    text = fresh.nowPlayingArtist.ifBlank { "NovaMusic" }; setTextColor(SUB); textSize = 11f
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                npCard.addView(ivNp); npCard.addView(npCol)
+                npCard.addView(FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("play", Color.parseColor("#080A10")))
+                    })
+                })
+                sheet.addView(npCard)
+            }
+
+            // Music Taste Info Card
+            val tasteCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#121726")); setStroke(dp(1), Color.parseColor("#22FFFFFF"))
+                }
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(14)
+                }
+            }
+            fun addSpecCol(lbl: String, v: String) {
+                tasteCard.addView(LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(TextView(activity).apply { text = lbl; setTextColor(SUB); textSize = 10.2f })
+                    addView(TextView(activity).apply {
+                        text = v.ifBlank { "—" }; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                        setPadding(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    })
+                })
+            }
+            addSpecCol("Language", fresh.primaryLanguage)
+            addSpecCol("Mood", fresh.moodLabel)
+            addSpecCol("Top Artist", fresh.topArtist)
+            sheet.addView(tasteCard)
+
+            // Bottom Action Row: Invite to Room | Close
+            val actRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            val btnInv = TextView(activity).apply {
+                text = "Invite to Room"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#0A0C12")); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#F5D67B"), Color.parseColor("#D4AF37"))
+                ).apply { cornerRadius = dp(999).toFloat() }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    pDlg.dismiss()
+                    inviteFriendToRoom(activity, fresh) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+                }
+            }
+            val btnCls = TextView(activity).apply {
+                text = "Close"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(999).toFloat(); setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+                }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f)
+                setOnClickListener { pDlg.dismiss() }
+            }
+            springTap(btnInv, 0.94f); springTap(btnCls, 0.94f)
+            actRow.addView(btnInv); actRow.addView(btnCls)
+            sheet.addView(actRow)
+
+            pDlg.setContentView(sheet)
+            pDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.68f)
+            }
+            pDlg.show()
+            sheet.translationY = dp(220).toFloat()
+            sheet.animate().translationY(0f).setDuration(210L).setInterpolator(DecelerateInterpolator()).start()
+        }
+
+        // 3. FLAGSHIP FLOATING ROUNDED SMOKED-GLASS HEADER CAPSULE (Exact Twin of Nova AI Header!)
+        val headerDock = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#F507090F"),
+                    Color.parseColor("#BA07090F"),
+                    Color.TRANSPARENT
+                )
+            )
+            setPadding(dp(12), dp(10), dp(12), dp(12))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        }
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#11141D"))
-                setStroke(dp(1), Color.parseColor("#1EFFFFFF"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#EC181F30"), Color.parseColor("#F20E131F"))
+            ).apply {
+                cornerRadius = dp(29).toFloat()
+                setStroke(dp(1), Color.parseColor("#54D4AF37"))
             }
-            setPadding(dp(10), dp(12), dp(10), dp(12))
+            elevation = dp(10).toFloat()
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(58))
         }
         val btnBack = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#18FFFFFF")) }
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(9) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1DFFFFFF"))
+                setStroke(dp(1), Color.parseColor("#2BFFFFFF"))
+            }
             addView(ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                 setImageDrawable(FzGlyph("back", Color.WHITE))
             })
             setOnClickListener { dlg.dismiss() }
         }
+        springTap(btnBack, 0.88f)
 
         val avBox = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
-            setOnClickListener { onViewProfile?.invoke() }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) }
         }
         val ivPfp = ImageView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             scaleType = ImageView.ScaleType.CENTER_CROP
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) }
@@ -688,141 +1070,302 @@ object NovaFriendZone {
             ivPfp.setImageDrawable(FzGlyph("user_avatar", Color.parseColor("#BAE6FD")))
         }
         val onlineDot = View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.BOTTOM or Gravity.END)
+            layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(1); bottomMargin = dp(1)
+            }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(if (friend.isRecentlyOnline()) GREEN else Color.parseColor("#64748B"))
-                setStroke(dp(2), Color.parseColor("#11141D"))
+                setStroke(dp(2), Color.parseColor("#0E131F"))
             }
         }
         avBox.addView(ivPfp); avBox.addView(onlineDot)
 
         val headTextCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-            setOnClickListener { onViewProfile?.invoke() }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+        val nameRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
         val tvFriendName = TextView(activity).apply {
             text = friend.name; setTextColor(Color.WHITE); textSize = 15.8f; setTypeface(null, Typeface.BOLD)
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
+        nameRow.addView(tvFriendName)
+        val verHead = NovaPremiumSystem.createVerifiedBadgeDrawable(friend.plan, isOwner = false)
+        if (verHead != null) {
+            nameRow.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginStart = dp(5) }
+                setImageDrawable(verHead)
+            })
+        }
         val tvFriendStatus = TextView(activity).apply {
             text = formatFriendLastSeen(friend)
             setTextColor(if (friend.isRecentlyOnline()) GREEN else SUB)
-            textSize = 11.2f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            textSize = 11f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
-        headTextCol.addView(tvFriendName); headTextCol.addView(tvFriendStatus)
+        headTextCol.addView(nameRow); headTextCol.addView(tvFriendStatus)
+
+        val profileTapArea = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(avBox)
+            addView(headTextCol)
+            setOnClickListener { openInChatFriendProfileInfo() }
+        }
+        springTap(profileTapArea, 0.96f)
 
         val btnMenu = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#18FFFFFF")) }
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1AFFFFFF"))
+                setStroke(dp(1), Color.parseColor("#3AD4AF37"))
+            }
             addView(ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
-                setImageDrawable(FzGlyph("more_dots", Color.WHITE))
+                setImageDrawable(FzGlyph("more_dots", GOLD))
             })
-            setOnClickListener {
-                val opts = arrayOf("View Profile", "Invite to Live Room", "Clear All Chat", "Block ${friend.name}")
-                AlertDialog.Builder(activity)
-                    .setTitle(friend.name)
-                    .setItems(opts) { _, which ->
-                        when (which) {
-                            0 -> onViewProfile?.invoke()
-                            1 -> inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
-                            2 -> {
-                                AlertDialog.Builder(activity)
-                                    .setTitle("Clear All Chat?")
-                                    .setMessage("Remove all local chat messages with ${friend.name}?")
-                                    .setPositiveButton("Clear") { _, _ ->
-                                        clearLocalChatWith(activity, friend.uid)
-                                        Toast.makeText(activity, "Chat cleared", Toast.LENGTH_SHORT).show()
-                                    }
-                                    .setNegativeButton("Cancel", null)
-                                    .show()
-                            }
-                            3 -> {
-                                AlertDialog.Builder(activity)
-                                    .setTitle("Block ${friend.name}?")
-                                    .setMessage("Block ${friend.name} and stop receiving messages?")
-                                    .setPositiveButton("Block") { _, _ ->
-                                        blockUser(activity, friend) {
-                                            Toast.makeText(activity, "Blocked ${friend.name}", Toast.LENGTH_SHORT).show()
-                                            dlg.dismiss()
-                                        }
-                                    }
-                                    .setNegativeButton("Cancel", null)
-                                    .show()
-                            }
-                        }
-                    }
-                    .show()
-            }
         }
-        header.addView(btnBack); header.addView(avBox); header.addView(headTextCol); header.addView(btnMenu)
-        root.addView(header)
+        springTap(btnMenu, 0.88f)
 
-        // 2. MESSAGE SCROLL AREA (100% Local-First Instant Render!)
-        val msgScroll = ScrollView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
-        }
-        val msgCol = LinearLayout(activity).apply {
+        header.addView(btnBack); header.addView(profileTapArea); header.addView(btnMenu)
+        headerDock.addView(header)
+        rootFrame.addView(headerDock)
+
+        // 4. FLOATING ROUNDED GLASS FOOTER (Exact Twin of Nova AI Composer + Floating Typing Pill!)
+        val floatingBottomWrap = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(14))
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(12), dp(4), dp(12), dp(12))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
         }
-        msgScroll.addView(msgCol)
-        root.addView(msgScroll)
 
-        // Live Animated Typing Indicator Strip
+        // Floating Typing / Nova AI Thinking Pill right above composer
         val typingRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(16), dp(4), dp(16), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#E6141927"))
+                setStroke(dp(1), Color.parseColor("#44D4AF37"))
+            }
+            setPadding(dp(12), dp(6), dp(14), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(7); marginStart = dp(4)
+            }
         }
         val tvTypingLbl = TextView(activity).apply {
             text = "${friend.name} is typing..."
-            setTextColor(Color.parseColor("#D4AF37")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            setTextColor(GOLD); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
         }
         typingRow.addView(tvTypingLbl)
-        root.addView(typingRow)
+        floatingBottomWrap.addView(typingRow)
 
-        // 3. COMPOSER BAR (Obsidian + Champagne Gold Accent)
-        val inputDock = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#11141D"))
-                setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+        val composerPill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#E0151B2A"), Color.parseColor("#D60E121E"))
+            ).apply {
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), Color.parseColor("#3AD4AF37"))
             }
-            setPadding(dp(12), dp(8), dp(10), dp(10))
+            elevation = dp(10).toFloat()
+            setPadding(dp(16), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val etMsg = EditText(activity).apply {
-            hint = "Message ${friend.name}..."
-            setHintTextColor(Color.parseColor("#7D8597")); setTextColor(Color.WHITE); textSize = 14f
+            hint = "Message ${friend.name}... (or @NovaAI)"
+            setHintTextColor(Color.parseColor("#8892A8"))
+            setTextColor(Color.WHITE)
+            textSize = 14.2f
             maxLines = 4
-            background = GradientDrawable().apply {
-                cornerRadius = dp(20).toFloat()
-                setColor(Color.parseColor("#191D2A"))
-                setStroke(dp(1), Color.parseColor("#28FFFFFF"))
-            }
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            background = null
+            setPadding(dp(2), dp(9), dp(8), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val btnSend = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
-            background = GradientDrawable().apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#FDE68A"), Color.parseColor("#D4AF37"))
+            ).apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#D4AF37"))
+                setStroke(dp(1), Color.parseColor("#66FFFFFF"))
             }
             addView(ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                setImageDrawable(FzGlyph("send", Color.parseColor("#0B0C10")))
+                setImageDrawable(FzGlyph("send", Color.parseColor("#0A0C12")))
             })
         }
-        inputDock.addView(etMsg); inputDock.addView(btnSend)
-        root.addView(inputDock)
+        springTap(btnSend, 0.86f)
+        composerPill.addView(etMsg); composerPill.addView(btnSend)
+        floatingBottomWrap.addView(composerPill)
+        rootFrame.addView(floatingBottomWrap)
+
+        // 5. FLOATING TOP-RIGHT 3-DOT GLASS OVERFLOW MENU CARD
+        val menuBackdrop = FrameLayout(activity).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#55000000"))
+            isClickable = true; isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val menuCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#F4131826"))
+                setStroke(dp(1), Color.parseColor("#38D4AF37"))
+            }
+            elevation = dp(12).toFloat()
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = FrameLayout.LayoutParams(dp(206), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(74); marginEnd = dp(12)
+            }
+        }
+        menuBackdrop.addView(menuCard)
+        rootFrame.addView(menuBackdrop)
+
+        fun closeMenu() {
+            menuBackdrop.visibility = View.GONE
+            menuBackdrop.isClickable = false; menuBackdrop.isFocusable = false
+        }
+        fun addMenuRow(iconKind: String, title: String, tint: Int, onClick: () -> Unit) {
+            val item = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(11), dp(10), dp(11), dp(10))
+                setOnClickListener { closeMenu(); onClick() }
+            }
+            item.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(10) }
+                setImageDrawable(FzGlyph(iconKind, tint))
+            })
+            item.addView(TextView(activity).apply {
+                text = title; setTextColor(tint); textSize = 13.2f; setTypeface(null, Typeface.BOLD)
+            })
+            springTap(item, 0.94f)
+            menuCard.addView(item)
+        }
+        addMenuRow("user_avatar", "View Profile", Color.WHITE) { openInChatFriendProfileInfo() }
+        addMenuRow("room_invite", "Invite to Live Room", GOLD) {
+            inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+        }
+        addMenuRow("trash", "Clear All Chat", Color.parseColor("#CBD5E1")) {
+            AlertDialog.Builder(activity)
+                .setTitle("Clear All Chat?")
+                .setMessage("Remove all local chat messages with ${friend.name}?")
+                .setPositiveButton("Clear") { _, _ ->
+                    clearLocalChatWith(activity, friend.uid)
+                    Toast.makeText(activity, "Chat cleared", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        addMenuRow("block", "Block ${friend.name}", Color.parseColor("#FCA5A5")) {
+            AlertDialog.Builder(activity)
+                .setTitle("Block ${friend.name}?")
+                .setMessage("Block ${friend.name} and stop receiving messages?")
+                .setPositiveButton("Block") { _, _ ->
+                    blockUser(activity, friend) {
+                        Toast.makeText(activity, "Blocked ${friend.name}", Toast.LENGTH_SHORT).show()
+                        dlg.dismiss()
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        menuBackdrop.setOnClickListener { closeMenu() }
+        btnMenu.setOnClickListener {
+            if (menuBackdrop.visibility == View.VISIBLE) closeMenu()
+            else {
+                menuBackdrop.visibility = View.VISIBLE; menuBackdrop.isClickable = true; menuBackdrop.isFocusable = true
+                menuCard.alpha = 0f; menuCard.scaleX = 0.92f; menuCard.scaleY = 0.92f
+                menuCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(DecelerateInterpolator()).start()
+            }
+        }
+
+        // IME & System Bar Insets (lifts floating glass composer smoothly above keyboard!)
+        ViewCompat.setOnApplyWindowInsetsListener(rootFrame) { _, insets ->
+            val sysTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val effBottom = maxOf(imeBottom, navBottom)
+            headerDock.setPadding(dp(12), dp(10) + sysTop, dp(12), dp(12))
+            (menuCard.layoutParams as FrameLayout.LayoutParams).topMargin = dp(74) + sysTop
+            floatingBottomWrap.setPadding(dp(12), dp(4), dp(12), dp(12) + effBottom)
+            msgCol.setPadding(dp(12), dp(84) + sysTop, dp(12), dp(104) + effBottom)
+            if (imeBottom > 0) msgScroll.post { msgScroll.fullScroll(View.FOCUS_DOWN) }
+            insets
+        }
+
+        // Live Play/Pause sync for Song Cards inside Friend Chat (ZERO auto-off!)
+        data class FcPlayBinding(val trackId: String, val trackTitle: String, val iconView: ImageView)
+        val fcPlayBindings = mutableListOf<FcPlayBinding>()
+        var fcOptimisticId = ""
+        var fcOptimisticTitle = ""
+        var fcOptimisticUntilMs = 0L
+
+        fun syncFriendChatPlayIcons() {
+            val cur = NovaMusicEngine.currentTrack
+            val playing = NovaMusicEngine.isPlaying
+            val loading = NovaMusicEngine.isLoading
+            val now = System.currentTimeMillis()
+            for (b in fcPlayBindings) {
+                val same = cur != null && (cur.id == b.trackId || (b.trackTitle.isNotBlank() && cur.title.equals(b.trackTitle, true)))
+                val opt = now < fcOptimisticUntilMs && (
+                    (fcOptimisticId.isNotBlank() && fcOptimisticId == b.trackId) ||
+                    (fcOptimisticTitle.isNotBlank() && b.trackTitle.equals(fcOptimisticTitle, true))
+                )
+                val showPause = (same && (playing || loading)) || opt
+                b.iconView.setImageDrawable(FzGlyph(if (showPause) "pause" else "play", Color.parseColor("#080A10")))
+            }
+        }
+        val fcMusicListener: (NovaTrack?, Boolean) -> Unit = { _, _ ->
+            mainHandler.post { if (dlg.isShowing) syncFriendChatPlayIcons() }
+        }
+        NovaMusicEngine.addListener(fcMusicListener)
+
+        var friendIsTypingLive = false
+        var aiIsThinkingInFriendChat = false
+        fun syncTypingBanner() {
+            when {
+                aiIsThinkingInFriendChat -> {
+                    typingRow.visibility = View.VISIBLE
+                    tvTypingLbl.text = "Nova AI is thinking..."
+                    tvTypingLbl.setTextColor(GOLD)
+                }
+                friendIsTypingLive -> {
+                    typingRow.visibility = View.VISIBLE
+                    tvTypingLbl.text = "${friend.name} is typing..."
+                    tvTypingLbl.setTextColor(Color.parseColor("#7DD3FC"))
+                }
+                else -> typingRow.visibility = View.GONE
+            }
+        }
+
+        fun highlightNovaAiMentions(raw: String): CharSequence {
+            val ss = SpannableString(raw)
+            val rx = Regex("""(?i)@nova\s*ai """)
+            for (m in rx.findAll(raw)) {
+                ss.setSpan(ForegroundColorSpan(GOLD), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                ss.setSpan(StyleSpan(Typeface.BOLD), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            return ss
+        }
 
         fun showMessageTapPopup(m: DirectChatMessage) {
-            val isMine = m.senderUid == myUid
+            val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
+            val isMine = !isAi && m.senderUid == myUid
             val statusStr = when {
+                isAi -> "Nova AI Reply • ${formatChatClockTime(m.tsMs)}"
                 !isMine -> "Received at ${formatChatClockTime(m.tsMs)}"
                 m.readAtMs > 0L -> "Read at ${formatChatClockTime(m.readAtMs)}"
                 m.deliveredAtMs > 0L -> "Delivered at ${formatChatClockTime(m.deliveredAtMs)}"
@@ -831,7 +1374,7 @@ object NovaFriendZone {
             val options = mutableListOf<String>()
             if (m.text.isNotBlank()) options.add("Copy Message")
             if (isMine && m.text.isNotBlank()) options.add("Edit Message")
-            if (m.songTitle.isNotBlank()) options.add("Play \"${m.songTitle}\"")
+            if (m.songTitle.isNotBlank()) options.add("Play "${m.songTitle}"")
             options.add("Delete for Me")
 
             AlertDialog.Builder(activity)
@@ -886,11 +1429,14 @@ object NovaFriendZone {
             tvFriendStatus.setTextColor(if (freshFriend.isRecentlyOnline()) GREEN else SUB)
             (onlineDot.background as? GradientDrawable)?.setColor(if (freshFriend.isRecentlyOnline()) GREEN else Color.parseColor("#64748B"))
 
+            fcPlayBindings.clear()
             msgCol.removeAllViews()
             val msgs = getLocalMessagesWith(activity, fKey)
             if (msgs.isEmpty()) {
                 msgCol.addView(TextView(activity).apply {
-                    text = "Local-First Private Chat\nMessages stay on your phone — zero cloud chat history. Share songs or say hi!"
+                    text = "Local-First Private Chat
+Messages stay on your phone — zero cloud chat history.
+Share songs, say hi, or tag @NovaAI anytime!"
                     setTextColor(SUB); textSize = 12f; gravity = Gravity.CENTER
                     setPadding(dp(20), dp(44), dp(20), dp(20))
                 })
@@ -898,28 +1444,80 @@ object NovaFriendZone {
             }
 
             for (m in msgs) {
-                val isMine = m.senderUid == myUid
+                val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
+                val isMine = !isAi && m.senderUid == myUid
                 val rowWrap = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = if (isMine) Gravity.END else Gravity.START
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(8)
+                        bottomMargin = dp(9)
                     }
                 }
+
+                if (isAi) {
+                    val aiBubble = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(20).toFloat()
+                            setColor(Color.parseColor("#111522"))
+                            setStroke(dp(1), Color.parseColor("#44D4AF37"))
+                        }
+                        setPadding(dp(13), dp(11), dp(13), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        setOnLongClickListener { showMessageTapPopup(m); true }
+                    }
+                    val aiSongs = NovaAiAssistant.deserializeTracksFromJson(m.aiSongsJson)
+                    NovaAiAssistant.populateRichReplyIntoFriendBubble(
+                        activity = activity,
+                        bubble = aiBubble,
+                        replyText = m.text,
+                        richBlocksJson = m.aiBlocksJson,
+                        songs = aiSongs,
+                        onPlaySong = onPlaySong,
+                        onOpenPlaylist = null
+                    )
+                    aiBubble.addView(TextView(activity).apply {
+                        text = formatChatClockTime(m.tsMs)
+                        setTextColor(Color.parseColor("#8D96AA"))
+                        textSize = 9.6f
+                        gravity = Gravity.END
+                        setPadding(0, dp(5), 0, 0)
+                    })
+                    rowWrap.addView(aiBubble)
+                    msgCol.addView(rowWrap)
+                    continue
+                }
+
                 val bubble = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     background = GradientDrawable().apply {
                         cornerRadius = dp(18).toFloat()
-                        setColor(if (isMine) Color.parseColor("#1D2638") else Color.parseColor("#131722"))
-                        setStroke(dp(1), if (isMine) Color.parseColor("#44D4AF37") else Color.parseColor("#1DFFFFFF"))
+                        setColor(if (isMine) Color.parseColor("#1B263B") else Color.parseColor("#131824"))
+                        setStroke(dp(1), if (isMine) Color.parseColor("#487DD3FC") else Color.parseColor("#20FFFFFF"))
                     }
                     setPadding(dp(12), dp(9), dp(12), dp(8))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     setOnClickListener { showMessageTapPopup(m) }
                 }
 
-                // Clean Shared Song Card inside Chat!
+                // Shared Song Card inside Friend Chat (with live Play/Pause sync!)
                 if (m.songTitle.isNotBlank()) {
+                    val trkObj = NovaTrack(
+                        id = m.songId.ifBlank { "chat_${m.id}" },
+                        title = m.songTitle,
+                        artist = m.songArtist,
+                        streamUrl = m.songStreamUrl,
+                        artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
+                        isLocal = false
+                    )
+                    val curT = NovaMusicEngine.currentTrack
+                    val activeNow = curT != null && (curT.id == trkObj.id || curT.title.equals(trkObj.title, true)) && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading)
+                    val ivPlayBtn = ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                        setImageDrawable(FzGlyph(if (activeNow) "pause" else "play", Color.parseColor("#080A10")))
+                    }
+                    fcPlayBindings.add(FcPlayBinding(trkObj.id, trkObj.title, ivPlayBtn))
+
                     val songCard = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                         background = GradientDrawable().apply {
@@ -932,22 +1530,26 @@ object NovaFriendZone {
                             if (m.text.isNotBlank()) bottomMargin = dp(7)
                         }
                         setOnClickListener {
-                            val trk = NovaTrack(
-                                id = m.songId.ifBlank { "chat_${m.id}" },
-                                title = m.songTitle,
-                                artist = m.songArtist,
-                                streamUrl = m.songStreamUrl,
-                                artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
-                                isLocal = false
-                            )
-                            if (trk.streamUrl.startsWith("http")) {
-                                onPlaySong(trk)
+                            val c = NovaMusicEngine.currentTrack
+                            val same = c != null && (c.id == trkObj.id || c.title.equals(trkObj.title, true))
+                            if (same && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading)) {
+                                fcOptimisticUntilMs = 0L
+                                NovaMusicEngine.togglePlayPause(activity)
+                                syncFriendChatPlayIcons()
                             } else {
-                                Toast.makeText(activity, "Playing ${trk.title}...", Toast.LENGTH_SHORT).show()
-                                NovaMusicEngine.searchOnlineJioSaavnPaged(activity, "${trk.title} ${trk.artist}".trim(), 1) { res ->
-                                    val found = res.firstOrNull { it.id == trk.id } ?: res.firstOrNull()
-                                    if (found != null) onPlaySong(found)
+                                fcOptimisticId = trkObj.id
+                                fcOptimisticTitle = trkObj.title
+                                fcOptimisticUntilMs = System.currentTimeMillis() + 3000L
+                                if (trkObj.streamUrl.startsWith("http")) {
+                                    onPlaySong(trkObj)
+                                } else {
+                                    NovaMusicEngine.searchOnlineJioSaavnPaged(activity, "${trkObj.title} ${trkObj.artist}".trim(), 1) { res ->
+                                        val found = res.firstOrNull { it.id == trkObj.id } ?: res.firstOrNull()
+                                        if (found != null) onPlaySong(found)
+                                    }
                                 }
+                                syncFriendChatPlayIcons()
+                                mainHandler.postDelayed({ if (dlg.isShowing) syncFriendChatPlayIcons() }, 950L)
                             }
                         }
                     }
@@ -980,10 +1582,7 @@ object NovaFriendZone {
                     val playPill = FrameLayout(activity).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
                         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
-                        addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
-                            setImageResource(R.drawable.ic_play); setColorFilter(Color.BLACK)
-                        })
+                        addView(ivPlayBtn)
                     }
                     songCard.addView(ivArt); songCard.addView(sCol); songCard.addView(playPill)
                     bubble.addView(songCard)
@@ -991,7 +1590,8 @@ object NovaFriendZone {
 
                 if (m.text.isNotBlank()) {
                     bubble.addView(TextView(activity).apply {
-                        text = m.text; setTextColor(Color.WHITE); textSize = 13.8f
+                        text = highlightNovaAiMentions(m.text)
+                        setTextColor(Color.WHITE); textSize = 13.8f
                         maxWidth = dp(248)
                     })
                 }
@@ -1017,6 +1617,7 @@ object NovaFriendZone {
                 rowWrap.addView(bubble)
                 msgCol.addView(rowWrap)
             }
+            syncFriendChatPlayIcons()
             if (scrollBottom) {
                 msgScroll.post { msgScroll.fullScroll(View.FOCUS_DOWN) }
             }
@@ -1046,6 +1647,7 @@ object NovaFriendZone {
             override fun afterTextChanged(s: Editable?) {}
         })
 
+        // Send Message + Automatic @NovaAI Mention Handler (case-insensitive, with or without space!)
         btnSend.setOnClickListener {
             val txt = etMsg.text.toString().trim()
             if (txt.isEmpty()) return@setOnClickListener
@@ -1053,6 +1655,35 @@ object NovaFriendZone {
             setEphemeralTypingSignal(activity, friend.uid, false)
             sendDirectMessageToFriend(activity, friend, txt, null)
             renderChatMessages(scrollBottom = true)
+
+            val aiQuery = NovaAiAssistant.extractNovaAiMentionQuery(txt)
+            if (aiQuery != null && !aiIsThinkingInFriendChat) {
+                aiIsThinkingInFriendChat = true
+                syncTypingBanner()
+                val recentHist = getLocalMessagesWith(activity, fKey).takeLast(8).map { m ->
+                    val role = if (m.isAiReply || m.senderUid == "__nova_ai__") "assistant" else "user"
+                    NovaAiChatTurn(role, m.text)
+                }
+                NovaAiAssistant.askAssistant(
+                    context = activity,
+                    userMessage = aiQuery,
+                    history = recentHist,
+                    attachedTrack = null
+                ) { reply ->
+                    aiIsThinkingInFriendChat = false
+                    syncTypingBanner()
+                    sendAiReplyMessageInFriendChat(activity, friend, reply)
+                    if (dlg.isShowing) renderChatMessages(scrollBottom = true)
+                    if (reply.action == "PLAY_SONG" && reply.songs.isNotEmpty()) {
+                        val trk = reply.songs.first()
+                        fcOptimisticId = trk.id
+                        fcOptimisticTitle = trk.title
+                        fcOptimisticUntilMs = System.currentTimeMillis() + 3200L
+                        onPlaySong(trk)
+                        syncFriendChatPlayIcons()
+                    }
+                }
+            }
         }
 
         // Watch friend's live ephemeral typing signal
@@ -1061,9 +1692,13 @@ object NovaFriendZone {
         var typingDotsTick = 0
         val typingDotsAnim = object : Runnable {
             override fun run() {
-                if (!dlg.isShowing || typingRow.visibility != View.VISIBLE) return
+                if (!dlg.isShowing || (!friendIsTypingLive && !aiIsThinkingInFriendChat)) return
                 val dots = when (typingDotsTick++ % 3) { 0 -> "."; 1 -> ".."; else -> "..." }
-                tvTypingLbl.text = "${friend.name} is typing$dots"
+                if (aiIsThinkingInFriendChat) {
+                    tvTypingLbl.text = "Nova AI is thinking$dots"
+                } else {
+                    tvTypingLbl.text = "${friend.name} is typing$dots"
+                }
                 mainHandler.postDelayed(this, 360L)
             }
         }
@@ -1078,9 +1713,10 @@ object NovaFriendZone {
                         val isTyping = ts > 0L && (System.currentTimeMillis() - ts) < 6500L
                         mainHandler.post {
                             if (dlg.isShowing) {
-                                typingRow.visibility = if (isTyping) View.VISIBLE else View.GONE
+                                friendIsTypingLive = isTyping
+                                syncTypingBanner()
                                 mainHandler.removeCallbacks(typingDotsAnim)
-                                if (isTyping) mainHandler.post(typingDotsAnim)
+                                if (friendIsTypingLive || aiIsThinkingInFriendChat) mainHandler.post(typingDotsAnim)
                             }
                         }
                     }
@@ -1103,6 +1739,7 @@ object NovaFriendZone {
         dlg.setOnDismissListener {
             activeOpenChatFriendUid = ""
             activeChatRefreshListeners.remove(chatListener)
+            NovaMusicEngine.removeListener(fcMusicListener)
             clearTypingTask?.let { mainHandler.removeCallbacks(it) }
             mainHandler.removeCallbacks(typingDotsAnim)
             setEphemeralTypingSignal(activity, friend.uid, false)
@@ -1117,11 +1754,11 @@ object NovaFriendZone {
             }
         }
 
-        dlg.setContentView(root)
+        dlg.setContentView(rootFrame)
         dlg.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.parseColor("#080A0F")))
+            setBackgroundDrawable(ColorDrawable(Color.parseColor("#07090F")))
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
         }
         dlg.show()
         renderChatMessages(scrollBottom = true)
@@ -4524,6 +5161,15 @@ object NovaFriendZone {
                 "block" -> {
                     canvas.drawCircle(12f, 12f, 8.2f, stroke)
                     canvas.drawLine(6.4f, 6.4f, 17.6f, 17.6f, stroke)
+                }
+                "play" -> {
+                    canvas.drawPath(Path().apply {
+                        moveTo(7.8f, 5.2f); lineTo(19.2f, 12f); lineTo(7.8f, 18.8f); close()
+                    }, fill)
+                }
+                "pause" -> {
+                    canvas.drawRoundRect(RectF(6.8f, 5.2f, 10.5f, 18.8f), 1.4f, 1.4f, fill)
+                    canvas.drawRoundRect(RectF(13.5f, 5.2f, 17.2f, 18.8f), 1.4f, 1.4f, fill)
                 }
             }
             canvas.restore()

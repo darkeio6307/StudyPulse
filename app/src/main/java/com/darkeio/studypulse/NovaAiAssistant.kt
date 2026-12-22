@@ -748,7 +748,7 @@ object NovaAiAssistant {
     // ================= MULTI-MODEL GROQ ROUTER & SYSTEM PROMPT =================
 
     private fun selectSmartGroqModelForTask(
-        ep: NovaMusicEngine.AiEndpointConfig,
+        ep: NovaAiApiEndpoint,
         userMessage: String,
         attachedTrack: NovaTrack?
     ): Pair<String, String> {

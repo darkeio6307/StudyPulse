@@ -802,7 +802,7 @@ object NovaFriendZone {
             nmRow.addView(TextView(activity).apply {
                 text = fresh.name; setTextColor(Color.WHITE); textSize = 20.5f; setTypeface(null, Typeface.BOLD)
             })
-            val verDraw = NovaPremiumSystem.createVerifiedBadgeDrawable(fresh.plan, isOwner = false)
+            val verDraw = NovaPremiumSystem.createVerifiedBadgeDrawable(fresh.planTier, isOwner = false)
             if (verDraw != null) {
                 nmRow.addView(ImageView(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginStart = dp(6) }
@@ -825,9 +825,9 @@ object NovaFriendZone {
                     bottomMargin = dp(14)
                 }
             }
-            val planCol = NovaPremiumSystem.getPlanAccentColor(fresh.plan)
+            val planCol = NovaPremiumSystem.getPlanAccentColor(fresh.planTier)
             badgeRow.addView(TextView(activity).apply {
-                text = NovaPremiumSystem.getPlanBadgeText(fresh.plan)
+                text = NovaPremiumSystem.getPlanBadgeText(fresh.planTier)
                 setTextColor(planCol); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
@@ -955,9 +955,9 @@ object NovaFriendZone {
                     })
                 })
             }
-            addSpecCol("Language", fresh.primaryLanguage)
-            addSpecCol("Mood", fresh.moodLabel)
-            addSpecCol("Top Artist", fresh.topArtist)
+            addSpecCol("Language", fresh.primaryLang)
+            addSpecCol("Mood", fresh.mood)
+            addSpecCol("Top Artist", fresh.topArtists)
             sheet.addView(tasteCard)
 
             // Bottom Action Row: Invite to Room | Close
@@ -1093,7 +1093,7 @@ object NovaFriendZone {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
         nameRow.addView(tvFriendName)
-        val verHead = NovaPremiumSystem.createVerifiedBadgeDrawable(friend.plan, isOwner = false)
+        val verHead = NovaPremiumSystem.createVerifiedBadgeDrawable(friend.planTier, isOwner = false)
         if (verHead != null) {
             nameRow.addView(ImageView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginStart = dp(5) }
@@ -1353,7 +1353,7 @@ object NovaFriendZone {
 
         fun highlightNovaAiMentions(raw: String): CharSequence {
             val ss = SpannableString(raw)
-            val rx = Regex("""(?i)@nova\s*ai """)
+            val rx = Regex("""(?i)@nova\s*ai\b""")
             for (m in rx.findAll(raw)) {
                 ss.setSpan(ForegroundColorSpan(GOLD), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 ss.setSpan(StyleSpan(Typeface.BOLD), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -1374,7 +1374,7 @@ object NovaFriendZone {
             val options = mutableListOf<String>()
             if (m.text.isNotBlank()) options.add("Copy Message")
             if (isMine && m.text.isNotBlank()) options.add("Edit Message")
-            if (m.songTitle.isNotBlank()) options.add("Play "${m.songTitle}"")
+            if (m.songTitle.isNotBlank()) options.add("Play \"${m.songTitle}\"")
             options.add("Delete for Me")
 
             AlertDialog.Builder(activity)
@@ -1434,9 +1434,7 @@ object NovaFriendZone {
             val msgs = getLocalMessagesWith(activity, fKey)
             if (msgs.isEmpty()) {
                 msgCol.addView(TextView(activity).apply {
-                    text = "Local-First Private Chat
-Messages stay on your phone — zero cloud chat history.
-Share songs, say hi, or tag @NovaAI anytime!"
+                    text = "Local-First Private Chat\nMessages stay on your phone — zero cloud chat history.\nShare songs, say hi, or tag @NovaAI anytime!"
                     setTextColor(SUB); textSize = 12f; gravity = Gravity.CENTER
                     setPadding(dp(20), dp(44), dp(20), dp(20))
                 })

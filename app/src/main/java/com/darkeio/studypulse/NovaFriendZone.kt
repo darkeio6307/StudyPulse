@@ -66,8 +66,6 @@ import androidx.core.view.WindowInsetsCompat
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
-import java.lang.reflect.InvocationHandler
-import java.lang.reflect.Proxy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -111,7 +109,7 @@ object NovaFriendZone {
         val planTier: String = "free",
         val specialTag: String = ""
     ) {
-        fun isRecentlyOnline(): Boolean = lastSeenMs > 0L && (System.currentTimeMillis() - lastSeenMs) < 12L * 60_000L
+        fun isRecentlyOnline(): Boolean = lastSeenMs > 0L && (System.currentTimeMillis() - lastSeenMs) < 3L * 60_000L
         fun isActivelyListening(): Boolean = isPlaying && nowPlayingTitle.isNotBlank() && isRecentlyOnline()
     }
 
@@ -166,6 +164,8 @@ object NovaFriendZone {
     private var uiRefreshCallback: (() -> Unit)? = null
     private var overlayBackHandler: (() -> Boolean)? = null
     private var lastPushedPresenceKey = ""
+    @Volatile private var lastPushedPresenceAtMs = 0L
+    private val profileChangeListeners = CopyOnWriteArrayList<(String) -> Unit>()
 
     private val presencePushRunnable = Runnable {
         appCtx?.let { pushMyProfileAndPresence(it) }
@@ -206,18 +206,19 @@ object NovaFriendZone {
         val songStreamUrl: String = "",
         val isAiReply: Boolean = false,
         val aiBlocksJson: String = "[]",
-        val aiSongsJson: String = "[]"
+        val aiSongsJson: String = "[]",
+        val sentToCloud: Boolean = false
     )
 
     private const val LOCAL_CHAT_PREFS = "novapulse_local_chats_v1"
     private val localChatsMem = ConcurrentHashMap<String, MutableList<DirectChatMessage>>()
     private val unreadChatCounts = ConcurrentHashMap<String, Int>()
-    private val activeChatRefreshListeners = LinkedHashSet<(String) -> Unit>()
-    private val activeTypingListeners = LinkedHashSet<(String, Boolean) -> Unit>()
+    private val activeChatRefreshListeners = CopyOnWriteArrayList<(String) -> Unit>()
+    private val activeTypingListeners = CopyOnWriteArrayList<(String, Boolean) -> Unit>()
     @Volatile private var activeOpenChatFriendUid: String = ""
     @Volatile private var chatBridgeAttachedUid: String = ""
-    private var chatInboxRefObj: Any? = null
-    private var chatInboxListenerObj: Any? = null
+    private var chatInboxRef: DatabaseReference? = null
+    private var chatInboxListener: ValueEventListener? = null
 
     private fun chatPrefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(LOCAL_CHAT_PREFS, Context.MODE_PRIVATE)
@@ -227,13 +228,28 @@ object NovaFriendZone {
         return if (a <= b) "${a}__${b}" else "${b}__${a}"
     }
 
-    private fun getChatBridgeRootRef(): DatabaseReference? = try {
-        FirebaseDatabase.getInstance().getReference("novapulse_chat_bridge")
-    } catch (_: Throwable) { null }
+    // Store ephemeral chat inbox & typing INSIDE `novapulse_friends_v1` (same proven RTDB rules as friends & roomInvites!)
+    private fun getChatInboxRefForUid(uid: String): DatabaseReference? =
+        getRootRef()?.child("users")?.child(safeKey(uid))?.child("chatInbox")
+
+    private fun getChatTypingRef(chatKey: String, uid: String): DatabaseReference? =
+        getRootRef()?.child("chatTyping")?.child(chatKey)?.child(safeKey(uid))
 
     private fun scopedChatKey(ctx: Context, friendUid: String): String {
         val myUid = safeKey(resolveMyUid(ctx).ifBlank { "guest" })
         return "${myUid}__${safeKey(friendUid)}"
+    }
+
+    private fun detachEphemeralChatBridgeListener() {
+        val ref = chatInboxRef
+        val lst = chatInboxListener
+        chatInboxRef = null
+        chatInboxListener = null
+        chatBridgeAttachedUid = ""
+        if (ref != null && lst != null) {
+            try { ref.removeEventListener(lst) } catch (_: Throwable) {}
+            try { ref.keepSynced(false) } catch (_: Throwable) {}
+        }
     }
 
     fun resetForAccountSwitch() {
@@ -248,20 +264,11 @@ object NovaFriendZone {
         roomInvites.clear()
         notifiedInviteIds.clear()
         activeOpenChatFriendUid = ""
-        try {
-            val ref = chatInboxRefObj
-            val lst = chatInboxListenerObj
-            if (ref != null && lst != null) {
-                val cls = Class.forName("com.google.firebase.database.ChildEventListener")
-                ref.javaClass.getMethod("removeEventListener", cls).invoke(ref, lst)
-            }
-        } catch (_: Throwable) {}
-        chatInboxRefObj = null
-        chatInboxListenerObj = null
-        chatBridgeAttachedUid = ""
+        detachEphemeralChatBridgeListener()
         detachRealtimeListeners()
         notifiedFriendReqIds.clear()
         lastPushedPresenceKey = ""
+        lastPushedPresenceAtMs = 0L
         directoryCacheTs = 0L
     }
 
@@ -276,6 +283,8 @@ object NovaFriendZone {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id", "").trim()
                 if (id.isBlank()) continue
+                val delMs = o.optLong("deliveredAtMs", 0L)
+                val rdMs = o.optLong("readAtMs", 0L)
                 list.add(
                     DirectChatMessage(
                         id = id,
@@ -283,8 +292,8 @@ object NovaFriendZone {
                         text = o.optString("text", ""),
                         tsMs = o.optLong("tsMs", 0L),
                         editedAtMs = o.optLong("editedAtMs", 0L),
-                        deliveredAtMs = o.optLong("deliveredAtMs", 0L),
-                        readAtMs = o.optLong("readAtMs", 0L),
+                        deliveredAtMs = delMs,
+                        readAtMs = rdMs,
                         songId = o.optString("songId", ""),
                         songTitle = o.optString("songTitle", ""),
                         songArtist = o.optString("songArtist", ""),
@@ -292,7 +301,8 @@ object NovaFriendZone {
                         songStreamUrl = o.optString("songStreamUrl", ""),
                         isAiReply = o.optBoolean("isAiReply", false),
                         aiBlocksJson = o.optString("aiBlocksJson", "[]"),
-                        aiSongsJson = o.optString("aiSongsJson", "[]")
+                        aiSongsJson = o.optString("aiSongsJson", "[]"),
+                        sentToCloud = o.optBoolean("sentToCloud", delMs > 0L || rdMs > 0L)
                     )
                 )
             }
@@ -324,6 +334,7 @@ object NovaFriendZone {
                         put("songArtist", m.songArtist)
                         put("songArtUrl", m.songArtUrl)
                         put("songStreamUrl", m.songStreamUrl)
+                        put("sentToCloud", m.sentToCloud)
                         if (m.isAiReply) put("isAiReply", true)
                         if (m.aiBlocksJson.isNotBlank() && m.aiBlocksJson != "[]") put("aiBlocksJson", m.aiBlocksJson)
                         if (m.aiSongsJson.isNotBlank() && m.aiSongsJson != "[]") put("aiSongsJson", m.aiSongsJson)
@@ -348,7 +359,7 @@ object NovaFriendZone {
 
     private fun notifyChatUpdated(friendUidKey: String) {
         mainHandler.post {
-            for (l in activeChatRefreshListeners.toList()) {
+            for (l in activeChatRefreshListeners) {
                 try { l.invoke(friendUidKey) } catch (_: Throwable) {}
             }
             for (b in badgeListeners.toList()) {
@@ -358,144 +369,156 @@ object NovaFriendZone {
         }
     }
 
-    private fun pushEphemeralBridgePacket(targetUid: String, pktId: String, payload: HashMap<String, Any>) {
-        ioExec.execute {
-            try {
-                val root = getChatBridgeRootRef() ?: return@execute
-                val inbox = child(child(root, safeKey(targetUid)), "inbox")
-                val node = child(inbox, safeKey(pktId))
-                node?.javaClass?.getMethod("setValue", Any::class.java)?.invoke(node, payload)
-            } catch (_: Throwable) {}
+    private fun pushEphemeralBridgePacket(
+        targetUid: String,
+        pktId: String,
+        payload: HashMap<String, Any>,
+        onResult: ((Boolean, String?) -> Unit)? = null
+    ) {
+        val node = getChatInboxRefForUid(targetUid)?.child(safeKey(pktId))
+        if (node == null) {
+            onResult?.invoke(false, "Cloud database unavailable")
+            return
+        }
+        node.setValue(payload)
+            .addOnSuccessListener { onResult?.invoke(true, null) }
+            .addOnFailureListener { err -> onResult?.invoke(false, err.message ?: "Network error") }
+    }
+
+    private fun processChatInboxSnapshot(app: Context, myUid: String, inboxRef: DatabaseReference, snapshot: DataSnapshot) {
+        val now = System.currentTimeMillis()
+        for (ch in snapshot.children) {
+            val pktKey = ch.key.orEmpty()
+            val map = ch.value as? Map<*, *> ?: continue
+            val type = map["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+            val fromUid = map["fromUid"]?.toString()?.trim().orEmpty()
+            if (fromUid.isBlank() || fromUid == myUid) {
+                if (pktKey.isNotBlank()) try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
+                continue
+            }
+
+            val fKey = safeKey(fromUid)
+            val curList = getLocalMessagesWith(app, fKey).toMutableList()
+            when (type) {
+                "MSG" -> {
+                    val msgId = map["msgId"]?.toString().orEmpty().ifBlank { pktKey }
+                    if (curList.none { it.id == msgId }) {
+                        val isOpenNow = activeOpenChatFriendUid == fKey
+                        val isAiMsg = (map["isAiReply"] as? Boolean) == true
+                        val msg = DirectChatMessage(
+                            id = msgId,
+                            senderUid = if (isAiMsg) "__nova_ai__" else fromUid,
+                            text = map["text"]?.toString().orEmpty(),
+                            tsMs = (map["tsMs"] as? Number)?.toLong() ?: now,
+                            deliveredAtMs = now,
+                            readAtMs = if (isOpenNow) now else 0L,
+                            songId = map["songId"]?.toString().orEmpty(),
+                            songTitle = map["songTitle"]?.toString().orEmpty(),
+                            songArtist = map["songArtist"]?.toString().orEmpty(),
+                            songArtUrl = map["songArtUrl"]?.toString().orEmpty(),
+                            songStreamUrl = map["songStreamUrl"]?.toString().orEmpty(),
+                            isAiReply = isAiMsg,
+                            aiBlocksJson = map["aiBlocksJson"]?.toString().orEmpty().ifBlank { "[]" },
+                            aiSongsJson = map["aiSongsJson"]?.toString().orEmpty().ifBlank { "[]" },
+                            sentToCloud = true
+                        )
+                        curList.add(msg)
+                        saveLocalMessagesWith(app, fKey, curList)
+                        if (!isOpenNow) {
+                            unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+                        }
+                        // Send ephemeral DELIVERED or READ receipt back immediately!
+                        val ackType = if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"
+                        pushEphemeralBridgePacket(
+                            targetUid = fromUid,
+                            pktId = "ack_${msgId}_${now}",
+                            payload = hashMapOf(
+                                "type" to ackType,
+                                "fromUid" to myUid,
+                                "msgId" to msgId,
+                                "ackAtMs" to now
+                            )
+                        )
+                        notifyChatUpdated(fKey)
+                    }
+                }
+                "EDIT" -> {
+                    val msgId = map["msgId"]?.toString().orEmpty()
+                    val newText = map["text"]?.toString().orEmpty()
+                    val editedAt = (map["editedAtMs"] as? Number)?.toLong() ?: now
+                    val idx = curList.indexOfFirst { it.id == msgId }
+                    if (idx >= 0) {
+                        curList[idx] = curList[idx].copy(text = newText, editedAtMs = editedAt)
+                        saveLocalMessagesWith(app, fKey, curList)
+                        notifyChatUpdated(fKey)
+                    }
+                }
+                "READ_ACK", "DELIVERED_ACK" -> {
+                    val msgId = map["msgId"]?.toString().orEmpty()
+                    val ackMs = (map["ackAtMs"] as? Number)?.toLong() ?: now
+                    var patched = false
+                    for (idx in curList.indices) {
+                        val m = curList[idx]
+                        if (m.senderUid == myUid && (msgId == "ALL" || m.id == msgId)) {
+                            val nextDel = if (m.deliveredAtMs <= 0L) ackMs else m.deliveredAtMs
+                            val nextRead = if (type == "READ_ACK" && m.readAtMs <= 0L) ackMs else m.readAtMs
+                            if (nextDel != m.deliveredAtMs || nextRead != m.readAtMs || !m.sentToCloud) {
+                                curList[idx] = m.copy(deliveredAtMs = nextDel, readAtMs = nextRead, sentToCloud = true)
+                                patched = true
+                            }
+                        }
+                    }
+                    if (patched) {
+                        saveLocalMessagesWith(app, fKey, curList)
+                        notifyChatUpdated(fKey)
+                    }
+                }
+            }
+            // Delete packet from Firebase ephemeral inbox immediately after saving locally!
+            if (pktKey.isNotBlank()) {
+                try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
+            }
         }
     }
 
     /**
-     * Ephemeral Firebase Delivery Bridge:
-     * Messages travel briefly through `novapulse_chat_bridge/{uid}/inbox`, are saved immediately to the
-     * recipient's LOCAL storage, and then DELETED from Firebase (`removeValue`) -> ZERO cloud chat history!
+     * Direct Firebase SDK Ephemeral Delivery Bridge (ZERO reflection, 100% real-time!):
+     * Travels through `novapulse_friends_v1/users/{uid}/chatInbox`, saves to receiver's LOCAL storage,
+     * and deletes from Firebase immediately -> ZERO cloud chat history!
      */
     private fun attachEphemeralChatBridgeListener(ctx: Context) {
         val myUid = resolveMyUid(ctx)
-        if (myUid.isBlank() || chatBridgeAttachedUid == myUid) return
-        chatBridgeAttachedUid = myUid
+        if (myUid.isBlank()) return
+        if (chatBridgeAttachedUid == myUid && chatInboxListener != null) return
         val app = ctx.applicationContext
+        val inboxRef = getChatInboxRefForUid(myUid) ?: return
 
-        ioExec.execute {
-            try {
-                val root = getChatBridgeRootRef() ?: return@execute
-                val inboxRef = child(child(root, safeKey(myUid)), "inbox") ?: return@execute
-                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
-                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                        try {
-                            val children = args[0].javaClass.getMethod("getChildren").invoke(args[0]) as? Iterable<*>
-                            val now = System.currentTimeMillis()
-                            children?.forEach { ch ->
-                                if (ch == null) return@forEach
-                                val pktKey = ch.javaClass.getMethod("getKey").invoke(ch)?.toString().orEmpty()
-                                val map = ch.javaClass.getMethod("getValue").invoke(ch) as? Map<*, *> ?: return@forEach
-                                val type = map["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
-                                val fromUid = map["fromUid"]?.toString()?.trim().orEmpty()
-                                if (fromUid.isBlank() || fromUid == myUid) {
-                                    try { child(inboxRef, pktKey)?.javaClass?.getMethod("removeValue")?.invoke(child(inboxRef, pktKey)) } catch (_: Throwable) {}
-                                    return@forEach
-                                }
+        detachEphemeralChatBridgeListener()
+        chatBridgeAttachedUid = myUid
+        try { inboxRef.keepSynced(true) } catch (_: Throwable) {}
 
-                                val fKey = safeKey(fromUid)
-                                val curList = getLocalMessagesWith(app, fKey).toMutableList()
-                                when (type) {
-                                    "MSG" -> {
-                                        val msgId = map["msgId"]?.toString().orEmpty().ifBlank { pktKey }
-                                        if (curList.none { it.id == msgId }) {
-                                            val isOpenNow = activeOpenChatFriendUid == fKey
-                                            val isAiMsg = (map["isAiReply"] as? Boolean) == true
-                                            val msg = DirectChatMessage(
-                                                id = msgId,
-                                                senderUid = if (isAiMsg) "__nova_ai__" else fromUid,
-                                                text = map["text"]?.toString().orEmpty(),
-                                                tsMs = (map["tsMs"] as? Number)?.toLong() ?: now,
-                                                deliveredAtMs = now,
-                                                readAtMs = if (isOpenNow) now else 0L,
-                                                songId = map["songId"]?.toString().orEmpty(),
-                                                songTitle = map["songTitle"]?.toString().orEmpty(),
-                                                songArtist = map["songArtist"]?.toString().orEmpty(),
-                                                songArtUrl = map["songArtUrl"]?.toString().orEmpty(),
-                                                songStreamUrl = map["songStreamUrl"]?.toString().orEmpty(),
-                                                isAiReply = isAiMsg,
-                                                aiBlocksJson = map["aiBlocksJson"]?.toString().orEmpty().ifBlank { "[]" },
-                                                aiSongsJson = map["aiSongsJson"]?.toString().orEmpty().ifBlank { "[]" }
-                                            )
-                                            curList.add(msg)
-                                            saveLocalMessagesWith(app, fKey, curList)
-                                            if (!isOpenNow) {
-                                                unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
-                                            }
-                                            // Send ephemeral DELIVERED or READ receipt back immediately!
-                                            val ackType = if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"
-                                            pushEphemeralBridgePacket(
-                                                targetUid = fromUid,
-                                                pktId = "ack_${msgId}_${now}",
-                                                payload = hashMapOf(
-                                                    "type" to ackType,
-                                                    "fromUid" to myUid,
-                                                    "msgId" to msgId,
-                                                    "ackAtMs" to now
-                                                )
-                                            )
-                                            notifyChatUpdated(fKey)
-                                        }
-                                    }
-                                    "EDIT" -> {
-                                        val msgId = map["msgId"]?.toString().orEmpty()
-                                        val newText = map["text"]?.toString().orEmpty()
-                                        val editedAt = (map["editedAtMs"] as? Number)?.toLong() ?: now
-                                        val idx = curList.indexOfFirst { it.id == msgId }
-                                        if (idx >= 0) {
-                                            curList[idx] = curList[idx].copy(text = newText, editedAtMs = editedAt)
-                                            saveLocalMessagesWith(app, fKey, curList)
-                                            notifyChatUpdated(fKey)
-                                        }
-                                    }
-                                    "READ_ACK", "DELIVERED_ACK" -> {
-                                        val msgId = map["msgId"]?.toString().orEmpty()
-                                        val ackMs = (map["ackAtMs"] as? Number)?.toLong() ?: now
-                                        var patched = false
-                                        for (idx in curList.indices) {
-                                            val m = curList[idx]
-                                            if (m.senderUid == myUid && (msgId == "ALL" || m.id == msgId)) {
-                                                val nextDel = if (m.deliveredAtMs <= 0L) ackMs else m.deliveredAtMs
-                                                val nextRead = if (type == "READ_ACK" && m.readAtMs <= 0L) ackMs else m.readAtMs
-                                                if (nextDel != m.deliveredAtMs || nextRead != m.readAtMs) {
-                                                    curList[idx] = m.copy(deliveredAtMs = nextDel, readAtMs = nextRead)
-                                                    patched = true
-                                                }
-                                            }
-                                        }
-                                        if (patched) {
-                                            saveLocalMessagesWith(app, fKey, curList)
-                                            notifyChatUpdated(fKey)
-                                        }
-                                    }
-                                }
-                                // CRITICAL: Delete packet from Firebase bridge immediately after local save!
-                                if (pktKey.isNotBlank()) {
-                                    try {
-                                        val delNode = child(inboxRef, pktKey)
-                                        delNode?.javaClass?.getMethod("removeValue")?.invoke(delNode)
-                                    } catch (_: Throwable) {}
-                                }
-                            }
-                        } catch (_: Throwable) {}
-                    }
-                    null
-                })
-                inboxRef.javaClass.getMethod("addValueEventListener", listenerCls).invoke(inboxRef, proxy)
-                chatInboxRefObj = inboxRef
-                chatInboxListenerObj = proxy
-            } catch (_: Throwable) {
-                chatBridgeAttachedUid = ""
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                try { processChatInboxSnapshot(app, myUid, inboxRef, snapshot) } catch (_: Throwable) {}
             }
+            override fun onCancelled(error: DatabaseError) {}
         }
+        chatInboxRef = inboxRef
+        chatInboxListener = listener
+        inboxRef.addValueEventListener(listener)
+    }
+
+    private fun forcePullChatInboxOnce(ctx: Context) {
+        val myUid = resolveMyUid(ctx)
+        if (myUid.isBlank()) return
+        val app = ctx.applicationContext
+        val inboxRef = getChatInboxRefForUid(myUid) ?: return
+        inboxRef.addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                try { processChatInboxSnapshot(app, myUid, inboxRef, snapshot) } catch (_: Throwable) {}
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        })
     }
 
     fun sendDirectMessageToFriend(
@@ -518,30 +541,43 @@ object NovaFriendZone {
             songTitle = song?.title.orEmpty(),
             songArtist = song?.artist.orEmpty(),
             songArtUrl = song?.artworkUrl.orEmpty(),
-            songStreamUrl = song?.streamUrl.orEmpty()
+            songStreamUrl = song?.streamUrl.orEmpty(),
+            sentToCloud = false
         )
         val fKey = safeKey(friend.uid)
         val cur = getLocalMessagesWith(app, fKey).toMutableList()
         cur.add(msg)
         saveLocalMessagesWith(app, fKey, cur)
         notifyChatUpdated(fKey)
+        touchMyPresenceNow(app)
 
-        pushEphemeralBridgePacket(
-            targetUid = friend.uid,
-            pktId = msgId,
-            payload = hashMapOf(
-                "type" to "MSG",
-                "msgId" to msgId,
-                "fromUid" to myUid,
-                "text" to cleanText,
-                "tsMs" to now,
-                "songId" to msg.songId,
-                "songTitle" to msg.songTitle,
-                "songArtist" to msg.songArtist,
-                "songArtUrl" to msg.songArtUrl,
-                "songStreamUrl" to msg.songStreamUrl
-            )
+        val payload = hashMapOf<String, Any>(
+            "type" to "MSG",
+            "msgId" to msgId,
+            "fromUid" to myUid,
+            "text" to cleanText,
+            "tsMs" to now,
+            "songId" to msg.songId,
+            "songTitle" to msg.songTitle,
+            "songArtist" to msg.songArtist,
+            "songArtUrl" to msg.songArtUrl,
+            "songStreamUrl" to msg.songStreamUrl
         )
+        pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+            if (ok) {
+                val updatedList = getLocalMessagesWith(app, fKey).toMutableList()
+                val idx = updatedList.indexOfFirst { it.id == msgId }
+                if (idx >= 0 && !updatedList[idx].sentToCloud) {
+                    updatedList[idx] = updatedList[idx].copy(sentToCloud = true)
+                    saveLocalMessagesWith(app, fKey, updatedList)
+                    notifyChatUpdated(fKey)
+                }
+            } else {
+                mainHandler.post {
+                    Toast.makeText(app, "Message send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         return msg
     }
 
@@ -565,7 +601,8 @@ object NovaFriendZone {
             readAtMs = now,
             isAiReply = true,
             aiBlocksJson = blocksJson,
-            aiSongsJson = songsJson
+            aiSongsJson = songsJson,
+            sentToCloud = true
         )
         val fKey = safeKey(friend.uid)
         val cur = getLocalMessagesWith(app, fKey).toMutableList()
@@ -659,17 +696,22 @@ object NovaFriendZone {
         val myUid = resolveMyUid(ctx)
         if (myUid.isBlank()) return
         val chatKey = canonicalChatKey(myUid, friendUid)
-        ioExec.execute {
-            try {
-                val root = getChatBridgeRootRef() ?: return@execute
-                val tNode = child(child(child(root, "typing"), chatKey), safeKey(myUid)) ?: return@execute
-                if (typing) {
-                    tNode.javaClass.getMethod("setValue", Any::class.java).invoke(tNode, System.currentTimeMillis())
-                } else {
-                    tNode.javaClass.getMethod("removeValue").invoke(tNode)
-                }
-            } catch (_: Throwable) {}
+        val tNode = getChatTypingRef(chatKey, myUid) ?: return
+        if (typing) {
+            tNode.setValue(System.currentTimeMillis())
+            touchMyPresenceNow(ctx)
+        } else {
+            tNode.removeValue()
         }
+    }
+
+    private fun touchMyPresenceNow(ctx: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastPushedPresenceAtMs < 20_000L) return
+        val uid = resolveMyUid(ctx)
+        if (uid.isBlank()) return
+        lastPushedPresenceAtMs = now
+        getRootRef()?.child("users")?.child(uid)?.child("profile")?.child("lastSeenMs")?.setValue(now)
     }
 
     private fun formatChatClockTime(tsMs: Long): String {
@@ -681,10 +723,13 @@ object NovaFriendZone {
         if (f.isActivelyListening()) return "Listening: ${f.nowPlayingTitle}"
         if (f.isRecentlyOnline()) return "Online"
         if (f.lastSeenMs <= 0L) return "Offline"
-        val diffMin = ((System.currentTimeMillis() - f.lastSeenMs) / 60_000L).coerceAtLeast(1L)
+        val diffMs = (System.currentTimeMillis() - f.lastSeenMs).coerceAtLeast(0L)
+        val diffMin = diffMs / 60_000L
         return when {
+            diffMin < 1L -> "Last seen just now"
             diffMin < 60L -> "Last seen ${diffMin}m ago"
             diffMin < 24L * 60L -> "Last seen today at ${formatChatClockTime(f.lastSeenMs)}"
+            diffMin < 48L * 60L -> "Last seen yesterday at ${formatChatClockTime(f.lastSeenMs)}"
             else -> {
                 val dt = try { SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(f.lastSeenMs)) } catch (_: Throwable) { "recently" }
                 "Last seen $dt"
@@ -1265,29 +1310,162 @@ object NovaFriendZone {
         addMenuRow("room_invite", "Invite to Live Room", GOLD) {
             inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
         }
-        addMenuRow("trash", "Clear All Chat", Color.parseColor("#CBD5E1")) {
-            AlertDialog.Builder(activity)
-                .setTitle("Clear All Chat?")
-                .setMessage("Remove all local chat messages with ${friend.name}?")
-                .setPositiveButton("Clear") { _, _ ->
-                    clearLocalChatWith(activity, friend.uid)
-                    Toast.makeText(activity, "Chat cleared", Toast.LENGTH_SHORT).show()
+        // Compact Obsidian-Gold Glass Confirmation Sheet (ZERO ugly grey AlertDialog!)
+        fun showGlassConfirmSheet(
+            title: String,
+            subtitle: String,
+            confirmLabel: String,
+            confirmBg: Int,
+            confirmTextCol: Int,
+            onConfirm: () -> Unit
+        ) {
+            val cDlg = Dialog(activity)
+            cDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#F7161B2A"), Color.parseColor("#FC0C0F18"))
+                ).apply {
+                    cornerRadius = dp(22).toFloat()
+                    setStroke(dp(1), Color.parseColor("#4AD4AF37"))
                 }
-                .setNegativeButton("Cancel", null)
-                .show()
+                setPadding(dp(18), dp(16), dp(18), dp(16))
+            }
+            card.addView(TextView(activity).apply {
+                text = title; setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+            })
+            card.addView(TextView(activity).apply {
+                text = subtitle; setTextColor(SUB); textSize = 12.6f
+                setPadding(0, dp(6), 0, dp(16))
+            })
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnCan = TextView(activity).apply {
+                text = "Cancel"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#1DFFFFFF")); setStroke(dp(1), Color.parseColor("#2AFFFFFF")) }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                setOnClickListener { cDlg.dismiss() }
+            }
+            val btnOk = TextView(activity).apply {
+                text = confirmLabel; gravity = Gravity.CENTER; setTextColor(confirmTextCol); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(confirmBg) }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { cDlg.dismiss(); onConfirm() }
+            }
+            springTap(btnCan, 0.94f); springTap(btnOk, 0.94f)
+            row.addView(btnCan); row.addView(btnOk)
+            card.addView(row)
+            cDlg.setContentView(card)
+            cDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.CENTER)
+                setLayout((activity.resources.displayMetrics.widthPixels * 0.84f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.62f)
+            }
+            cDlg.show()
+        }
+
+        // Compact Obsidian-Gold Glass Edit Message Sheet (ZERO ugly grey AlertDialog!)
+        fun showGlassEditMessageSheet(m: DirectChatMessage) {
+            val eDlg = Dialog(activity)
+            eDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#FA151B2A"), Color.parseColor("#FC0B0E17"))
+                ).apply {
+                    val r = dp(24).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), Color.parseColor("#4AD4AF37"))
+                }
+                setPadding(dp(18), dp(12), dp(18), dp(18))
+            }
+            card.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#66D4AF37")) }
+            })
+            card.addView(TextView(activity).apply {
+                text = "Edit Message"; setTextColor(GOLD); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+                setPadding(0, 0, 0, dp(10))
+            })
+            val etEd = EditText(activity).apply {
+                setText(m.text); setSelection(m.text.length)
+                setTextColor(Color.WHITE); setHintTextColor(SUB); textSize = 14f
+                maxLines = 4
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#111522")); setStroke(dp(1), Color.parseColor("#44D4AF37"))
+                }
+                setPadding(dp(13), dp(11), dp(13), dp(11))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            }
+            card.addView(etEd)
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnCan = TextView(activity).apply {
+                text = "Cancel"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#1DFFFFFF")) }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                setOnClickListener { eDlg.dismiss() }
+            }
+            val btnSave = TextView(activity).apply {
+                text = "Save"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#0A0C12")); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#FDE68A"), Color.parseColor("#D4AF37"))
+                ).apply { cornerRadius = dp(14).toFloat() }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    val updated = etEd.text.toString().trim()
+                    if (updated.isNotBlank() && updated != m.text) {
+                        editLocalAndBridgeMessage(activity, friend.uid, m.id, updated)
+                    }
+                    eDlg.dismiss()
+                }
+            }
+            springTap(btnCan, 0.94f); springTap(btnSave, 0.94f)
+            row.addView(btnCan); row.addView(btnSave)
+            card.addView(row)
+            eDlg.setContentView(card)
+            eDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.62f)
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
+            eDlg.show()
+            etEd.requestFocus()
+        }
+
+        addMenuRow("trash", "Clear All Chat", Color.parseColor("#CBD5E1")) {
+            showGlassConfirmSheet(
+                title = "Clear All Chat?",
+                subtitle = "Remove all local chat messages with ${friend.name}?",
+                confirmLabel = "Clear",
+                confirmBg = Color.parseColor("#EF4444"),
+                confirmTextCol = Color.WHITE
+            ) {
+                clearLocalChatWith(activity, friend.uid)
+                Toast.makeText(activity, "Chat cleared", Toast.LENGTH_SHORT).show()
+            }
         }
         addMenuRow("block", "Block ${friend.name}", Color.parseColor("#FCA5A5")) {
-            AlertDialog.Builder(activity)
-                .setTitle("Block ${friend.name}?")
-                .setMessage("Block ${friend.name} and stop receiving messages?")
-                .setPositiveButton("Block") { _, _ ->
-                    blockUser(activity, friend) {
-                        Toast.makeText(activity, "Blocked ${friend.name}", Toast.LENGTH_SHORT).show()
-                        dlg.dismiss()
-                    }
+            showGlassConfirmSheet(
+                title = "Block ${friend.name}?",
+                subtitle = "Block ${friend.name} and stop receiving messages?",
+                confirmLabel = "Block",
+                confirmBg = Color.parseColor("#EF4444"),
+                confirmTextCol = Color.WHITE
+            ) {
+                blockUser(activity, friend) {
+                    Toast.makeText(activity, "Blocked ${friend.name}", Toast.LENGTH_SHORT).show()
+                    dlg.dismiss()
                 }
-                .setNegativeButton("Cancel", null)
-                .show()
+            }
         }
         menuBackdrop.setOnClickListener { closeMenu() }
         btnMenu.setOnClickListener {
@@ -1298,6 +1476,36 @@ object NovaFriendZone {
                 menuCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(DecelerateInterpolator()).start()
             }
         }
+
+        // 6. COMPACT ANCHORED LIQUID-GLASS MESSAGE ACTION BOX (Right next to the tapped message!)
+        val msgPopupBackdrop = FrameLayout(activity).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#5404060B"))
+            isClickable = true; isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val msgPopupCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#F5161C2C"), Color.parseColor("#F80C101A"))
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#58D4AF37"))
+            }
+            elevation = dp(14).toFloat()
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            layoutParams = FrameLayout.LayoutParams(dp(196), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+        }
+        msgPopupBackdrop.addView(msgPopupCard)
+        rootFrame.addView(msgPopupBackdrop)
+
+        fun closeMsgPopup() {
+            if (msgPopupBackdrop.visibility != View.VISIBLE) return
+            msgPopupBackdrop.visibility = View.GONE
+            msgPopupBackdrop.isClickable = false; msgPopupBackdrop.isFocusable = false
+        }
+        msgPopupBackdrop.setOnClickListener { closeMsgPopup() }
 
         // IME & System Bar Insets (lifts floating glass composer smoothly above keyboard!)
         ViewCompat.setOnApplyWindowInsetsListener(rootFrame) { _, insets ->
@@ -1313,7 +1521,8 @@ object NovaFriendZone {
             insets
         }
 
-        // Live Play/Pause sync for Song Cards inside Friend Chat (ZERO auto-off!)
+        // SINGLE-SOURCE-OF-TRUTH Play/Pause sync across ALL Song Cards (Shared + Nova AI bubbles!)
+        // Guarantees AT MOST ONE song card can EVER display the Pause (||) icon!
         data class FcPlayBinding(val trackId: String, val trackTitle: String, val iconView: ImageView)
         val fcPlayBindings = mutableListOf<FcPlayBinding>()
         var fcOptimisticId = ""
@@ -1325,20 +1534,78 @@ object NovaFriendZone {
             val playing = NovaMusicEngine.isPlaying
             val loading = NovaMusicEngine.isLoading
             val now = System.currentTimeMillis()
+            val useOptimistic = now < fcOptimisticUntilMs && (fcOptimisticId.isNotBlank() || fcOptimisticTitle.isNotBlank())
+
             for (b in fcPlayBindings) {
-                val same = cur != null && (cur.id == b.trackId || (b.trackTitle.isNotBlank() && cur.title.equals(b.trackTitle, true)))
-                val opt = now < fcOptimisticUntilMs && (
+                val showPause = if (useOptimistic) {
                     (fcOptimisticId.isNotBlank() && fcOptimisticId == b.trackId) ||
-                    (fcOptimisticTitle.isNotBlank() && b.trackTitle.equals(fcOptimisticTitle, true))
-                )
-                val showPause = (same && (playing || loading)) || opt
+                        (fcOptimisticTitle.isNotBlank() && b.trackTitle.equals(fcOptimisticTitle, true))
+                } else {
+                    val same = cur != null && (cur.id == b.trackId || (b.trackTitle.isNotBlank() && cur.title.equals(b.trackTitle, true)))
+                    same && (playing || loading)
+                }
                 b.iconView.setImageDrawable(FzGlyph(if (showPause) "pause" else "play", Color.parseColor("#080A10")))
             }
         }
-        val fcMusicListener: (NovaTrack?, Boolean) -> Unit = { _, _ ->
-            mainHandler.post { if (dlg.isShowing) syncFriendChatPlayIcons() }
+
+        fun handleChatSongToggle(trkObj: NovaTrack) {
+            val c = NovaMusicEngine.currentTrack
+            val same = c != null && (c.id == trkObj.id || c.title.equals(trkObj.title, true))
+            if (same && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading)) {
+                fcOptimisticId = ""
+                fcOptimisticTitle = ""
+                fcOptimisticUntilMs = 0L
+                NovaMusicEngine.togglePlayPause(activity)
+                syncFriendChatPlayIcons()
+            } else {
+                // Immediately switch EVERY other card to Play (>) and ONLY this tapped track to Pause (||)!
+                fcOptimisticId = trkObj.id
+                fcOptimisticTitle = trkObj.title
+                fcOptimisticUntilMs = System.currentTimeMillis() + 2600L
+                syncFriendChatPlayIcons()
+                if (trkObj.streamUrl.startsWith("http")) {
+                    NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, trkObj)
+                } else {
+                    NovaMusicEngine.searchOnlineJioSaavnPaged(activity, "${trkObj.title} ${trkObj.artist}".trim(), 1) { res ->
+                        val found = res.firstOrNull { it.id == trkObj.id }
+                            ?: res.firstOrNull { it.title.equals(trkObj.title, true) }
+                            ?: res.firstOrNull()
+                        if (found != null) {
+                            fcOptimisticId = found.id
+                            fcOptimisticTitle = found.title
+                            NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, found)
+                        } else {
+                            fcOptimisticUntilMs = 0L
+                            onPlaySong(trkObj)
+                        }
+                        if (dlg.isShowing) syncFriendChatPlayIcons()
+                    }
+                }
+                mainHandler.postDelayed({ if (dlg.isShowing) syncFriendChatPlayIcons() }, 1100L)
+            }
+        }
+
+        val fcMusicListener: (NovaTrack?, Boolean) -> Unit = { trk, playing ->
+            mainHandler.post {
+                if (!dlg.isShowing) return@post
+                // Once hardware engine has switched to our optimistic track (or any new playing track), release optimistic hold!
+                if (trk != null && (playing || NovaMusicEngine.isLoading)) {
+                    if (trk.id == fcOptimisticId || trk.title.equals(fcOptimisticTitle, true)) {
+                        fcOptimisticUntilMs = 0L
+                    }
+                }
+                syncFriendChatPlayIcons()
+            }
         }
         NovaMusicEngine.addListener(fcMusicListener)
+
+        fun refreshFriendHeaderStatus() {
+            if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
+            val freshFriend = friendProfiles[friend.uid] ?: friend
+            tvFriendStatus.text = formatFriendLastSeen(freshFriend)
+            tvFriendStatus.setTextColor(if (freshFriend.isRecentlyOnline()) GREEN else SUB)
+            (onlineDot.background as? GradientDrawable)?.setColor(if (freshFriend.isRecentlyOnline()) GREEN else Color.parseColor("#64748B"))
+        }
 
         var friendIsTypingLive = false
         var aiIsThinkingInFriendChat = false
@@ -1368,73 +1635,130 @@ object NovaFriendZone {
             return ss
         }
 
-        fun showMessageTapPopup(m: DirectChatMessage) {
+        fun showMessageTapPopup(m: DirectChatMessage, anchorView: View) {
             val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
             val isMine = !isAi && m.senderUid == myUid
-            val statusStr = when {
-                isAi -> "Nova AI Reply • ${formatChatClockTime(m.tsMs)}"
-                !isMine -> "Received at ${formatChatClockTime(m.tsMs)}"
-                m.readAtMs > 0L -> "Read at ${formatChatClockTime(m.readAtMs)}"
-                m.deliveredAtMs > 0L -> "Delivered at ${formatChatClockTime(m.deliveredAtMs)}"
-                else -> "Sent at ${formatChatClockTime(m.tsMs)}"
+            val (statusStr, statusCol) = when {
+                isAi -> "Nova AI • ${formatChatClockTime(m.tsMs)}" to GOLD
+                !isMine -> "Received • ${formatChatClockTime(m.tsMs)}" to Color.parseColor("#CBD5E1")
+                m.readAtMs > 0L -> "Read • ${formatChatClockTime(m.readAtMs)}" to Color.parseColor("#7DD3FC")
+                m.deliveredAtMs > 0L -> "Delivered • ${formatChatClockTime(m.deliveredAtMs)}" to GREEN
+                m.sentToCloud -> "Sent • ${formatChatClockTime(m.tsMs)}" to GOLD
+                else -> "Sending • ${formatChatClockTime(m.tsMs)}" to SUB
             }
-            val options = mutableListOf<String>()
-            if (m.text.isNotBlank()) options.add("Copy Message")
-            if (isMine && m.text.isNotBlank()) options.add("Edit Message")
-            if (m.songTitle.isNotBlank()) options.add("Play \"${m.songTitle}\"")
-            options.add("Delete for Me")
 
-            AlertDialog.Builder(activity)
-                .setTitle(statusStr)
-                .setItems(options.toTypedArray()) { _, idx ->
-                    when (options[idx]) {
-                        "Copy Message" -> {
-                            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Chat Message", m.text))
-                            Toast.makeText(activity, "Message copied", Toast.LENGTH_SHORT).show()
-                        }
-                        "Edit Message" -> {
-                            val etEd = EditText(activity).apply {
-                                setText(m.text); setSelection(m.text.length)
-                            }
-                            val wrap = LinearLayout(activity).apply { setPadding(dp(20), dp(10), dp(20), dp(4)); addView(etEd) }
-                            AlertDialog.Builder(activity)
-                                .setTitle("Edit Message")
-                                .setView(wrap)
-                                .setPositiveButton("Save") { _, _ ->
-                                    val updated = etEd.text.toString().trim()
-                                    if (updated.isNotBlank() && updated != m.text) {
-                                        editLocalAndBridgeMessage(activity, friend.uid, m.id, updated)
-                                    }
-                                }
-                                .setNegativeButton("Cancel", null)
-                                .show()
-                        }
-                        "Delete for Me" -> deleteLocalMessageForMe(activity, friend.uid, m.id)
-                        else -> {
-                            if (m.songTitle.isNotBlank()) {
-                                val trk = NovaTrack(
-                                    id = m.songId.ifBlank { "chat_${m.id}" },
-                                    title = m.songTitle,
-                                    artist = m.songArtist,
-                                    streamUrl = m.songStreamUrl,
-                                    artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
-                                    isLocal = false
-                                )
-                                onPlaySong(trk)
-                            }
-                        }
-                    }
+            msgPopupCard.removeAllViews()
+
+            // Compact Status Pill Header inside the small glass box
+            val statusRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(Color.parseColor("#14FFFFFF"))
                 }
-                .show()
+                setPadding(dp(9), dp(6), dp(9), dp(6))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(4)
+                }
+            }
+            statusRow.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(6) }
+                setImageDrawable(FzGlyph(if (m.readAtMs > 0L || m.deliveredAtMs > 0L || m.sentToCloud) "check" else "clock", statusCol))
+            })
+            statusRow.addView(TextView(activity).apply {
+                text = statusStr; setTextColor(statusCol); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            msgPopupCard.addView(statusRow)
+
+            fun addCompactAction(iconKind: String, label: String, tint: Int, onTap: () -> Unit) {
+                val r = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(9), dp(8), dp(9), dp(8))
+                    setOnClickListener { closeMsgPopup(); onTap() }
+                }
+                r.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(9) }
+                    setImageDrawable(FzGlyph(iconKind, tint))
+                })
+                r.addView(TextView(activity).apply {
+                    text = label; setTextColor(tint); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                springTap(r, 0.94f)
+                msgPopupCard.addView(r)
+            }
+
+            if (m.text.isNotBlank()) {
+                addCompactAction("copy", "Copy", Color.WHITE) {
+                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Chat Message", m.text))
+                    Toast.makeText(activity, "Copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+            if (isMine && m.text.isNotBlank()) {
+                addCompactAction("chat", "Edit", GOLD) {
+                    showGlassEditMessageSheet(m)
+                }
+            }
+            if (m.songTitle.isNotBlank()) {
+                addCompactAction("play", "Play Song", GREEN) {
+                    val trk = NovaTrack(
+                        id = m.songId.ifBlank { "chat_${m.id}" },
+                        title = m.songTitle,
+                        artist = m.songArtist,
+                        streamUrl = m.songStreamUrl,
+                        artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
+                        isLocal = false
+                    )
+                    handleChatSongToggle(trk)
+                }
+            }
+            addCompactAction("trash", "Delete", Color.parseColor("#FCA5A5")) {
+                deleteLocalMessageForMe(activity, friend.uid, m.id)
+            }
+
+            // Position the small glass box right next to the tapped message bubble!
+            val rootLoc = IntArray(2)
+            val ancLoc = IntArray(2)
+            rootFrame.getLocationOnScreen(rootLoc)
+            anchorView.getLocationOnScreen(ancLoc)
+
+            val popW = dp(196)
+            val estPopH = dp(40 + (msgPopupCard.childCount - 1) * 35 + 16)
+            val relLeft = ancLoc[0] - rootLoc[0]
+            val relTop = ancLoc[1] - rootLoc[1]
+            val relBottom = relTop + anchorView.height
+            val rootW = rootFrame.width.coerceAtLeast(dp(320))
+            val rootH = rootFrame.height.coerceAtLeast(dp(500))
+
+            val targetX = if (isMine) {
+                (relLeft + anchorView.width - popW).coerceIn(dp(12), rootW - popW - dp(12))
+            } else {
+                relLeft.coerceIn(dp(12), rootW - popW - dp(12))
+            }
+            val spaceBelow = rootH - relBottom - dp(86)
+            val targetY = if (spaceBelow >= estPopH) {
+                relBottom + dp(6)
+            } else {
+                (relTop - estPopH - dp(6)).coerceIn(dp(74), (rootH - estPopH - dp(86)).coerceAtLeast(dp(74)))
+            }
+
+            msgPopupCard.layoutParams = FrameLayout.LayoutParams(popW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                leftMargin = targetX
+                topMargin = targetY
+            }
+            msgPopupBackdrop.visibility = View.VISIBLE
+            msgPopupBackdrop.isClickable = true; msgPopupBackdrop.isFocusable = true
+            msgPopupCard.pivotX = if (isMine) popW.toFloat() else 0f
+            msgPopupCard.pivotY = if (spaceBelow >= estPopH) 0f else estPopH.toFloat()
+            msgPopupCard.alpha = 0f; msgPopupCard.scaleX = 0.86f; msgPopupCard.scaleY = 0.86f
+            msgPopupCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(145L).setInterpolator(DecelerateInterpolator()).start()
         }
 
         fun renderChatMessages(scrollBottom: Boolean = true) {
             if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
-            val freshFriend = friendProfiles[friend.uid] ?: friend
-            tvFriendStatus.text = formatFriendLastSeen(freshFriend)
-            tvFriendStatus.setTextColor(if (freshFriend.isRecentlyOnline()) GREEN else SUB)
-            (onlineDot.background as? GradientDrawable)?.setColor(if (freshFriend.isRecentlyOnline()) GREEN else Color.parseColor("#64748B"))
+            refreshFriendHeaderStatus()
 
             fcPlayBindings.clear()
             msgCol.removeAllViews()
@@ -1469,7 +1793,7 @@ object NovaFriendZone {
                         }
                         setPadding(dp(13), dp(11), dp(13), dp(10))
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        setOnLongClickListener { showMessageTapPopup(m); true }
+                        setOnLongClickListener { v -> showMessageTapPopup(m, v); true }
                     }
                     val aiSongs = NovaAiAssistant.deserializeTracksFromJson(m.aiSongsJson)
                     NovaAiAssistant.populateRichReplyIntoFriendBubble(
@@ -1478,8 +1802,10 @@ object NovaFriendZone {
                         replyText = m.text,
                         richBlocksJson = m.aiBlocksJson,
                         songs = aiSongs,
-                        onPlaySong = onPlaySong,
-                        onOpenPlaylist = null
+                        onPlaySong = { trk -> handleChatSongToggle(trk) },
+                        onOpenPlaylist = null,
+                        onRegisterPlayIcon = { tid, tTitle, iv -> fcPlayBindings.add(FcPlayBinding(tid, tTitle, iv)) },
+                        onSongCardToggle = { trk -> handleChatSongToggle(trk) }
                     )
                     aiBubble.addView(TextView(activity).apply {
                         text = formatChatClockTime(m.tsMs)
@@ -1502,10 +1828,10 @@ object NovaFriendZone {
                     }
                     setPadding(dp(12), dp(9), dp(12), dp(8))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    setOnClickListener { showMessageTapPopup(m) }
+                    setOnClickListener { v -> showMessageTapPopup(m, v) }
                 }
 
-                // Shared Song Card inside Friend Chat (with live Play/Pause sync!)
+                // Shared Song Card inside Friend Chat (with live single-active Play/Pause sync!)
                 if (m.songTitle.isNotBlank()) {
                     val trkObj = NovaTrack(
                         id = m.songId.ifBlank { "chat_${m.id}" },
@@ -1515,11 +1841,9 @@ object NovaFriendZone {
                         artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
                         isLocal = false
                     )
-                    val curT = NovaMusicEngine.currentTrack
-                    val activeNow = curT != null && (curT.id == trkObj.id || curT.title.equals(trkObj.title, true)) && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading)
                     val ivPlayBtn = ImageView(activity).apply {
                         layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
-                        setImageDrawable(FzGlyph(if (activeNow) "pause" else "play", Color.parseColor("#080A10")))
+                        setImageDrawable(FzGlyph("play", Color.parseColor("#080A10")))
                     }
                     fcPlayBindings.add(FcPlayBinding(trkObj.id, trkObj.title, ivPlayBtn))
 
@@ -1534,29 +1858,7 @@ object NovaFriendZone {
                         layoutParams = LinearLayout.LayoutParams(dp(236), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                             if (m.text.isNotBlank()) bottomMargin = dp(7)
                         }
-                        setOnClickListener {
-                            val c = NovaMusicEngine.currentTrack
-                            val same = c != null && (c.id == trkObj.id || c.title.equals(trkObj.title, true))
-                            if (same && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading)) {
-                                fcOptimisticUntilMs = 0L
-                                NovaMusicEngine.togglePlayPause(activity)
-                                syncFriendChatPlayIcons()
-                            } else {
-                                fcOptimisticId = trkObj.id
-                                fcOptimisticTitle = trkObj.title
-                                fcOptimisticUntilMs = System.currentTimeMillis() + 3000L
-                                if (trkObj.streamUrl.startsWith("http")) {
-                                    onPlaySong(trkObj)
-                                } else {
-                                    NovaMusicEngine.searchOnlineJioSaavnPaged(activity, "${trkObj.title} ${trkObj.artist}".trim(), 1) { res ->
-                                        val found = res.firstOrNull { it.id == trkObj.id } ?: res.firstOrNull()
-                                        if (found != null) onPlaySong(found)
-                                    }
-                                }
-                                syncFriendChatPlayIcons()
-                                mainHandler.postDelayed({ if (dlg.isShowing) syncFriendChatPlayIcons() }, 950L)
-                            }
-                        }
+                        setOnClickListener { handleChatSongToggle(trkObj) }
                     }
                     val ivArt = ImageView(activity).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(9) }
@@ -1607,14 +1909,21 @@ object NovaFriendZone {
                     if (isMine) {
                         append(when {
                             m.readAtMs > 0L -> "  • Read"
-                            m.deliveredAtMs > 0L -> "  • Sent"
+                            m.deliveredAtMs > 0L -> "  • Delivered"
+                            m.sentToCloud -> "  • Sent"
                             else -> "  • ..."
                         })
                     }
                 }
                 bubble.addView(TextView(activity).apply {
                     text = metaTxt
-                    setTextColor(if (isMine && m.readAtMs > 0L) Color.parseColor("#7DD3FC") else Color.parseColor("#8D96AA"))
+                    setTextColor(
+                        when {
+                            isMine && m.readAtMs > 0L -> Color.parseColor("#7DD3FC")
+                            isMine && m.deliveredAtMs > 0L -> GREEN
+                            else -> Color.parseColor("#8D96AA")
+                        }
+                    )
                     textSize = 9.8f
                     gravity = Gravity.END
                     setPadding(0, dp(3), 0, 0)
@@ -1680,20 +1989,13 @@ object NovaFriendZone {
                     sendAiReplyMessageInFriendChat(activity, friend, reply)
                     if (dlg.isShowing) renderChatMessages(scrollBottom = true)
                     if (reply.action == "PLAY_SONG" && reply.songs.isNotEmpty()) {
-                        val trk = reply.songs.first()
-                        fcOptimisticId = trk.id
-                        fcOptimisticTitle = trk.title
-                        fcOptimisticUntilMs = System.currentTimeMillis() + 3200L
-                        onPlaySong(trk)
-                        syncFriendChatPlayIcons()
+                        handleChatSongToggle(reply.songs.first())
                     }
                 }
             }
         }
 
-        // Watch friend's live ephemeral typing signal
-        var typingRefObj: Any? = null
-        var typingLstObj: Any? = null
+        // Watch friend's live ephemeral typing signal via DIRECT FirebaseDatabase SDK (zero reflection!)
         var typingDotsTick = 0
         val typingDotsAnim = object : Runnable {
             override fun run() {
@@ -1707,31 +2009,48 @@ object NovaFriendZone {
                 mainHandler.postDelayed(this, 360L)
             }
         }
-        ioExec.execute {
-            try {
-                val rootRef = getChatBridgeRootRef() ?: return@execute
-                val tRef = child(child(child(rootRef, "typing"), chatKey), safeKey(friend.uid)) ?: return@execute
-                val lCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                val proxy = Proxy.newProxyInstance(lCls.classLoader, arrayOf(lCls), InvocationHandler { _, m, args ->
-                    if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                        val ts = try { (args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Number)?.toLong() ?: 0L } catch (_: Throwable) { 0L }
-                        val isTyping = ts > 0L && (System.currentTimeMillis() - ts) < 6500L
-                        mainHandler.post {
-                            if (dlg.isShowing) {
-                                friendIsTypingLive = isTyping
-                                syncTypingBanner()
-                                mainHandler.removeCallbacks(typingDotsAnim)
-                                if (friendIsTypingLive || aiIsThinkingInFriendChat) mainHandler.post(typingDotsAnim)
-                            }
-                        }
+        val typingRef: DatabaseReference? = getChatTypingRef(chatKey, friend.uid)
+        val typingListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val ts = (snapshot.value as? Number)?.toLong() ?: 0L
+                val isTyping = ts > 0L && (System.currentTimeMillis() - ts) < 6500L
+                mainHandler.post {
+                    if (dlg.isShowing) {
+                        friendIsTypingLive = isTyping
+                        syncTypingBanner()
+                        mainHandler.removeCallbacks(typingDotsAnim)
+                        if (friendIsTypingLive || aiIsThinkingInFriendChat) mainHandler.post(typingDotsAnim)
                     }
-                    null
-                })
-                tRef.javaClass.getMethod("addValueEventListener", lCls).invoke(tRef, proxy)
-                typingRefObj = tRef
-                typingLstObj = proxy
-            } catch (_: Throwable) {}
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {}
         }
+        typingRef?.addValueEventListener(typingListener)
+
+        // Ensure chat bridge & friend profile live observer are active + immediate inbox pull + presence heartbeat!
+        attachEphemeralChatBridgeListener(activity)
+        forcePullChatInboxOnce(activity)
+        observeFriendProfile(friend.uid)
+        fetchFriendProfileOnce(friend.uid)
+        pushMyProfileAndPresence(activity, force = true)
+
+        val profileLiveListener: (String) -> Unit = { updatedUid ->
+            if (updatedUid == friend.uid || safeKey(updatedUid) == fKey) {
+                mainHandler.post { refreshFriendHeaderStatus() }
+            }
+        }
+        profileChangeListeners.add(profileLiveListener)
+
+        // 25s live presence & relative Last-Seen header heartbeat while chat is open
+        val presenceHeartbeat = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing) return
+                refreshFriendHeaderStatus()
+                touchMyPresenceNow(activity)
+                mainHandler.postDelayed(this, 25_000L)
+            }
+        }
+        mainHandler.postDelayed(presenceHeartbeat, 25_000L)
 
         val chatListener: (String) -> Unit = { changedKey ->
             if (changedKey == fKey) {
@@ -1744,19 +2063,13 @@ object NovaFriendZone {
         dlg.setOnDismissListener {
             activeOpenChatFriendUid = ""
             activeChatRefreshListeners.remove(chatListener)
+            profileChangeListeners.remove(profileLiveListener)
             NovaMusicEngine.removeListener(fcMusicListener)
             clearTypingTask?.let { mainHandler.removeCallbacks(it) }
             mainHandler.removeCallbacks(typingDotsAnim)
+            mainHandler.removeCallbacks(presenceHeartbeat)
             setEphemeralTypingSignal(activity, friend.uid, false)
-            val tr = typingRefObj; val tl = typingLstObj
-            if (tr != null && tl != null) {
-                ioExec.execute {
-                    try {
-                        val lCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                        tr.javaClass.getMethod("removeEventListener", lCls).invoke(tr, tl)
-                    } catch (_: Throwable) {}
-                }
-            }
+            try { typingRef?.removeEventListener(typingListener) } catch (_: Throwable) {}
         }
 
         dlg.setContentView(rootFrame)
@@ -1815,7 +2128,7 @@ object NovaFriendZone {
         appCtx = app
         ioExec.execute {
             ensureMyCodeRegistered(app)
-            pushMyProfileAndPresence(app)
+            pushMyProfileAndPresence(app, force = true)
             val uid = resolveMyUid(app)
             if (!listenersAttached || listenersUid != uid) {
                 attachRealtimeListeners(app)
@@ -1823,6 +2136,7 @@ object NovaFriendZone {
                 forcePullMySocialStateOnce(app, uid)
             }
             attachEphemeralChatBridgeListener(app)
+            forcePullChatInboxOnce(app)
             for (fUid in friendUids) fetchFriendProfileOnce(fUid)
             val allStoryUids = (friendUids.toList() + uid).distinct()
             NovaLiveHub.refreshStoriesForUids(app, allStoryUids) {
@@ -1970,7 +2284,7 @@ object NovaFriendZone {
         mainHandler.postDelayed(presencePushRunnable, 850L)
     }
 
-    fun pushMyProfileAndPresence(ctx: Context) {
+    fun pushMyProfileAndPresence(ctx: Context, force: Boolean = false) {
         val app = ctx.applicationContext
         ioExec.execute {
             val root = getRootRef() ?: return@execute
@@ -1989,9 +2303,11 @@ object NovaFriendZone {
             val planTier = try { NovaPremiumSystem.getMusicPlan(app) } catch (_: Throwable) { "free" }
             val specialTag = try { NovaPremiumSystem.getUserSpecialTag(app) } catch (_: Throwable) { "" }
 
+            val now = System.currentTimeMillis()
             val dedupKey = "$uid|$code|$name|$photo|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood|$planTier|$specialTag"
-            if (dedupKey == lastPushedPresenceKey) return@execute
+            if (!force && dedupKey == lastPushedPresenceKey && (now - lastPushedPresenceAtMs) < 35_000L) return@execute
             lastPushedPresenceKey = dedupKey
+            lastPushedPresenceAtMs = now
 
             val payload = HashMap<String, Any>().apply {
                 put("uid", uid)
@@ -2224,6 +2540,7 @@ object NovaFriendZone {
         liveListen(pRef) { snap ->
             val map = snap.value as? Map<*, *> ?: return@liveListen
             friendProfiles[friendUid] = parseProfile(friendUid, map)
+            for (pl in profileChangeListeners) { try { pl.invoke(friendUid) } catch (_: Throwable) {} }
             scheduleUiNotify()
         }
     }
@@ -2233,6 +2550,7 @@ object NovaFriendZone {
         singleListen(root.child("users").child(friendUid).child("profile")) { snap ->
             val map = snap.value as? Map<*, *> ?: return@singleListen
             friendProfiles[friendUid] = parseProfile(friendUid, map)
+            for (pl in profileChangeListeners) { try { pl.invoke(friendUid) } catch (_: Throwable) {} }
             scheduleUiNotify()
         }
     }

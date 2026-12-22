@@ -22,6 +22,7 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import java.net.URLEncoder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import android.graphics.drawable.ColorDrawable
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -261,6 +262,10 @@ object NovaPremiumSystem {
     private fun sp(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    // Persistent cross-account ledger (NEVER cleared on account switch -> zero repeat Payment Approved / Lifafa alerts!)
+    private fun notifLedgerSp(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences("novapulse_notif_ledger_persist_v1", Context.MODE_PRIVATE)
+
     private fun hasGiftBeenShownLocally(ctx: Context, giftId: Long): Boolean {
         if (giftId <= 0L) return true
         if (inMemoryShownGiftIds.contains(giftId)) return true
@@ -268,6 +273,8 @@ object NovaPremiumSystem {
         val openedSet = p.getStringSet("opened_gift_ids_v2", null)
         if (openedSet?.contains(giftId.toString()) == true) return true
         if (p.getLong("opened_gift_max_id_v2", 0L) >= giftId) return true
+        val ledgerOpened = notifLedgerSp(ctx).getStringSet("opened_gift_ids_persist_v1", null)
+        if (ledgerOpened?.contains(giftId.toString()) == true) return true
         return false
     }
 
@@ -287,6 +294,14 @@ object NovaPremiumSystem {
             .putStringSet("opened_gift_ids_v2", trimmed)
             .remove("pending_gift_id")
             .commit()
+
+        val ledger = notifLedgerSp(ctx)
+        val lSet = ledger.getStringSet("opened_gift_ids_persist_v1", null)?.toMutableSet() ?: HashSet()
+        lSet.add(giftId.toString())
+        val lTrim = if (lSet.size > 80) {
+            lSet.mapNotNull { it.toLongOrNull() }.sortedDescending().take(80).map { it.toString() }.toSet()
+        } else lSet
+        ledger.edit().putStringSet("opened_gift_ids_persist_v1", lTrim).commit()
     }
 
     fun addPlanListener(listener: () -> Unit) {
@@ -2076,7 +2091,8 @@ object NovaPremiumSystem {
         val declineReason: String,
         val createdAt: Long,
         val resolvedAt: Long,
-        val dbKey: String = ""
+        val dbKey: String = "",
+        val userNotified: Boolean = false
     )
 
     @Volatile private var cachedCheckoutUrl: String = DEFAULT_CHECKOUT_URL
@@ -2126,13 +2142,16 @@ object NovaPremiumSystem {
         for ((k, v) in primaryPayMap) merged[k] = v // Primary takes precedence over legacy!
         val allSorted = merged.values.sortedByDescending { it.createdAt }
 
+        val ledger = notifLedgerSp(app)
         if (isAdminMode) {
             cachedPaymentRequests.clear()
             cachedPaymentRequests.addAll(allSorted)
             notifyPaymentRequestsChanged()
 
-            val seenSet = (sp(app).getStringSet("admin_seen_pay_reqs", emptySet()) ?: emptySet()).toMutableSet()
+            val seenSet = (ledger.getStringSet("admin_seen_pay_reqs", emptySet()) ?: emptySet()).toMutableSet()
+            val legacySeen = sp(app).getStringSet("admin_seen_pay_reqs", null)
             var changed = false
+            if (!legacySeen.isNullOrEmpty() && seenSet.addAll(legacySeen)) changed = true
             for (req in allSorted) {
                 if (req.status == "pending" && seenSet.add(req.reqId)) {
                     changed = true
@@ -2141,8 +2160,8 @@ object NovaPremiumSystem {
                 }
             }
             if (changed) {
-                val trimmedSeen = seenSet.toList().takeLast(80).toSet()
-                sp(app).edit().putStringSet("admin_seen_pay_reqs", trimmedSeen).apply()
+                val trimmedSeen = seenSet.toList().takeLast(120).toSet()
+                ledger.edit().putStringSet("admin_seen_pay_reqs", trimmedSeen).commit()
             }
         } else {
             val myUid = NovaFriendZone.resolveMyUid(app)
@@ -2152,21 +2171,33 @@ object NovaPremiumSystem {
             cachedPaymentRequests.addAll(myReqs)
             notifyPaymentRequestsChanged()
 
-            val notified = (sp(app).getStringSet("user_notified_pay_states", emptySet()) ?: emptySet()).toMutableSet()
+            val notified = (ledger.getStringSet("user_notified_pay_states", emptySet()) ?: emptySet()).toMutableSet()
+            val legacyNotified = sp(app).getStringSet("user_notified_pay_states", null)
             var changed = false
+            if (!legacyNotified.isNullOrEmpty() && notified.addAll(legacyNotified)) changed = true
             for (r in myReqs) {
                 if (r.status == "approved" || r.status == "declined") {
                     val k = "${r.reqId}:${r.status}"
+                    if (r.userNotified) {
+                        if (notified.add(k)) changed = true
+                        continue
+                    }
                     if (notified.add(k)) {
                         changed = true
                         postUserPaymentStatusNotif(app, r)
+                        val keyToMark = r.dbKey.trim().ifBlank { r.reqId }
+                        try { primaryPayRef().child(keyToMark).child("userNotified").setValue(true) } catch (_: Throwable) {}
+                        try { legacyPayRef().child(keyToMark).child("userNotified").setValue(true) } catch (_: Throwable) {}
+                        if (r.reqId.isNotBlank() && r.reqId != keyToMark) {
+                            try { primaryPayRef().child(r.reqId).child("userNotified").setValue(true) } catch (_: Throwable) {}
+                        }
                         if (r.status == "approved") syncFromCloud(app)
                     }
                 }
             }
             if (changed) {
-                val trimmedNotif = notified.toList().takeLast(60).toSet()
-                sp(app).edit().putStringSet("user_notified_pay_states", trimmedNotif).apply()
+                val trimmedNotif = notified.toList().takeLast(120).toSet()
+                ledger.edit().putStringSet("user_notified_pay_states", trimmedNotif).commit()
             }
         }
     }
@@ -2286,7 +2317,8 @@ object NovaPremiumSystem {
             declineReason = ch.child("declineReason").getValue(String::class.java)?.trim().orEmpty(),
             createdAt = (ch.child("createdAt").value as? Number)?.toLong() ?: 0L,
             resolvedAt = (ch.child("resolvedAt").value as? Number)?.toLong() ?: 0L,
-            dbKey = snapKeyStr.ifBlank { reqId }
+            dbKey = snapKeyStr.ifBlank { reqId },
+            userNotified = (ch.child("userNotified").value as? Boolean) == true
         )
     }
 
@@ -2837,76 +2869,161 @@ object NovaPremiumSystem {
     }
 
     fun fetchAllUsersForAdmin(onResult: (List<AdminUserItem>) -> Unit) {
-        ioExec.execute {
-            try {
-                val root = getPremiumRootRef()
-                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-                val friendsRoot = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_friends_v1")
+        val db = try { FirebaseDatabase.getInstance() } catch (_: Throwable) {
+            mainHandler.post { onResult(emptyList()) }
+            return
+        }
+        val userMap = LinkedHashMap<String, AdminUserItem>()
+        val mergeLock = Any()
+        val remaining = AtomicInteger(3)
+        var deliveredFinal = false
 
-                singleListen(child(friendsRoot, "users"), onError = { mainHandler.post { onResult(emptyList()) } }) { snap ->
-                    val userMap = LinkedHashMap<String, AdminUserItem>()
-                    snapChildren(snap)?.forEach { userNode ->
-                        val uid = snapKey(userNode)
-                        val uMap = snapValue(userNode) as? Map<*, *> ?: return@forEach
-                        val pMap = uMap["profile"] as? Map<*, *> ?: return@forEach
-                        val code = pMap["friendCode"]?.toString().orEmpty()
-                        val name = pMap["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Listener"
-                        val tier = normalizeTier(pMap["planTier"]?.toString())
-                        val tag = pMap["specialTag"]?.toString().orEmpty()
-                        if (uid.isNotBlank()) {
-                            userMap[uid] = AdminUserItem(uid, code, name, tier, tag)
-                        }
-                    }
+        fun snapshotSorted(): List<AdminUserItem> = synchronized(mergeLock) {
+            userMap.values.sortedWith(
+                compareByDescending<AdminUserItem> { tierRank(it.currentPlan) }
+                    .thenBy { it.name.lowercase(Locale.ENGLISH) }
+            )
+        }
 
-                    singleListen(child(root, "by_uid"), onError = {
-                        val sorted = userMap.values.sortedWith(compareByDescending<AdminUserItem> { tierRank(it.currentPlan) }.thenBy { it.name.lowercase(Locale.ENGLISH) })
-                        mainHandler.post { onResult(sorted) }
-                    }) { premSnap ->
-                        snapChildren(premSnap)?.forEach { pNode ->
-                            val uid = snapKey(pNode)
-                            val m = snapValue(pNode) as? Map<*, *> ?: return@forEach
-                            val existing = userMap[uid]
-                            val gId = (m["giftId"] as? Number)?.toLong() ?: (m["grantedAt"] as? Number)?.toLong() ?: 0L
-                            val gOpen = (m["giftOpenedId"] as? Number)?.toLong() ?: 0L
-                            val gClaim = (m["giftClaimedId"] as? Number)?.toLong() ?: 0L
-                            val gClaimAt = (m["giftClaimedAt"] as? Number)?.toLong() ?: 0L
-                            val gStatus = m["giftStatus"]?.toString().orEmpty()
-                            val pTier = normalizeTier(m["plan"]?.toString() ?: existing?.currentPlan)
-                            val pTag = m["specialTag"]?.toString()?.takeIf { it.isNotBlank() } ?: existing?.specialTag.orEmpty()
-                            if (existing != null) {
-                                userMap[uid] = existing.copy(
-                                    currentPlan = pTier,
-                                    specialTag = pTag,
-                                    giftId = gId,
-                                    giftOpenedId = gOpen,
-                                    giftClaimedId = gClaim,
-                                    giftClaimedAt = gClaimAt,
-                                    giftStatus = gStatus
-                                )
-                            } else if (uid.isNotBlank()) {
-                                userMap[uid] = AdminUserItem(
-                                    uid = uid,
-                                    friendCode = m["friendCode"]?.toString().orEmpty(),
-                                    name = m["name"]?.toString()?.takeIf { it.isNotBlank() } ?: "Listener",
-                                    currentPlan = pTier,
-                                    specialTag = pTag,
-                                    giftId = gId,
-                                    giftOpenedId = gOpen,
-                                    giftClaimedId = gClaim,
-                                    giftClaimedAt = gClaimAt,
-                                    giftStatus = gStatus
-                                )
-                            }
-                        }
-                        val sorted = userMap.values.sortedWith(
-                            compareByDescending<AdminUserItem> { tierRank(it.currentPlan) }
-                                .thenBy { it.name.lowercase(Locale.ENGLISH) }
+        fun onNodeDone() {
+            val left = remaining.decrementAndGet()
+            val curList = snapshotSorted()
+            if (left <= 0) {
+                deliveredFinal = true
+                mainHandler.post { onResult(curList) }
+            } else if (curList.isNotEmpty()) {
+                // Progressive UI render so Admin sees users IMMEDIATELY even if one node is slow!
+                mainHandler.post { onResult(curList) }
+            }
+        }
+
+        // Safety timeout: never leave Give Premium stuck blank if Firebase is slow/offline
+        mainHandler.postDelayed({
+            if (!deliveredFinal) {
+                deliveredFinal = true
+                onResult(snapshotSorted())
+            }
+        }, 7000L)
+
+        // Source 1: Friend Zone profiles (novapulse_friends_v1/users)
+        val friendsUsersRef = db.getReference("novapulse_friends_v1").child("users")
+        fun parseFriendsSnap(snap: DataSnapshot?) {
+            if (snap == null) return
+            synchronized(mergeLock) {
+                for (ch in snap.children) {
+                    val uid = ch.key.orEmpty().trim()
+                    if (uid.isBlank()) continue
+                    val p = ch.child("profile")
+                    val code = p.child("friendCode").value?.toString().orEmpty().trim()
+                    val name = p.child("name").value?.toString()?.trim()?.ifBlank { "Listener" } ?: "Listener"
+                    val tier = normalizeTier(p.child("planTier").value?.toString())
+                    val tag = p.child("specialTag").value?.toString().orEmpty().trim()
+                    val existing = userMap[uid]
+                    if (existing == null) {
+                        userMap[uid] = AdminUserItem(uid, code, name, tier, tag)
+                    } else {
+                        userMap[uid] = existing.copy(
+                            friendCode = existing.friendCode.ifBlank { code },
+                            name = if (existing.name.isBlank() || existing.name == "Listener") name else existing.name,
+                            specialTag = existing.specialTag.ifBlank { tag }
                         )
-                        mainHandler.post { onResult(sorted) }
                     }
                 }
-            } catch (_: Throwable) {
-                mainHandler.post { onResult(emptyList()) }
+            }
+        }
+        friendsUsersRef.get().addOnCompleteListener { t ->
+            if (t.isSuccessful && t.result != null) {
+                parseFriendsSnap(t.result)
+                onNodeDone()
+            } else {
+                friendsUsersRef.addListenerForSingleValueEvent(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) { parseFriendsSnap(snapshot); onNodeDone() }
+                    override fun onCancelled(error: DatabaseError) { onNodeDone() }
+                })
+            }
+        }
+
+        // Source 2: Premium records (novapulse_music_premium_v2/by_uid) — authoritative plan & Lifafa status
+        val premByUidRef = db.getReference("novapulse_music_premium_v2").child("by_uid")
+        fun parsePremSnap(snap: DataSnapshot?) {
+            if (snap == null) return
+            synchronized(mergeLock) {
+                for (ch in snap.children) {
+                    val uid = ch.key.orEmpty().trim()
+                    if (uid.isBlank()) continue
+                    val existing = userMap[uid]
+                    val gId = (ch.child("giftId").value as? Number)?.toLong()
+                        ?: (ch.child("grantedAt").value as? Number)?.toLong() ?: 0L
+                    val gOpen = (ch.child("giftOpenedId").value as? Number)?.toLong() ?: 0L
+                    val gClaim = (ch.child("giftClaimedId").value as? Number)?.toLong() ?: 0L
+                    val gClaimAt = (ch.child("giftClaimedAt").value as? Number)?.toLong() ?: 0L
+                    val gStatus = ch.child("giftStatus").value?.toString().orEmpty()
+                    val pTier = normalizeTier(ch.child("plan").value?.toString() ?: existing?.currentPlan)
+                    val pTag = ch.child("specialTag").value?.toString()?.trim()?.ifBlank { existing?.specialTag.orEmpty() }
+                        ?: existing?.specialTag.orEmpty()
+                    val code = ch.child("friendCode").value?.toString().orEmpty().trim()
+                    val name = ch.child("name").value?.toString()?.trim().orEmpty()
+                    userMap[uid] = (existing ?: AdminUserItem(uid, code, name.ifBlank { "Listener" }, pTier, pTag)).copy(
+                        friendCode = (existing?.friendCode.orEmpty()).ifBlank { code },
+                        name = if (!existing?.name.isNullOrBlank() && existing?.name != "Listener") existing!!.name else name.ifBlank { "Listener" },
+                        currentPlan = pTier,
+                        specialTag = pTag,
+                        giftId = gId,
+                        giftOpenedId = gOpen,
+                        giftClaimedId = gClaim,
+                        giftClaimedAt = gClaimAt,
+                        giftStatus = gStatus
+                    )
+                }
+            }
+        }
+        premByUidRef.get().addOnCompleteListener { t ->
+            if (t.isSuccessful && t.result != null) {
+                parsePremSnap(t.result)
+                onNodeDone()
+            } else {
+                premByUidRef.addListenerForSingleValueEvent(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) { parsePremSnap(snapshot); onNodeDone() }
+                    override fun onCancelled(error: DatabaseError) { onNodeDone() }
+                })
+            }
+        }
+
+        // Source 3: Registered app users node (users) — ensures even users who haven't opened Friend Zone appear!
+        val globalUsersRef = db.getReference("users")
+        fun parseGlobalUsersSnap(snap: DataSnapshot?) {
+            if (snap == null) return
+            synchronized(mergeLock) {
+                for (ch in snap.children) {
+                    val rawKey = ch.key.orEmpty().trim()
+                    val email = ch.child("email").value?.toString()?.trim()?.lowercase(Locale.ENGLISH).orEmpty()
+                    val uid = if (email.isNotBlank()) email.replace(Regex("[^A-Za-z0-9_-]"), "_").take(48) else rawKey
+                    if (uid.isBlank()) continue
+                    val name = ch.child("name").value?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        ?: ch.child("displayName").value?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        ?: email.substringBefore("@").ifBlank { "User" }
+                    val code = ch.child("friendCode").value?.toString().orEmpty().trim()
+                    val existing = userMap[uid]
+                    if (existing == null) {
+                        userMap[uid] = AdminUserItem(uid, code, name, TIER_FREE, "")
+                    } else {
+                        userMap[uid] = existing.copy(
+                            friendCode = existing.friendCode.ifBlank { code },
+                            name = if (existing.name.isBlank() || existing.name == "Listener") name else existing.name
+                        )
+                    }
+                }
+            }
+        }
+        globalUsersRef.get().addOnCompleteListener { t ->
+            if (t.isSuccessful && t.result != null) {
+                parseGlobalUsersSnap(t.result)
+                onNodeDone()
+            } else {
+                globalUsersRef.addListenerForSingleValueEvent(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) { parseGlobalUsersSnap(snapshot); onNodeDone() }
+                    override fun onCancelled(error: DatabaseError) { onNodeDone() }
+                })
             }
         }
     }
@@ -3410,14 +3527,34 @@ object NovaPremiumSystem {
         }
         hTxt.addView(TextView(activity).apply { text = "Give Premium"; setTextColor(Color.WHITE); textSize = 20f; setTypeface(null, Typeface.BOLD) })
         hTxt.addView(TextView(activity).apply { text = "Grant Lifetime Plans • Track Lifafa Opened / Claimed"; setTextColor(SUB); textSize = 11f })
+        val btnReloadUsers = TextView(activity).apply {
+            text = "Refresh"
+            setTextColor(SKY); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(SOLID_CARD_2); setStroke(dp(1), Color.parseColor("#3838BDF8")) }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        applySpring(btnReloadUsers, 0.92f)
         head.addView(hTxt)
+        head.addView(btnReloadUsers)
         col.addView(head)
+
+        val masterScroll = ScrollView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) }
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        val bodyCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(36))
+        }
+        masterScroll.addView(bodyCol)
+        col.addView(masterScroll)
 
         var selectedPlan = TIER_PRO
         var selectedUser: AdminUserItem? = null
         var allUsersCache: List<AdminUserItem> = emptyList()
 
-        col.addView(TextView(activity).apply {
+        bodyCol.addView(TextView(activity).apply {
             text = "1. SELECT LIFETIME PLAN"; setTextColor(SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
             setPadding(dp(2), dp(14), 0, dp(7))
         })
@@ -3447,7 +3584,7 @@ object NovaPremiumSystem {
             planBtnMap[tierKey] = tv; planPillsRow.addView(tv)
         }
         stylePlanButtons()
-        col.addView(planPillsRow)
+        bodyCol.addView(planPillsRow)
 
         val etCustomTag = EditText(activity).apply {
             hint = "Optional Special Tag (e.g. FOUNDER CIRCLE)"
@@ -3456,7 +3593,7 @@ object NovaPremiumSystem {
             setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(9) }
         }
-        col.addView(etCustomTag)
+        bodyCol.addView(etCustomTag)
 
         val etGiftNote = EditText(activity).apply {
             hint = "Personal Gift Note (appears inside the animated Lifafa card)"
@@ -3465,9 +3602,9 @@ object NovaPremiumSystem {
             setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }
         }
-        col.addView(etGiftNote)
+        bodyCol.addView(etGiftNote)
 
-        col.addView(TextView(activity).apply {
+        bodyCol.addView(TextView(activity).apply {
             text = "2. SELECT USER (NAME + 5-DIGIT UID)"; setTextColor(SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
             setPadding(dp(2), dp(13), 0, dp(6))
         })
@@ -3479,7 +3616,7 @@ object NovaPremiumSystem {
             setPadding(dp(12), dp(9), dp(12), dp(9))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
         }
-        col.addView(tvSelectedUserBanner)
+        bodyCol.addView(tvSelectedUserBanner)
 
         val etSearchUser = EditText(activity).apply {
             hint = "Search by Name or enter 5-digit UID..."
@@ -3488,7 +3625,7 @@ object NovaPremiumSystem {
             setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) }
         }
-        col.addView(etSearchUser)
+        bodyCol.addView(etSearchUser)
 
         val ctaRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3521,7 +3658,7 @@ object NovaPremiumSystem {
         }
         applySpring(btnGrant, 0.94f); applySpring(btnPreviewCard, 0.94f)
         ctaRow.addView(btnGrant); ctaRow.addView(btnPreviewCard)
-        col.addView(ctaRow)
+        bodyCol.addView(ctaRow)
 
         val btnRevoke = TextView(activity).apply {
             text = "Revoke Premium (Remove & Set to FREE)"
@@ -3564,7 +3701,7 @@ object NovaPremiumSystem {
             }
         }
         applySpring(btnRevoke, 0.95f)
-        col.addView(btnRevoke)
+        bodyCol.addView(btnRevoke)
 
         val tvGiftStatsBar = TextView(activity).apply {
             text = "Gifts Sent: 0  •  Claimed: 0  •  Pending: 0"
@@ -3573,15 +3710,19 @@ object NovaPremiumSystem {
             setPadding(dp(10), dp(7), dp(10), dp(7))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         }
-        col.addView(tvGiftStatsBar)
+        bodyCol.addView(tvGiftStatsBar)
 
-        val scroll = ScrollView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-            isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+        val tvUsersListHeader = TextView(activity).apply {
+            text = "USERS LIST (0)"
+            setTextColor(SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+            setPadding(dp(2), dp(4), 0, dp(7))
         }
-        val usersCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(usersCol)
-        col.addView(scroll)
+        bodyCol.addView(tvUsersListHeader)
+        val usersCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        bodyCol.addView(usersCol)
 
         fun renderUserDirectory() {
             usersCol.removeAllViews()
@@ -3592,8 +3733,9 @@ object NovaPremiumSystem {
 
             val q = etSearchUser.text.toString().trim().lowercase(Locale.ENGLISH)
             val filtered = allUsersCache.filter { u ->
-                q.isEmpty() || u.name.lowercase(Locale.ENGLISH).contains(q) || u.friendCode.contains(q)
+                q.isEmpty() || u.name.lowercase(Locale.ENGLISH).contains(q) || u.friendCode.contains(q) || u.uid.lowercase(Locale.ENGLISH).contains(q)
             }
+            tvUsersListHeader.text = "USERS LIST (${filtered.size} / ${allUsersCache.size})"
             if (filtered.isEmpty()) {
                 usersCol.addView(TextView(activity).apply {
                     text = if (q.length == 5 && q.all { it.isDigit() }) "Tap 'Send Lifafa + Premium' above to grant directly to UID: $q" else "No matching users found yet."
@@ -3685,11 +3827,23 @@ object NovaPremiumSystem {
         }
 
         fun reloadUsers() {
+            if (allUsersCache.isEmpty()) {
+                usersCol.removeAllViews()
+                tvUsersListHeader.text = "USERS LIST (Loading...)"
+                usersCol.addView(TextView(activity).apply {
+                    text = "Loading users from cloud..."
+                    setTextColor(SUB); textSize = 12.2f; setPadding(dp(4), dp(12), dp(4), dp(12))
+                })
+            }
             startAdminReceiptWatcher(activity)
             fetchAllUsersForAdmin { list ->
                 allUsersCache = list
                 renderUserDirectory()
             }
+        }
+        btnReloadUsers.setOnClickListener {
+            Toast.makeText(activity, "Refreshing users...", Toast.LENGTH_SHORT).show()
+            reloadUsers()
         }
 
         adminReceiptRefreshCallback = {

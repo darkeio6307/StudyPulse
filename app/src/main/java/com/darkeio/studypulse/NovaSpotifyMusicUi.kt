@@ -2766,6 +2766,9 @@ class NovaSpotifyMusicUi(
                     if (empty) {
                         devanagariHintDismissed = false
                         devanagariHintCard.visibility = View.GONE
+                        pendingSearchDebounce?.let { mainHandler.removeCallbacks(it) }
+                        activeSearchRequestSeq++
+                        activeSearchIsLyricsMode = false
                         activeSearchQuery = ""
                         hasMoreSearch = false
                         isFetchingSearch = false
@@ -3217,6 +3220,9 @@ class NovaSpotifyMusicUi(
     }
 
     private var activeSearchFromVoice = false
+    private var activeSearchRequestSeq = 0L
+    private var activeSearchIsLyricsMode = false
+    private var pendingSearchDebounce: Runnable? = null
 
     private fun showSplashSearchLoading(isAiLyricsMode: Boolean, isAlbums: Boolean) {
         searchLoadingBox.removeAllViews()
@@ -3252,8 +3258,11 @@ class NovaSpotifyMusicUi(
     private fun runSpotifySearch(raw: String, fromVoice: Boolean = false) {
         val q = raw.trim()
         if (q.isEmpty()) return
+        pendingSearchDebounce?.let { mainHandler.removeCallbacks(it) }
+        val reqSeq = ++activeSearchRequestSeq
         activeSearchQuery = q
         activeSearchFromVoice = fromVoice
+        activeSearchIsLyricsMode = false
         searchPage = 1
         hasMoreSearch = true
         isFetchingSearch = false
@@ -3267,9 +3276,8 @@ class NovaSpotifyMusicUi(
         searchRowHolders.clear()
         searchResultsList.visibility = View.GONE
 
-        val cleanWordCount = q.replace(Regex("""[…•|"'“”‘’()\[\]{}?!.,।:;—–\-_/\\*#@~`^+=]+"""), " ")
-            .trim().split(Regex("\\s+")).count { it.isNotBlank() }
-        val isLikelyLyrics = !searchModeAlbums && cleanWordCount >= 5
+        val prelimIntent = if (!searchModeAlbums) NovaMusicEngine.normalizeLyricsSearchQuery(q).intent else "album_search"
+        val isLikelyLyrics = !searchModeAlbums && prelimIntent == "lyrics_search"
 
         tvSearchHeading.text = when {
             searchModeAlbums -> "Searching Albums..."
@@ -3279,7 +3287,13 @@ class NovaSpotifyMusicUi(
         tvSearchLoader.visibility = View.GONE
         showSplashSearchLoading(isAiLyricsMode = isLikelyLyrics, isAlbums = searchModeAlbums)
         pageSearchScroll.scrollTo(0, 0)
-        loadNextSearchPage()
+        val task = Runnable {
+            if (activeSearchRequestSeq == reqSeq && activeSearchQuery == q) {
+                loadNextSearchPage()
+            }
+        }
+        pendingSearchDebounce = task
+        mainHandler.postDelayed(task, if (fromVoice) 40L else 140L)
     }
 
     private fun loadNextSearchPage() {
@@ -3329,10 +3343,12 @@ class NovaSpotifyMusicUi(
             return
         }
 
-        val handleSongsResult: (List<NovaTrack>, Set<String>, Boolean, String, Boolean) -> Unit = { res, aiIds, resolvedByAi, matchedLbl, songUnavailable ->
-            if (activeSearchQuery == q && !searchModeAlbums) {
+        val requestSeqNow = activeSearchRequestSeq
+        val handleSongsResult: (List<NovaTrack>, Set<String>, Boolean, String, Boolean, Boolean) -> Unit = { res, aiIds, resolvedByAi, matchedLbl, songUnavailable, isLyricsMode ->
+            if (activeSearchRequestSeq == requestSeqNow && activeSearchQuery == q && !searchModeAlbums) {
                 isFetchingSearch = false
                 if (pageNow == 1) {
+                    activeSearchIsLyricsMode = isLyricsMode
                     hideSplashSearchLoading()
                     searchResultsList.visibility = View.VISIBLE
                     searchResultsList.alpha = 0f
@@ -3358,8 +3374,14 @@ class NovaSpotifyMusicUi(
                         fromSearch = true,
                         aiTrackIds = aiIds
                     )
-                    tvSearchLoader.visibility = View.VISIBLE
-                    tvSearchLoader.text = "Load More Songs"
+                    if (isLyricsMode) {
+                        hasMoreSearch = false
+                        tvSearchLoader.visibility = View.VISIBLE
+                        tvSearchLoader.text = "Verified lyrics match (${searchTracks.size})"
+                    } else {
+                        tvSearchLoader.visibility = View.VISIBLE
+                        tvSearchLoader.text = "Load More Songs"
+                    }
                 } else {
                     hasMoreSearch = false
                     if (searchTracks.isEmpty()) {
@@ -3380,7 +3402,7 @@ class NovaSpotifyMusicUi(
                                 setTypeface(null, Typeface.BOLD)
                             })
                             unavailCard.addView(TextView(activity).apply {
-                                text = "AI ne ye exact gaana pehchan liya, lekin ye song abhi streaming catalog me available nahi hai. Koi galat alternative song nahi dikhaya gaya."
+                                text = "Lyrics match mil gaya, lekin ye exact recording abhi streaming catalog me available nahi hai. Koi galat ya unrelated gaana nahi dikhaya gaya."
                                 setTextColor(SP_SUB)
                                 textSize = 12f
                                 setLineSpacing(dp(3).toFloat(), 1.15f)
@@ -3389,7 +3411,11 @@ class NovaSpotifyMusicUi(
                             searchResultsList.addView(unavailCard)
                         } else {
                             searchResultsList.addView(TextView(activity).apply {
-                                text = "No songs found. Try another Hinglish line, song name or artist."
+                                text = if (isLyricsMode) {
+                                    "No matching song found for these lyrics. Try a slightly longer phrase or check spelling."
+                                } else {
+                                    "No songs found. Try another Hinglish line, song name or artist."
+                                }
                                 setTextColor(SP_SUB)
                                 textSize = 13f
                                 setPadding(0, dp(14), 0, dp(14))
@@ -3414,14 +3440,18 @@ class NovaSpotifyMusicUi(
                     unified.aiTrackIds,
                     unified.resolvedByAi,
                     unified.matchedSongLabel,
-                    unified.matchedSongUnavailable
+                    unified.matchedSongUnavailable,
+                    unified.isLyricsSearch
                 )
             }
-        } else {
+        } else if (!activeSearchIsLyricsMode) {
             NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, pageNow) { res ->
                 val ranked = NovaMusicEngine.rankAndFilterTracksForQuality(activity, res, q)
-                handleSongsResult(ranked, emptySet(), false, "", false)
+                handleSongsResult(ranked, emptySet(), false, "", false, false)
             }
+        } else {
+            isFetchingSearch = false
+            hasMoreSearch = false
         }
     }
 

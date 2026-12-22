@@ -227,9 +227,8 @@ object NovaFriendZone {
         return if (a <= b) "${a}__${b}" else "${b}__${a}"
     }
 
-    private fun getChatBridgeRootRef(): Any? = try {
-        val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-        db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_chat_bridge")
+    private fun getChatBridgeRootRef(): DatabaseReference? = try {
+        FirebaseDatabase.getInstance().getReference("novapulse_chat_bridge")
     } catch (_: Throwable) { null }
 
     private fun scopedChatKey(ctx: Context, friendUid: String): String {
@@ -2208,7 +2207,7 @@ object NovaFriendZone {
                     blockedUsers[bUid] = BlockedUserItem(
                         uid = bUid,
                         code = map?.get("code")?.toString().orEmpty(),
-                        name = map?.get("name"]?.toString()?.takeIf { it.isNotBlank() } ?: "User",
+                        name = map?.get("name")?.toString()?.takeIf { it.isNotBlank() } ?: "User",
                         ts = (map?.get("ts") as? Number)?.toLong() ?: 0L
                     )
                     incomingRequests.remove(bUid)

@@ -215,8 +215,42 @@ object NovaFriendZone {
         db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_chat_bridge")
     } catch (_: Throwable) { null }
 
+    private fun scopedChatKey(ctx: Context, friendUid: String): String {
+        val myUid = safeKey(resolveMyUid(ctx).ifBlank { "guest" })
+        return "${myUid}__${safeKey(friendUid)}"
+    }
+
+    fun resetForAccountSwitch() {
+        localChatsMem.clear()
+        unreadChatCounts.clear()
+        friendUids.clear()
+        friendProfiles.clear()
+        blockedUsers.clear()
+        observedFriendProfiles.clear()
+        incomingRequests.clear()
+        sentRequests.clear()
+        roomInvites.clear()
+        notifiedInviteIds.clear()
+        activeOpenChatFriendUid = ""
+        try {
+            val ref = chatInboxRefObj
+            val lst = chatInboxListenerObj
+            if (ref != null && lst != null) {
+                val cls = Class.forName("com.google.firebase.database.ChildEventListener")
+                ref.javaClass.getMethod("removeEventListener", cls).invoke(ref, lst)
+            }
+        } catch (_: Throwable) {}
+        chatInboxRefObj = null
+        chatInboxListenerObj = null
+        chatBridgeAttachedUid = ""
+        listenersAttached = false
+        listenersUid = ""
+        lastPushedPresenceKey = ""
+        directoryCacheTs = 0L
+    }
+
     fun getLocalMessagesWith(ctx: Context, friendUid: String): List<DirectChatMessage> {
-        val key = safeKey(friendUid)
+        val key = scopedChatKey(ctx, friendUid)
         localChatsMem[key]?.let { return it.toList() }
         val raw = chatPrefs(ctx).getString("chat_$key", "[]") ?: "[]"
         val list = mutableListOf<DirectChatMessage>()
@@ -250,7 +284,7 @@ object NovaFriendZone {
     }
 
     private fun saveLocalMessagesWith(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
-        val key = safeKey(friendUid)
+        val key = scopedChatKey(ctx, friendUid)
         val trimmed = list.sortedBy { it.tsMs }.takeLast(180).toMutableList()
         localChatsMem[key] = trimmed
         val app = ctx.applicationContext
@@ -282,11 +316,12 @@ object NovaFriendZone {
     fun getTotalUnreadChatCount(): Int = unreadChatCounts.values.sum()
 
     fun clearLocalChatWith(ctx: Context, friendUid: String) {
-        val key = safeKey(friendUid)
+        val fKey = safeKey(friendUid)
+        val key = scopedChatKey(ctx, friendUid)
         localChatsMem[key] = mutableListOf()
-        unreadChatCounts.remove(key)
+        unreadChatCounts.remove(fKey)
         chatPrefs(ctx).edit().remove("chat_$key").apply()
-        notifyChatUpdated(key)
+        notifyChatUpdated(fKey)
     }
 
     private fun notifyChatUpdated(friendUidKey: String) {

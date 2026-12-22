@@ -1949,7 +1949,7 @@ class NovaSpotifyMusicUi(
                 setOnClickListener {
                     if (isReplayEditMode) {
                         NovaSpotifyTasteEngine.removeTrackFromReplayMix(activity, entry.id)
-                        Toast.makeText(activity, "Removed "${entry.title}" from Replay Mix", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(activity, "Removed \"${entry.title}\" from Replay Mix", Toast.LENGTH_SHORT).show()
                         refreshHomeShelvesIfNeeded(force = true)
                     } else {
                         NovaSpotifyTasteEngine.playReplayMix(activity, entry) { msg ->
@@ -1961,7 +1961,7 @@ class NovaSpotifyMusicUi(
                 }
                 setOnLongClickListener {
                     NovaSpotifyTasteEngine.removeTrackFromReplayMix(activity, entry.id)
-                    Toast.makeText(activity, "Removed "${entry.title}" from Replay Mix", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "Removed \"${entry.title}\" from Replay Mix", Toast.LENGTH_SHORT).show()
                     refreshHomeShelvesIfNeeded(force = true)
                     true
                 }
@@ -1991,7 +1991,7 @@ class NovaSpotifyMusicUi(
                     })
                     setOnClickListener {
                         NovaSpotifyTasteEngine.removeTrackFromReplayMix(activity, entry.id)
-                        Toast.makeText(activity, "Removed "${entry.title}" from Replay Mix", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(activity, "Removed \"${entry.title}\" from Replay Mix", Toast.LENGTH_SHORT).show()
                         refreshHomeShelvesIfNeeded(force = true)
                     }
                 }
@@ -4533,7 +4533,7 @@ class NovaSpotifyMusicUi(
                 })
                 setOnClickListener {
                     NovaSpotifyTasteEngine.removeTrackFromReplayMix(activity, e.id)
-                    Toast.makeText(activity, "Removed "${e.title}" from Replay Mix", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "Removed \"${e.title}\" from Replay Mix", Toast.LENGTH_SHORT).show()
                     refreshHomeShelvesIfNeeded(force = true)
                     container.removeAllViews()
                     renderReplayCollectionInto(container)

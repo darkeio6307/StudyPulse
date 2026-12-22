@@ -114,7 +114,8 @@ class NovaSpotifyMusicUi(
         ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.RECORD_AUDIO), 4491)
         cb(false)
     },
-    private val onFallbackSystemVoiceSearch: (((String) -> Unit)) -> Unit = {}
+    private val onFallbackSystemVoiceSearch: (((String) -> Unit)) -> Unit = {},
+    private val onLogoutAccount: () -> Unit = {}
 ) {
     private val SP_BG = Color.parseColor("#0B0C10")
     private val SP_CARD = Color.parseColor("#15171E")
@@ -370,11 +371,19 @@ class NovaSpotifyMusicUi(
     private fun musicFeedCachePrefs() =
         activity.applicationContext.getSharedPreferences("novapulse_music_feed_cache_v1", Context.MODE_PRIVATE)
 
+    private var isReplayEditMode: Boolean = false
+
+    private fun resolveActiveUidForCache(): String {
+        val u = try { NovaCloudHub.getCurrentUser() } catch (_: Throwable) { null }
+        val raw = u?.uid?.trim()?.ifBlank { u.email?.trim().orEmpty() }.orEmpty()
+        return raw.lowercase(Locale.ENGLISH).replace(Regex("[^a-z0-9]"), "_").ifBlank { "guest" }
+    }
+
     private fun computeFeedCacheKey(): String {
         val lp = NovaSpotifyTasteEngine.getLanguageProfile(activity)
         val mood = NovaSpotifyTasteEngine.getManualMoodOverride()
         val sec = NovaSpotifyTasteEngine.getSecondaryLanguages(activity).sorted().joinToString(",")
-        return "${lp.primaryLanguage}|$sec|$mood"
+        return "${resolveActiveUidForCache()}|${lp.primaryLanguage}|$sec|$mood"
     }
 
     private fun loadCachedFeedTracksIfFresh(): List<NovaTrack>? {
@@ -837,6 +846,7 @@ class NovaSpotifyMusicUi(
         lastQuickSig = ""
         lastJumpSig = ""
         lastReplaySig = ""
+        isReplayEditMode = false
         lastLibSig = ""
         lastOwnerDetailSig = ""
         lastSearchHistSig = ""
@@ -1432,6 +1442,34 @@ class NovaSpotifyMusicUi(
                 marginStart = dp(8)
             }
         })
+        val btnToggleReplayEdit = TextView(activity).apply {
+            text = "Edit"
+            setTextColor(Color.parseColor("#BAE6FD"))
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#2238BDF8"))
+                setStroke(dp(1), Color.parseColor("#557DD3FC"))
+            }
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8)
+            }
+            setOnClickListener {
+                isReplayEditMode = !isReplayEditMode
+                text = if (isReplayEditMode) "Done" else "Edit"
+                setTextColor(if (isReplayEditMode) Color.parseColor("#0B0C10") else Color.parseColor("#BAE6FD"))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10).toFloat()
+                    setColor(if (isReplayEditMode) Color.parseColor("#1ED760") else Color.parseColor("#2238BDF8"))
+                    if (!isReplayEditMode) setStroke(dp(1), Color.parseColor("#557DD3FC"))
+                }
+                refreshHomeShelvesIfNeeded(force = true)
+            }
+        }
+        applySmoothSpring(btnToggleReplayEdit, 0.90f)
+        replayTitleRow.addView(btnToggleReplayEdit)
         replayTxtCol.addView(replayTitleRow)
         tvReplayMixSub = TextView(activity).apply {
             text = "Your most played + fresh similar mix • Cloud synced"
@@ -1909,11 +1947,23 @@ class NovaSpotifyMusicUi(
                     marginEnd = dp(11)
                 }
                 setOnClickListener {
-                    NovaSpotifyTasteEngine.playReplayMix(activity, entry) { msg ->
-                        if (!msg.startsWith("Loading", true) && !msg.startsWith("Playing", true)) {
-                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    if (isReplayEditMode) {
+                        NovaSpotifyTasteEngine.removeTrackFromReplayMix(activity, entry.id)
+                        Toast.makeText(activity, "Removed "${entry.title}" from Replay Mix", Toast.LENGTH_SHORT).show()
+                        refreshHomeShelvesIfNeeded(force = true)
+                    } else {
+                        NovaSpotifyTasteEngine.playReplayMix(activity, entry) { msg ->
+                            if (!msg.startsWith("Loading", true) && !msg.startsWith("Playing", true)) {
+                                Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
+                }
+                setOnLongClickListener {
+                    NovaSpotifyTasteEngine.removeTrackFromReplayMix(activity, entry.id)
+                    Toast.makeText(activity, "Removed "${entry.title}" from Replay Mix", Toast.LENGTH_SHORT).show()
+                    refreshHomeShelvesIfNeeded(force = true)
+                    true
                 }
             }
             val artFrame = FrameLayout(activity).apply {
@@ -1925,6 +1975,29 @@ class NovaSpotifyMusicUi(
             }
             loadThumb(iv, entry.artworkUrl.ifBlank { null }, 190, cornerDp = 11)
             artFrame.addView(iv)
+            if (isReplayEditMode) {
+                val btnRemoveReplay = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP or Gravity.START).apply {
+                        topMargin = dp(6); marginStart = dp(6)
+                    }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#E6EF4444"))
+                        setStroke(dp(1), Color.parseColor("#88FFFFFF"))
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                        setImageDrawable(glyph("close", Color.WHITE))
+                    })
+                    setOnClickListener {
+                        NovaSpotifyTasteEngine.removeTrackFromReplayMix(activity, entry.id)
+                        Toast.makeText(activity, "Removed "${entry.title}" from Replay Mix", Toast.LENGTH_SHORT).show()
+                        refreshHomeShelvesIfNeeded(force = true)
+                    }
+                }
+                applySmoothSpring(btnRemoveReplay, 0.85f)
+                artFrame.addView(btnRemoveReplay)
+            }
             if (entry.playCount >= 2) {
                 artFrame.addView(TextView(activity).apply {
                     text = "${entry.playCount}x"
@@ -4443,8 +4516,31 @@ class NovaSpotifyMusicUi(
                     setStroke(dp(1), Color.parseColor("#4438BDF8"))
                 }
                 setPadding(dp(9), dp(4), dp(9), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(8)
+                }
             }
-            row.addView(iv); row.addView(tCol); row.addView(countPill)
+            val btnDelReplay = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#22EF4444"))
+                    setStroke(dp(1), Color.parseColor("#44F87171"))
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                    setImageDrawable(glyph("close", Color.parseColor("#FCA5A5")))
+                })
+                setOnClickListener {
+                    NovaSpotifyTasteEngine.removeTrackFromReplayMix(activity, e.id)
+                    Toast.makeText(activity, "Removed "${e.title}" from Replay Mix", Toast.LENGTH_SHORT).show()
+                    refreshHomeShelvesIfNeeded(force = true)
+                    container.removeAllViews()
+                    renderReplayCollectionInto(container)
+                }
+            }
+            applySmoothSpring(btnDelReplay, 0.86f)
+            row.addView(iv); row.addView(tCol); row.addView(countPill); row.addView(btnDelReplay)
             container.addView(row)
         }
     }
@@ -5241,7 +5337,7 @@ class NovaSpotifyMusicUi(
             }
         }
 
-        // Line 1: Display Name + Blue / Golden / Red Verified Seal Badge right beside name
+        // Line 1: Display Name + Verified Badge + Compact Pencil Edit Icon right beside name!
         val nameRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -5249,18 +5345,50 @@ class NovaSpotifyMusicUi(
         nameRow.addView(TextView(activity).apply {
             text = userName
             setTextColor(Color.WHITE)
-            textSize = 18f
+            textSize = 17.5f
             setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(176)
+            maxWidth = dp(136)
         })
         if (verifiedDrawable != null) {
             nameRow.addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginStart = dp(6) }
+                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(5) }
                 setImageDrawable(verifiedDrawable)
             })
         }
+        val btnEditProfInline = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginStart = dp(6) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#24FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                setImageDrawable(glyph("pencil", Color.WHITE))
+            })
+            setOnClickListener {
+                if (!NovaPremiumSystem.canEditProfile(activity)) {
+                    NovaPremiumSystem.showUpgradePromptDialog(
+                        activity = activity,
+                        featureTitle = "Edit Profile",
+                        reason = "Customize your Display Name and Profile Photo with Nova Plus, Nova Pro, or Nova Ultra (Lifetime)!",
+                        recommendedTier = NovaPremiumSystem.TIER_PLUS
+                    ) {
+                        NovaPremiumSystem.openPremiumPlansDialog(
+                            activity = activity,
+                            onUpdated = { renderProfileTastePage() },
+                            onOpenAdminGrant = if (NovaPremiumSystem.isAdminUser()) onOpenAdminGivePremium else null
+                        )
+                    }
+                } else {
+                    openEditProfileSheet()
+                }
+            }
+        }
+        applySmoothSpring(btnEditProfInline, 0.86f)
+        nameRow.addView(btnEditProfInline)
         pCol.addView(nameRow)
 
         // Line 2: Clean Single-Line Role & Special Tag Row (Zero clutter!)
@@ -5316,42 +5444,139 @@ class NovaSpotifyMusicUi(
         }
         pCol.addView(metaRow)
 
-        // Top-Right Anchored Pencil Edit Button (cleanly aligned with top-right corner!)
-        val btnEditProf = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+        // Top-Right Anchored Rounded Full-Pill Logout Button -> Premium Glass Confirm Dialog (Left: Cancel | Right: Logout)
+        val btnLogoutPill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#222634"))
-                setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+                cornerRadius = dp(999).toFloat()
+                setColor(Color.parseColor("#24EF4444"))
+                setStroke(dp(1), Color.parseColor("#66F87171"))
             }
+            setPadding(dp(11), dp(7), dp(12), dp(7))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
-                setImageDrawable(glyph("pencil", Color.WHITE))
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(5) }
+                setImageDrawable(glyph("logout", Color.parseColor("#FCA5A5")))
+            })
+            addView(TextView(activity).apply {
+                text = "Log Out"
+                setTextColor(Color.parseColor("#FCA5A5"))
+                textSize = 11.2f
+                setTypeface(null, Typeface.BOLD)
             })
             setOnClickListener {
-                if (!NovaPremiumSystem.canEditProfile(activity)) {
-                    NovaPremiumSystem.showUpgradePromptDialog(
-                        activity = activity,
-                        featureTitle = "Edit Profile",
-                        reason = "Customize your Display Name and Profile Photo with Nova Plus, Nova Pro, or Nova Ultra (Lifetime)!",
-                        recommendedTier = NovaPremiumSystem.TIER_PLUS
-                    ) {
-                        NovaPremiumSystem.openPremiumPlansDialog(
-                            activity = activity,
-                            onUpdated = { renderProfileTastePage() },
-                            onOpenAdminGrant = if (NovaPremiumSystem.isAdminUser()) onOpenAdminGivePremium else null
-                        )
+                val lgDlg = Dialog(activity)
+                lgDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val box = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(Color.parseColor("#F5151A28"), Color.parseColor("#F50C101A"))
+                    ).apply {
+                        cornerRadius = dp(24).toFloat()
+                        setStroke(dp(1), Color.parseColor("#44F87171"))
                     }
-                } else {
-                    openEditProfileSheet()
+                    setPadding(dp(20), dp(22), dp(20), dp(18))
                 }
+                box.addView(FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { bottomMargin = dp(13) }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#24EF4444"))
+                        setStroke(dp(1), Color.parseColor("#66F87171"))
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+                        setImageDrawable(glyph("logout", Color.parseColor("#FCA5A5")))
+                    })
+                })
+                box.addView(TextView(activity).apply {
+                    text = "Log Out?"
+                    setTextColor(Color.WHITE)
+                    textSize = 18.5f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                })
+                box.addView(TextView(activity).apply {
+                    text = "Your playlists, chats & taste profile stay safely vaulted for your account on this device."
+                    setTextColor(Color.parseColor("#9DA3B4"))
+                    textSize = 12.6f
+                    gravity = Gravity.CENTER
+                    setLineSpacing(dp(2).toFloat(), 1.15f)
+                    setPadding(dp(6), dp(8), dp(6), dp(18))
+                })
+                // STRICT LEFT = Cancel | RIGHT = Logout
+                val btnRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                val btnCancelLg = TextView(activity).apply {
+                    text = "Cancel"
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    textSize = 13.5f
+                    setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(999).toFloat()
+                        setColor(Color.parseColor("#1DFFFFFF"))
+                        setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+                    }
+                    setPadding(dp(12), dp(11), dp(12), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(10)
+                    }
+                    setOnClickListener { lgDlg.dismiss() }
+                }
+                val btnConfirmLg = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#EF4444"), Color.parseColor("#DC2626"))
+                    ).apply {
+                        cornerRadius = dp(999).toFloat()
+                    }
+                    setPadding(dp(12), dp(11), dp(12), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(6) }
+                        setImageDrawable(glyph("logout", Color.WHITE))
+                    })
+                    addView(TextView(activity).apply {
+                        text = "Logout"
+                        setTextColor(Color.WHITE)
+                        textSize = 13.5f
+                        setTypeface(null, Typeface.BOLD)
+                    })
+                    setOnClickListener {
+                        lgDlg.dismiss()
+                        onLogoutAccount()
+                    }
+                }
+                applySmoothSpring(btnCancelLg, 0.94f)
+                applySmoothSpring(btnConfirmLg, 0.94f)
+                btnRow.addView(btnCancelLg)
+                btnRow.addView(btnConfirmLg)
+                box.addView(btnRow)
+
+                lgDlg.setContentView(box)
+                lgDlg.window?.apply {
+                    setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                    setLayout((activity.resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setDimAmount(0.72f)
+                }
+                lgDlg.show()
+                box.scaleX = 0.92f; box.scaleY = 0.92f; box.alpha = 0f
+                box.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(190L).setInterpolator(DecelerateInterpolator()).start()
             }
         }
-        applySmoothSpring(btnEditProf, 0.88f)
+        applySmoothSpring(btnLogoutPill, 0.90f)
 
         heroTopRow.addView(avRing)
         heroTopRow.addView(pCol)
-        heroTopRow.addView(btnEditProf)
+        heroTopRow.addView(btnLogoutPill)
         hero.addView(heroTopRow)
 
         // Hairline Divider separating Identity from Action Bar
@@ -10208,6 +10433,17 @@ class NovaSpotifyMusicUi(
                         moveTo(4f, 12f); lineTo(4f, 7.8f); lineTo(19.6f, 7.8f)
                         moveTo(7f, 19.2f); lineTo(3.8f, 16.2f); lineTo(7f, 13.2f)
                         moveTo(20f, 12f); lineTo(20f, 16.2f); lineTo(4.4f, 16.2f)
+                    }, stroke)
+                }
+                "logout" -> {
+                    canvas.drawPath(path {
+                        moveTo(10.5f, 4.8f); lineTo(6.4f, 4.8f)
+                        quadTo(4.8f, 4.8f, 4.8f, 6.4f); lineTo(4.8f, 17.6f)
+                        quadTo(4.8f, 19.2f, 6.4f, 19.2f); lineTo(10.5f, 19.2f)
+                    }, stroke)
+                    canvas.drawLine(10.2f, 12f, 19.2f, 12f, stroke)
+                    canvas.drawPath(path {
+                        moveTo(15.6f, 8.2f); lineTo(19.6f, 12f); lineTo(15.6f, 15.8f)
                     }, stroke)
                 }
             }

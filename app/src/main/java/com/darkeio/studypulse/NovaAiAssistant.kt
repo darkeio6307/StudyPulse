@@ -2652,7 +2652,9 @@ object NovaAiAssistant {
         richBlocksJson: String,
         songs: List<NovaTrack>,
         onPlaySong: (NovaTrack) -> Unit,
-        onOpenPlaylist: ((NovaSpotifyTasteEngine.UserPlaylist) -> Unit)? = null
+        onOpenPlaylist: ((NovaSpotifyTasteEngine.UserPlaylist) -> Unit)? = null,
+        onRegisterPlayIcon: ((String, String, ImageView) -> Unit)? = null,
+        onSongCardToggle: ((NovaTrack) -> Unit)? = null
     ) {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
@@ -2745,20 +2747,25 @@ object NovaAiAssistant {
                     layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
                     setImageDrawable(AiGlyph(if (activeNow) "pause" else "play", Color.parseColor("#080A10")))
                 }
+                onRegisterPlayIcon?.invoke(trk.id, trk.title, ivPlay)
                 val btnPlay = FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1ED760")) }
                     addView(ivPlay)
                     setOnClickListener {
-                        val c = NovaMusicEngine.currentTrack
-                        val same = c != null && (c.id == trk.id || c.title.equals(trk.title, true))
-                        if (same) {
-                            NovaMusicEngine.togglePlayPause(activity)
-                            val nowOn = NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading
-                            ivPlay.setImageDrawable(AiGlyph(if (nowOn) "pause" else "play", Color.parseColor("#080A10")))
+                        if (onSongCardToggle != null) {
+                            onSongCardToggle.invoke(trk)
                         } else {
-                            onPlaySong(trk)
-                            ivPlay.setImageDrawable(AiGlyph("pause", Color.parseColor("#080A10")))
+                            val c = NovaMusicEngine.currentTrack
+                            val same = c != null && (c.id == trk.id || c.title.equals(trk.title, true))
+                            if (same) {
+                                NovaMusicEngine.togglePlayPause(activity)
+                                val nowOn = NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading
+                                ivPlay.setImageDrawable(AiGlyph(if (nowOn) "pause" else "play", Color.parseColor("#080A10")))
+                            } else {
+                                onPlaySong(trk)
+                                ivPlay.setImageDrawable(AiGlyph("pause", Color.parseColor("#080A10")))
+                            }
                         }
                     }
                 }

@@ -487,9 +487,9 @@ object NovaAiAssistant {
     fun convertLatexSymbolsToUnicode(raw: String): String {
         var out = raw
         // Convert standard LaTeX delimiters \[...\] -> $$...$$ and \(...\) -> $...$ BEFORE symbol passes
-        out = out.replace(Regex("""\\\[([\s\S]*?)\\\]""")) { " $${it.groupValues[1].trim()}$$ " }
-        out = out.replace(Regex("""\\\(([\s\S]*?)\\\)""")) { "$${it.groupValues[1].trim()}$" }
-        out = out.replace("\[", "$$").replace("\]", "$$").replace("\(", "$").replace("\)", "$")
+        out = out.replace(Regex("""\\\[([\s\S]*?)\\\]""")) { " \$\$${it.groupValues[1].trim()}\$\$ " }
+        out = out.replace(Regex("""\\\(([\s\S]*?)\\\)""")) { "\$${it.groupValues[1].trim()}\$" }
+        out = out.replace("\\[", "$$").replace("\\]", "$$").replace("\\(", "$").replace("\\)", "$")
         // Run twice for 1-level nested \frac / \sqrt / \boxed
         repeat(2) {
             out = out.replace(Regex("""\\boxed\{([^{}]+)\}""")) { "⟪ ${it.groupValues[1].trim()} ⟫" }

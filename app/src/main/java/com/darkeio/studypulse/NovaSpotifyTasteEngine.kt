@@ -10,6 +10,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Size
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -2639,23 +2643,63 @@ object NovaSpotifyTasteEngine {
     }
 
     fun playOwnerPlaylistEntry(ctx: Context, entry: OwnerSongEntry, onStatus: ((String) -> Unit)? = null) {
-        val cached = resolvedTrackCache[entry.id]
-            ?: PrefsManager(ctx).getRecentTracks().firstOrNull { it.id == entry.id }
-            ?: PrefsManager(ctx).getLikedTracks().firstOrNull { it.id == entry.id }
-        if (cached != null) {
-            playTrackWithSmartQueue(ctx, cached)
+        val app = ctx.applicationContext
+        // If this exact Owner Playlist track is already the active playing track, toggle play/pause cleanly!
+        if (NovaMusicEngine.currentTrack?.id == entry.id && NovaMusicEngine.isPlaying) {
+            NovaMusicEngine.togglePlayPause(app)
             return
         }
-        NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, "${entry.title} ${entry.artist}", 1) { res ->
-            val match = res.firstOrNull { it.id == entry.id }
-                ?: res.firstOrNull { it.title.equals(entry.title, ignoreCase = true) }
-                ?: res.firstOrNull()
-            if (match != null) {
-                resolvedTrackCache[entry.id] = match
-                resolvedTrackCache[match.id] = match
-                playTrackWithSmartQueue(ctx, match, res)
-            } else {
-                onStatus?.invoke("Could not stream ${entry.title}")
+        // Only trust IN-SESSION resolvedTrackCache with a verified non-blank HTTP streamUrl
+        // (NEVER blindly play stale/empty streamUrls from old PrefsManager JSON!)
+        val sessionCached = resolvedTrackCache[entry.id]?.takeIf { !it.isLocal && it.streamUrl.startsWith("http") }
+        if (sessionCached != null) {
+            playTrackWithSmartQueue(app, sessionCached)
+            return
+        }
+
+        // Resolve fresh playable streamUrl using multi-step clean queries so multi-artist / "(From ...)" titles NEVER fail!
+        ioExec.execute {
+            val cleanTitle = entry.title
+                .replace(Regex("""\s*\(From\s+["“']?.*?["”']?\)""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s*\[[^\]]*\]"""), "")
+                .trim()
+                .ifBlank { entry.title.trim() }
+            val primaryArtist = getPrimaryDisplayArtist(entry.artist)
+            val queries = LinkedHashSet<String>().apply {
+                if (primaryArtist.isNotBlank()) add("$cleanTitle $primaryArtist".trim())
+                add(cleanTitle)
+                val fullQ = "${entry.title} ${entry.artist}".trim()
+                if (fullQ.isNotBlank()) add(fullQ)
+            }
+
+            var bestMatch: NovaTrack? = null
+            var bestContext: List<NovaTrack> = emptyList()
+            for (q in queries) {
+                if (q.isBlank()) continue
+                val hits = NovaMusicEngine.searchCatalogTracksListSync(app, q, 8)
+                val validHits = hits.filter { !it.isLocal && it.streamUrl.startsWith("http") }
+                if (validHits.isEmpty()) continue
+                val picked = validHits.firstOrNull { it.id == entry.id }
+                    ?: validHits.firstOrNull { normalizeTitleKey(it.title) == normalizeTitleKey(entry.title) }
+                    ?: validHits.firstOrNull { isSameSongVariant(it.title, entry.title) }
+                    ?: validHits.firstOrNull()
+                if (picked != null) {
+                    bestMatch = picked
+                    bestContext = validHits
+                    break
+                }
+            }
+
+            val finalTrack = bestMatch
+            val finalCtxList = bestContext
+            mainHandler.post {
+                if (finalTrack != null) {
+                    resolvedTrackCache[entry.id] = finalTrack
+                    resolvedTrackCache[finalTrack.id] = finalTrack
+                    playTrackWithSmartQueue(app, finalTrack, finalCtxList)
+                } else {
+                    onStatus?.invoke("Could not stream ${entry.title}")
+                }
             }
         }
     }
@@ -2689,19 +2733,16 @@ object NovaSpotifyTasteEngine {
     private fun safeKey(raw: String): String = raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64).ifBlank { "track" }
 
     private fun pushOwnerSongToCloud(entry: OwnerSongEntry) {
+        val payload = HashMap<String, Any>().apply {
+            put("id", entry.id); put("title", entry.title); put("artist", entry.artist)
+            put("artworkUrl", entry.artworkUrl); put("language", entry.language); put("mood", entry.mood)
+            put("addedAt", entry.addedAt); put("playCount", entry.playCount)
+        }
+        val key = safeKey(entry.id)
+        try {
+            FirebaseDatabase.getInstance().getReference("novapulse_owner_playlist").child(key).setValue(payload)
+        } catch (_: Throwable) {}
         ioExec.execute {
-            val payload = HashMap<String, Any>().apply {
-                put("id", entry.id); put("title", entry.title); put("artist", entry.artist)
-                put("artworkUrl", entry.artworkUrl); put("language", entry.language); put("mood", entry.mood)
-                put("addedAt", entry.addedAt); put("playCount", entry.playCount)
-            }
-            val key = safeKey(entry.id)
-            try {
-                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_playlist")
-                val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, key)
-                child.javaClass.getMethod("setValue", Any::class.java).invoke(child, payload)
-            } catch (_: Throwable) {}
             try {
                 val fs = Class.forName("com.google.firebase.firestore.FirebaseFirestore").getMethod("getInstance").invoke(null)
                 val col = fs.javaClass.getMethod("collection", String::class.java).invoke(fs, "novapulse_owner_playlist")
@@ -2712,14 +2753,11 @@ object NovaSpotifyTasteEngine {
     }
 
     private fun deleteOwnerSongFromCloud(trackId: String) {
+        val key = safeKey(trackId)
+        try {
+            FirebaseDatabase.getInstance().getReference("novapulse_owner_playlist").child(key).removeValue()
+        } catch (_: Throwable) {}
         ioExec.execute {
-            val key = safeKey(trackId)
-            try {
-                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_playlist")
-                val child = ref.javaClass.getMethod("child", String::class.java).invoke(ref, key)
-                child.javaClass.getMethod("removeValue").invoke(child)
-            } catch (_: Throwable) {}
             try {
                 val fs = Class.forName("com.google.firebase.firestore.FirebaseFirestore").getMethod("getInstance").invoke(null)
                 val col = fs.javaClass.getMethod("collection", String::class.java).invoke(fs, "novapulse_owner_playlist")
@@ -2730,71 +2768,70 @@ object NovaSpotifyTasteEngine {
     }
 
     private fun pushOwnerTasteProfileToCloud(ctx: Context) {
-        ioExec.execute {
-            val payload = HashMap<String, Any>().apply {
-                put("artists", getTopArtists(ctx, 6).joinToString("|"))
-                put("moods", getTopMoods(3).joinToString("|"))
-                put("primaryLang", getLanguageProfile(ctx).primaryLanguage)
-                put("updatedAt", System.currentTimeMillis())
-            }
-            try {
-                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_taste")
-                ref.javaClass.getMethod("setValue", Any::class.java).invoke(ref, payload)
-            } catch (_: Throwable) {}
+        val payload = HashMap<String, Any>().apply {
+            put("artists", getTopArtists(ctx, 6).joinToString("|"))
+            put("moods", getTopMoods(3).joinToString("|"))
+            put("primaryLang", getLanguageProfile(ctx).primaryLanguage)
+            put("updatedAt", System.currentTimeMillis())
         }
+        try {
+            FirebaseDatabase.getInstance().getReference("novapulse_owner_taste").setValue(payload)
+        } catch (_: Throwable) {}
     }
 
-    fun syncOwnerPlaylistFromCloud(ctx: Context) {
-        ioExec.execute {
-            try {
-                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
-                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_playlist")
-                val listenerCls = Class.forName("com.google.firebase.database.ValueEventListener")
-                val proxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
-                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                        try {
-                            val children = args[0].javaClass.getMethod("getChildren").invoke(args[0]) as? Iterable<*>
-                            val parsed = mutableListOf<OwnerSongEntry>()
-                            children?.forEach { ch ->
-                                if (ch != null) {
-                                    val map = ch.javaClass.getMethod("getValue").invoke(ch) as? Map<*, *>
-                                    val id = map?.get("id")?.toString().orEmpty()
-                                    if (id.isNotBlank() && map != null) {
-                                        parsed.add(OwnerSongEntry(id, map["title"]?.toString() ?: "Untitled", map["artist"]?.toString() ?: "Unknown", map["artworkUrl"]?.toString() ?: "", map["language"]?.toString() ?: "Hindi", map["mood"]?.toString() ?: "ROMANTIC", (map["addedAt"] as? Number)?.toLong() ?: 0L, (map["playCount"] as? Number)?.toInt() ?: 1))
-                                    }
-                                }
-                            }
-                            if (parsed.isNotEmpty()) {
-                                val sorted = parsed.sortedByDescending { it.addedAt }.take(60)
-                                ownerPlaylistCache = sorted
-                                saveLocalOwnerPlaylist(ctx, sorted)
-                                notifyUiChanged()
-                            }
-                        } catch (_: Throwable) {}
-                    }
-                    null
-                })
-                ref.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(ref, proxy)
+    @Volatile private var ownerPlaylistLiveAttached = false
 
-                val tRef = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_owner_taste")
-                val tProxy = Proxy.newProxyInstance(listenerCls.classLoader, arrayOf(listenerCls), InvocationHandler { _, method, args ->
-                    if (method.name == "onDataChange" && args != null && args.isNotEmpty()) {
-                        try {
-                            val map = args[0].javaClass.getMethod("getValue").invoke(args[0]) as? Map<*, *>
-                            if (map != null) {
-                                val arts = map["artists"]?.toString()?.split("|")?.filter { it.isNotBlank() }.orEmpty()
-                                val mds = map["moods"]?.toString()?.split("|")?.filter { it.isNotBlank() }.orEmpty()
-                                if (arts.isNotEmpty()) ownerTopArtists = arts
-                                if (mds.isNotEmpty()) ownerTopMoods = mds
+    fun syncOwnerPlaylistFromCloud(ctx: Context) {
+        val app = ctx.applicationContext
+        try {
+            val db = FirebaseDatabase.getInstance()
+            val ref = db.getReference("novapulse_owner_playlist")
+            try { ref.keepSynced(true) } catch (_: Throwable) {}
+            if (!ownerPlaylistLiveAttached) {
+                ownerPlaylistLiveAttached = true
+                ref.addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        val parsed = mutableListOf<OwnerSongEntry>()
+                        for (ch in snapshot.children) {
+                            val map = ch.value as? Map<*, *> ?: continue
+                            val id = map["id"]?.toString()?.takeIf { it.isNotBlank() } ?: ch.key.orEmpty()
+                            if (id.isNotBlank()) {
+                                parsed.add(
+                                    OwnerSongEntry(
+                                        id = id,
+                                        title = map["title"]?.toString() ?: "Untitled",
+                                        artist = map["artist"]?.toString() ?: "Unknown",
+                                        artworkUrl = map["artworkUrl"]?.toString() ?: "",
+                                        language = map["language"]?.toString() ?: "Hindi",
+                                        mood = map["mood"]?.toString() ?: "ROMANTIC",
+                                        addedAt = (map["addedAt"] as? Number)?.toLong() ?: 0L,
+                                        playCount = (map["playCount"] as? Number)?.toInt() ?: 1
+                                    )
+                                )
                             }
-                        } catch (_: Throwable) {}
+                        }
+                        if (parsed.isNotEmpty()) {
+                            val sorted = parsed.sortedByDescending { it.addedAt }.take(60)
+                            ownerPlaylistCache = sorted
+                            saveLocalOwnerPlaylist(app, sorted)
+                            notifyUiChanged()
+                        }
                     }
-                    null
+                    override fun onCancelled(error: DatabaseError) {}
                 })
-                tRef.javaClass.getMethod("addListenerForSingleValueEvent", listenerCls).invoke(tRef, tProxy)
-            } catch (_: Throwable) {}
-        }
+            }
+
+            db.getReference("novapulse_owner_taste").addListenerForSingleValueEvent(object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    val map = snapshot.value as? Map<*, *> ?: return
+                    val arts = map["artists"]?.toString()?.split("|")?.filter { it.isNotBlank() }.orEmpty()
+                    val mds = map["moods"]?.toString()?.split("|")?.filter { it.isNotBlank() }.orEmpty()
+                    if (arts.isNotEmpty()) ownerTopArtists = arts
+                    if (mds.isNotEmpty()) ownerTopMoods = mds
+                }
+                override fun onCancelled(error: DatabaseError) {}
+            })
+        } catch (_: Throwable) {}
     }
 
     fun extractAllArtistKeys(raw: String): List<String> {

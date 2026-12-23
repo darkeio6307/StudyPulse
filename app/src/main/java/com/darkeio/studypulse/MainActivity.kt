@@ -1642,6 +1642,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!uiInitialized) return
+        safeRun("fzForegroundResume") { NovaFriendZone.onAppForegroundChanged(this, true) }
         unlockHighRefreshRate()
         safeRun("bindPremiumResume") {
             NovaPremiumSystem.bindActiveActivity(this)
@@ -1690,6 +1691,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        safeRun("fzForegroundPause") { NovaFriendZone.onAppForegroundChanged(this, false) }
         NovaPremiumSystem.unbindActiveActivity(this)
         if (powerReceiverRegistered) {
             try { unregisterReceiver(livePowerStateReceiver) } catch (_: Throwable) {}
@@ -1699,8 +1701,15 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        safeRun("fzAppStop") { NovaFriendZone.onAppStopped(this) }
+    }
+
     override fun onDestroy() {
         if (uiInitialized) {
+            try { NovaLiveHub.leaveActiveRoom(this) } catch (_: Throwable) {}
+            try { NovaFriendZone.markOfflineImmediately(this) } catch (_: Throwable) {}
             NovaMusicEngine.removeListener(novaMusicListener)
             NovaSpotifyTasteEngine.removeUiListener(ownerHomeSyncListener)
             NovaPremiumSystem.removePaymentRequestsListener(paymentBellRefreshListener)

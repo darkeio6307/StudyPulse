@@ -999,8 +999,8 @@ object NovaMusicEngine {
                 slotVJson.put(vibe, (slotVJson.optInt(vibe, 0) + vibeDelta).coerceIn(-10, 60))
                 editor.putString("slot_vibe_$slotKey", slotVJson.toString())
 
-                // 3. Dislike / Skip Cooldown Registry (prevents disliked songs from returning!)
-                if (isExplicitDislike || artistDelta <= -3) {
+                // 3. Explicit Dislike Cooldown Registry (NEVER auto-blocks skipped songs!)
+                if (isExplicitDislike) {
                     val disJson = JSONObject(p.getString("disliked_tracks", "{}") ?: "{}")
                     val normKey = normalizeTitleKey(track.title)
                     disJson.put(track.id, nowMs)
@@ -5857,7 +5857,8 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
                         }
                     }
                     MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                        if (isLoading) {
+                        // Never clear isLoading BEFORE onPreparedListener starts playback — prevents Play->Pause->Play icon flicker!
+                        if (isLoading && currentTrackStartedPlaying) {
                             isLoading = false
                             notifyState(appContext)
                         }

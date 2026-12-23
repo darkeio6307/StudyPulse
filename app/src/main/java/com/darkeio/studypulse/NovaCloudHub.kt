@@ -457,7 +457,14 @@ object NovaCloudHub {
             loadCachedNewsAds(ctx)
         }
         scheduleBackgroundDbSync(ctx)
-        if (getCurrentUser() != null) {
+        val curUser = getCurrentUser()
+        if (curUser != null) {
+            try {
+                OneSignal.login(curUser.uid)
+                OneSignal.User.pushSubscription.optIn()
+                val fzUid = try { NovaFriendZone.resolveMyUid(ctx) } catch (_: Throwable) { "" }
+                if (fzUid.isNotBlank()) OneSignal.User.addTag("fz_uid", fzUid)
+            } catch (_: Throwable) {}
             attachFirebaseListeners(ctx)
         }
     }
@@ -904,7 +911,15 @@ object NovaCloudHub {
 
             // 6. Start Payment Request Watchers automatically once Auth & Firebase are active!
             try { NovaPremiumSystem.startPaymentWatchers(appCtx) } catch (_: Throwable) {}
-            // 7. Attach live Friend Chat inbox bridge so messages & stacked notifications arrive immediately on ANY tab!
+            // 7. Attach live Friend Chat inbox bridge & guarantee OneSignal tags for killed-app background push!
+            try {
+                getCurrentUser()?.let { u ->
+                    OneSignal.login(u.uid)
+                    OneSignal.User.pushSubscription.optIn()
+                }
+                val fzUid = NovaFriendZone.resolveMyUid(appCtx)
+                if (fzUid.isNotBlank()) OneSignal.User.addTag("fz_uid", fzUid)
+            } catch (_: Throwable) {}
             try { NovaFriendZone.attachIncomingChatBridgeOnly(appCtx) } catch (_: Throwable) {}
         } catch (_: Throwable) {
         }

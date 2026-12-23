@@ -1414,14 +1414,44 @@ object NovaAiAssistant {
     }
 
     private fun extractJsonObjectText(raw: String): String {
-        val cleaned = raw.trim()
+        var cleaned = raw.trim()
             .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
             .replace("```json", "")
             .replace("```", "")
             .trim()
         val s = cleaned.indexOf('{')
-        val e = cleaned.lastIndexOf('}')
-        return if (s >= 0 && e > s) cleaned.substring(s, e + 1) else cleaned
+        if (s >= 0) {
+            cleaned = cleaned.substring(s)
+            // Fix common LLM typo where final '}' is emitted as ')' or missing
+            if (cleaned.endsWith(")") && !cleaned.endsWith("}")) {
+                cleaned = cleaned.dropLast(1) + "}"
+            }
+            val e = cleaned.lastIndexOf('}')
+            if (e > 0) {
+                cleaned = cleaned.substring(0, e + 1)
+            } else if (!cleaned.endsWith("}")) {
+                cleaned = "$cleaned}"
+            }
+        }
+        return cleaned
+    }
+
+    private fun salvageReplyFromBrokenJson(raw: String): String {
+        val noThink = raw.replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
+            .replace("```json", "").replace("```", "").trim()
+        val m = Regex(""""reply"\s*:\s*"((?:\\.|[^"\\])*)"""").find(noThink)
+        if (m != null) {
+            return m.groupValues[1]
+                .replace("\\n", "\n")
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+                .replace("\\t", " ")
+                .trim()
+        }
+        if (noThink.startsWith("{") && noThink.contains("\"action\"")) {
+            return "Hey bhai! Bata, aaj kya help chahiye — padhai ya music?"
+        }
+        return noThink
     }
 
     private fun softenFormalHinglish(text: String): String {
@@ -1629,9 +1659,7 @@ object NovaAiAssistant {
                 val blkArr = obj.optJSONArray("blocks")
                 if (blkArr != null) parsedBlocks = blkArr
             } catch (_: Throwable) {
-                replyText = rawContent
-                    .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
-                    .trim()
+                replyText = salvageReplyFromBrokenJson(rawContent)
             }
 
             if (replyText.isBlank() && parsedBlocks.length() == 0) {

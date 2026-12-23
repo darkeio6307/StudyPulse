@@ -41,7 +41,12 @@ import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -227,8 +232,123 @@ object NovaFriendZone {
         val isAiReply: Boolean = false,
         val aiBlocksJson: String = "[]",
         val aiSongsJson: String = "[]",
-        val sentToCloud: Boolean = false
+        val sentToCloud: Boolean = false,
+        val reactionsJson: String = "{}"
     )
+
+    private const val DELETE_FOR_EVERYONE_WINDOW_MS = 6L * 3_600_000L
+
+    private fun canDeleteMessageForEveryone(m: DirectChatMessage, myUid: String): Boolean {
+        if (m.isAiReply || m.senderUid != myUid) return false
+        return (System.currentTimeMillis() - m.tsMs) <= DELETE_FOR_EVERYONE_WINDOW_MS
+    }
+
+    private fun parseReactionsMap(raw: String): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        if (raw.isBlank() || raw == "{}") return out
+        try {
+            val obj = JSONObject(raw)
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val v = obj.optString(k, "").trim()
+                if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun serializeReactionsMap(map: Map<String, String>): String {
+        if (map.isEmpty()) return "{}"
+        val obj = JSONObject()
+        for ((k, v) in map) {
+            if (k.isNotBlank() && v.isNotBlank()) obj.put(k, v)
+        }
+        return obj.toString()
+    }
+
+    // ================= SYNTHESIZED TG/WA IN-CHAT SEND & RECEIVE SOUND FX (ZERO EXTERNAL FILES, ZERO AUDIOFOCUS STEAL!) =================
+    @Volatile private var sendSoundPcm: ShortArray? = null
+    @Volatile private var recvSoundPcm: ShortArray? = null
+    private val soundExec = Executors.newSingleThreadExecutor()
+
+    private fun buildSendPcm24k(): ShortArray {
+        val sr = 24000
+        val durSamples = (sr * 0.068).toInt()
+        val pcm = ShortArray(durSamples)
+        var phase = 0.0
+        for (i in 0 until durSamples) {
+            val t = i.toDouble() / durSamples.toDouble()
+            // Crisp upward soft pop (540Hz -> 980Hz) with smooth raised-cosine envelope
+            val freq = 540.0 + 440.0 * (t * t)
+            phase += 2.0 * Math.PI * freq / sr
+            val env = kotlin.math.sin(Math.PI * t) * kotlin.math.exp(-2.2 * t)
+            val sample = (kotlin.math.sin(phase) * 0.78 + kotlin.math.sin(phase * 2.0) * 0.22) * env * 0.26
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return pcm
+    }
+
+    private fun buildReceivePcm24k(): ShortArray {
+        val sr = 24000
+        val durSamples = (sr * 0.145).toInt()
+        val split = (sr * 0.058).toInt()
+        val pcm = ShortArray(durSamples)
+        var phase = 0.0
+        for (i in 0 until durSamples) {
+            val sample = if (i < split) {
+                val u = i.toDouble() / split.toDouble()
+                phase += 2.0 * Math.PI * 660.0 / sr
+                val env = kotlin.math.sin(Math.PI * u) * kotlin.math.exp(-1.6 * u)
+                (kotlin.math.sin(phase) * 0.82 + kotlin.math.sin(phase * 2.0) * 0.18) * env * 0.24
+            } else {
+                val u = (i - split).toDouble() / (durSamples - split).toDouble()
+                phase += 2.0 * Math.PI * 988.0 / sr
+                val env = kotlin.math.sin(Math.PI * u.coerceAtMost(0.25) / 0.25) * kotlin.math.exp(-3.8 * u)
+                (kotlin.math.sin(phase) * 0.85 + kotlin.math.sin(phase * 2.0) * 0.15) * env * 0.27
+            }
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return pcm
+    }
+
+    private fun playChatSoundFx(ctx: Context, isSend: Boolean) {
+        val app = ctx.applicationContext
+        soundExec.execute {
+            try {
+                val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@execute
+                if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return@execute
+                val pcm = if (isSend) {
+                    sendSoundPcm ?: buildSendPcm24k().also { sendSoundPcm = it }
+                } else {
+                    recvSoundPcm ?: buildReceivePcm24k().also { recvSoundPcm = it }
+                }
+                val sr = 24000
+                val byteLen = pcm.size * 2
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val fmt = AudioFormat.Builder()
+                    .setSampleRate(sr)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                val at = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(fmt)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(byteLen)
+                    .build()
+                at.write(pcm, 0, pcm.size)
+                at.play()
+                val holdMs = if (isSend) 130L else 210L
+                Thread.sleep(holdMs)
+                try { at.stop() } catch (_: Throwable) {}
+                try { at.release() } catch (_: Throwable) {}
+            } catch (_: Throwable) {}
+        }
+    }
 
     private const val LOCAL_CHAT_PREFS = "novapulse_local_chats_v1"
     private val localChatsMem = ConcurrentHashMap<String, MutableList<DirectChatMessage>>()
@@ -334,7 +454,8 @@ object NovaFriendZone {
                         isAiReply = o.optBoolean("isAiReply", false),
                         aiBlocksJson = o.optString("aiBlocksJson", "[]"),
                         aiSongsJson = o.optString("aiSongsJson", "[]"),
-                        sentToCloud = o.optBoolean("sentToCloud", delMs > 0L || rdMs > 0L)
+                        sentToCloud = o.optBoolean("sentToCloud", delMs > 0L || rdMs > 0L),
+                        reactionsJson = o.optString("reactionsJson", "{}")
                     )
                 )
             }
@@ -370,6 +491,7 @@ object NovaFriendZone {
                         if (m.isAiReply) put("isAiReply", true)
                         if (m.aiBlocksJson.isNotBlank() && m.aiBlocksJson != "[]") put("aiBlocksJson", m.aiBlocksJson)
                         if (m.aiSongsJson.isNotBlank() && m.aiSongsJson != "[]") put("aiSongsJson", m.aiSongsJson)
+                        if (m.reactionsJson.isNotBlank() && m.reactionsJson != "{}") put("reactionsJson", m.reactionsJson)
                     })
                 }
                 chatPrefs(app).edit().putString("chat_$key", arr.toString()).apply()
@@ -743,6 +865,8 @@ object NovaFriendZone {
                         unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
                         val preview = txt.ifBlank { if (sTitle.isNotBlank()) "Song: $sTitle" else "New message" }
                         postStackedChatNotification(app, fromUid, fromName, msgId, preview, ts, isAiMsg)
+                    } else if (!isFriendChatMuted(app, fromUid)) {
+                        playChatSoundFx(app, isSend = false)
                     }
                     // Instant DELIVERED or READ ack back to sender!
                     val ackType = if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"
@@ -766,6 +890,30 @@ object NovaFriendZone {
                 val idx = curList.indexOfFirst { it.id == msgId }
                 if (idx >= 0) {
                     curList[idx] = curList[idx].copy(text = newText, editedAtMs = editedAt)
+                    saveLocalMessagesWith(app, fKey, curList)
+                    notifyChatUpdated(fKey)
+                }
+            }
+            "DELETE_BOTH" -> {
+                val msgId = map["msgId"]?.toString().orEmpty()
+                if (msgId.isNotBlank()) {
+                    val idx = curList.indexOfFirst { it.id == msgId && (it.senderUid == fromUid || safeKey(it.senderUid) == fKey) }
+                    if (idx >= 0) {
+                        curList.removeAt(idx)
+                        saveLocalMessagesWith(app, fKey, curList)
+                        notifyChatUpdated(fKey)
+                    }
+                }
+            }
+            "REACT" -> {
+                val msgId = map["msgId"]?.toString().orEmpty()
+                val emoji = map["emoji"]?.toString()?.trim().orEmpty()
+                val idx = curList.indexOfFirst { it.id == msgId }
+                if (idx >= 0) {
+                    val rMap = parseReactionsMap(curList[idx].reactionsJson)
+                    if (emoji.isBlank()) rMap.remove(fromUid)
+                    else rMap[fromUid] = emoji
+                    curList[idx] = curList[idx].copy(reactionsJson = serializeReactionsMap(rMap))
                     saveLocalMessagesWith(app, fKey, curList)
                     notifyChatUpdated(fKey)
                 }
@@ -805,6 +953,7 @@ object NovaFriendZone {
         val app = ctx.applicationContext
         appCtx = app
         hydrateFriendsFromLocalCache(app)
+        prewarmTopVipEmojisAsync(app)
         attachEphemeralChatBridgeListener(app)
     }
 
@@ -995,10 +1144,117 @@ object NovaFriendZone {
     }
 
     private fun deleteLocalMessageForMe(ctx: Context, friendUid: String, msgId: String) {
+        deleteMessagesWithSync(ctx, friendUid, listOf(msgId), forEveryone = false)
+    }
+
+    private fun deleteMessagesWithSync(
+        ctx: Context,
+        friendUid: String,
+        msgIds: List<String>,
+        forEveryone: Boolean
+    ) {
+        if (msgIds.isEmpty()) return
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
         val fKey = safeKey(friendUid)
-        val cur = getLocalMessagesWith(ctx, fKey).filterNot { it.id == msgId }
-        saveLocalMessagesWith(ctx, fKey, cur)
+        val idSet = msgIds.toHashSet()
+        val existing = getLocalMessagesWith(app, fKey)
+        val now = System.currentTimeMillis()
+        val eligibleForBoth = if (forEveryone) {
+            existing.filter { it.id in idSet && canDeleteMessageForEveryone(it, myUid) }.map { it.id }
+        } else emptyList()
+
+        val remaining = existing.filterNot { it.id in idSet }
+        saveLocalMessagesWith(app, fKey, remaining)
         notifyChatUpdated(fKey)
+
+        for (mid in eligibleForBoth) {
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "del_${mid}_${now}",
+                payload = hashMapOf(
+                    "type" to "DELETE_BOTH",
+                    "fromUid" to myUid,
+                    "msgId" to mid,
+                    "deletedAtMs" to now
+                )
+            )
+        }
+    }
+
+    private fun toggleVipReactionOnMessage(
+        ctx: Context,
+        friendUid: String,
+        msgId: String,
+        emojiUnicode: String
+    ): Boolean {
+        val app = ctx.applicationContext
+        ensureCustomEmojisScanned(app)
+        if (emojiUnicode.isNotBlank() && !availableCustomEmojiAssets.containsKey(emojiUnicode)) {
+            return false
+        }
+        val myUid = resolveMyUid(app)
+        val fKey = safeKey(friendUid)
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        val idx = cur.indexOfFirst { it.id == msgId }
+        if (idx < 0) return false
+        val rMap = parseReactionsMap(cur[idx].reactionsJson)
+        val finalEmoji = if (emojiUnicode.isBlank() || rMap[myUid] == emojiUnicode) {
+            rMap.remove(myUid)
+            ""
+        } else {
+            rMap[myUid] = emojiUnicode
+            emojiUnicode
+        }
+        cur[idx] = cur[idx].copy(reactionsJson = serializeReactionsMap(rMap))
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+
+        val now = System.currentTimeMillis()
+        pushEphemeralBridgePacket(
+            targetUid = friendUid,
+            pktId = "rx_${msgId}_${now}",
+            payload = hashMapOf(
+                "type" to "REACT",
+                "fromUid" to myUid,
+                "msgId" to msgId,
+                "emoji" to finalEmoji,
+                "tsMs" to now
+            )
+        )
+        return true
+    }
+
+    private val PREFERRED_VIP_REACTIONS = listOf("❤️", "😂", "😍", "🔥", "🥺", "👍", "😭", "😮", "🙏", "✨", "😎", "🎉")
+
+    private fun getTopVipReactionEmojis(ctx: Context, limit: Int = 6): List<String> {
+        ensureCustomEmojisScanned(ctx)
+        if (availableCustomEmojiAssets.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (e in PREFERRED_VIP_REACTIONS) {
+            if (availableCustomEmojiAssets.containsKey(e)) out.add(e)
+            if (out.size >= limit) break
+        }
+        if (out.size < limit) {
+            for ((uni, _, _) in CUSTOM_EMOJI_REGISTRY) {
+                if (availableCustomEmojiAssets.containsKey(uni)) out.add(uni)
+                if (out.size >= limit) break
+            }
+        }
+        return out.toList()
+    }
+
+    private fun prewarmTopVipEmojisAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                ensureCustomEmojisScanned(app)
+                for (uni in getTopVipReactionEmojis(app, 14)) {
+                    val path = availableCustomEmojiAssets[uni] ?: continue
+                    loadCustomEmojiBitmap(app, path)
+                }
+            } catch (_: Throwable) {}
+        }
     }
 
     private fun markChatReadWith(ctx: Context, friendUid: String) {
@@ -2285,6 +2541,46 @@ object NovaFriendZone {
 
         header.addView(btnBack); header.addView(profileTapArea); header.addView(btnMenu)
         headerDock.addView(header)
+
+        // MULTI-SELECT WA/TG ACTION BAR (swaps cleanly in place of header with 0 layout jump!)
+        val selectedMsgIds = LinkedHashSet<String>()
+        var multiSelectActive = false
+
+        val multiSelectHeader = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            elevation = dp(8).toFloat()
+            visibility = View.GONE
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(58))
+        }
+        val ivSelClose = ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER) }
+        val btnSelClose = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+            addView(ivSelClose)
+        }
+        val tvSelCount = TextView(activity).apply {
+            text = "1 selected"
+            textSize = 15.8f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val ivSelCopy = ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER) }
+        val btnSelCopy = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(8) }
+            addView(ivSelCopy)
+        }
+        val ivSelDelete = ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER) }
+        val btnSelDelete = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+            addView(ivSelDelete)
+        }
+        springTap(btnSelClose, 0.88f); springTap(btnSelCopy, 0.88f); springTap(btnSelDelete, 0.88f)
+        multiSelectHeader.addView(btnSelClose)
+        multiSelectHeader.addView(tvSelCount)
+        multiSelectHeader.addView(btnSelCopy)
+        multiSelectHeader.addView(btnSelDelete)
+        headerDock.addView(multiSelectHeader)
+
         rootFrame.addView(headerDock)
 
         // 4. FLOATING GLASS FOOTER + COMPOSER + CUSTOM FACE EMOJI PICKER TRAY
@@ -2730,12 +3026,22 @@ object NovaFriendZone {
             setPadding(dp(7), dp(7), dp(7), dp(7))
             layoutParams = FrameLayout.LayoutParams(dp(196), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
         }
+        val vipReactionBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            elevation = dp(15).toFloat()
+            visibility = View.GONE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+        }
+        msgPopupBackdrop.addView(vipReactionBar)
         msgPopupBackdrop.addView(msgPopupCard)
         rootFrame.addView(msgPopupBackdrop)
 
         fun closeMsgPopup() {
             if (msgPopupBackdrop.visibility != View.VISIBLE) return
             msgPopupBackdrop.visibility = View.GONE
+            vipReactionBar.visibility = View.GONE
             msgPopupBackdrop.isClickable = false; msgPopupBackdrop.isFocusable = false
         }
         msgPopupBackdrop.setOnClickListener { closeMsgPopup() }
@@ -2974,6 +3280,17 @@ object NovaFriendZone {
                 cornerRadius = dp(29).toFloat()
                 setStroke(dp(1), colHeaderStroke())
             }
+            multiSelectHeader.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
+                cornerRadius = dp(29).toFloat()
+                setStroke(dp(1), Color.parseColor("#663B82F6"))
+            }
+            btnSelClose.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+            ivSelClose.setImageDrawable(FzGlyph("close", colIconTint()))
+            tvSelCount.setTextColor(colTextPrimary())
+            btnSelCopy.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+            ivSelCopy.setImageDrawable(FzGlyph("copy", ACCENT_SKY))
+            btnSelDelete.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22EF4444")) }
+            ivSelDelete.setImageDrawable(FzGlyph("trash", Color.parseColor("#EF4444")))
             btnBack.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
             ivBackGlyph.setImageDrawable(FzGlyph("back", colIconTint()))
             btnMenu.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
@@ -3021,6 +3338,322 @@ object NovaFriendZone {
             }
         }
 
+        // ================= MULTI-SELECT & INCREMENTAL 144Hz CHAT ENGINE STATE =================
+        val renderedRowWraps = LinkedHashMap<String, LinearLayout>()
+        val renderedContentSigs = HashMap<String, String>()
+        val renderedStatusIcons = HashMap<String, Pair<ImageView, Boolean>>()
+        val renderedReactionBars = HashMap<String, LinearLayout>()
+        val renderedSelectDots = HashMap<String, FrameLayout>()
+        var lastRenderedMsgIds = ArrayList<String>()
+        var lastRenderedIsLight: Boolean? = null
+        var visibleMsgLimit = 45
+        var emptyPlaceholderView: View? = null
+        var loadMorePillView: View? = null
+
+        fun updateSelectionVisualForId(id: String) {
+            val isSel = selectedMsgIds.contains(id)
+            renderedRowWraps[id]?.setBackgroundColor(
+                if (isSel) (if (isLight) Color.parseColor("#243B82F6") else Color.parseColor("#333B82F6"))
+                else Color.TRANSPARENT
+            )
+            renderedSelectDots[id]?.let { dot ->
+                dot.visibility = if (multiSelectActive) View.VISIBLE else View.GONE
+                dot.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (isSel) ACCENT_BLUE else Color.TRANSPARENT)
+                    setStroke(dp(2), if (isSel) ACCENT_BLUE else (if (isLight) Color.parseColor("#94A3B8") else Color.parseColor("#64748B")))
+                }
+                (dot.getChildAt(0) as? ImageView)?.visibility = if (isSel) View.VISIBLE else View.GONE
+            }
+        }
+
+        fun syncMultiSelectBarUi() {
+            if (multiSelectActive && selectedMsgIds.isEmpty()) {
+                multiSelectActive = false
+            }
+            if (multiSelectActive) {
+                header.visibility = View.GONE
+                multiSelectHeader.visibility = View.VISIBLE
+                tvSelCount.text = "${selectedMsgIds.size} selected"
+            } else {
+                multiSelectHeader.visibility = View.GONE
+                header.visibility = View.VISIBLE
+            }
+            for (id in renderedRowWraps.keys) updateSelectionVisualForId(id)
+        }
+
+        fun exitMultiSelectMode() {
+            if (!multiSelectActive && selectedMsgIds.isEmpty()) return
+            selectedMsgIds.clear()
+            multiSelectActive = false
+            syncMultiSelectBarUi()
+        }
+
+        fun toggleMessageSelection(msgId: String) {
+            if (!multiSelectActive) multiSelectActive = true
+            if (selectedMsgIds.contains(msgId)) selectedMsgIds.remove(msgId)
+            else selectedMsgIds.add(msgId)
+            rootFrame.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            syncMultiSelectBarUi()
+        }
+
+        fun showSmartDeleteMessagesSheet(targetMsgs: List<DirectChatMessage>) {
+            if (targetMsgs.isEmpty()) return
+            val allEligibleBoth = targetMsgs.all { canDeleteMessageForEveryone(it, myUid) }
+            val dDlg = Dialog(activity)
+            dDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    if (isLight) intArrayOf(Color.parseColor("#FCFFFFFF"), Color.parseColor("#FCF4F7FC"))
+                    else intArrayOf(Color.parseColor("#F8141B2B"), Color.parseColor("#FC090D16"))
+                ).apply {
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(18), dp(18), dp(18), dp(16))
+            }
+            val cnt = targetMsgs.size
+            card.addView(TextView(activity).apply {
+                text = if (cnt == 1) "Delete Message?" else "Delete $cnt Messages?"
+                setTextColor(colTextPrimary()); textSize = 17f; setTypeface(null, Typeface.BOLD)
+            })
+            card.addView(TextView(activity).apply {
+                text = if (allEligibleBoth) {
+                    "Sent within 6 hours — you can delete for both sides or only on your phone."
+                } else {
+                    "Delete ${if (cnt == 1) "this message" else "these $cnt messages"} from your device?"
+                }
+                setTextColor(colTextSub()); textSize = 12.2f; setPadding(0, dp(6), 0, dp(14))
+            })
+
+            val ids = targetMsgs.map { it.id }
+            if (allEligibleBoth) {
+                val btnBoth = TextView(activity).apply {
+                    text = if (cnt == 1) "Delete for Everyone" else "Delete for Everyone ($cnt)"
+                    gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.2f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#EF4444")) }
+                    setPadding(dp(12), dp(11), dp(12), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                    setOnClickListener {
+                        dDlg.dismiss()
+                        exitMultiSelectMode()
+                        deleteMessagesWithSync(activity, friend.uid, ids, forEveryone = true)
+                        Toast.makeText(activity, "Deleted for everyone", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                springTap(btnBoth, 0.95f)
+                card.addView(btnBoth)
+            }
+
+            val btnMe = TextView(activity).apply {
+                text = if (cnt == 1) "Delete for Me" else "Delete for Me ($cnt)"
+                gravity = Gravity.CENTER
+                setTextColor(if (allEligibleBoth) Color.parseColor("#EF4444") else Color.WHITE)
+                textSize = 13.2f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (allEligibleBoth) Color.parseColor("#1AEF4444") else Color.parseColor("#EF4444"))
+                }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                setOnClickListener {
+                    dDlg.dismiss()
+                    exitMultiSelectMode()
+                    deleteMessagesWithSync(activity, friend.uid, ids, forEveryone = false)
+                }
+            }
+            val btnCan = TextView(activity).apply {
+                text = "Cancel"; gravity = Gravity.CENTER; setTextColor(colTextPrimary()); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colIconPillBg()) }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setOnClickListener { dDlg.dismiss() }
+            }
+            springTap(btnMe, 0.95f); springTap(btnCan, 0.95f)
+            card.addView(btnMe); card.addView(btnCan)
+
+            dDlg.setContentView(card)
+            dDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.CENTER)
+                setLayout((activity.resources.displayMetrics.widthPixels * 0.84f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.55f)
+            }
+            dDlg.show()
+        }
+
+        btnSelClose.setOnClickListener { exitMultiSelectMode() }
+        btnSelCopy.setOnClickListener {
+            val allMsgs = getLocalMessagesWith(activity, fKey)
+            val chosen = allMsgs.filter { it.id in selectedMsgIds }
+            val combined = chosen.mapNotNull { m ->
+                when {
+                    m.text.isNotBlank() -> m.text
+                    m.songTitle.isNotBlank() -> "${m.songTitle} - ${m.songArtist}"
+                    else -> null
+                }
+            }.joinToString("\n")
+            if (combined.isNotBlank()) {
+                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Selected Messages", combined))
+                Toast.makeText(activity, "Copied ${chosen.size} message${if (chosen.size == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
+            }
+            exitMultiSelectMode()
+        }
+        btnSelDelete.setOnClickListener {
+            val allMsgs = getLocalMessagesWith(activity, fKey)
+            val chosen = allMsgs.filter { it.id in selectedMsgIds }
+            if (chosen.isNotEmpty()) showSmartDeleteMessagesSheet(chosen)
+        }
+
+        // VIP-ONLY EMOJI REACTION PICKER SHEET (for '+' button on reaction bar)
+        fun openVipReactionPickerSheet(msgId: String) {
+            ensureCustomEmojisScanned(activity)
+            val allVip = CUSTOM_EMOJI_REGISTRY.map { it.first }.filter { availableCustomEmojiAssets.containsKey(it) }
+            if (allVip.isEmpty()) {
+                Toast.makeText(activity, "VIP emojis only — add custom emojis in assets/emojis/", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val rDlg = Dialog(activity)
+            rDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val sheet = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    if (isLight) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                    else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+                ).apply {
+                    val r = dp(24).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(14), dp(12), dp(14), dp(18))
+            }
+            sheet.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(colTextSub()) }
+            })
+            sheet.addView(TextView(activity).apply {
+                text = "VIP Emoji Reactions (${allVip.size})"
+                setTextColor(colTextPrimary()); textSize = 14f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(4), 0, 0, dp(10))
+            })
+            val sc = ScrollView(activity).apply {
+                isVerticalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260))
+            }
+            val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val cols = 6
+            var r = 0
+            while (r < allVip.size) {
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                }
+                for (c in 0 until cols) {
+                    val idx = r + c
+                    if (idx < allVip.size) {
+                        val uni = allVip[idx]
+                        val ap = availableCustomEmojiAssets[uni]
+                        val bmp = ap?.let { loadCustomEmojiBitmap(activity, it) }
+                        val cell = FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
+                            setOnClickListener {
+                                rDlg.dismiss()
+                                toggleVipReactionOnMessage(activity, friend.uid, msgId, uni)
+                            }
+                        }
+                        if (bmp != null) {
+                            cell.addView(ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER)
+                                setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                            })
+                        }
+                        springTap(cell, 0.84f)
+                        row.addView(cell)
+                    } else {
+                        row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f) })
+                    }
+                }
+                grid.addView(row)
+                r += cols
+            }
+            sc.addView(grid)
+            sheet.addView(sc)
+            rDlg.setContentView(sheet)
+            rDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.55f)
+            }
+            rDlg.show()
+        }
+
+        // Populates the overlapping VIP-emoji reaction pill on any bubble in O(1) with snappy pop!
+        fun bindReactionStrip(strip: LinearLayout, m: DirectChatMessage, animatePop: Boolean) {
+            val rMap = parseReactionsMap(m.reactionsJson)
+            // Keep ONLY VIP custom emojis!
+            val counts = LinkedHashMap<String, Int>()
+            val mineSet = HashSet<String>()
+            for ((uidKey, em) in rMap) {
+                if (availableCustomEmojiAssets.containsKey(em)) {
+                    counts[em] = (counts[em] ?: 0) + 1
+                    if (uidKey == myUid) mineSet.add(em)
+                }
+            }
+            strip.removeAllViews()
+            if (counts.isEmpty()) {
+                strip.visibility = View.GONE
+                return
+            }
+            strip.visibility = View.VISIBLE
+            for ((em, cnt) in counts) {
+                val isMineR = em in mineSet
+                val ap = availableCustomEmojiAssets[em] ?: continue
+                val bmp = loadCustomEmojiBitmap(activity, ap) ?: continue
+                val chip = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(
+                            if (isMineR) (if (isLight) Color.parseColor("#DBEAFE") else Color.parseColor("#283B82F6"))
+                            else (if (isLight) Color.WHITE else Color.parseColor("#1D2538"))
+                        )
+                        setStroke(dp(1), if (isMineR) ACCENT_SKY else colHeaderStroke())
+                    }
+                    elevation = dp(2).toFloat()
+                    setPadding(dp(6), dp(3), dp(6), dp(3))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(4)
+                    }
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        toggleVipReactionOnMessage(activity, friend.uid, m.id, em)
+                    }
+                }
+                chip.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(17), dp(17))
+                    setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                })
+                if (cnt > 1) {
+                    chip.addView(TextView(activity).apply {
+                        text = "$cnt"; setTextColor(if (isMineR) ACCENT_BLUE else colTextPrimary())
+                        textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(4), 0, 0, 0)
+                    })
+                }
+                springTap(chip, 0.88f)
+                strip.addView(chip)
+            }
+            if (animatePop) {
+                strip.scaleX = 0.72f; strip.scaleY = 0.72f
+                strip.animate().scaleX(1f).scaleY(1f).setDuration(175L).setInterpolator(OvershootInterpolator(1.6f)).start()
+            }
+        }
+
         fun showMessageTapPopup(m: DirectChatMessage, anchorView: View) {
             val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
             val isMine = !isAi && m.senderUid == myUid
@@ -3034,6 +3667,57 @@ object NovaFriendZone {
                 else -> "Sending • ${formatChatClockTime(m.tsMs)}"
             }
 
+            // 1. Build VIP-Emoji-Only Floating Reaction Bar right above popup!
+            val topVip = getTopVipReactionEmojis(activity, 6)
+            val myCurReact = parseReactionsMap(m.reactionsJson)[myUid]
+            vipReactionBar.removeAllViews()
+            if (topVip.isNotEmpty()) {
+                vipReactionBar.background = GradientDrawable().apply {
+                    cornerRadius = dp(24).toFloat()
+                    setColor(colMenuBg())
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                for (uni in topVip) {
+                    val ap = availableCustomEmojiAssets[uni] ?: continue
+                    val bmp = loadCustomEmojiBitmap(activity, ap) ?: continue
+                    val activeR = uni == myCurReact
+                    val rBtn = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(3) }
+                        background = if (activeR) GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL; setColor(Color.argb(42, 37, 99, 235))
+                        } else null
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(25), dp(25), Gravity.CENTER)
+                            setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                        })
+                        setOnClickListener {
+                            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            closeMsgPopup()
+                            toggleVipReactionOnMessage(activity, friend.uid, m.id, uni)
+                        }
+                    }
+                    springTap(rBtn, 0.80f)
+                    vipReactionBar.addView(rBtn)
+                }
+                if (availableCustomEmojiAssets.size > topVip.size) {
+                    val moreR = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                            setImageDrawable(FzGlyph("plus", colIconTint()))
+                        })
+                        setOnClickListener {
+                            closeMsgPopup()
+                            openVipReactionPickerSheet(m.id)
+                        }
+                    }
+                    springTap(moreR, 0.84f)
+                    vipReactionBar.addView(moreR)
+                }
+            }
+
+            // 2. Build Compact Action Card
             msgPopupCard.removeAllViews()
             msgPopupCard.background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
@@ -3098,8 +3782,11 @@ object NovaFriendZone {
                     handleChatSongToggle(trk)
                 }
             }
-            addCompactAction("trash", "Delete", Color.parseColor("#EF4444")) {
-                deleteLocalMessageForMe(activity, friend.uid, m.id)
+            addCompactAction("check", "Select", colTextPrimary()) {
+                toggleMessageSelection(m.id)
+            }
+            addCompactAction("trash", if (canDeleteMessageForEveryone(m, myUid)) "Delete..." else "Delete", Color.parseColor("#EF4444")) {
+                showSmartDeleteMessagesSheet(listOf(m))
             }
 
             val rootLoc = IntArray(2)
@@ -3107,8 +3794,9 @@ object NovaFriendZone {
             rootFrame.getLocationOnScreen(rootLoc)
             anchorView.getLocationOnScreen(ancLoc)
 
-            val popW = dp(196)
+            val popW = dp(200)
             val estPopH = dp(40 + (msgPopupCard.childCount - 1) * 35 + 16)
+            val reactH = if (topVip.isNotEmpty()) dp(50) else 0
             val relLeft = ancLoc[0] - rootLoc[0]
             val relTop = ancLoc[1] - rootLoc[1]
             val relBottom = relTop + anchorView.height
@@ -3121,31 +3809,472 @@ object NovaFriendZone {
                 relLeft.coerceIn(dp(12), rootW - popW - dp(12))
             }
             val spaceBelow = rootH - relBottom - dp(96)
+            val minPopTop = dp(76) + reactH
             val targetY = if (spaceBelow >= estPopH) {
-                relBottom + dp(6)
+                (relBottom + dp(6)).coerceAtLeast(minPopTop)
             } else {
-                (relTop - estPopH - dp(6)).coerceIn(dp(74), (rootH - estPopH - dp(96)).coerceAtLeast(dp(74)))
+                (relTop - estPopH - dp(6)).coerceIn(minPopTop, (rootH - estPopH - dp(96)).coerceAtLeast(minPopTop))
             }
 
             msgPopupCard.layoutParams = FrameLayout.LayoutParams(popW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
                 leftMargin = targetX; topMargin = targetY
             }
+
+            if (topVip.isNotEmpty()) {
+                val estBarW = dp(16 + topVip.size * 37 + (if (availableCustomEmojiAssets.size > topVip.size) 30 else 0))
+                val barX = if (isMine) {
+                    (rootW - estBarW - dp(14)).coerceIn(dp(12), (rootW - estBarW - dp(12)).coerceAtLeast(dp(12)))
+                } else {
+                    targetX.coerceIn(dp(12), (rootW - estBarW - dp(12)).coerceAtLeast(dp(12)))
+                }
+                val barY = (targetY - dp(54)).coerceAtLeast(dp(68) + lastSysTop)
+                vipReactionBar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                    leftMargin = barX; topMargin = barY
+                }
+                vipReactionBar.visibility = View.VISIBLE
+                vipReactionBar.alpha = 0f; vipReactionBar.scaleX = 0.82f; vipReactionBar.scaleY = 0.82f
+                vipReactionBar.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(OvershootInterpolator(1.22f)).start()
+            } else {
+                vipReactionBar.visibility = View.GONE
+            }
+
             msgPopupBackdrop.visibility = View.VISIBLE
             msgPopupBackdrop.isClickable = true; msgPopupBackdrop.isFocusable = true
             msgPopupCard.pivotX = if (isMine) popW.toFloat() else 0f
             msgPopupCard.pivotY = if (spaceBelow >= estPopH) 0f else estPopH.toFloat()
-            msgPopupCard.alpha = 0f; msgPopupCard.scaleX = 0.84f; msgPopupCard.scaleY = 0.84f
-            msgPopupCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(OvershootInterpolator(1.18f)).start()
+            msgPopupCard.alpha = 0f; msgPopupCard.scaleX = 0.86f; msgPopupCard.scaleY = 0.86f
+            msgPopupCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(OvershootInterpolator(1.14f)).start()
+        }
+
+        // Single-message Row Builder (used ONLY for brand-new / edited messages — ZERO full rebuilds!)
+        val songCardTargetW = (activity.resources.displayMetrics.widthPixels * 0.78f).toInt().coerceIn(dp(288), dp(334))
+
+        fun buildSingleMessageRowView(m: DirectChatMessage, sameSenderAsNext: Boolean): LinearLayout {
+            val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
+            val isMine = !isAi && m.senderUid == myUid
+
+            val rowWrap = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = if (isMine) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(1), dp(2), dp(1))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = if (sameSenderAsNext) dp(3) else dp(10)
+                }
+            }
+
+            val selDot = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) }
+                visibility = if (multiSelectActive) View.VISIBLE else View.GONE
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+                    setImageDrawable(FzGlyph("check", Color.WHITE))
+                    visibility = View.GONE
+                })
+            }
+            renderedSelectDots[m.id] = selDot
+            if (!isMine) rowWrap.addView(selDot)
+
+            val bubbleStack = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = if (isMine) Gravity.END else Gravity.START
+                layoutParams = LinearLayout.LayoutParams(
+                    if (isAi) 0 else ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    if (isAi) 1f else 0f
+                )
+            }
+
+            fun wireBubbleTapAndLongPress(target: View, onNormalTap: (() -> Unit)? = null) {
+                target.setOnClickListener { v ->
+                    if (multiSelectActive) {
+                        toggleMessageSelection(m.id)
+                    } else if (onNormalTap != null) {
+                        onNormalTap()
+                    } else {
+                        showMessageTapPopup(m, v)
+                    }
+                }
+                target.setOnLongClickListener {
+                    toggleMessageSelection(m.id)
+                    true
+                }
+            }
+
+            rowWrap.setOnClickListener {
+                if (multiSelectActive) toggleMessageSelection(m.id)
+            }
+
+            if (isAi) {
+                val aiBubble = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        if (isLight) intArrayOf(Color.WHITE, Color.parseColor("#F5F7FF"))
+                        else intArrayOf(Color.parseColor("#111726"), Color.parseColor("#161E31"))
+                    ).apply {
+                        cornerRadius = dp(20).toFloat()
+                        setStroke(dp(1), Color.parseColor(if (isLight) "#346366F1" else "#426366F1"))
+                    }
+                    elevation = dp(if (isLight) 4 else 2).toFloat()
+                    setPadding(dp(14), dp(12), dp(14), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                wireBubbleTapAndLongPress(aiBubble)
+                val aiSongs = NovaAiAssistant.deserializeTracksFromJson(m.aiSongsJson)
+                NovaAiAssistant.populateRichReplyIntoFriendBubble(
+                    activity = activity,
+                    bubble = aiBubble,
+                    replyText = m.text,
+                    richBlocksJson = m.aiBlocksJson,
+                    songs = aiSongs,
+                    onPlaySong = { trk -> handleChatSongToggle(trk) },
+                    onOpenPlaylist = null,
+                    onRegisterPlayIcon = { tid, tTitle, iv -> fcPlayBindings.add(FcPlayBinding(tid, tTitle, iv)) },
+                    onSongCardToggle = { trk -> handleChatSongToggle(trk) },
+                    lightMode = isLight
+                )
+                aiBubble.addView(TextView(activity).apply {
+                    text = formatChatClockTime(m.tsMs)
+                    setTextColor(colTextSub())
+                    textSize = 9.6f; gravity = Gravity.END; setPadding(0, dp(6), 0, 0)
+                })
+                bubbleStack.addView(aiBubble)
+            } else if (m.songTitle.isNotBlank()) {
+                // WIDER STANDALONE PRO MUSIC CARD (Zero ugly blue outer bubble!)
+                val trkObj = NovaTrack(
+                    id = m.songId.ifBlank { "chat_${m.id}" },
+                    title = m.songTitle,
+                    artist = m.songArtist,
+                    streamUrl = m.songStreamUrl,
+                    artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
+                    isLocal = false
+                )
+                val ivPlayBtn = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                    setImageDrawable(FzGlyph("play", if (isLight) Color.WHITE else Color.parseColor("#080A10")))
+                }
+                fcPlayBindings.add(FcPlayBinding(trkObj.id, trkObj.title, ivPlayBtn))
+
+                val cardShell = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        if (isLight) intArrayOf(Color.WHITE, Color.parseColor("#F8FAFD"))
+                        else intArrayOf(Color.parseColor("#182033"), Color.parseColor("#111624"))
+                    ).apply {
+                        cornerRadius = dp(20).toFloat()
+                        setStroke(dp(1), if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF"))
+                    }
+                    elevation = dp(if (isLight) 4 else 2).toFloat()
+                    setPadding(dp(12), dp(12), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(songCardTargetW, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                wireBubbleTapAndLongPress(cardShell) { handleChatSongToggle(trkObj) }
+                springTap(cardShell, 0.98f)
+
+                val topMusicRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val ivArt = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginEnd = dp(12) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(13).toFloat()) }
+                    }
+                    clipToOutline = true
+                    setBackgroundColor(if (isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#1E293B"))
+                }
+                if (m.songArtUrl.startsWith("http")) {
+                    Glide.with(activity).load(m.songArtUrl).override(140, 140).centerCrop().into(ivArt)
+                } else {
+                    ivArt.setBackgroundColor(ACCENT_BLUE)
+                    ivArt.setImageDrawable(FzGlyph("headphones", Color.WHITE))
+                }
+
+                val sCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+                }
+                sCol.addView(TextView(activity).apply {
+                    text = m.songTitle
+                    setTextColor(colTextPrimary()); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                sCol.addView(TextView(activity).apply {
+                    text = m.songArtist.ifBlank { "NovaMusic Track" }
+                    setTextColor(colTextSub()); textSize = 11.4f
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(2), 0, dp(5))
+                })
+                val tagPill = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(7).toFloat()
+                        setColor(if (isLight) Color.parseColor("#DCFCE7") else Color.parseColor("#1E1ED760"))
+                    }
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(4) }
+                        setImageDrawable(FzGlyph("music_note", if (isLight) Color.parseColor("#15803D") else Color.parseColor("#4ADE80")))
+                    })
+                    addView(TextView(activity).apply {
+                        text = "NovaMusic"
+                        setTextColor(if (isLight) Color.parseColor("#15803D") else Color.parseColor("#4ADE80"))
+                        textSize = 9.4f; setTypeface(null, Typeface.BOLD)
+                    })
+                }
+                sCol.addView(tagPill)
+
+                val btnPlayCircle = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        if (isLight) intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#059669"))
+                        else intArrayOf(Color.parseColor("#22C55E"), Color.parseColor("#1ED760"))
+                    ).apply { shape = GradientDrawable.OVAL }
+                    addView(ivPlayBtn)
+                    setOnClickListener {
+                        if (multiSelectActive) toggleMessageSelection(m.id)
+                        else handleChatSongToggle(trkObj)
+                    }
+                }
+                springTap(btnPlayCircle, 0.86f)
+                topMusicRow.addView(ivArt); topMusicRow.addView(sCol); topMusicRow.addView(btnPlayCircle)
+                cardShell.addView(topMusicRow)
+
+                if (m.text.isNotBlank()) {
+                    cardShell.addView(View(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                            topMargin = dp(9); bottomMargin = dp(7)
+                        }
+                        setBackgroundColor(if (isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#1AFFFFFF"))
+                    })
+                    cardShell.addView(TextView(activity).apply {
+                        text = buildRichChatTextWithCustomEmojis(activity, m.text, dp(25), if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"), liftPx = dp(3))
+                        setTextColor(colTextPrimary()); textSize = 13.6f
+                        setLineSpacing(dp(2).toFloat(), 1.12f)
+                    })
+                }
+
+                val footRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(2), dp(8), dp(2), 0)
+                }
+                footRow.addView(TextView(activity).apply {
+                    text = if (isMine) "You shared a track" else "${friend.name} shared a track"
+                    setTextColor(colTextSub()); textSize = 9.8f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                footRow.addView(TextView(activity).apply {
+                    text = formatChatClockTime(m.tsMs)
+                    setTextColor(colTextSub()); textSize = 9.8f
+                })
+                if (isMine) {
+                    val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = false)
+                    val ivStat = ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(4) }
+                        setImageDrawable(FzGlyph(icKind, icCol))
+                    }
+                    renderedStatusIcons[m.id] = ivStat to false
+                    footRow.addView(ivStat)
+                }
+                cardShell.addView(footRow)
+                bubbleStack.addView(cardShell)
+            } else {
+                val pureEmojiCount = countPureShortEmojiMessage(m.text)
+                val isJumboEmoji = pureEmojiCount in 1..3
+
+                if (isJumboEmoji) {
+                    val jumboWrap = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = if (isMine) Gravity.END else Gravity.START
+                        setPadding(dp(4), dp(2), dp(4), dp(2))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    }
+                    wireBubbleTapAndLongPress(jumboWrap)
+                    val jumboPx = if (pureEmojiCount == 1) dp(56) else dp(44)
+                    jumboWrap.addView(TextView(activity).apply {
+                        text = buildRichChatTextWithCustomEmojis(activity, m.text.trim(), jumboPx, ACCENT_BLUE, liftPx = dp(2))
+                        setTextColor(colTextPrimary())
+                        textSize = if (pureEmojiCount == 1) 44f else 34f
+                        includeFontPadding = false
+                        setPadding(dp(2), dp(2), dp(2), dp(4))
+                    })
+                    val metaPill = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(if (isLight) Color.parseColor("#CCFFFFFF") else Color.parseColor("#B8162033"))
+                            setStroke(dp(1), if (isLight) Color.parseColor("#140F172A") else Color.parseColor("#1FFFFFFF"))
+                        }
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                    }
+                    metaPill.addView(TextView(activity).apply {
+                        text = formatChatClockTime(m.tsMs)
+                        setTextColor(colTextSub()); textSize = 9.6f
+                    })
+                    if (isMine) {
+                        val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = false)
+                        val ivStat = ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) }
+                            setImageDrawable(FzGlyph(icKind, icCol))
+                        }
+                        renderedStatusIcons[m.id] = ivStat to false
+                        metaPill.addView(ivStat)
+                    }
+                    jumboWrap.addView(metaPill)
+                    bubbleStack.addView(jumboWrap)
+                } else {
+                    val rBig = dp(19).toFloat()
+                    val rTail = if (sameSenderAsNext) dp(12).toFloat() else dp(5).toFloat()
+                    val radii = if (isMine) {
+                        floatArrayOf(rBig, rBig, rBig, rBig, rTail, rTail, rBig, rBig)
+                    } else {
+                        floatArrayOf(rBig, rBig, rBig, rBig, rBig, rBig, rTail, rTail)
+                    }
+                    val bubbleBg = if (isMine) {
+                        GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            if (isLight) intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))
+                            else intArrayOf(Color.parseColor("#3B5BDB"), Color.parseColor("#2563EB"))
+                        ).apply { cornerRadii = radii }
+                    } else {
+                        GradientDrawable().apply {
+                            cornerRadii = radii
+                            setColor(if (isLight) Color.WHITE else Color.parseColor("#151C2A"))
+                            setStroke(dp(1), if (isLight) Color.parseColor("#120F172A") else Color.parseColor("#1EFFFFFF"))
+                        }
+                    }
+                    val bubbleTextCol = if (isMine) Color.WHITE else colTextPrimary()
+                    val mentionCol = if (isMine) Color.parseColor("#FEF08A") else (if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
+
+                    val bubble = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = bubbleBg
+                        elevation = dp(if (isLight) 2 else 1).toFloat()
+                        setPadding(dp(12), dp(8), dp(11), dp(7))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    }
+                    wireBubbleTapAndLongPress(bubble)
+
+                    fun buildMetaChip(): LinearLayout {
+                        val metaCol = if (isMine) colMetaMine() else colMetaPeer()
+                        val mr = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        }
+                        val timeStr = buildString {
+                            if (m.editedAtMs > 0L) append("edited ")
+                            append(formatChatClockTime(m.tsMs))
+                        }
+                        mr.addView(TextView(activity).apply {
+                            text = timeStr; setTextColor(metaCol); textSize = 9.8f
+                        })
+                        if (isMine) {
+                            val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = true)
+                            val ivStat = ImageView(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(4) }
+                                setImageDrawable(FzGlyph(icKind, icCol))
+                            }
+                            renderedStatusIcons[m.id] = ivStat to true
+                            mr.addView(ivStat)
+                        }
+                        return mr
+                    }
+
+                    val formattedBody = buildRichChatTextWithCustomEmojis(activity, m.text, dp(26), mentionCol, liftPx = dp(3))
+                    val isShortSingleLine = m.text.isNotBlank() && m.text.length <= 22 && !m.text.contains('\n')
+
+                    if (isShortSingleLine) {
+                        val inlineRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
+                        }
+                        inlineRow.addView(TextView(activity).apply {
+                            text = formattedBody
+                            setTextColor(bubbleTextCol); textSize = 14.8f
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                marginEnd = dp(8)
+                            }
+                        })
+                        inlineRow.addView(buildMetaChip().apply { setPadding(0, 0, 0, dp(1)) })
+                        bubble.addView(inlineRow)
+                    } else {
+                        if (m.text.isNotBlank()) {
+                            bubble.addView(TextView(activity).apply {
+                                text = formattedBody
+                                setTextColor(bubbleTextCol)
+                                textSize = 14.8f
+                                setLineSpacing(dp(3).toFloat(), 1.12f)
+                                maxWidth = dp(258)
+                            })
+                        }
+                        bubble.addView(buildMetaChip().apply {
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                gravity = Gravity.END; topMargin = dp(3)
+                            }
+                        })
+                    }
+                    bubbleStack.addView(bubble)
+                }
+            }
+
+            // Attached VIP-Only Reaction Pill Row (overlaps bottom corner cleanly!)
+            val reactBar = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = if (isMine) Gravity.END else Gravity.START
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(3)
+                }
+            }
+            renderedReactionBars[m.id] = reactBar
+            bindReactionStrip(reactBar, m, animatePop = false)
+            bubbleStack.addView(reactBar)
+
+            rowWrap.addView(bubbleStack)
+            if (isMine) {
+                (selDot.layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; marginStart = dp(8) }
+                rowWrap.addView(selDot)
+            }
+            return rowWrap
+        }
+
+        fun contentSig(m: DirectChatMessage): String =
+            "${m.text}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}"
+
+        fun animateMessageEntrance(rowView: View, isAiMsg: Boolean) {
+            rowView.alpha = 0f
+            rowView.translationY = dp(if (isAiMsg) 24 else 16).toFloat()
+            if (!isAiMsg) {
+                rowView.scaleX = 0.96f; rowView.scaleY = 0.96f
+            }
+            val anim = rowView.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(if (isAiMsg) 260L else 175L)
+                .setInterpolator(DecelerateInterpolator(1.5f))
+            if (!isAiMsg) anim.scaleX(1f).scaleY(1f)
+            anim.start()
         }
 
         renderChatMessages = { scrollBottom ->
             if (dlg.isShowing && !activity.isFinishing && !activity.isDestroyed) {
                 refreshFriendHeaderStatus()
-                fcPlayBindings.clear()
-                msgCol.removeAllViews()
-                val msgs = getLocalMessagesWith(activity, fKey)
-                if (msgs.isEmpty()) {
-                    msgCol.addView(LinearLayout(activity).apply {
+                val allMsgs = getLocalMessagesWith(activity, fKey)
+                val visibleMsgs = if (allMsgs.size > visibleMsgLimit) allMsgs.takeLast(visibleMsgLimit) else allMsgs
+                val needFullRebuild = lastRenderedIsLight != isLight || !hasCompletedInitialRender
+
+                if (visibleMsgs.isEmpty()) {
+                    fcPlayBindings.clear()
+                    renderedRowWraps.clear()
+                    renderedContentSigs.clear()
+                    renderedStatusIcons.clear()
+                    renderedReactionBars.clear()
+                    renderedSelectDots.clear()
+                    lastRenderedMsgIds.clear()
+                    msgCol.removeAllViews()
+                    emptyPlaceholderView = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                         background = GradientDrawable().apply {
                             cornerRadius = dp(20).toFloat()
@@ -3164,16 +4293,47 @@ object NovaFriendZone {
                             text = "Private instant chat • Share songs or tag @NovaAI"
                             setTextColor(colTextSub()); textSize = 11.6f; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
                         })
-                    })
+                    }
+                    msgCol.addView(emptyPlaceholderView)
+                    lastRenderedIsLight = isLight
                     hasCompletedInitialRender = true
-                } else {
-                    var lastDayBucket = -1
-                    for (idx in msgs.indices) {
-                        val m = msgs[idx]
-                        val nextM = msgs.getOrNull(idx + 1)
-                        val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
-                        val isMine = !isAi && m.senderUid == myUid
+                } else if (needFullRebuild) {
+                    fcPlayBindings.clear()
+                    renderedRowWraps.clear()
+                    renderedContentSigs.clear()
+                    renderedStatusIcons.clear()
+                    renderedReactionBars.clear()
+                    renderedSelectDots.clear()
+                    lastRenderedMsgIds.clear()
+                    emptyPlaceholderView = null
+                    msgCol.removeAllViews()
 
+                    if (allMsgs.size > visibleMsgLimit) {
+                        val remCnt = allMsgs.size - visibleMsgLimit
+                        val moreBtn = TextView(activity).apply {
+                            text = "Load $remCnt earlier messages"
+                            setTextColor(ACCENT_BLUE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colDatePillBg()) }
+                            setPadding(dp(14), dp(6), dp(14), dp(6))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10)
+                            }
+                            setOnClickListener {
+                                visibleMsgLimit += 45
+                                hasCompletedInitialRender = false
+                                renderChatMessages(false)
+                            }
+                        }
+                        loadMorePillView = moreBtn
+                        msgCol.addView(moreBtn)
+                    } else {
+                        loadMorePillView = null
+                    }
+
+                    var lastDayBucket = -1
+                    for (idx in visibleMsgs.indices) {
+                        val m = visibleMsgs[idx]
+                        val nextM = visibleMsgs.getOrNull(idx + 1)
                         val dayB = chatDayBucket(m.tsMs)
                         if (dayB != lastDayBucket) {
                             lastDayBucket = dayB
@@ -3187,7 +4347,7 @@ object NovaFriendZone {
                                 }
                             })
                         }
-
+                        val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
                         val sameSenderAsNext = nextM != null &&
                             !(nextM.isAiReply || nextM.senderUid == "__nova_ai__") &&
                             !isAi &&
@@ -3195,352 +4355,112 @@ object NovaFriendZone {
                             chatDayBucket(nextM.tsMs) == dayB &&
                             (nextM.tsMs - m.tsMs) < 3L * 60_000L
 
-                        val rowWrap = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = if (isMine) Gravity.END else Gravity.START
-                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                bottomMargin = if (sameSenderAsNext) dp(3) else dp(10)
-                            }
-                        }
-
-                        val isBrandNew = hasCompletedInitialRender && seenRenderedIds.add(m.id)
-                        if (!hasCompletedInitialRender) seenRenderedIds.add(m.id)
-
-                        if (isAi) {
-                            val aiBubble = LinearLayout(activity).apply {
-                                orientation = LinearLayout.VERTICAL
-                                background = GradientDrawable(
-                                    GradientDrawable.Orientation.TL_BR,
-                                    if (isLight) intArrayOf(Color.WHITE, Color.parseColor("#F5F7FF"))
-                                    else intArrayOf(Color.parseColor("#111726"), Color.parseColor("#161E31"))
-                                ).apply {
-                                    cornerRadius = dp(20).toFloat()
-                                    setStroke(dp(1), Color.parseColor(if (isLight) "#346366F1" else "#426366F1"))
-                                }
-                                elevation = dp(if (isLight) 4 else 2).toFloat()
-                                setPadding(dp(14), dp(12), dp(14), dp(10))
-                                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                                setOnLongClickListener { v -> showMessageTapPopup(m, v); true }
-                            }
-                            val aiSongs = NovaAiAssistant.deserializeTracksFromJson(m.aiSongsJson)
-                            NovaAiAssistant.populateRichReplyIntoFriendBubble(
-                                activity = activity,
-                                bubble = aiBubble,
-                                replyText = m.text,
-                                richBlocksJson = m.aiBlocksJson,
-                                songs = aiSongs,
-                                onPlaySong = { trk -> handleChatSongToggle(trk) },
-                                onOpenPlaylist = null,
-                                onRegisterPlayIcon = { tid, tTitle, iv -> fcPlayBindings.add(FcPlayBinding(tid, tTitle, iv)) },
-                                onSongCardToggle = { trk -> handleChatSongToggle(trk) },
-                                lightMode = isLight
-                            )
-                            aiBubble.addView(TextView(activity).apply {
-                                text = formatChatClockTime(m.tsMs)
-                                setTextColor(colTextSub())
-                                textSize = 9.6f; gravity = Gravity.END; setPadding(0, dp(6), 0, 0)
-                            })
-                            rowWrap.addView(aiBubble)
-                        } else if (m.songTitle.isNotBlank()) {
-                            // REDESIGNED STANDALONE PRO MUSIC CARD (Zero ugly blue outer bubble!)
-                            val trkObj = NovaTrack(
-                                id = m.songId.ifBlank { "chat_${m.id}" },
-                                title = m.songTitle,
-                                artist = m.songArtist,
-                                streamUrl = m.songStreamUrl,
-                                artworkUrl = m.songArtUrl.takeIf { it.isNotBlank() },
-                                isLocal = false
-                            )
-                            val ivPlayBtn = ImageView(activity).apply {
-                                layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
-                                setImageDrawable(FzGlyph("play", if (isLight) Color.WHITE else Color.parseColor("#080A10")))
-                            }
-                            fcPlayBindings.add(FcPlayBinding(trkObj.id, trkObj.title, ivPlayBtn))
-
-                            val cardShell = LinearLayout(activity).apply {
-                                orientation = LinearLayout.VERTICAL
-                                background = GradientDrawable(
-                                    GradientDrawable.Orientation.TL_BR,
-                                    if (isLight) intArrayOf(Color.WHITE, Color.parseColor("#F8FAFD"))
-                                    else intArrayOf(Color.parseColor("#182033"), Color.parseColor("#111624"))
-                                ).apply {
-                                    cornerRadius = dp(20).toFloat()
-                                    setStroke(dp(1), if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF"))
-                                }
-                                elevation = dp(if (isLight) 5 else 2).toFloat()
-                                setPadding(dp(11), dp(11), dp(11), dp(9))
-                                layoutParams = LinearLayout.LayoutParams(dp(268), ViewGroup.LayoutParams.WRAP_CONTENT)
-                                setOnClickListener { handleChatSongToggle(trkObj) }
-                                setOnLongClickListener { v -> showMessageTapPopup(m, v); true }
-                            }
-                            springTap(cardShell, 0.97f)
-
-                            val topMusicRow = LinearLayout(activity).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                gravity = Gravity.CENTER_VERTICAL
-                            }
-                            val ivArt = ImageView(activity).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(11) }
-                                scaleType = ImageView.ScaleType.CENTER_CROP
-                                outlineProvider = object : ViewOutlineProvider() {
-                                    override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(13).toFloat()) }
-                                }
-                                clipToOutline = true
-                                setBackgroundColor(if (isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#1E293B"))
-                            }
-                            if (m.songArtUrl.startsWith("http")) {
-                                Glide.with(activity).load(m.songArtUrl).override(128, 128).centerCrop().into(ivArt)
-                            } else {
-                                ivArt.setBackgroundColor(ACCENT_BLUE)
-                                ivArt.setImageDrawable(FzGlyph("headphones", Color.WHITE))
-                            }
-
-                            val sCol = LinearLayout(activity).apply {
-                                orientation = LinearLayout.VERTICAL
-                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(9) }
-                            }
-                            sCol.addView(TextView(activity).apply {
-                                text = m.songTitle
-                                setTextColor(colTextPrimary()); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
-                                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                            })
-                            sCol.addView(TextView(activity).apply {
-                                text = m.songArtist.ifBlank { "NovaMusic Track" }
-                                setTextColor(colTextSub()); textSize = 11.2f
-                                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                                setPadding(0, dp(2), 0, dp(4))
-                            })
-                            val tagPill = LinearLayout(activity).apply {
-                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                                background = GradientDrawable().apply {
-                                    cornerRadius = dp(7).toFloat()
-                                    setColor(if (isLight) Color.parseColor("#DCFCE7") else Color.parseColor("#1E1ED760"))
-                                }
-                                setPadding(dp(6), dp(2), dp(6), dp(2))
-                                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                                addView(ImageView(activity).apply {
-                                    layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(4) }
-                                    setImageDrawable(FzGlyph("music_note", if (isLight) Color.parseColor("#15803D") else Color.parseColor("#4ADE80")))
-                                })
-                                addView(TextView(activity).apply {
-                                    text = "NovaMusic"
-                                    setTextColor(if (isLight) Color.parseColor("#15803D") else Color.parseColor("#4ADE80"))
-                                    textSize = 9.2f; setTypeface(null, Typeface.BOLD)
-                                })
-                            }
-                            sCol.addView(tagPill)
-
-                            val btnPlayCircle = FrameLayout(activity).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-                                background = GradientDrawable(
-                                    GradientDrawable.Orientation.TL_BR,
-                                    if (isLight) intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#059669"))
-                                    else intArrayOf(Color.parseColor("#22C55E"), Color.parseColor("#1ED760"))
-                                ).apply { shape = GradientDrawable.OVAL }
-                                addView(ivPlayBtn)
-                                setOnClickListener { handleChatSongToggle(trkObj) }
-                            }
-                            springTap(btnPlayCircle, 0.86f)
-                            topMusicRow.addView(ivArt); topMusicRow.addView(sCol); topMusicRow.addView(btnPlayCircle)
-                            cardShell.addView(topMusicRow)
-
-                            if (m.text.isNotBlank()) {
-                                cardShell.addView(View(activity).apply {
-                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
-                                        topMargin = dp(9); bottomMargin = dp(7)
-                                    }
-                                    setBackgroundColor(if (isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#1AFFFFFF"))
-                                })
-                                cardShell.addView(TextView(activity).apply {
-                                    text = buildRichChatTextWithCustomEmojis(activity, m.text, dp(25), if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"), liftPx = dp(3))
-                                    setTextColor(colTextPrimary()); textSize = 13.6f
-                                    setLineSpacing(dp(2).toFloat(), 1.12f)
-                                })
-                            }
-
-                            // Clean Footer Strip inside Music Card: [Shared Song] ... [10:22 AM ✓]
-                            val footRow = LinearLayout(activity).apply {
-                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                                setPadding(dp(2), dp(8), dp(2), 0)
-                            }
-                            footRow.addView(TextView(activity).apply {
-                                text = if (isMine) "You shared a track" else "${friend.name} shared a track"
-                                setTextColor(colTextSub()); textSize = 9.8f
-                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                            })
-                            footRow.addView(TextView(activity).apply {
-                                text = formatChatClockTime(m.tsMs)
-                                setTextColor(colTextSub()); textSize = 9.8f
-                            })
-                            if (isMine) {
-                                val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = false)
-                                footRow.addView(ImageView(activity).apply {
-                                    layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(4) }
-                                    setImageDrawable(FzGlyph(icKind, icCol))
-                                })
-                            }
-                            cardShell.addView(footRow)
-                            rowWrap.addView(cardShell)
-                        } else {
-                            val pureEmojiCount = countPureShortEmojiMessage(m.text)
-                            val isJumboEmoji = pureEmojiCount in 1..3
-
-                            if (isJumboEmoji) {
-                                // TELEGRAM / iMESSAGE STYLE FLOATING BIG CUSTOM EMOJIS + SLEEK COMPACT TIME PILL!
-                                val jumboWrap = LinearLayout(activity).apply {
-                                    orientation = LinearLayout.VERTICAL
-                                    gravity = if (isMine) Gravity.END else Gravity.START
-                                    setPadding(dp(4), dp(2), dp(4), dp(2))
-                                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                                    setOnClickListener { v -> showMessageTapPopup(m, v) }
-                                }
-                                val jumboPx = if (pureEmojiCount == 1) dp(56) else dp(44)
-                                jumboWrap.addView(TextView(activity).apply {
-                                    text = buildRichChatTextWithCustomEmojis(activity, m.text.trim(), jumboPx, ACCENT_BLUE, liftPx = dp(2))
-                                    setTextColor(colTextPrimary())
-                                    textSize = if (pureEmojiCount == 1) 44f else 34f
-                                    includeFontPadding = false
-                                    setPadding(dp(2), dp(2), dp(2), dp(4))
-                                })
-                                val metaPill = LinearLayout(activity).apply {
-                                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                                    background = GradientDrawable().apply {
-                                        cornerRadius = dp(10).toFloat()
-                                        setColor(if (isLight) Color.parseColor("#CCFFFFFF") else Color.parseColor("#B8162033"))
-                                        setStroke(dp(1), if (isLight) Color.parseColor("#140F172A") else Color.parseColor("#1FFFFFFF"))
-                                    }
-                                    setPadding(dp(7), dp(2), dp(7), dp(2))
-                                }
-                                metaPill.addView(TextView(activity).apply {
-                                    text = formatChatClockTime(m.tsMs)
-                                    setTextColor(colTextSub()); textSize = 9.6f
-                                })
-                                if (isMine) {
-                                    val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = false)
-                                    metaPill.addView(ImageView(activity).apply {
-                                        layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) }
-                                        setImageDrawable(FzGlyph(icKind, icCol))
-                                    })
-                                }
-                                jumboWrap.addView(metaPill)
-                                rowWrap.addView(jumboWrap)
-                            } else {
-                                val rBig = dp(19).toFloat()
-                                val rTail = if (sameSenderAsNext) dp(12).toFloat() else dp(5).toFloat()
-                                val radii = if (isMine) {
-                                    floatArrayOf(rBig, rBig, rBig, rBig, rTail, rTail, rBig, rBig)
-                                } else {
-                                    floatArrayOf(rBig, rBig, rBig, rBig, rBig, rBig, rTail, rTail)
-                                }
-                                val bubbleBg = if (isMine) {
-                                    GradientDrawable(
-                                        GradientDrawable.Orientation.TL_BR,
-                                        if (isLight) intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))
-                                        else intArrayOf(Color.parseColor("#3B5BDB"), Color.parseColor("#2563EB"))
-                                    ).apply { cornerRadii = radii }
-                                } else {
-                                    GradientDrawable().apply {
-                                        cornerRadii = radii
-                                        setColor(if (isLight) Color.WHITE else Color.parseColor("#151C2A"))
-                                        setStroke(dp(1), if (isLight) Color.parseColor("#120F172A") else Color.parseColor("#1EFFFFFF"))
-                                    }
-                                }
-                                val bubbleTextCol = if (isMine) Color.WHITE else colTextPrimary()
-                                val mentionCol = if (isMine) Color.parseColor("#FEF08A") else (if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
-
-                                val bubble = LinearLayout(activity).apply {
-                                    orientation = LinearLayout.VERTICAL
-                                    background = bubbleBg
-                                    elevation = dp(if (isLight) 3 else 1).toFloat()
-                                    setPadding(dp(12), dp(8), dp(11), dp(7))
-                                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                                    setOnClickListener { v -> showMessageTapPopup(m, v) }
-                                }
-
-                                fun buildMetaChip(): LinearLayout {
-                                    val metaCol = if (isMine) colMetaMine() else colMetaPeer()
-                                    val mr = LinearLayout(activity).apply {
-                                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                                    }
-                                    val timeStr = buildString {
-                                        if (m.editedAtMs > 0L) append("edited ")
-                                        append(formatChatClockTime(m.tsMs))
-                                    }
-                                    mr.addView(TextView(activity).apply {
-                                        text = timeStr; setTextColor(metaCol); textSize = 9.8f
-                                    })
-                                    if (isMine) {
-                                        val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = true)
-                                        mr.addView(ImageView(activity).apply {
-                                            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(4) }
-                                            setImageDrawable(FzGlyph(icKind, icCol))
-                                        })
-                                    }
-                                    return mr
-                                }
-
-                                val formattedBody = buildRichChatTextWithCustomEmojis(activity, m.text, dp(26), mentionCol, liftPx = dp(3))
-
-                                val isShortSingleLine = m.text.isNotBlank() &&
-                                    m.text.length <= 22 &&
-                                    !m.text.contains('\n')
-
-                                if (isShortSingleLine) {
-                                    val inlineRow = LinearLayout(activity).apply {
-                                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
-                                    }
-                                    inlineRow.addView(TextView(activity).apply {
-                                        text = formattedBody
-                                        setTextColor(bubbleTextCol); textSize = 14.8f
-                                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                            marginEnd = dp(8)
-                                        }
-                                    })
-                                    inlineRow.addView(buildMetaChip().apply { setPadding(0, 0, 0, dp(1)) })
-                                    bubble.addView(inlineRow)
-                                } else {
-                                    if (m.text.isNotBlank()) {
-                                        bubble.addView(TextView(activity).apply {
-                                            text = formattedBody
-                                            setTextColor(bubbleTextCol)
-                                            textSize = 14.8f
-                                            setLineSpacing(dp(3).toFloat(), 1.12f)
-                                            maxWidth = dp(256)
-                                        })
-                                    }
-                                    bubble.addView(buildMetaChip().apply {
-                                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                            gravity = Gravity.END; topMargin = dp(3)
-                                        }
-                                    })
-                                }
-                                rowWrap.addView(bubble)
-                            }
-                        }
-
-                        // Smooth 144Hz Spring ONLY for regular messages — ZERO animation on Nova AI messages!
-                        if (isBrandNew && !isAi) {
-                            rowWrap.alpha = 0f
-                            rowWrap.translationY = dp(18).toFloat()
-                            rowWrap.scaleX = 0.93f
-                            rowWrap.scaleY = 0.93f
-                            rowWrap.animate()
-                                .alpha(1f)
-                                .translationY(0f)
-                                .scaleX(1f)
-                                .scaleY(1f)
-                                .setDuration(200L)
-                                .setInterpolator(OvershootInterpolator(1.10f))
-                                .start()
-                        }
-
-                        msgCol.addView(rowWrap)
+                        val row = buildSingleMessageRowView(m, sameSenderAsNext)
+                        renderedRowWraps[m.id] = row
+                        renderedContentSigs[m.id] = contentSig(m)
+                        seenRenderedIds.add(m.id)
+                        lastRenderedMsgIds.add(m.id)
+                        msgCol.addView(row)
                     }
+                    lastRenderedIsLight = isLight
                     hasCompletedInitialRender = true
-                }
-                syncFriendChatPlayIcons()
-                if (scrollBottom) {
-                    scrollChatToBottom(false)
+                    syncFriendChatPlayIcons()
+                    if (scrollBottom) scrollChatToBottom(false)
+                } else {
+                    // TRUE O(1) INCREMENTAL DIFF — ZERO FULL REBUILD ON SEND / ACK / REACT / EDIT / DELETE!
+                    emptyPlaceholderView?.let {
+                        msgCol.removeView(it)
+                        emptyPlaceholderView = null
+                    }
+                    val visibleIdSet = visibleMsgs.map { it.id }.toHashSet()
+
+                    // 1. Remove deleted messages cleanly in-place
+                    val removedIds = lastRenderedMsgIds.filter { it !in visibleIdSet }
+                    for (rid in removedIds) {
+                        renderedRowWraps.remove(rid)?.let { msgCol.removeView(it) }
+                        renderedContentSigs.remove(rid)
+                        renderedStatusIcons.remove(rid)
+                        renderedReactionBars.remove(rid)
+                        renderedSelectDots.remove(rid)
+                        selectedMsgIds.remove(rid)
+                    }
+                    if (removedIds.isNotEmpty() && multiSelectActive) syncMultiSelectBarUi()
+
+                    var appendedAny = false
+                    var lastExistingDay = lastRenderedMsgIds.lastOrNull()?.let { lid ->
+                        visibleMsgs.firstOrNull { it.id == lid }?.let { chatDayBucket(it.tsMs) }
+                    } ?: -1
+
+                    for (idx in visibleMsgs.indices) {
+                        val m = visibleMsgs[idx]
+                        val nextM = visibleMsgs.getOrNull(idx + 1)
+                        val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
+                        val existingRow = renderedRowWraps[m.id]
+
+                        if (existingRow == null) {
+                            // Brand new message -> append ONLY this 1 row + smooth 144Hz animation!
+                            val dayB = chatDayBucket(m.tsMs)
+                            if (dayB != lastExistingDay) {
+                                lastExistingDay = dayB
+                                msgCol.addView(TextView(activity).apply {
+                                    text = formatChatDayDivider(m.tsMs)
+                                    setTextColor(colDatePillFg()); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(colDatePillBg()) }
+                                    setPadding(dp(11), dp(4), dp(11), dp(4))
+                                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                        gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8); bottomMargin = dp(10)
+                                    }
+                                })
+                            }
+                            val newRow = buildSingleMessageRowView(m, sameSenderAsNext = false)
+                            renderedRowWraps[m.id] = newRow
+                            renderedContentSigs[m.id] = contentSig(m)
+                            msgCol.addView(newRow)
+                            if (seenRenderedIds.add(m.id)) {
+                                animateMessageEntrance(newRow, isAi)
+                            }
+                            appendedAny = true
+                        } else {
+                            // Existing message: check if content edited (replace ONLY 1 row) vs status/reaction update (O(1) in-place!)
+                            val newSig = contentSig(m)
+                            if (renderedContentSigs[m.id] != newSig) {
+                                val posInCol = msgCol.indexOfChild(existingRow)
+                                if (posInCol >= 0) {
+                                    val sameNext = nextM != null && nextM.senderUid == m.senderUid && (nextM.tsMs - m.tsMs) < 3L * 60_000L
+                                    val updatedRow = buildSingleMessageRowView(m, sameNext)
+                                    msgCol.removeViewAt(posInCol)
+                                    msgCol.addView(updatedRow, posInCol)
+                                    renderedRowWraps[m.id] = updatedRow
+                                    renderedContentSigs[m.id] = newSig
+                                    updateSelectionVisualForId(m.id)
+                                }
+                            } else {
+                                // O(1) Status Icon Update (Sent / Delivered / Read)
+                                renderedStatusIcons[m.id]?.let { (ivStat, onBlue) ->
+                                    val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = onBlue)
+                                    val sTag = "${icKind}_$icCol"
+                                    if (ivStat.tag != sTag) {
+                                        ivStat.tag = sTag
+                                        ivStat.setImageDrawable(FzGlyph(icKind, icCol))
+                                    }
+                                }
+                                // O(1) Reaction Pill Update
+                                renderedReactionBars[m.id]?.let { rBar ->
+                                    if (rBar.tag != m.reactionsJson) {
+                                        val hadPrev = rBar.tag != null
+                                        rBar.tag = m.reactionsJson
+                                        bindReactionStrip(rBar, m, animatePop = hadPrev)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    lastRenderedMsgIds = ArrayList(visibleMsgs.map { it.id })
+                    if (appendedAny) {
+                        syncFriendChatPlayIcons()
+                        if (scrollBottom) scrollChatToBottom(true)
+                    }
                 }
             }
         }
@@ -4211,9 +5131,10 @@ object NovaFriendZone {
             val txt = etMsg.text.toString().trim()
             if (txt.isEmpty()) return@setOnClickListener
             etMsg.setText("")
+            playChatSoundFx(activity, isSend = true)
             setEphemeralTypingSignal(activity, friend.uid, false)
+            // sendDirectMessageToFriend already triggers activeChatRefreshListeners once -> zero double rebuild!
             sendDirectMessageToFriend(activity, friend, txt, null)
-            renderChatMessages(true)
 
             val aiQuery = NovaAiAssistant.extractNovaAiMentionQuery(txt)
             if (aiQuery != null && !aiIsThinkingInFriendChat) {
@@ -4231,8 +5152,8 @@ object NovaFriendZone {
                 ) { reply ->
                     aiIsThinkingInFriendChat = false
                     syncTypingBanner()
+                    playChatSoundFx(activity, isSend = false)
                     sendAiReplyMessageInFriendChat(activity, friend, reply)
-                    if (dlg.isShowing) renderChatMessages(true)
                     if (reply.action == "PLAY_SONG" && reply.songs.isNotEmpty()) {
                         handleChatSongToggle(reply.songs.first())
                     }
@@ -4310,14 +5231,48 @@ object NovaFriendZone {
             try { typingRef?.removeEventListener(typingListener) } catch (_: Throwable) {}
         }
 
+        val screenWChat = activity.resources.displayMetrics.widthPixels.toFloat()
+        var isClosingChat = false
+        fun closeChatSmoothly() {
+            if (isClosingChat) return
+            if (msgPopupBackdrop.visibility == View.VISIBLE) { closeMsgPopup(); return }
+            if (menuBackdrop.visibility == View.VISIBLE) { closeMenu(); return }
+            if (multiSelectActive) { exitMultiSelectMode(); return }
+            if (emojiTrayOpen) { setEmojiTrayVisible(false); return }
+            isClosingChat = true
+            rootFrame.animate()
+                .translationX(screenWChat * 0.25f)
+                .alpha(0f)
+                .setDuration(145L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction { try { dlg.dismiss() } catch (_: Throwable) {} }
+                .start()
+        }
+        btnBack.setOnClickListener { closeChatSmoothly() }
+        dlg.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                closeChatSmoothly()
+                true
+            } else false
+        }
+
         applyThemeChrome()
         dlg.setContentView(rootFrame)
         dlg.window?.apply {
+            setWindowAnimations(0)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
         }
+        rootFrame.translationX = screenWChat * 0.22f
+        rootFrame.alpha = 0f
         dlg.show()
         renderChatMessages(true)
+        rootFrame.animate()
+            .translationX(0f)
+            .alpha(1f)
+            .setDuration(185L)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
     }
 
     fun getPendingBadgeCount(): Int = incomingRequests.size + roomInvites.size + getTotalUnreadChatCount()
@@ -4357,6 +5312,7 @@ object NovaFriendZone {
         ioExec.execute {
             ensureMyCodeRegistered(app)
             pushMyProfileAndPresence(app)
+            prewarmTopVipEmojisAsync(app)
             attachRealtimeListeners(app)
             attachEphemeralChatBridgeListener(app)
         }

@@ -5353,6 +5353,7 @@ object NovaFriendZone {
                 syncMuteUi()
             }
 
+            lateinit var syncSoundUi: () -> Unit
             val (soundRowIv, soundRowSub) = addSettingsRow(
                 iconKind = if (soundsOnNow) "volume" else "volume_off",
                 iconTint = if (soundsOnNow) GREEN else colTextSub(),
@@ -5363,10 +5364,13 @@ object NovaFriendZone {
             ) {
                 soundsOnNow = !soundsOnNow
                 setChatSoundEnabled(activity, soundsOnNow)
+                syncSoundUi()
+                rebuildOverflowMenu()
+            }
+            syncSoundUi = {
                 setSoundSw(soundsOnNow)
                 soundRowIv.setImageDrawable(FzGlyph(if (soundsOnNow) "volume" else "volume_off", if (soundsOnNow) GREEN else colTextSub()))
                 soundRowSub.text = if (soundsOnNow) "Play send & receive tones inside chat" else "In-chat tones muted"
-                rebuildOverflowMenu()
             }
 
             val (lockRowIv, lockRowSub) = addSettingsRow(

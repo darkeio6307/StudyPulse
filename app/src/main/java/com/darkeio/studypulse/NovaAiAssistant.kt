@@ -576,24 +576,45 @@ object NovaAiAssistant {
         return out
     }
 
-    private fun resolvePillColors(tone: String): Triple<Int, Int, Int> = when (tone.lowercase(Locale.ENGLISH)) {
-        "green", "success", "active", "positive", "done", "emerald" ->
-            Triple(Color.parseColor("#221ED760"), Color.parseColor("#551ED760"), Color.parseColor("#4ADE80"))
-        "red", "danger", "critical", "error", "crimson", "before" ->
-            Triple(Color.parseColor("#26EF4444"), Color.parseColor("#55F87171"), Color.parseColor("#FCA5A5"))
-        "amber", "orange", "warn", "warning", "important" ->
-            Triple(Color.parseColor("#28F59E0B"), Color.parseColor("#55FBBF24"), Color.parseColor("#FBBF24"))
-        "gold", "pro", "vip", "ultra", "premium" ->
-            Triple(Color.parseColor("#28D4AF37"), Color.parseColor("#66F5D67B"), Color.parseColor("#F5D67B"))
-        "purple", "creative", "violet" ->
-            Triple(Color.parseColor("#28A855F7"), Color.parseColor("#55C084FC"), Color.parseColor("#D8B4FE"))
-        "blue", "sky", "info", "verified", "fast", "frost", "ready" ->
-            Triple(Color.parseColor("#2638BDF8"), Color.parseColor("#557DD3FC"), Color.parseColor("#7DD3FC"))
-        else ->
-            Triple(Color.parseColor("#22FFFFFF"), Color.parseColor("#38FFFFFF"), Color.parseColor("#E2E8F0"))
+    private fun resolvePillColors(tone: String, lightMode: Boolean = false): Triple<Int, Int, Int> {
+        val t = tone.lowercase(Locale.ENGLISH)
+        if (lightMode) {
+            return when (t) {
+                "green", "success", "active", "positive", "done", "emerald" ->
+                    Triple(Color.parseColor("#DCFCE7"), Color.parseColor("#86EFAC"), Color.parseColor("#15803D"))
+                "red", "danger", "critical", "error", "crimson", "before" ->
+                    Triple(Color.parseColor("#FEE2E2"), Color.parseColor("#FCA5A5"), Color.parseColor("#B91C1C"))
+                "amber", "orange", "warn", "warning", "important" ->
+                    Triple(Color.parseColor("#FEF3C7"), Color.parseColor("#FCD34D"), Color.parseColor("#B45309"))
+                "gold", "pro", "vip", "ultra", "premium" ->
+                    Triple(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), Color.parseColor("#92400E"))
+                "purple", "creative", "violet" ->
+                    Triple(Color.parseColor("#F3E8FF"), Color.parseColor("#D8B4FE"), Color.parseColor("#7E22CE"))
+                "blue", "sky", "info", "verified", "fast", "frost", "ready" ->
+                    Triple(Color.parseColor("#E0F2FE"), Color.parseColor("#7DD3FC"), Color.parseColor("#0369A1"))
+                else ->
+                    Triple(Color.parseColor("#F1F5F9"), Color.parseColor("#CBD5E1"), Color.parseColor("#334155"))
+            }
+        }
+        return when (t) {
+            "green", "success", "active", "positive", "done", "emerald" ->
+                Triple(Color.parseColor("#221ED760"), Color.parseColor("#551ED760"), Color.parseColor("#4ADE80"))
+            "red", "danger", "critical", "error", "crimson", "before" ->
+                Triple(Color.parseColor("#26EF4444"), Color.parseColor("#55F87171"), Color.parseColor("#FCA5A5"))
+            "amber", "orange", "warn", "warning", "important" ->
+                Triple(Color.parseColor("#28F59E0B"), Color.parseColor("#55FBBF24"), Color.parseColor("#FBBF24"))
+            "gold", "pro", "vip", "ultra", "premium" ->
+                Triple(Color.parseColor("#28D4AF37"), Color.parseColor("#66F5D67B"), Color.parseColor("#F5D67B"))
+            "purple", "creative", "violet" ->
+                Triple(Color.parseColor("#28A855F7"), Color.parseColor("#55C084FC"), Color.parseColor("#D8B4FE"))
+            "blue", "sky", "info", "verified", "fast", "frost", "ready" ->
+                Triple(Color.parseColor("#2638BDF8"), Color.parseColor("#557DD3FC"), Color.parseColor("#7DD3FC"))
+            else ->
+                Triple(Color.parseColor("#22FFFFFF"), Color.parseColor("#38FFFFFF"), Color.parseColor("#E2E8F0"))
+        }
     }
 
-    private fun buildRichFormattedText(raw: String, density: Float): CharSequence {
+    private fun buildRichFormattedText(raw: String, density: Float, lightMode: Boolean = false): CharSequence {
         val text = convertLatexSymbolsToUnicode(raw)
         val sb = SpannableStringBuilder()
         val lines = text.split("\n")
@@ -606,14 +627,14 @@ object NovaAiAssistant {
                 val s = sb.length
                 sb.append(hText)
                 sb.setSpan(StyleSpan(Typeface.BOLD), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sb.setSpan(ForegroundColorSpan(Color.parseColor("#F5D67B")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#1D4ED8" else "#F5D67B")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(RelativeSizeSpan(1.09f), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 continue
             }
             if (trimmed == "---" || trimmed == "***") {
                 val s = sb.length
                 sb.append("──────────────────")
-                sb.setSpan(ForegroundColorSpan(Color.parseColor("#33FFFFFF")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#220F172A" else "#33FFFFFF")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 continue
             }
 
@@ -633,7 +654,7 @@ object NovaAiAssistant {
                             val colon = inside.indexOf(':')
                             val tone = if (colon > 0) inside.substring(0, colon).trim() else "blue"
                             val label = if (colon > 0) inside.substring(colon + 1).trim() else inside.trim()
-                            val (bg, stroke, fg) = resolvePillColors(tone)
+                            val (bg, stroke, fg) = resolvePillColors(tone, lightMode)
                             val s = sb.length
                             sb.append(label)
                             sb.setSpan(InlinePillSpan(bg, stroke, fg, density), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -649,8 +670,8 @@ object NovaAiAssistant {
                             val math = line.substring(i + 2, end).trim()
                             val s = sb.length
                             sb.append("  $math  ")
-                            sb.setSpan(BackgroundColorSpan(Color.parseColor("#2238BDF8")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            sb.setSpan(ForegroundColorSpan(Color.parseColor("#BAE6FD")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(BackgroundColorSpan(Color.parseColor(if (lightMode) "#E0F2FE" else "#2238BDF8")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#0369A1" else "#BAE6FD")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             sb.setSpan(StyleSpan(Typeface.BOLD), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             sb.setSpan(TypefaceSpan("monospace"), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             i = end + 2
@@ -665,8 +686,8 @@ object NovaAiAssistant {
                             val inner = line.substring(i + 1, end).trim()
                             val s = sb.length
                             sb.append("  $inner  ")
-                            sb.setSpan(BackgroundColorSpan(Color.parseColor("#2AD4AF37")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            sb.setSpan(ForegroundColorSpan(Color.parseColor("#FDE68A")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(BackgroundColorSpan(Color.parseColor(if (lightMode) "#FEF3C7" else "#2AD4AF37")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#B45309" else "#FDE68A")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             sb.setSpan(StyleSpan(Typeface.BOLD), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             i = end + 1
                         } else {
@@ -681,7 +702,7 @@ object NovaAiAssistant {
                             val s = sb.length
                             sb.append(inner)
                             sb.setSpan(StyleSpan(Typeface.BOLD), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            sb.setSpan(ForegroundColorSpan(Color.WHITE), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(ForegroundColorSpan(if (lightMode) Color.parseColor("#0F172A") else Color.WHITE), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             i = end + 2
                         } else {
                             sb.append(line[i]); i++
@@ -695,7 +716,7 @@ object NovaAiAssistant {
                             val s = sb.length
                             sb.append(inner)
                             sb.setSpan(StyleSpan(Typeface.ITALIC), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            sb.setSpan(ForegroundColorSpan(Color.parseColor("#E2E8F0")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#334155" else "#E2E8F0")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             i = end + 1
                         } else {
                             sb.append(line[i]); i++
@@ -709,7 +730,7 @@ object NovaAiAssistant {
                             val s = sb.length
                             sb.append(inner)
                             sb.setSpan(StrikethroughSpan(), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            sb.setSpan(ForegroundColorSpan(Color.parseColor("#94A3B8")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#64748B" else "#94A3B8")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             i = end + 2
                         } else {
                             sb.append(line[i]); i++
@@ -722,8 +743,8 @@ object NovaAiAssistant {
                             val inner = line.substring(i + 1, end)
                             val s = sb.length
                             sb.append(" $inner ")
-                            sb.setSpan(BackgroundColorSpan(Color.parseColor("#24FFFFFF")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                            sb.setSpan(ForegroundColorSpan(Color.parseColor("#7DD3FC")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(BackgroundColorSpan(Color.parseColor(if (lightMode) "#E2E8F0" else "#24FFFFFF")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#0369A1" else "#7DD3FC")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             sb.setSpan(TypefaceSpan("monospace"), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             i = end + 1
                         } else {
@@ -737,7 +758,7 @@ object NovaAiAssistant {
                             val inner = line.substring(i + 1, end).trim()
                             val s = sb.length
                             sb.append(inner)
-                            sb.setSpan(ForegroundColorSpan(Color.parseColor("#BAE6FD")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#0369A1" else "#BAE6FD")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             sb.setSpan(StyleSpan(Typeface.BOLD), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                             i = end + 1
                         } else {
@@ -2654,25 +2675,39 @@ object NovaAiAssistant {
         onPlaySong: (NovaTrack) -> Unit,
         onOpenPlaylist: ((NovaSpotifyTasteEngine.UserPlaylist) -> Unit)? = null,
         onRegisterPlayIcon: ((String, String, ImageView) -> Unit)? = null,
-        onSongCardToggle: ((NovaTrack) -> Unit)? = null
+        onSongCardToggle: ((NovaTrack) -> Unit)? = null,
+        lightMode: Boolean = false
     ) {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
+
+        val textPrimary = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val textSecondary = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val textBody = if (lightMode) Color.parseColor("#1E293B") else Color.parseColor("#E2E8F0")
+        val innerCardBg = if (lightMode) Color.parseColor("#F8FAFC") else Color.parseColor("#161D2E")
+        val innerCardStroke = if (lightMode) Color.parseColor("#E2E8F0") else Color.parseColor("#24FFFFFF")
+        val dividerCol = if (lightMode) Color.parseColor("#E2E8F0") else Color.parseColor("#1AFFFFFF")
+        val songCardBg = if (lightMode) Color.WHITE else Color.parseColor("#171E30")
+        val songCardStroke = if (lightMode) Color.parseColor("#E2E8F0") else Color.parseColor("#26FFFFFF")
+        val accentHeading = if (lightMode) Color.parseColor("#1D4ED8") else Color.parseColor("#93C5FD")
+        val brandTitleCol = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F5D67B")
+        val playIconTint = if (lightMode) Color.WHITE else Color.parseColor("#080A10")
+        val playBgCol = if (lightMode) Color.parseColor("#10B981") else Color.parseColor("#1ED760")
+
         fun makeBadge(label: String, tone: String): TextView {
-            val (bg, stroke, fg) = resolvePillColors(tone)
+            val (bg, stroke, fg) = resolvePillColors(tone, lightMode)
             return TextView(activity).apply {
                 text = label; setTextColor(fg); textSize = 9.8f; setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(bg); setStroke(dp(1), stroke) }
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(bg); setStroke(dp(1), stroke) }
                 setPadding(dp(8), dp(3), dp(8), dp(3))
             }
         }
 
-        // Nova AI Emblem Header Badge inside Friend Chat Bubble
         val aiHead = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(7)
+                bottomMargin = dp(8)
             }
         }
         aiHead.addView(ImageView(activity).apply {
@@ -2681,50 +2716,49 @@ object NovaAiAssistant {
         })
         aiHead.addView(TextView(activity).apply {
             text = "Nova AI"
-            setTextColor(Color.parseColor("#F5D67B"))
-            textSize = 12.2f
+            setTextColor(brandTitleCol)
+            textSize = 12.6f
             setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        aiHead.addView(makeBadge("AI REPLY", "gold"))
+        aiHead.addView(makeBadge("AI", if (lightMode) "purple" else "gold"))
         bubble.addView(aiHead)
 
         if (replyText.isNotBlank()) {
             bubble.addView(TextView(activity).apply {
-                text = buildRichFormattedText(replyText, d)
-                setTextColor(Color.WHITE)
-                textSize = 13.6f
+                text = buildRichFormattedText(replyText, d, lightMode)
+                setTextColor(textPrimary)
+                textSize = 13.8f
                 setLineSpacing(dp(2).toFloat(), 1.16f)
             })
         }
 
-        // Playable Song Cards with live Play/Pause state!
         if (songs.isNotEmpty()) {
             val sWrap = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(8)
+                    topMargin = dp(9)
                 }
             }
             for (trk in songs.take(4)) {
                 val sRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#161B29")); setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                        cornerRadius = dp(14).toFloat(); setColor(songCardBg); setStroke(dp(1), songCardStroke)
                     }
-                    setPadding(dp(8), dp(7), dp(8), dp(7))
+                    setPadding(dp(8), dp(7), dp(9), dp(7))
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         bottomMargin = dp(6)
                     }
                 }
                 val ivArt = ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(9) }
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     clipToOutline = true
                     outlineProvider = object : ViewOutlineProvider() {
-                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(9).toFloat()) }
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat()) }
                     }
-                    setBackgroundColor(Color.parseColor("#1F2638"))
+                    setBackgroundColor(if (lightMode) Color.parseColor("#E2E8F0") else Color.parseColor("#1F2638"))
                 }
                 if (!trk.artworkUrl.isNullOrBlank()) {
                     try { Glide.with(activity).load(trk.artworkUrl).centerCrop().into(ivArt) } catch (_: Throwable) {}
@@ -2734,23 +2768,23 @@ object NovaAiAssistant {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
                 }
                 col.addView(TextView(activity).apply {
-                    text = trk.title; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                    text = trk.title; setTextColor(textPrimary); textSize = 13f; setTypeface(null, Typeface.BOLD)
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 })
                 col.addView(TextView(activity).apply {
-                    text = trk.artist.ifBlank { "NovaMusic" }; setTextColor(Color.parseColor("#9DA3B4")); textSize = 10.6f
+                    text = trk.artist.ifBlank { "NovaMusic" }; setTextColor(textSecondary); textSize = 10.8f
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 })
                 val curT = NovaMusicEngine.currentTrack
                 val activeNow = curT != null && (curT.id == trk.id || curT.title.equals(trk.title, true)) && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading)
                 val ivPlay = ImageView(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
-                    setImageDrawable(AiGlyph(if (activeNow) "pause" else "play", Color.parseColor("#080A10")))
+                    setImageDrawable(AiGlyph(if (activeNow) "pause" else "play", playIconTint))
                 }
                 onRegisterPlayIcon?.invoke(trk.id, trk.title, ivPlay)
                 val btnPlay = FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1ED760")) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(playBgCol) }
                     addView(ivPlay)
                     setOnClickListener {
                         if (onSongCardToggle != null) {
@@ -2761,10 +2795,10 @@ object NovaAiAssistant {
                             if (same) {
                                 NovaMusicEngine.togglePlayPause(activity)
                                 val nowOn = NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading
-                                ivPlay.setImageDrawable(AiGlyph(if (nowOn) "pause" else "play", Color.parseColor("#080A10")))
+                                ivPlay.setImageDrawable(AiGlyph(if (nowOn) "pause" else "play", playIconTint))
                             } else {
                                 onPlaySong(trk)
-                                ivPlay.setImageDrawable(AiGlyph("pause", Color.parseColor("#080A10")))
+                                ivPlay.setImageDrawable(AiGlyph("pause", playIconTint))
                             }
                         }
                     }
@@ -2776,7 +2810,6 @@ object NovaAiAssistant {
             bubble.addView(sWrap)
         }
 
-        // Rich Native Blocks (KV, Tables, Cards, Stats, Timeline, Code)
         val arr = try { JSONArray(richBlocksJson.ifBlank { "[]" }) } catch (_: Throwable) { JSONArray() }
         for (bi in 0 until arr.length()) {
             val bObj = arr.optJSONObject(bi) ?: continue
@@ -2785,10 +2818,10 @@ object NovaAiAssistant {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
                     cornerRadius = dp(14).toFloat()
-                    setColor(Color.parseColor("#0C101A"))
-                    setStroke(dp(1), Color.parseColor("#26D4AF37"))
+                    setColor(innerCardBg)
+                    setStroke(dp(1), innerCardStroke)
                 }
-                setPadding(dp(11), dp(10), dp(11), dp(10))
+                setPadding(dp(12), dp(10), dp(12), dp(10))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = dp(8)
                 }
@@ -2808,13 +2841,13 @@ object NovaAiAssistant {
                     }
                     if (title.isNotBlank()) {
                         blockCard.addView(TextView(activity).apply {
-                            text = title; setTextColor(Color.parseColor("#F5D67B")); textSize = 13.6f; setTypeface(null, Typeface.BOLD)
+                            text = title; setTextColor(accentHeading); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
                         })
                     }
                     if (body.isNotBlank()) {
                         blockCard.addView(TextView(activity).apply {
-                            text = buildRichFormattedText(body, d); setTextColor(Color.parseColor("#E2E8F0")); textSize = 12.6f
-                            setPadding(0, dp(3), 0, 0)
+                            text = buildRichFormattedText(body, d, lightMode); setTextColor(textBody); textSize = 12.6f
+                            setPadding(0, dp(4), 0, 0)
                         })
                     }
                     bubble.addView(blockCard)
@@ -2824,24 +2857,30 @@ object NovaAiAssistant {
                     val title = bObj.optString("title", "").trim()
                     if (title.isNotBlank()) {
                         blockCard.addView(TextView(activity).apply {
-                            text = title; setTextColor(Color.parseColor("#7DD3FC")); textSize = 13.2f; setTypeface(null, Typeface.BOLD)
+                            text = title; setTextColor(accentHeading); textSize = 13f; setTypeface(null, Typeface.BOLD)
                             setPadding(0, 0, 0, dp(6))
                         })
                     }
                     for (i in 0 until items.length()) {
                         val itObj = items.optJSONObject(i) ?: continue
+                        if (i > 0) {
+                            blockCard.addView(View(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                                setBackgroundColor(dividerCol)
+                            })
+                        }
                         val row = LinearLayout(activity).apply {
                             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                            setPadding(0, dp(5), 0, dp(5))
+                            setPadding(0, dp(7), 0, dp(7))
                         }
                         row.addView(TextView(activity).apply {
-                            text = itObj.optString("k", ""); setTextColor(Color.parseColor("#9DA3B4")); textSize = 11.8f
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                            text = itObj.optString("k", ""); setTextColor(textSecondary); textSize = 11.8f
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
                         })
                         val pt = itObj.optString("pill", "").trim()
                         val vTxt = itObj.optString("v", "")
                         if (pt.isNotBlank()) row.addView(makeBadge(vTxt, pt))
-                        else row.addView(TextView(activity).apply { text = vTxt; setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD) })
+                        else row.addView(TextView(activity).apply { text = vTxt; setTextColor(textPrimary); textSize = 12.2f; setTypeface(null, Typeface.BOLD) })
                         blockCard.addView(row)
                     }
                     bubble.addView(blockCard)
@@ -2852,14 +2891,14 @@ object NovaAiAssistant {
                     val title = bObj.optString("title", "").trim()
                     if (title.isNotBlank()) {
                         blockCard.addView(TextView(activity).apply {
-                            text = title; setTextColor(Color.WHITE); textSize = 13.2f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(6))
+                            text = title; setTextColor(textPrimary); textSize = 13.2f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(6))
                         })
                     }
                     val tInner = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                     val hRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(3), 0, dp(5)) }
                     for (c in 0 until headers.length()) {
                         hRow.addView(TextView(activity).apply {
-                            text = headers.optString(c, ""); setTextColor(Color.parseColor("#94A3B8")); textSize = 11f; setTypeface(null, Typeface.BOLD)
+                            text = headers.optString(c, ""); setTextColor(textSecondary); textSize = 11f; setTypeface(null, Typeface.BOLD)
                             layoutParams = LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT)
                         })
                     }
@@ -2869,8 +2908,8 @@ object NovaAiAssistant {
                         val rv = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(5), 0, dp(5)) }
                         for (c in 0 until headers.length()) {
                             rv.addView(TextView(activity).apply {
-                                text = buildRichFormattedText(rArr.optString(c, "-"), d)
-                                setTextColor(if (c == 0) Color.WHITE else Color.parseColor("#CBD5E1")); textSize = 11.6f
+                                text = buildRichFormattedText(rArr.optString(c, "-"), d, lightMode)
+                                setTextColor(if (c == 0) textPrimary else textBody); textSize = 11.6f
                                 layoutParams = LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT)
                             })
                         }
@@ -2882,6 +2921,11 @@ object NovaAiAssistant {
                 "code", "terminal" -> {
                     val code = bObj.optString("code", "").trimEnd()
                     if (code.isNotBlank()) {
+                        blockCard.background = GradientDrawable().apply {
+                            cornerRadius = dp(13).toFloat()
+                            setColor(Color.parseColor("#0F172A"))
+                            setStroke(dp(1), Color.parseColor(if (lightMode) "#CBD5E1" else "#2AFFFFFF"))
+                        }
                         blockCard.addView(makeBadge(bObj.optString("lang", bt.uppercase(Locale.ENGLISH)), if (bt == "terminal") "green" else "blue").apply {
                             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
                         })
@@ -2903,14 +2947,14 @@ object NovaAiAssistant {
                     }
                     for (i in 0 until items.length().coerceAtMost(3)) {
                         val itObj = items.optJSONObject(i) ?: continue
-                        val (_, st, fg) = resolvePillColors(itObj.optString("tone", "blue"))
+                        val (bg, st, fg) = resolvePillColors(itObj.optString("tone", "blue"), lightMode)
                         gRow.addView(LinearLayout(activity).apply {
                             orientation = LinearLayout.VERTICAL
-                            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.argb(34, Color.red(fg), Color.green(fg), Color.blue(fg))); setStroke(dp(1), st) }
+                            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(bg); setStroke(dp(1), st) }
                             setPadding(dp(9), dp(8), dp(9), dp(8))
                             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i < items.length() - 1) marginEnd = dp(6) }
                             addView(TextView(activity).apply { text = itObj.optString("value", ""); setTextColor(fg); textSize = 15f; setTypeface(null, Typeface.BOLD) })
-                            addView(TextView(activity).apply { text = itObj.optString("label", ""); setTextColor(Color.parseColor("#CBD5E1")); textSize = 10f })
+                            addView(TextView(activity).apply { text = itObj.optString("label", ""); setTextColor(textSecondary); textSize = 10f })
                         })
                     }
                     bubble.addView(gRow)
@@ -2920,7 +2964,8 @@ object NovaAiAssistant {
                     val pName = NovaPremiumSystem.getPlanDisplayName(plan)
                     blockCard.addView(TextView(activity).apply {
                         text = "Active Plan: $pName • ${NovaPremiumSystem.getAudioQualityShortTag(activity)}"
-                        setTextColor(Color.parseColor("#F5D67B")); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                        setTextColor(if (lightMode) Color.parseColor("#B45309") else Color.parseColor("#F5D67B"))
+                        textSize = 13f; setTypeface(null, Typeface.BOLD)
                     })
                     bubble.addView(blockCard)
                 }
@@ -2928,7 +2973,7 @@ object NovaAiAssistant {
                     val pls = NovaSpotifyTasteEngine.getUserPlaylists(activity)
                     blockCard.addView(TextView(activity).apply {
                         text = "Playlists (${pls.size}): " + pls.take(4).joinToString(", ") { "${it.name} (${it.tracks.size})" }.ifBlank { "None yet" }
-                        setTextColor(Color.parseColor("#BAE6FD")); textSize = 12.4f
+                        setTextColor(accentHeading); textSize = 12.4f
                     })
                     bubble.addView(blockCard)
                 }

@@ -546,29 +546,78 @@ object NovaAiAssistant {
         out = out.replace(Regex("""\\\[([\s\S]*?)\\\]""")) { " \$\$${it.groupValues[1].trim()}\$\$ " }
         out = out.replace(Regex("""\\\(([\s\S]*?)\\\)""")) { "\$${it.groupValues[1].trim()}\$" }
         out = out.replace("\\[", "$$").replace("\\]", "$$").replace("\\(", "$").replace("\\)", "$")
-        // Run twice for 1-level nested \frac / \sqrt / \boxed
-        repeat(2) {
-            out = out.replace(Regex("""\\boxed\{([^{}]+)\}""")) { "⟪ ${it.groupValues[1].trim()} ⟫" }
-            out = out.replace(Regex("""\\frac\{([^{}]+)\}\{([^{}]+)\}""")) { "(${it.groupValues[1].trim()}) / (${it.groupValues[2].trim()})" }
-            out = out.replace(Regex("""\\sqrt\{([^{}]+)\}""")) { "√(${it.groupValues[1].trim()})" }
+        // Run 4 times for nested \text / \ce / \xrightarrow / \frac / \sqrt / \boxed
+        repeat(4) {
             out = out.replace(Regex("""\\text\{([^{}]+)\}""")) { it.groupValues[1] }
+            out = out.replace(Regex("""\\textbf\{([^{}]+)\}""")) { it.groupValues[1] }
+            out = out.replace(Regex("""\\textit\{([^{}]+)\}""")) { it.groupValues[1] }
+            out = out.replace(Regex("""\\mathsf\{([^{}]+)\}""")) { it.groupValues[1] }
             out = out.replace(Regex("""\\mathbf\{([^{}]+)\}""")) { it.groupValues[1] }
             out = out.replace(Regex("""\\mathrm\{([^{}]+)\}""")) { it.groupValues[1] }
+            out = out.replace(Regex("""\\ce\{([^{}]+)\}""")) { it.groupValues[1] }
+            out = out.replace(Regex("""\\xrightarrow\[([^\]]*)\]\{([^{}]*)\}""")) { m ->
+                val below = m.groupValues[1].trim()
+                val above = m.groupValues[2].trim()
+                val lbl = listOf(above, below).filter { it.isNotBlank() }.joinToString(", ")
+                if (lbl.isNotBlank()) " —($lbl)→ " else " → "
+            }
+            out = out.replace(Regex("""\\xrightarrow\{([^{}]*)\}""")) { m ->
+                val above = m.groupValues[1].trim()
+                if (above.isNotBlank()) " —($above)→ " else " → "
+            }
+            out = out.replace(Regex("""\\xrightarrow\[([^\]]*)\]""")) { m ->
+                val below = m.groupValues[1].trim()
+                if (below.isNotBlank()) " —($below)→ " else " → "
+            }
+            out = out.replace(Regex("""\\xleftarrow\[([^\]]*)\]\{([^{}]*)\}""")) { m ->
+                val below = m.groupValues[1].trim()
+                val above = m.groupValues[2].trim()
+                val lbl = listOf(above, below).filter { it.isNotBlank() }.joinToString(", ")
+                if (lbl.isNotBlank()) " ←($lbl)— " else " ← "
+            }
+            out = out.replace(Regex("""\\xleftarrow\{([^{}]*)\}""")) { m ->
+                val above = m.groupValues[1].trim()
+                if (above.isNotBlank()) " ←($above)— " else " ← "
+            }
+            out = out.replace(Regex("""\\boxed\{([^{}]+)\}""")) { "⟪ ${it.groupValues[1].trim()} ⟫" }
+            out = out.replace(Regex("""\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}""")) { "(${it.groupValues[1].trim()}) / (${it.groupValues[2].trim()})" }
+            out = out.replace(Regex("""\\sqrt\[([^\]]+)\]\{([^{}]+)\}""")) { m ->
+                val deg = m.groupValues[1].trim()
+                val rad = m.groupValues[2].trim()
+                when (deg) {
+                    "3" -> "∛($rad)"
+                    "4" -> "∜($rad)"
+                    else -> "${toSuper(deg)}√($rad)"
+                }
+            }
+            out = out.replace(Regex("""\\sqrt\{([^{}]+)\}""")) { "√(${it.groupValues[1].trim()})" }
             out = out.replace(Regex("""\\vec\{([^{}]+)\}""")) { "${it.groupValues[1]}⃗" }
+            out = out.replace(Regex("""\\hat\{([^{}]+)\}""")) { "${it.groupValues[1]}̂" }
+            out = out.replace(Regex("""\\bar\{([^{}]+)\}""")) { "${it.groupValues[1]}̄" }
         }
 
         val replacements = listOf(
+            "\\rightleftharpoons" to "⇌", "\\leftrightharpoons" to "⇌",
+            "\\Longrightarrow" to "⇒", "\\Longleftarrow" to "⇐", "\\Longleftrightarrow" to "⇔",
+            "\\longrightarrow" to "→", "\\longleftarrow" to "←",
+            "\\rightarrow" to "→", "\\leftarrow" to "←",
+            "\\uparrow" to "↑", "\\downarrow" to "↓",
             "\\times" to "×", "\\cdot" to "·", "\\div" to "÷", "\\pm" to "±", "\\mp" to "∓",
-            "\\leq" to "≤", "\\le" to "≤", "\\geq" to "≥", "\\ge" to "≥", "\\neq" to "≠",
-            "\\approx" to "≈", "\\propto" to "∝", "\\infty" to "∞", "\\rightarrow" to "→",
+            "\\leq" to "≤", "\\le" to "≤", "\\geq" to "≥", "\\ge" to "≥", "\\neq" to "≠", "\\ne" to "≠",
+            "\\approx" to "≈", "\\equiv" to "≡", "\\propto" to "∝", "\\infty" to "∞",
             "\\to" to "→", "\\Rightarrow" to "⇒", "\\Leftarrow" to "⇐", "\\Leftrightarrow" to "⇔",
             "\\degree" to "°", "^\\circ" to "°", "\\circ" to "°",
-            "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\delta" to "δ", "\\Delta" to "Δ",
+            "\\triangle" to "△", "\\Delta" to "Δ",
+            "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\delta" to "δ",
             "\\theta" to "θ", "\\lambda" to "λ", "\\mu" to "μ", "\\pi" to "π", "\\rho" to "ρ",
             "\\sigma" to "σ", "\\Sigma" to "Σ", "\\omega" to "ω", "\\Omega" to "Ω", "\\phi" to "φ",
             "\\varepsilon" to "ε", "\\epsilon" to "ε", "\\eta" to "η", "\\tau" to "τ",
             "\\int" to "∫", "\\sum" to "∑", "\\partial" to "∂", "\\nabla" to "∇", "\\angle" to "∠",
-            "\\left" to "", "\\right" to "", "\\quad" to "  ", "\\," to " "
+            "\\perp" to "⊥", "\\parallel" to "∥", "\\notin" to "∉", "\\in" to "∈", "\\subset" to "⊂",
+            "\\cup" to "∪", "\\cap" to "∩", "\\forall" to "∀", "\\exists" to "∃",
+            "\\therefore" to "∴", "\\because" to "∵", "\\ldots" to "…", "\\cdots" to "⋯", "\\dots" to "…",
+            "\\left" to "", "\\right" to "", "\\qquad" to "   ", "\\quad" to "  ",
+            "\\," to " ", "\\;" to " ", "\\:" to " ", "\\!" to "", "\\{" to "{", "\\}" to "}", "\\ " to " "
         )
         for ((k, v) in replacements) out = out.replace(k, v)
 
@@ -576,7 +625,15 @@ object NovaAiAssistant {
         out = out.replace(Regex("""\^([0-9n+-])""")) { toSuper(it.groupValues[1]) }
         out = out.replace(Regex("""_\{([^{}]+)\}""")) { toSub(it.groupValues[1]) }
         out = out.replace(Regex("""_([0-9])""")) { toSub(it.groupValues[1]) }
+        out = out.replace(Regex(""" {2,}"""), " ")
         return out
+    }
+
+    private fun cleanFormulaTextForPill(raw: String): String {
+        var s = convertLatexSymbolsToUnicode(raw).trim()
+        while (s.startsWith("$$") && s.endsWith("$$") && s.length > 4) s = s.substring(2, s.length - 2).trim()
+        while (s.startsWith("$") && s.endsWith("$") && s.length > 2) s = s.substring(1, s.length - 1).trim()
+        return s.replace("$$", "").replace("$", "").trim()
     }
 
     private fun resolvePillColors(tone: String, lightMode: Boolean = false): Triple<Int, Int, Int> {
@@ -617,8 +674,33 @@ object NovaAiAssistant {
         }
     }
 
+    private fun isCurrencyDollarSegment(content: String): Boolean {
+        if (content.isEmpty()) return true
+        if (content.first().isWhitespace() || content.last().isWhitespace()) return true
+        if (content.any { it in "=+-*/^_\\→⇌αβγθλμπσΩΔ√⟪" }) return false
+        return Regex("""^\d[\d,.]*(?:\s+(?:and|or|to|per|–|-)\s+.*)?$""", RegexOption.IGNORE_CASE).matches(content)
+    }
+
     private fun buildRichFormattedText(raw: String, density: Float, lightMode: Boolean = false): CharSequence {
-        val text = convertLatexSymbolsToUnicode(raw)
+        // Protect inline code spans from LaTeX mutation + collapse multi-line \[...\] / $$...$$ safely
+        val codeStash = ArrayList<String>()
+        var protectedRaw = Regex("""`([^`\n]+)`""").replace(raw) { m ->
+            val key = "\uE000CODE${codeStash.size}\uE001"
+            codeStash.add(m.groupValues[1])
+            key
+        }
+        protectedRaw = protectedRaw.replace(Regex("""\\\[([\s\S]*?)\\\]""")) { m ->
+            val inner = m.groupValues[1].replace("\n", " ").trim()
+            "\n\$\$${inner}\$\$\n"
+        }
+        protectedRaw = protectedRaw.replace(Regex("""\$\$([\s\S]*?)\$\$""")) { m ->
+            val inner = m.groupValues[1].replace("\n", " ").trim()
+            "\$\$${inner}\$\$"
+        }
+        var text = convertLatexSymbolsToUnicode(protectedRaw)
+        codeStash.forEachIndexed { idx, codeVal ->
+            text = text.replace("\uE000CODE${idx}\uE001", "`$codeVal`")
+        }
         val sb = SpannableStringBuilder()
         val lines = text.split("\n")
 
@@ -754,11 +836,12 @@ object NovaAiAssistant {
                             sb.append(line[i]); i++
                         }
                     }
-                    // Inline math $...$
+                    // Inline math $...$ (currency-safe!)
                     line[i] == '$' -> {
                         val end = line.indexOf('$', i + 1)
-                        if (end > i + 1 && !line.substring(i + 1, end).contains("  ")) {
-                            val inner = line.substring(i + 1, end).trim()
+                        val candidate = if (end > i + 1) line.substring(i + 1, end) else ""
+                        if (end > i + 1 && !candidate.contains("  ") && !isCurrencyDollarSegment(candidate)) {
+                            val inner = candidate.trim()
                             val s = sb.length
                             sb.append(inner)
                             sb.setSpan(ForegroundColorSpan(Color.parseColor(if (lightMode) "#0369A1" else "#BAE6FD")), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -1439,7 +1522,7 @@ object NovaAiAssistant {
     private fun salvageReplyFromBrokenJson(raw: String): String {
         val noThink = raw.replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
             .replace("```json", "").replace("```", "").trim()
-        val m = Regex(""""reply"\s*:\s*"((?:\\.|[^"\\])*)"""").find(noThink)
+        val m = Regex("\"reply\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"").find(noThink)
         if (m != null) {
             return m.groupValues[1]
                 .replace("\\n", "\n")
@@ -1458,11 +1541,17 @@ object NovaAiAssistant {
         return text
             .replace(Regex("""(?i)\byahan aapke\b"""), "Ye le tere")
             .replace(Regex("""(?i)\byahan aapki\b"""), "Ye le teri")
+            .replace(Regex("""(?i)\bkya aap\b"""), "kya tu")
             .replace(Regex("""(?i)\baapke\b"""), "tere")
             .replace(Regex("""(?i)\baapki\b"""), "teri")
             .replace(Regex("""(?i)\baapka\b"""), "tera")
             .replace(Regex("""(?i)\baapko\b"""), "tujhe")
             .replace(Regex("""(?i)\baap\b"""), "tu")
+            .replace(Regex("""(?i)\bbata sakte hain\b"""), "bata sakta hai")
+            .replace(Regex("""(?i)\bkar sakte hain\b"""), "kar sakta hai")
+            .replace(Regex("""(?i)\bdekh sakte hain\b"""), "dekh sakta hai")
+            .replace(Regex("""(?i)\bsakte hain\?"""), "sakta hai?")
+            .replace(Regex("""(?i)\bsakte ho\b"""), "sakta hai")
     }
 
     /**
@@ -1684,7 +1773,7 @@ object NovaAiAssistant {
                 if (!hasDev) parsedBlocks.put(JSONObject().put("type", "developer_info"))
             }
 
-            if (detectedLang == UserLang.HINGLISH) {
+            if (detectedLang == UserLang.HINGLISH || Regex("""(?i)\b(aap|aapke|aapki|aapka|aapko|samajh|bata|sakte|hain)\b""").containsMatchIn(replyText)) {
                 replyText = softenFormalHinglish(replyText)
             }
 
@@ -2926,19 +3015,51 @@ object NovaAiAssistant {
                                 setBackgroundColor(dividerCol)
                             })
                         }
-                        val row = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                            setPadding(0, dp(7), 0, dp(7))
-                        }
-                        row.addView(TextView(activity).apply {
-                            text = itObj.optString("k", ""); setTextColor(textSecondary); textSize = 11.8f
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                        })
+                        val kTxt = itObj.optString("k", "").trim()
                         val pt = itObj.optString("pill", "").trim()
-                        val vTxt = itObj.optString("v", "")
-                        if (pt.isNotBlank()) row.addView(makeBadge(vTxt, pt))
-                        else row.addView(TextView(activity).apply { text = vTxt; setTextColor(textPrimary); textSize = 12.2f; setTypeface(null, Typeface.BOLD) })
-                        blockCard.addView(row)
+                        val vRaw = itObj.optString("v", "").trim()
+                        val vClean = cleanFormulaTextForPill(vRaw)
+                        val isEqOrLong = kTxt.length > 16 || vClean.length > 20 || vRaw.contains("$") || vRaw.contains("\\") || vClean.contains("→") || vClean.contains("⇌")
+                        if (isEqOrLong) {
+                            val vBox = LinearLayout(activity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(0, dp(8), 0, dp(8))
+                            }
+                            if (kTxt.isNotBlank()) {
+                                vBox.addView(TextView(activity).apply {
+                                    text = kTxt; setTextColor(textSecondary); textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+                                    setPadding(0, 0, 0, dp(5))
+                                })
+                            }
+                            if (pt.isNotBlank()) {
+                                val (bg, st, fg) = resolvePillColors(pt, lightMode)
+                                vBox.addView(TextView(activity).apply {
+                                    text = vClean; setTextColor(fg); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(bg); setStroke(dp(1), st) }
+                                    setPadding(dp(10), dp(7), dp(10), dp(7))
+                                    setLineSpacing(dp(2).toFloat(), 1.15f)
+                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                                })
+                            } else {
+                                vBox.addView(TextView(activity).apply {
+                                    text = buildRichFormattedText(vRaw, d, lightMode); setTextColor(textPrimary); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                                    setLineSpacing(dp(2).toFloat(), 1.15f)
+                                })
+                            }
+                            blockCard.addView(vBox)
+                        } else {
+                            val row = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                setPadding(0, dp(7), 0, dp(7))
+                            }
+                            row.addView(TextView(activity).apply {
+                                text = kTxt; setTextColor(textSecondary); textSize = 11.8f
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                            })
+                            if (pt.isNotBlank()) row.addView(makeBadge(vClean, pt))
+                            else row.addView(TextView(activity).apply { text = vClean; setTextColor(textPrimary); textSize = 12.2f; setTypeface(null, Typeface.BOLD) })
+                            blockCard.addView(row)
+                        }
                     }
                     bubble.addView(blockCard)
                 }
@@ -2951,23 +3072,38 @@ object NovaAiAssistant {
                             text = title; setTextColor(textPrimary); textSize = 13.2f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(6))
                         })
                     }
+                    val fColCnt = headers.length()
+                    val fColW = IntArray(fColCnt) { c ->
+                        var maxL = headers.optString(c, "").length
+                        for (r in 0 until rows.length()) {
+                            val cl = cleanFormulaTextForPill(rows.optJSONArray(r)?.optString(c, "").orEmpty()).length
+                            if (cl > maxL) maxL = cl
+                        }
+                        dp((maxL * 7 + 24).coerceIn(88, 224))
+                    }
                     val tInner = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                     val hRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(3), 0, dp(5)) }
-                    for (c in 0 until headers.length()) {
+                    for (c in 0 until fColCnt) {
                         hRow.addView(TextView(activity).apply {
                             text = headers.optString(c, ""); setTextColor(textSecondary); textSize = 11f; setTypeface(null, Typeface.BOLD)
-                            layoutParams = LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT)
+                            setPadding(dp(4), 0, dp(4), 0)
+                            layoutParams = LinearLayout.LayoutParams(fColW[c], ViewGroup.LayoutParams.WRAP_CONTENT)
                         })
                     }
                     tInner.addView(hRow)
                     for (r in 0 until rows.length()) {
                         val rArr = rows.optJSONArray(r) ?: continue
-                        val rv = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(5), 0, dp(5)) }
-                        for (c in 0 until headers.length()) {
+                        tInner.addView(View(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                            setBackgroundColor(dividerCol)
+                        })
+                        val rv = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6), 0, dp(6)) }
+                        for (c in 0 until fColCnt) {
                             rv.addView(TextView(activity).apply {
                                 text = buildRichFormattedText(rArr.optString(c, "-"), d, lightMode)
                                 setTextColor(if (c == 0) textPrimary else textBody); textSize = 11.6f
-                                layoutParams = LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT)
+                                setPadding(dp(4), 0, dp(4), 0)
+                                layoutParams = LinearLayout.LayoutParams(fColW[c], ViewGroup.LayoutParams.WRAP_CONTENT)
                             })
                         }
                         tInner.addView(rv)
@@ -4354,6 +4490,25 @@ object NovaAiAssistant {
                     }
 
                     val colCount = headers.length()
+                    val colHasWide = BooleanArray(colCount)
+                    val colMaxLen = IntArray(colCount) { headers.optString(it, "").length }
+                    for (r in 0 until rows.length()) {
+                        val rArr = rows.optJSONArray(r) ?: continue
+                        for (c in 0 until colCount) {
+                            val cr = rArr.optString(c, "")
+                            val cl = cleanFormulaTextForPill(cr)
+                            if (cl.length > colMaxLen[c]) colMaxLen[c] = cl.length
+                            if (cl.length > 18 || cr.contains("$") || cr.contains("\\") || cl.contains("→") || cl.contains("⇌")) colHasWide[c] = true
+                        }
+                    }
+                    val useScrollTable = colCount > 3 || colHasWide.any { it }
+                    val colWidthsPx = IntArray(colCount) { c ->
+                        val dpW = when {
+                            colHasWide[c] -> (colMaxLen[c] * 7 + 26).coerceIn(136, 236)
+                            else -> (colMaxLen[c] * 8 + 24).coerceIn(82, 156)
+                        }
+                        dp(dpW)
+                    }
                     val tableInner = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
 
                     // Header row
@@ -4368,10 +4523,11 @@ object NovaAiAssistant {
                             setTextColor(Color.parseColor("#94A3B8"))
                             textSize = 11.4f; setTypeface(null, Typeface.BOLD)
                             gravity = if (c == 0) Gravity.START else Gravity.CENTER
+                            setPadding(dp(4), 0, dp(4), 0)
                             layoutParams = LinearLayout.LayoutParams(
-                                if (colCount <= 3) 0 else dp(96),
+                                if (!useScrollTable) 0 else colWidthsPx[c],
                                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                                if (colCount <= 3) (if (c == 0) 1.4f else 1f) else 0f
+                                if (!useScrollTable) (if (c == 0) 1.4f else 1f) else 0f
                             )
                         })
                     }
@@ -4394,9 +4550,9 @@ object NovaAiAssistant {
                             val cellRaw = rowArr.optString(c, "-").trim()
                             val cellUp = cellRaw.uppercase(Locale.ENGLISH)
                             val lpCell = LinearLayout.LayoutParams(
-                                if (colCount <= 3) 0 else dp(96),
+                                if (!useScrollTable) 0 else colWidthsPx[c],
                                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                                if (colCount <= 3) (if (c == 0) 1.4f else 1f) else 0f
+                                if (!useScrollTable) (if (c == 0) 1.4f else 1f) else 0f
                             )
                             val cellBox = FrameLayout(activity).apply { layoutParams = lpCell }
                             val childView: View = when {
@@ -4429,7 +4585,7 @@ object NovaAiAssistant {
                         tableInner.addView(rView)
                     }
 
-                    if (colCount > 3) {
+                    if (useScrollTable) {
                         card.addView(HorizontalScrollView(activity).apply {
                             isHorizontalScrollBarEnabled = false
                             addView(tableInner)
@@ -4470,25 +4626,60 @@ object NovaAiAssistant {
                                 setBackgroundColor(Color.parseColor("#14FFFFFF"))
                             })
                         }
-                        val row = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                            setPadding(0, dp(8), 0, dp(8))
-                        }
-                        row.addView(TextView(activity).apply {
-                            text = itObj.optString("k", "")
-                            setTextColor(Color.parseColor("#8D99AE")); textSize = 12.2f
-                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                        })
+                        val kTxt = itObj.optString("k", "").trim()
                         val pillTone = itObj.optString("pill", "").trim()
-                        val valTxt = itObj.optString("v", "")
-                        if (pillTone.isNotBlank()) {
-                            row.addView(makeBadgePill(valTxt, pillTone))
+                        val valRaw = itObj.optString("v", "").trim()
+                        val valClean = cleanFormulaTextForPill(valRaw)
+                        val isEqOrLong = kTxt.length > 16 || valClean.length > 20 || valRaw.contains("$") || valRaw.contains("\\") || valClean.contains("→") || valClean.contains("⇌")
+                        if (isEqOrLong) {
+                            val vBox = LinearLayout(activity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(0, dp(9), 0, dp(9))
+                            }
+                            if (kTxt.isNotBlank()) {
+                                vBox.addView(TextView(activity).apply {
+                                    text = kTxt
+                                    setTextColor(Color.parseColor("#94A3B8")); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                                    setPadding(0, 0, 0, dp(6))
+                                })
+                            }
+                            if (pillTone.isNotBlank()) {
+                                val (bg, st, fg) = resolvePillColors(pillTone)
+                                vBox.addView(TextView(activity).apply {
+                                    text = valClean
+                                    setTextColor(fg); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(bg); setStroke(dp(1), st) }
+                                    setPadding(dp(11), dp(8), dp(11), dp(8))
+                                    setLineSpacing(dp(2).toFloat(), 1.18f)
+                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                                })
+                            } else {
+                                vBox.addView(TextView(activity).apply {
+                                    text = buildRichFormattedText(valRaw, d)
+                                    setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                                    setLineSpacing(dp(2).toFloat(), 1.16f)
+                                })
+                            }
+                            card.addView(vBox)
                         } else {
+                            val row = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                setPadding(0, dp(8), 0, dp(8))
+                            }
                             row.addView(TextView(activity).apply {
-                                text = valTxt; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                                text = kTxt
+                                setTextColor(Color.parseColor("#8D99AE")); textSize = 12.2f
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
                             })
+                            if (pillTone.isNotBlank()) {
+                                row.addView(makeBadgePill(valClean, pillTone))
+                            } else {
+                                row.addView(TextView(activity).apply {
+                                    text = valClean; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                                })
+                            }
+                            card.addView(row)
                         }
-                        card.addView(row)
                     }
                     card
                 }

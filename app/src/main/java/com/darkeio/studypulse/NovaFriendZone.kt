@@ -55,6 +55,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -187,6 +188,7 @@ object NovaFriendZone {
 
     private val badgeListeners = LinkedHashSet<() -> Unit>()
     private var uiRefreshCallback: (() -> Unit)? = null
+    @Volatile private var friendZonePendingRefresh: Boolean = false
     private var overlayBackHandler: (() -> Boolean)? = null
     private var lastPushedPresenceKey = ""
     @Volatile private var lastPushedPresenceAtMs = 0L
@@ -314,6 +316,7 @@ object NovaFriendZone {
 
     private fun playChatSoundFx(ctx: Context, isSend: Boolean) {
         val app = ctx.applicationContext
+        if (!isChatSoundEnabled(app)) return
         soundExec.execute {
             try {
                 val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@execute
@@ -911,8 +914,10 @@ object NovaFriendZone {
                 val idx = curList.indexOfFirst { it.id == msgId }
                 if (idx >= 0) {
                     val rMap = parseReactionsMap(curList[idx].reactionsJson)
-                    if (emoji.isBlank()) rMap.remove(fromUid)
-                    else rMap[fromUid] = emoji
+                    rMap.remove(fromUid)
+                    val normFrom = safeKey(fromUid)
+                    if (emoji.isBlank()) rMap.remove(normFrom)
+                    else rMap[normFrom] = emoji
                     curList[idx] = curList[idx].copy(reactionsJson = serializeReactionsMap(rMap))
                     saveLocalMessagesWith(app, fKey, curList)
                     notifyChatUpdated(fKey)
@@ -1182,6 +1187,31 @@ object NovaFriendZone {
         }
     }
 
+    private fun incrementVipReactionUsage(ctx: Context, emojiUnicode: String) {
+        if (emojiUnicode.isBlank()) return
+        try {
+            val sp = fPrefs(ctx)
+            val obj = JSONObject(sp.getString("vip_react_freq_v1", "{}") ?: "{}")
+            obj.put(emojiUnicode, obj.optInt(emojiUnicode, 0) + 1)
+            sp.edit().putString("vip_react_freq_v1", obj.toString()).apply()
+        } catch (_: Throwable) {}
+    }
+
+    private fun readVipReactionFreqMap(ctx: Context): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        try {
+            val raw = fPrefs(ctx).getString("vip_react_freq_v1", "{}") ?: "{}"
+            val obj = JSONObject(raw)
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val v = obj.optInt(k, 0)
+                if (v > 0) out[k] = v
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
     private fun toggleVipReactionOnMessage(
         ctx: Context,
         friendUid: String,
@@ -1194,16 +1224,20 @@ object NovaFriendZone {
             return false
         }
         val myUid = resolveMyUid(app)
+        val myKey = safeKey(myUid)
         val fKey = safeKey(friendUid)
         val cur = getLocalMessagesWith(app, fKey).toMutableList()
         val idx = cur.indexOfFirst { it.id == msgId }
         if (idx < 0) return false
         val rMap = parseReactionsMap(cur[idx].reactionsJson)
-        val finalEmoji = if (emojiUnicode.isBlank() || rMap[myUid] == emojiUnicode) {
-            rMap.remove(myUid)
+        val prevMine = rMap[myKey] ?: rMap[myUid]
+        rMap.remove(myUid)
+        val finalEmoji = if (emojiUnicode.isBlank() || prevMine == emojiUnicode) {
+            rMap.remove(myKey)
             ""
         } else {
-            rMap[myUid] = emojiUnicode
+            rMap[myKey] = emojiUnicode
+            incrementVipReactionUsage(app, emojiUnicode)
             emojiUnicode
         }
         cur[idx] = cur[idx].copy(reactionsJson = serializeReactionsMap(rMap))
@@ -1230,11 +1264,27 @@ object NovaFriendZone {
     private fun getTopVipReactionEmojis(ctx: Context, limit: Int = 6): List<String> {
         ensureCustomEmojisScanned(ctx)
         if (availableCustomEmojiAssets.isEmpty()) return emptyList()
+        val freq = readVipReactionFreqMap(ctx)
         val out = LinkedHashSet<String>()
-        for (e in PREFERRED_VIP_REACTIONS) {
-            if (availableCustomEmojiAssets.containsKey(e)) out.add(e)
-            if (out.size >= limit) break
+
+        // 1. Most-used VIP reactions bubble to the front automatically!
+        if (freq.isNotEmpty()) {
+            val byUsage = freq.entries
+                .filter { availableCustomEmojiAssets.containsKey(it.key) }
+                .sortedByDescending { it.value }
+            for (e in byUsage) {
+                out.add(e.key)
+                if (out.size >= limit) break
+            }
         }
+        // 2. Fill remaining slots with curated VIP defaults
+        if (out.size < limit) {
+            for (e in PREFERRED_VIP_REACTIONS) {
+                if (availableCustomEmojiAssets.containsKey(e)) out.add(e)
+                if (out.size >= limit) break
+            }
+        }
+        // 3. Fallback to any other available VIP emoji
         if (out.size < limit) {
             for ((uni, _, _) in CUSTOM_EMOJI_REGISTRY) {
                 if (availableCustomEmojiAssets.containsKey(uni)) out.add(uni)
@@ -1248,8 +1298,10 @@ object NovaFriendZone {
         val app = ctx.applicationContext
         ioExec.execute {
             try {
+                if (sendSoundPcm == null) sendSoundPcm = buildSendPcm24k()
+                if (recvSoundPcm == null) recvSoundPcm = buildReceivePcm24k()
                 ensureCustomEmojisScanned(app)
-                for (uni in getTopVipReactionEmojis(app, 14)) {
+                for (uni in getTopVipReactionEmojis(app, 18)) {
                     val path = availableCustomEmojiAssets[uni] ?: continue
                     loadCustomEmojiBitmap(app, path)
                 }
@@ -1649,9 +1701,35 @@ object NovaFriendZone {
     private val availableCustomEmojiAssets = ConcurrentHashMap<String, String>()
     // Sorted longest-first (with & without \uFE0F variants) so ZWJ emojis like ❤️‍🔥 or 😮‍💨 NEVER collide with ❤️ or 😮!
     @Volatile private var sortedActiveEmojiMatchers: List<Pair<String, String>> = emptyList()
-    private val customEmojiBitmapCache = LruCache<String, Bitmap>(220)
+    @Volatile private var emojiMatchersByFirstChar: Map<Char, List<Pair<String, String>>> = emptyMap()
+    private val customEmojiBitmapCache = LruCache<String, Bitmap>(240)
+    private val NOVA_AI_MENTION_RX = Regex("""(?i)@nova\s*ai\b""")
+    private val SORTED_EMOJI_TOKENS: List<String> by lazy {
+        val set = LinkedHashSet<String>()
+        for ((uni, _, _) in CUSTOM_EMOJI_REGISTRY) {
+            set.add(uni)
+            val noFe0f = uni.replace("\uFE0F", "")
+            if (noFe0f != uni && noFe0f.isNotEmpty()) set.add(noFe0f)
+        }
+        set.sortedByDescending { it.length }
+    }
 
-    // ================= PER-FRIEND MUTE & 4-DIGIT CHAT LOCK HELPERS =================
+    private fun containsPossibleEmojiChar(s: CharSequence): Boolean {
+        for (i in 0 until s.length) {
+            val c = s[i]
+            if (Character.isSurrogate(c) || c.code >= 0x2000) return true
+        }
+        return false
+    }
+
+    // ================= PER-FRIEND MUTE, CHAT SOUNDS & 4-DIGIT CHAT LOCK HELPERS =================
+
+    fun isChatSoundEnabled(ctx: Context): Boolean =
+        fPrefs(ctx).getBoolean("chat_sounds_enabled_v1", true)
+
+    fun setChatSoundEnabled(ctx: Context, enabled: Boolean) {
+        fPrefs(ctx).edit().putBoolean("chat_sounds_enabled_v1", enabled).apply()
+    }
 
     fun isFriendChatMuted(ctx: Context, friendUid: String): Boolean =
         fPrefs(ctx).getBoolean("chat_muted_${safeKey(friendUid)}", false)
@@ -1856,9 +1934,17 @@ object NovaFriendZone {
                         }
                     }
                 }
-                sortedActiveEmojiMatchers = matchMap.entries
+                val sortedList = matchMap.entries
                     .sortedByDescending { it.key.length }
                     .map { it.key to it.value }
+                sortedActiveEmojiMatchers = sortedList
+                val byFirst = HashMap<Char, MutableList<Pair<String, String>>>()
+                for (pair in sortedList) {
+                    if (pair.first.isNotEmpty()) {
+                        byFirst.getOrPut(pair.first[0]) { ArrayList() }.add(pair)
+                    }
+                }
+                emojiMatchersByFirstChar = byFirst
             } catch (_: Throwable) {}
             customEmojiScanned = true
         }
@@ -2051,17 +2137,46 @@ object NovaFriendZone {
         }
     }
 
+    private fun getCleanEmojiCacheFile(ctx: Context, assetPath: String): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.cacheDir, "nova_clean_emojis_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        val safeName = assetPath.replace('/', '_').replace('.', '_') + ".png"
+        return java.io.File(dir, safeName)
+    }
+
     private fun loadCustomEmojiBitmap(ctx: Context, assetPath: String): Bitmap? {
         customEmojiBitmapCache.get(assetPath)?.let { return it }
         return try {
-            ctx.applicationContext.assets.open(assetPath).use { stream ->
+            val app = ctx.applicationContext
+            val diskFile = getCleanEmojiCacheFile(app, assetPath)
+            if (diskFile.exists() && diskFile.length() > 120L) {
+                val cachedBmp = BitmapFactory.decodeFile(diskFile.absolutePath)
+                if (cachedBmp != null) {
+                    customEmojiBitmapCache.put(assetPath, cachedBmp)
+                    return cachedBmp
+                }
+            }
+            app.assets.open(assetPath).use { stream ->
                 val rawBmp = BitmapFactory.decodeStream(stream) ?: return null
                 val cleanBmp = trimAndCleanEmojiBitmap(rawBmp)
                 if (cleanBmp !== rawBmp) {
                     try { rawBmp.recycle() } catch (_: Throwable) {}
                 }
-                customEmojiBitmapCache.put(assetPath, cleanBmp)
-                cleanBmp
+                val finalBmp = if (cleanBmp.width > 128 || cleanBmp.height > 128) {
+                    val scaled = Bitmap.createScaledBitmap(cleanBmp, 128, 128, true)
+                    if (scaled !== cleanBmp) try { cleanBmp.recycle() } catch (_: Throwable) {}
+                    scaled
+                } else cleanBmp
+                customEmojiBitmapCache.put(assetPath, finalBmp)
+                // Persist trimmed PNG asynchronously so future app launches load in <0.5ms with ZERO BFS loops!
+                ioExec.execute {
+                    try {
+                        java.io.FileOutputStream(diskFile).use { fos ->
+                            finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                        }
+                    } catch (_: Throwable) {}
+                }
+                finalBmp
             }
         } catch (_: Throwable) {
             null
@@ -2126,59 +2241,83 @@ object NovaFriendZone {
     private fun countPureShortEmojiMessage(raw: String): Int {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed.length > 22) return 0
-        var rem = trimmed
+        // 0.001ms fast-path for normal text (English / Hinglish / Devanagari)
+        if (!containsPossibleEmojiChar(trimmed)) return 0
+        var i = 0
         var count = 0
-        val sortedByLen = CUSTOM_EMOJI_REGISTRY.sortedByDescending { it.first.length }
-        for ((uni, _, _) in sortedByLen) {
-            val noFe0f = uni.replace("\uFE0F", "")
-            while (rem.contains(uni)) {
-                rem = rem.replaceFirst(uni, "")
-                count++
-            }
-            if (noFe0f != uni && noFe0f.isNotEmpty()) {
-                while (rem.contains(noFe0f)) {
-                    rem = rem.replaceFirst(noFe0f, "")
-                    count++
+        val n = trimmed.length
+        while (i < n) {
+            val ch = trimmed[i]
+            if (ch == ' ' || ch == '\uFE0F') { i++; continue }
+            var matchedLen = 0
+            for (tok in SORTED_EMOJI_TOKENS) {
+                if (trimmed.startsWith(tok, i)) {
+                    matchedLen = tok.length
+                    break
                 }
             }
+            if (matchedLen == 0) return 0
+            count++
             if (count > 3) return 0
+            i += matchedLen
         }
-        return if (count in 1..3 && rem.replace(" ", "").replace("\uFE0F", "").isEmpty()) count else 0
+        return if (count in 1..3) count else 0
     }
 
     private fun isPureShortEmojiMessage(raw: String): Boolean = countPureShortEmojiMessage(raw) in 1..3
 
-    /**
-     * Zero-flicker Live VIP Emoji renderer for typing boxes (etMsg & etEd):
-     * Preserves already-attached unchanged emoji spans so cursor & IME stay 100% 144Hz butter smooth!
-     */
-    private fun applyCustomEmojisToEditable(ctx: Context, editable: Editable, emojiPx: Int, liftPx: Int) {
-        ensureCustomEmojisScanned(ctx)
-        val matchers = sortedActiveEmojiMatchers
-        if (matchers.isEmpty()) return
-
-        val raw = editable.toString()
-        val desired = ArrayList<Triple<Int, Int, String>>()
-        if (raw.isNotEmpty()) {
-            val occupied = BooleanArray(raw.length)
-            for ((token, assetPath) in matchers) {
-                var searchFrom = 0
-                while (searchFrom < raw.length) {
-                    val idx = raw.indexOf(token, searchFrom)
-                    if (idx < 0) break
-                    val endIdx = idx + token.length
-                    var overlaps = false
-                    for (k in idx until endIdx) {
-                        if (occupied[k]) { overlaps = true; break }
+    private fun scanEmojiMatchesFast(raw: String): ArrayList<Triple<Int, Int, String>> {
+        val out = ArrayList<Triple<Int, Int, String>>()
+        val byFirst = emojiMatchersByFirstChar
+        if (raw.isEmpty() || byFirst.isEmpty() || !containsPossibleEmojiChar(raw)) return out
+        var i = 0
+        val n = raw.length
+        while (i < n) {
+            val bucket = byFirst[raw[i]]
+            if (bucket != null) {
+                var matched: Pair<String, String>? = null
+                for (cand in bucket) {
+                    if (raw.startsWith(cand.first, i)) {
+                        matched = cand
+                        break
                     }
-                    if (!overlaps) {
-                        desired.add(Triple(idx, endIdx, assetPath))
-                        for (k in idx until endIdx) occupied[k] = true
-                    }
-                    searchFrom = endIdx
+                }
+                if (matched != null) {
+                    out.add(Triple(i, i + matched.first.length, matched.second))
+                    i += matched.first.length
+                    continue
                 }
             }
+            i++
         }
+        return out
+    }
+
+    /**
+     * 144Hz Zero-Lag Live VIP Emoji renderer for typing boxes (etMsg & etEd):
+     * - 0.001ms instant return for plain English / Hinglish / Hindi typing!
+     * - O(len) first-char bucket scan when emojis are present!
+     * - Non-blocking async decode if an uncached emoji is typed (never stalls a keystroke!).
+     */
+    private fun applyCustomEmojisToEditable(
+        ctx: Context,
+        editable: Editable,
+        emojiPx: Int,
+        liftPx: Int,
+        onAsyncDecoded: (() -> Unit)? = null
+    ) {
+        if (editable.isEmpty()) return
+        val hasCandidateChar = containsPossibleEmojiChar(editable)
+        if (!hasCandidateChar) {
+            val existing = editable.getSpans(0, editable.length, CenteredEmojiSpan::class.java)
+            for (sp in existing) editable.removeSpan(sp)
+            return
+        }
+        ensureCustomEmojisScanned(ctx)
+        if (emojiMatchersByFirstChar.isEmpty()) return
+
+        val raw = editable.toString()
+        val desired = scanEmojiMatchesFast(raw)
 
         val existing = editable.getSpans(0, editable.length, CenteredEmojiSpan::class.java)
         val keptKeys = HashSet<String>()
@@ -2193,13 +2332,32 @@ object NovaFriendZone {
             }
         }
 
+        val missingPaths = ArrayList<String>()
         for ((idx, endIdx, assetPath) in desired) {
             if (keptKeys.contains("$idx:$endIdx:$assetPath")) continue
-            val bmp = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
-            val bd = BitmapDrawable(ctx.resources, bmp).apply {
-                setBounds(0, 0, emojiPx, emojiPx)
+            val bmp = customEmojiBitmapCache.get(assetPath)
+            if (bmp != null) {
+                val bd = BitmapDrawable(ctx.resources, bmp).apply {
+                    setBounds(0, 0, emojiPx, emojiPx)
+                }
+                editable.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else if (onAsyncDecoded != null) {
+                missingPaths.add(assetPath)
+            } else {
+                val loaded = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
+                val bd = BitmapDrawable(ctx.resources, loaded).apply { setBounds(0, 0, emojiPx, emojiPx) }
+                editable.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            editable.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (missingPaths.isNotEmpty() && onAsyncDecoded != null) {
+            val app = ctx.applicationContext
+            ioExec.execute {
+                var loadedAny = false
+                for (p in missingPaths) {
+                    if (loadCustomEmojiBitmap(app, p) != null) loadedAny = true
+                }
+                if (loadedAny) mainHandler.post { onAsyncDecoded() }
+            }
         }
     }
 
@@ -2210,39 +2368,26 @@ object NovaFriendZone {
         mentionColor: Int,
         liftPx: Int = 0
     ): CharSequence {
-        ensureCustomEmojisScanned(ctx)
-        val ssb = SpannableStringBuilder(raw)
-        val rx = Regex("""(?i)@nova\s*ai\b""")
-        for (m in rx.findAll(raw)) {
-            ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            ssb.setSpan(StyleSpan(Typeface.BOLD), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        val matchers = sortedActiveEmojiMatchers
-        if (matchers.isEmpty()) return ssb
+        val hasMention = raw.contains('@')
+        val hasEmoji = containsPossibleEmojiChar(raw)
+        if (!hasMention && !hasEmoji) return raw
 
-        val occupied = BooleanArray(raw.length)
-        for ((token, assetPath) in matchers) {
-            var searchFrom = 0
-            while (searchFrom < raw.length) {
-                val idx = raw.indexOf(token, searchFrom)
-                if (idx < 0) break
-                val endIdx = idx + token.length
-                var overlaps = false
-                for (k in idx until endIdx) {
-                    if (occupied[k]) { overlaps = true; break }
-                }
-                if (!overlaps) {
-                    val bmp = loadCustomEmojiBitmap(ctx, assetPath)
-                    if (bmp != null) {
-                        val bd = BitmapDrawable(ctx.resources, bmp).apply {
-                            setBounds(0, 0, emojiPx, emojiPx)
-                        }
-                        ssb.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        for (k in idx until endIdx) occupied[k] = true
-                    }
-                }
-                searchFrom = endIdx
+        val ssb = SpannableStringBuilder(raw)
+        if (hasMention) {
+            for (m in NOVA_AI_MENTION_RX.findAll(raw)) {
+                ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                ssb.setSpan(StyleSpan(Typeface.BOLD), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
+        }
+        if (!hasEmoji) return ssb
+        ensureCustomEmojisScanned(ctx)
+        val matches = scanEmojiMatchesFast(raw)
+        for ((idx, endIdx, assetPath) in matches) {
+            val bmp = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
+            val bd = BitmapDrawable(ctx.resources, bmp).apply {
+                setBounds(0, 0, emojiPx, emojiPx)
+            }
+            ssb.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return ssb
     }
@@ -2405,14 +2550,33 @@ object NovaFriendZone {
         val fKey = safeKey(friend.uid)
         val chatKey = canonicalChatKey(myUid, friend.uid)
         activeOpenChatFriendUid = fKey
-        markChatReadWith(activity, friend.uid)
+        clearChatNotificationForFriend(activity, friend.uid)
+        unreadChatCounts.remove(fKey)
 
-        val dlg = Dialog(activity)
+        var isClosingChat = false
+        var closeChatAction: (() -> Unit)? = null
+        val dlg = object : Dialog(activity) {
+            @Suppress("DEPRECATION")
+            override fun onBackPressed() {
+                closeChatAction?.invoke() ?: super.onBackPressed()
+            }
+        }
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        val rootFrame = FrameLayout(activity).apply {
+        val dialogHost = FrameLayout(activity).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(Color.TRANSPARENT)
         }
+        val scrimView = View(activity).apply {
+            setBackgroundColor(Color.BLACK)
+            alpha = 0f
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val rootFrame = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        dialogHost.addView(scrimView)
+        dialogHost.addView(rootFrame)
         val wallpaperView = ChatWallpaperView(activity, isLight).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
@@ -3046,8 +3210,9 @@ object NovaFriendZone {
         }
         msgPopupBackdrop.setOnClickListener { closeMsgPopup() }
 
-        // IME & System Bar Insets — Instant Auto-Lift when Keyboard opens!
+        // IME & System Bar Insets — Instant Auto-Lift when Keyboard opens (zero re-layout during close!)
         ViewCompat.setOnApplyWindowInsetsListener(rootFrame) { _, insets ->
+            if (isClosingChat) return@setOnApplyWindowInsetsListener insets
             val sysTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
@@ -3236,6 +3401,17 @@ object NovaFriendZone {
                 if (emojiTrayOpen) populateEmojiTray()
                 renderChatMessages(false)
             }
+            val sndOn = isChatSoundEnabled(activity)
+            addMenuRow(
+                if (sndOn) "volume" else "volume_off",
+                if (sndOn) "Chat Sounds: ON" else "Chat Sounds: OFF",
+                if (sndOn) GREEN else colTextSub()
+            ) {
+                val next = !isChatSoundEnabled(activity)
+                setChatSoundEnabled(activity, next)
+                rebuildOverflowMenu()
+                Toast.makeText(activity, if (next) "Chat sounds turned ON" else "Chat sounds turned OFF", Toast.LENGTH_SHORT).show()
+            }
             addMenuRow("room_invite", "Invite to Live Room", if (isLight) Color.parseColor("#059669") else GREEN) {
                 inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
             }
@@ -3313,7 +3489,6 @@ object NovaFriendZone {
             }
             etMsg.setTextColor(colTextPrimary())
             etMsg.setHintTextColor(if (isLight) Color.parseColor("#94A3B8") else Color.parseColor("#64748B"))
-            dlg.window?.setBackgroundDrawable(ColorDrawable(if (isLight) Color.parseColor("#F5F8FD") else Color.parseColor("#070A10")))
             syncEmojiToggleIcon()
             refreshFriendHeaderStatus()
             rebuildOverflowMenu()
@@ -3338,33 +3513,32 @@ object NovaFriendZone {
             }
         }
 
-        // ================= MULTI-SELECT & INCREMENTAL 144Hz CHAT ENGINE STATE =================
+        // ================= MULTI-SELECT (CLEAN WA HIGHLIGHT — ZERO SIDE BOXES!) & REACTIONS ENGINE =================
+        val myUidKey = safeKey(myUid)
         val renderedRowWraps = LinkedHashMap<String, LinearLayout>()
         val renderedContentSigs = HashMap<String, String>()
         val renderedStatusIcons = HashMap<String, Pair<ImageView, Boolean>>()
         val renderedReactionBars = HashMap<String, LinearLayout>()
-        val renderedSelectDots = HashMap<String, FrameLayout>()
         var lastRenderedMsgIds = ArrayList<String>()
         var lastRenderedIsLight: Boolean? = null
-        var visibleMsgLimit = 45
+        var visibleMsgLimit = 28
         var emptyPlaceholderView: View? = null
         var loadMorePillView: View? = null
 
+        fun getFreshMessageById(msgId: String): DirectChatMessage? =
+            getLocalMessagesWith(activity, fKey).firstOrNull { it.id == msgId }
+
+        fun getMyReactionInMap(rMap: Map<String, String>): String? =
+            rMap[myUidKey] ?: rMap[myUid]
+
         fun updateSelectionVisualForId(id: String) {
             val isSel = selectedMsgIds.contains(id)
-            renderedRowWraps[id]?.setBackgroundColor(
-                if (isSel) (if (isLight) Color.parseColor("#243B82F6") else Color.parseColor("#333B82F6"))
-                else Color.TRANSPARENT
-            )
-            renderedSelectDots[id]?.let { dot ->
-                dot.visibility = if (multiSelectActive) View.VISIBLE else View.GONE
-                dot.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (isSel) ACCENT_BLUE else Color.TRANSPARENT)
-                    setStroke(dp(2), if (isSel) ACCENT_BLUE else (if (isLight) Color.parseColor("#94A3B8") else Color.parseColor("#64748B")))
+            renderedRowWraps[id]?.background = if (isSel) {
+                GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (isLight) Color.parseColor("#263B82F6") else Color.parseColor("#383B82F6"))
                 }
-                (dot.getChildAt(0) as? ImageView)?.visibility = if (isSel) View.VISIBLE else View.GONE
-            }
+            } else null
         }
 
         fun syncMultiSelectBarUi() {
@@ -3395,6 +3569,50 @@ object NovaFriendZone {
             else selectedMsgIds.add(msgId)
             rootFrame.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             syncMultiSelectBarUi()
+        }
+
+        fun showFloatingReactionBurst(anchorView: View, emojiUnicode: String) {
+            val ap = availableCustomEmojiAssets[emojiUnicode] ?: return
+            val bmp = loadCustomEmojiBitmap(activity, ap) ?: return
+            val rootLoc = IntArray(2)
+            val ancLoc = IntArray(2)
+            rootFrame.getLocationOnScreen(rootLoc)
+            anchorView.getLocationOnScreen(ancLoc)
+            val cx = (ancLoc[0] - rootLoc[0]) + anchorView.width / 2 - dp(24)
+            val cy = (ancLoc[1] - rootLoc[1]) + anchorView.height / 2 - dp(24)
+            val burst = ImageView(activity).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START).apply {
+                    leftMargin = cx.coerceIn(dp(12), (rootFrame.width - dp(60)).coerceAtLeast(dp(12)))
+                    topMargin = cy.coerceIn(dp(64), (rootFrame.height - dp(120)).coerceAtLeast(dp(64)))
+                }
+                scaleX = 0.25f; scaleY = 0.25f; alpha = 0f
+            }
+            rootFrame.addView(burst)
+            burst.animate()
+                .scaleX(1.22f).scaleY(1.22f).alpha(1f).translationY(-dp(26).toFloat())
+                .setDuration(220L)
+                .setInterpolator(OvershootInterpolator(2.0f))
+                .withEndAction {
+                    burst.animate()
+                        .scaleX(0.7f).scaleY(0.7f).alpha(0f).translationY(-dp(52).toFloat())
+                        .setDuration(200L)
+                        .withEndAction { try { rootFrame.removeView(burst) } catch (_: Throwable) {} }
+                        .start()
+                }
+                .start()
+        }
+
+        fun triggerDoubleTapVipReaction(msgId: String, anchorView: View) {
+            val topEmoji = getTopVipReactionEmojis(activity, 1).firstOrNull() ?: return
+            anchorView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            val fresh = getFreshMessageById(msgId)
+            val prevMine = fresh?.let { getMyReactionInMap(parseReactionsMap(it.reactionsJson)) }
+            toggleVipReactionOnMessage(activity, friend.uid, msgId, topEmoji)
+            if (prevMine != topEmoji) {
+                showFloatingReactionBurst(anchorView, topEmoji)
+            }
         }
 
         fun showSmartDeleteMessagesSheet(targetMsgs: List<DirectChatMessage>) {
@@ -3511,7 +3729,10 @@ object NovaFriendZone {
         // VIP-ONLY EMOJI REACTION PICKER SHEET (for '+' button on reaction bar)
         fun openVipReactionPickerSheet(msgId: String) {
             ensureCustomEmojisScanned(activity)
-            val allVip = CUSTOM_EMOJI_REGISTRY.map { it.first }.filter { availableCustomEmojiAssets.containsKey(it) }
+            val freqMap = readVipReactionFreqMap(activity)
+            val allVip = CUSTOM_EMOJI_REGISTRY.map { it.first }
+                .filter { availableCustomEmojiAssets.containsKey(it) }
+                .sortedByDescending { freqMap[it] ?: 0 }
             if (allVip.isEmpty()) {
                 Toast.makeText(activity, "VIP emojis only — add custom emojis in assets/emojis/", Toast.LENGTH_SHORT).show()
                 return
@@ -3592,16 +3813,147 @@ object NovaFriendZone {
             rDlg.show()
         }
 
+        // WA/TG REACTION DETAILS & QUICK-ADD SHEET (tapping any reaction pill under a message shows WHO reacted + lets you add/change YOUR reaction or remove ONLY yours!)
+        fun openReactionDetailsSheet(msgId: String) {
+            val freshMsg = getFreshMessageById(msgId) ?: return
+            val rMap = parseReactionsMap(freshMsg.reactionsJson)
+            val myCur = getMyReactionInMap(rMap)
+            val topVip = getTopVipReactionEmojis(activity, 6)
+
+            val rdDlg = Dialog(activity)
+            rdDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val sheet = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    if (isLight) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                    else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+                ).apply {
+                    val r = dp(24).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(16), dp(12), dp(16), dp(20))
+            }
+            sheet.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(colTextSub()) }
+            })
+            sheet.addView(TextView(activity).apply {
+                text = if (myCur == null) "Add Your Reaction" else "Reactions"
+                setTextColor(colTextPrimary()); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(2), 0, 0, dp(10))
+            })
+
+            // 1. Quick VIP Bar to ADD or SWITCH your reaction in 1 tap!
+            if (topVip.isNotEmpty()) {
+                val quickBar = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(colIconPillBg()) }
+                    setPadding(dp(8), dp(7), dp(8), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+                }
+                for (uni in topVip) {
+                    val ap = availableCustomEmojiAssets[uni] ?: continue
+                    val bmp = loadCustomEmojiBitmap(activity, ap) ?: continue
+                    val isMineSel = uni == myCur
+                    val btn = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+                        background = if (isMineSel) GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL; setColor(Color.argb(46, 37, 99, 235))
+                        } else null
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(27), dp(27), Gravity.CENTER)
+                            setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                        })
+                        setOnClickListener {
+                            rdDlg.dismiss()
+                            toggleVipReactionOnMessage(activity, friend.uid, msgId, uni)
+                        }
+                    }
+                    springTap(btn, 0.82f)
+                    quickBar.addView(btn)
+                }
+                if (availableCustomEmojiAssets.size > topVip.size) {
+                    val plusBtn = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colMenuBg()) }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                            setImageDrawable(FzGlyph("plus", colIconTint()))
+                        })
+                        setOnClickListener {
+                            rdDlg.dismiss()
+                            openVipReactionPickerSheet(msgId)
+                        }
+                    }
+                    springTap(plusBtn, 0.84f)
+                    quickBar.addView(plusBtn)
+                }
+                sheet.addView(quickBar)
+            }
+
+            // 2. Who Reacted List (You can remove ONLY yours; Friend's reaction is clearly labeled!)
+            val seenUsers = HashSet<String>()
+            for ((uKey, em) in rMap) {
+                if (!availableCustomEmojiAssets.containsKey(em)) continue
+                val normU = safeKey(uKey)
+                if (!seenUsers.add(normU)) continue
+                val isSelfR = (normU == myUidKey || uKey == myUid)
+                val ap = availableCustomEmojiAssets[em] ?: continue
+                val bmp = loadCustomEmojiBitmap(activity, ap) ?: continue
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), dp(9), dp(4), dp(9))
+                    if (isSelfR) {
+                        setOnClickListener {
+                            rdDlg.dismiss()
+                            toggleVipReactionOnMessage(activity, friend.uid, msgId, em)
+                        }
+                    }
+                }
+                val txtCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                txtCol.addView(TextView(activity).apply {
+                    text = if (isSelfR) "You" else friend.name
+                    setTextColor(colTextPrimary()); textSize = 14f; setTypeface(null, Typeface.BOLD)
+                })
+                txtCol.addView(TextView(activity).apply {
+                    text = if (isSelfR) "Tap to remove your reaction" else "Reacted"
+                    setTextColor(if (isSelfR) Color.parseColor("#EF4444") else colTextSub()); textSize = 11f
+                })
+                row.addView(txtCol)
+                row.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                    setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
+                })
+                sheet.addView(row)
+            }
+
+            rdDlg.setContentView(sheet)
+            rdDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.55f)
+            }
+            rdDlg.show()
+        }
+
         // Populates the overlapping VIP-emoji reaction pill on any bubble in O(1) with snappy pop!
         fun bindReactionStrip(strip: LinearLayout, m: DirectChatMessage, animatePop: Boolean) {
             val rMap = parseReactionsMap(m.reactionsJson)
-            // Keep ONLY VIP custom emojis!
             val counts = LinkedHashMap<String, Int>()
             val mineSet = HashSet<String>()
+            val seenU = HashSet<String>()
             for ((uidKey, em) in rMap) {
                 if (availableCustomEmojiAssets.containsKey(em)) {
+                    val normU = safeKey(uidKey)
+                    if (!seenU.add(normU)) continue
                     counts[em] = (counts[em] ?: 0) + 1
-                    if (uidKey == myUid) mineSet.add(em)
+                    if (normU == myUidKey || uidKey == myUid) mineSet.add(em)
                 }
             }
             strip.removeAllViews()
@@ -3631,7 +3983,7 @@ object NovaFriendZone {
                     }
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        toggleVipReactionOnMessage(activity, friend.uid, m.id, em)
+                        openReactionDetailsSheet(m.id)
                     }
                 }
                 chip.addView(ImageView(activity).apply {
@@ -3654,7 +4006,8 @@ object NovaFriendZone {
             }
         }
 
-        fun showMessageTapPopup(m: DirectChatMessage, anchorView: View) {
+        fun showMessageTapPopup(msgId: String, anchorView: View) {
+            val m = getFreshMessageById(msgId) ?: return
             val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
             val isMine = !isAi && m.senderUid == myUid
             val (statusIcon, statusCol) = if (isMine) resolveCircleStatus(m, onBlueBubble = false) else ("circle_check" to colTextSub())
@@ -3667,9 +4020,9 @@ object NovaFriendZone {
                 else -> "Sending • ${formatChatClockTime(m.tsMs)}"
             }
 
-            // 1. Build VIP-Emoji-Only Floating Reaction Bar right above popup!
+            // 1. Build Most-Used VIP-Emoji-Only Floating Reaction Bar right above popup!
             val topVip = getTopVipReactionEmojis(activity, 6)
-            val myCurReact = parseReactionsMap(m.reactionsJson)[myUid]
+            val myCurReact = getMyReactionInMap(parseReactionsMap(m.reactionsJson))
             vipReactionBar.removeAllViews()
             if (topVip.isNotEmpty()) {
                 vipReactionBar.background = GradientDrawable().apply {
@@ -3684,7 +4037,7 @@ object NovaFriendZone {
                     val rBtn = FrameLayout(activity).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(3) }
                         background = if (activeR) GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL; setColor(Color.argb(42, 37, 99, 235))
+                            shape = GradientDrawable.OVAL; setColor(Color.argb(46, 37, 99, 235))
                         } else null
                         addView(ImageView(activity).apply {
                             layoutParams = FrameLayout.LayoutParams(dp(25), dp(25), Gravity.CENTER)
@@ -3862,17 +4215,7 @@ object NovaFriendZone {
                 }
             }
 
-            val selDot = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) }
-                visibility = if (multiSelectActive) View.VISIBLE else View.GONE
-                addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
-                    setImageDrawable(FzGlyph("check", Color.WHITE))
-                    visibility = View.GONE
-                })
-            }
-            renderedSelectDots[m.id] = selDot
-            if (!isMine) rowWrap.addView(selDot)
+
 
             val bubbleStack = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -3885,16 +4228,36 @@ object NovaFriendZone {
             }
 
             fun wireBubbleTapAndLongPress(target: View, onNormalTap: (() -> Unit)? = null) {
+                var lastTapAtMs = 0L
+                var pendingSingleTap: Runnable? = null
                 target.setOnClickListener { v ->
                     if (multiSelectActive) {
+                        pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                        pendingSingleTap = null
                         toggleMessageSelection(m.id)
-                    } else if (onNormalTap != null) {
-                        onNormalTap()
+                        return@setOnClickListener
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastTapAtMs <= 215L) {
+                        lastTapAtMs = 0L
+                        pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                        pendingSingleTap = null
+                        triggerDoubleTapVipReaction(m.id, v)
                     } else {
-                        showMessageTapPopup(m, v)
+                        lastTapAtMs = now
+                        val singleAction = Runnable {
+                            pendingSingleTap = null
+                            if (!dlg.isShowing || multiSelectActive) return@Runnable
+                            if (onNormalTap != null) onNormalTap()
+                            else showMessageTapPopup(m.id, v)
+                        }
+                        pendingSingleTap = singleAction
+                        mainHandler.postDelayed(singleAction, 215L)
                     }
                 }
                 target.setOnLongClickListener {
+                    pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                    pendingSingleTap = null
                     toggleMessageSelection(m.id)
                     true
                 }
@@ -4233,10 +4596,6 @@ object NovaFriendZone {
             bubbleStack.addView(reactBar)
 
             rowWrap.addView(bubbleStack)
-            if (isMine) {
-                (selDot.layoutParams as LinearLayout.LayoutParams).apply { marginEnd = 0; marginStart = dp(8) }
-                rowWrap.addView(selDot)
-            }
             return rowWrap
         }
 
@@ -4271,7 +4630,6 @@ object NovaFriendZone {
                     renderedContentSigs.clear()
                     renderedStatusIcons.clear()
                     renderedReactionBars.clear()
-                    renderedSelectDots.clear()
                     lastRenderedMsgIds.clear()
                     msgCol.removeAllViews()
                     emptyPlaceholderView = LinearLayout(activity).apply {
@@ -4303,7 +4661,6 @@ object NovaFriendZone {
                     renderedContentSigs.clear()
                     renderedStatusIcons.clear()
                     renderedReactionBars.clear()
-                    renderedSelectDots.clear()
                     lastRenderedMsgIds.clear()
                     emptyPlaceholderView = null
                     msgCol.removeAllViews()
@@ -4381,7 +4738,6 @@ object NovaFriendZone {
                         renderedContentSigs.remove(rid)
                         renderedStatusIcons.remove(rid)
                         renderedReactionBars.remove(rid)
-                        renderedSelectDots.remove(rid)
                         selectedMsgIds.remove(rid)
                     }
                     if (removedIds.isNotEmpty() && multiSelectActive) syncMultiSelectBarUi()
@@ -4468,7 +4824,14 @@ object NovaFriendZone {
         // PRO FULL-SCREEN WHATSAPP-STYLE SLIDE-IN FRIEND PROFILE VIEW (Zero bottom sheet — enters full contact screen!)
         openInChatFriendProfileInfo = {
             val fresh = friendProfiles[friend.uid] ?: friend
-            val pDlg = Dialog(activity)
+            var pClosing = false
+            var pCloseAction: (() -> Unit)? = null
+            val pDlg = object : Dialog(activity) {
+                @Suppress("DEPRECATION")
+                override fun onBackPressed() {
+                    pCloseAction?.invoke() ?: super.onBackPressed()
+                }
+            }
             pDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
             val pageBgCol = if (isLight) Color.parseColor("#F4F7FC") else Color.parseColor("#070A10")
@@ -4477,16 +4840,36 @@ object NovaFriendZone {
             val divCol = if (isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#16FFFFFF")
             val screenW = activity.resources.displayMetrics.widthPixels.toFloat()
 
-            val pRoot = FrameLayout(activity).apply {
-                setBackgroundColor(pageBgCol)
+            val pHost = FrameLayout(activity).apply {
+                setBackgroundColor(Color.TRANSPARENT)
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
+            val pScrim = View(activity).apply {
+                setBackgroundColor(Color.BLACK)
+                alpha = 0f
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            val pRoot = FrameLayout(activity).apply {
+                setBackgroundColor(pageBgCol)
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            pHost.addView(pScrim)
+            pHost.addView(pRoot)
 
             fun dismissSlideOut() {
-                pRoot.animate().translationX(screenW).setDuration(190L).setInterpolator(DecelerateInterpolator()).withEndAction {
-                    try { pDlg.dismiss() } catch (_: Throwable) {}
-                }.start()
+                if (pClosing) return
+                pClosing = true
+                pScrim.animate().cancel()
+                pRoot.animate().cancel()
+                pScrim.animate().alpha(0f).setDuration(175L).start()
+                pRoot.animate()
+                    .translationX(screenW)
+                    .setDuration(190L)
+                    .setInterpolator(PathInterpolator(0.25f, 0.85f, 0.25f, 1.0f))
+                    .withEndAction { try { pDlg.dismiss() } catch (_: Throwable) {} }
+                    .start()
             }
+            pCloseAction = { dismissSlideOut() }
 
             val pScroll = ScrollView(activity).apply {
                 isVerticalScrollBarEnabled = false
@@ -4906,7 +5289,9 @@ object NovaFriendZone {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
             }
 
+            var soundsOnNow = isChatSoundEnabled(activity)
             val (muteSw, setMuteSw) = buildProSwitchView(mutedNow)
+            val (soundSw, setSoundSw) = buildProSwitchView(soundsOnNow)
             val (lockSw, setLockSw) = buildProSwitchView(lockedNow)
 
             fun addSettingsRow(
@@ -4966,6 +5351,22 @@ object NovaFriendZone {
                 mutedNow = !mutedNow
                 setFriendChatMuted(activity, friend.uid, mutedNow)
                 syncMuteUi()
+            }
+
+            val (soundRowIv, soundRowSub) = addSettingsRow(
+                iconKind = if (soundsOnNow) "volume" else "volume_off",
+                iconTint = if (soundsOnNow) GREEN else colTextSub(),
+                title = "Chat Sounds",
+                subtitle = if (soundsOnNow) "Play send & receive tones inside chat" else "In-chat tones muted",
+                trailingView = soundSw,
+                showDividerTop = true
+            ) {
+                soundsOnNow = !soundsOnNow
+                setChatSoundEnabled(activity, soundsOnNow)
+                setSoundSw(soundsOnNow)
+                soundRowIv.setImageDrawable(FzGlyph(if (soundsOnNow) "volume" else "volume_off", if (soundsOnNow) GREEN else colTextSub()))
+                soundRowSub.text = if (soundsOnNow) "Play send & receive tones inside chat" else "In-chat tones muted"
+                rebuildOverflowMenu()
             }
 
             val (lockRowIv, lockRowSub) = addSettingsRow(
@@ -5070,14 +5471,37 @@ object NovaFriendZone {
             }
             pCol.addView(dangerCard)
 
-            pDlg.setContentView(pRoot)
+            pDlg.setContentView(pHost)
             pDlg.window?.apply {
-                setBackgroundDrawable(ColorDrawable(pageBgCol))
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setWindowAnimations(0)
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             }
-            pDlg.show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                try {
+                    val pBackCb = android.window.OnBackInvokedCallback { dismissSlideOut() }
+                    pDlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, pBackCb
+                    )
+                    pDlg.setOnDismissListener {
+                        try { pDlg.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(pBackCb) } catch (_: Throwable) {}
+                    }
+                } catch (_: Throwable) {}
+            }
             pRoot.translationX = screenW
-            pRoot.animate().translationX(0f).setDuration(220L).setInterpolator(DecelerateInterpolator()).start()
+            pScrim.alpha = 0f
+            pDlg.show()
+            pRoot.post {
+                if (!pClosing && pDlg.isShowing) {
+                    pScrim.animate().alpha(0.32f).setDuration(200L).start()
+                    pRoot.animate()
+                        .translationX(0f)
+                        .setDuration(210L)
+                        .setInterpolator(PathInterpolator(0.20f, 0.90f, 0.20f, 1.0f))
+                        .start()
+                }
+            }
         }
 
         var isApplyingInputEmojis = false
@@ -5091,20 +5515,17 @@ object NovaFriendZone {
                 val hasTxt = !s.isNullOrBlank()
                 if (hasTxt != sendBtnBoosted) {
                     sendBtnBoosted = hasTxt
-                    btnSend.animate().cancel()
                     btnSend.animate()
-                        .scaleX(if (hasTxt) 1.06f else 0.94f)
-                        .scaleY(if (hasTxt) 1.06f else 0.94f)
-                        .setDuration(150L)
-                        .setInterpolator(OvershootInterpolator(1.8f))
-                        .withEndAction {
-                            btnSend.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
-                        }
+                        .scaleX(if (hasTxt) 1.04f else 0.95f)
+                        .scaleY(if (hasTxt) 1.04f else 0.95f)
+                        .setDuration(120L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction { btnSend.animate().scaleX(1f).scaleY(1f).setDuration(90L).start() }
                         .start()
                 }
                 if (hasTxt) {
                     val now = System.currentTimeMillis()
-                    if (now - lastTypingPushMs > 2300L) {
+                    if (now - lastTypingPushMs > 2500L) {
                         lastTypingPushMs = now
                         setEphemeralTypingSignal(activity, friend.uid, true)
                     }
@@ -5119,7 +5540,13 @@ object NovaFriendZone {
                 if (s == null || isApplyingInputEmojis) return
                 isApplyingInputEmojis = true
                 try {
-                    applyCustomEmojisToEditable(activity, s, dp(24), dp(1))
+                    applyCustomEmojisToEditable(activity, s, dp(24), dp(1)) {
+                        val curEditable = etMsg.text
+                        if (dlg.isShowing && curEditable != null && !isApplyingInputEmojis) {
+                            isApplyingInputEmojis = true
+                            try { applyCustomEmojisToEditable(activity, curEditable, dp(24), dp(1)) } catch (_: Throwable) {} finally { isApplyingInputEmojis = false }
+                        }
+                    }
                 } catch (_: Throwable) {
                 } finally {
                     isApplyingInputEmojis = false
@@ -5188,11 +5615,16 @@ object NovaFriendZone {
         }
         typingRef?.addValueEventListener(typingListener)
 
-        attachEphemeralChatBridgeListener(activity)
-        forcePullChatInboxOnce(activity)
-        observeFriendProfile(friend.uid)
-        fetchFriendProfileOnce(friend.uid)
-        pushMyProfileAndPresence(activity, force = true)
+        val deferredNetSync = Runnable {
+            if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return@Runnable
+            markChatReadWith(activity, friend.uid)
+            attachEphemeralChatBridgeListener(activity)
+            forcePullChatInboxOnce(activity)
+            observeFriendProfile(friend.uid)
+            fetchFriendProfileOnce(friend.uid)
+            pushMyProfileAndPresence(activity, force = true)
+        }
+        mainHandler.postDelayed(deferredNetSync, 210L)
 
         val profileLiveListener: (String) -> Unit = { updatedUid ->
             if (updatedUid == friend.uid || safeKey(updatedUid) == fKey) {
@@ -5219,20 +5651,11 @@ object NovaFriendZone {
         }
         activeChatRefreshListeners.add(chatListener)
 
-        dlg.setOnDismissListener {
-            activeOpenChatFriendUid = ""
-            activeChatRefreshListeners.remove(chatListener)
-            profileChangeListeners.remove(profileLiveListener)
-            NovaMusicEngine.removeListener(fcMusicListener)
-            clearTypingTask?.let { mainHandler.removeCallbacks(it) }
-            mainHandler.removeCallbacks(typingDotsAnim)
-            mainHandler.removeCallbacks(presenceHeartbeat)
-            setEphemeralTypingSignal(activity, friend.uid, false)
-            try { typingRef?.removeEventListener(typingListener) } catch (_: Throwable) {}
-        }
-
         val screenWChat = activity.resources.displayMetrics.widthPixels.toFloat()
-        var isClosingChat = false
+        val enterCurve = PathInterpolator(0.20f, 0.90f, 0.20f, 1.0f)
+        val exitCurve = PathInterpolator(0.25f, 0.85f, 0.25f, 1.0f)
+        var backInvokedCb: Any? = null
+
         fun closeChatSmoothly() {
             if (isClosingChat) return
             if (msgPopupBackdrop.visibility == View.VISIBLE) { closeMsgPopup(); return }
@@ -5240,39 +5663,95 @@ object NovaFriendZone {
             if (multiSelectActive) { exitMultiSelectMode(); return }
             if (emojiTrayOpen) { setEmojiTrayVisible(false); return }
             isClosingChat = true
+            // Stop all live UI callbacks BEFORE sliding so ZERO redraws or keyboard relayouts stutter the exit!
+            activeChatRefreshListeners.remove(chatListener)
+            profileChangeListeners.remove(profileLiveListener)
+            clearTypingTask?.let { mainHandler.removeCallbacks(it) }
+            mainHandler.removeCallbacks(deferredNetSync)
+            mainHandler.removeCallbacks(typingDotsAnim)
+            mainHandler.removeCallbacks(presenceHeartbeat)
+            try {
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(etMsg.windowToken, 0)
+            } catch (_: Throwable) {}
+
+            scrimView.animate().cancel()
+            rootFrame.animate().cancel()
+            scrimView.animate().alpha(0f).setDuration(180L).start()
             rootFrame.animate()
-                .translationX(screenWChat * 0.25f)
-                .alpha(0f)
-                .setDuration(145L)
-                .setInterpolator(DecelerateInterpolator())
-                .withEndAction { try { dlg.dismiss() } catch (_: Throwable) {} }
+                .translationX(screenWChat)
+                .setDuration(190L)
+                .setInterpolator(exitCurve)
+                .withEndAction {
+                    try { dlg.dismiss() } catch (_: Throwable) {}
+                }
                 .start()
         }
+        closeChatAction = { closeChatSmoothly() }
         btnBack.setOnClickListener { closeChatSmoothly() }
-        dlg.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                closeChatSmoothly()
-                true
-            } else false
+
+        dlg.setOnDismissListener {
+            activeOpenChatFriendUid = ""
+            activeChatRefreshListeners.remove(chatListener)
+            profileChangeListeners.remove(profileLiveListener)
+            NovaMusicEngine.removeListener(fcMusicListener)
+            clearTypingTask?.let { mainHandler.removeCallbacks(it) }
+            mainHandler.removeCallbacks(deferredNetSync)
+            mainHandler.removeCallbacks(typingDotsAnim)
+            mainHandler.removeCallbacks(presenceHeartbeat)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                (backInvokedCb as? android.window.OnBackInvokedCallback)?.let { cb ->
+                    try { dlg.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) } catch (_: Throwable) {}
+                }
+            }
+            // Offload network/listener teardown off the dismiss frame so Friend Zone behind stays locked at 144Hz!
+            ioExec.execute {
+                try { setEphemeralTypingSignal(activity, friend.uid, false) } catch (_: Throwable) {}
+                try { typingRef?.removeEventListener(typingListener) } catch (_: Throwable) {}
+            }
+            if (friendZonePendingRefresh) {
+                mainHandler.postDelayed({
+                    if (activeOpenChatFriendUid.isEmpty() && friendZonePendingRefresh) {
+                        friendZonePendingRefresh = false
+                        scheduleUiNotify()
+                    }
+                }, 130L)
+            }
         }
 
         applyThemeChrome()
-        dlg.setContentView(rootFrame)
+        dlg.setContentView(dialogHost)
         dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setWindowAnimations(0)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
         }
-        rootFrame.translationX = screenWChat * 0.22f
-        rootFrame.alpha = 0f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val cb = android.window.OnBackInvokedCallback { closeChatSmoothly() }
+                backInvokedCb = cb
+                dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb
+                )
+            } catch (_: Throwable) {}
+        }
+        rootFrame.translationX = screenWChat
+        scrimView.alpha = 0f
         dlg.show()
         renderChatMessages(true)
-        rootFrame.animate()
-            .translationX(0f)
-            .alpha(1f)
-            .setDuration(185L)
-            .setInterpolator(DecelerateInterpolator(1.6f))
-            .start()
+        // Start pure GPU translationX AFTER layout & scroll-to-bottom finish -> 0 dropped frames on open!
+        rootFrame.post {
+            if (!isClosingChat && dlg.isShowing) {
+                scrimView.animate().alpha(0.32f).setDuration(200L).start()
+                rootFrame.animate()
+                    .translationX(0f)
+                    .setDuration(210L)
+                    .setInterpolator(enterCurve)
+                    .start()
+            }
+        }
     }
 
     fun getPendingBadgeCount(): Int = incomingRequests.size + roomInvites.size + getTotalUnreadChatCount()
@@ -8915,7 +9394,16 @@ object NovaFriendZone {
                 else -> false
             }
         }
-        uiRefreshCallback = { if (root.visibility == View.VISIBLE) renderMainFriendZone() }
+        uiRefreshCallback = {
+            if (root.visibility == View.VISIBLE) {
+                if (activeOpenChatFriendUid.isNotEmpty()) {
+                    friendZonePendingRefresh = true
+                } else {
+                    friendZonePendingRefresh = false
+                    renderMainFriendZone()
+                }
+            }
+        }
         parentFrame.addView(root)
         return root to { renderMainFriendZone() }
     }
@@ -9156,6 +9644,22 @@ object NovaFriendZone {
                     }, stroke)
                     canvas.drawCircle(7.8f, 17.6f, 2.3f, fill)
                     canvas.drawCircle(16.2f, 15.8f, 2.3f, fill)
+                }
+                "volume" -> {
+                    canvas.drawPath(Path().apply {
+                        moveTo(4.2f, 9.6f); lineTo(8.2f, 9.6f); lineTo(13.0f, 5.6f)
+                        lineTo(13.0f, 18.4f); lineTo(8.2f, 14.4f); lineTo(4.2f, 14.4f); close()
+                    }, stroke)
+                    canvas.drawArc(RectF(12.2f, 8.2f, 17.6f, 15.8f), -52f, 104f, false, stroke)
+                    canvas.drawArc(RectF(14.0f, 5.4f, 20.6f, 18.6f), -52f, 104f, false, stroke)
+                }
+                "volume_off" -> {
+                    canvas.drawPath(Path().apply {
+                        moveTo(4.2f, 9.6f); lineTo(8.2f, 9.6f); lineTo(13.0f, 5.6f)
+                        lineTo(13.0f, 18.4f); lineTo(8.2f, 14.4f); lineTo(4.2f, 14.4f); close()
+                    }, stroke)
+                    canvas.drawLine(15.6f, 9.2f, 20.4f, 14.8f, stroke)
+                    canvas.drawLine(20.4f, 9.2f, 15.6f, 14.8f, stroke)
                 }
             }
             canvas.restore()

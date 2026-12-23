@@ -1043,14 +1043,19 @@ object NovaAiAssistant {
             return NovaIntent.EXAM_SCHEDULE
         }
 
-        // 8. SHORT CASUAL GREETINGS / ACKNOWLEDGMENTS (0ms warm dost reply, zero dumb echo!)
+        // 8. SHORT CASUAL GREETINGS / ACKNOWLEDGMENTS (0ms warm dost reply, zero dumb echo & zero random cards!)
         val exactGreetings = setOf(
             "hi", "hii", "hiii", "hello", "hey", "heyy", "yo", "sup", "wassup", "namaste", "salam", "assalamualaikum",
-            "kaise ho", "kaise ho bhai", "tum kaise ho", "kya haal hai", "kya hal hai", "kaisa hai", "aur batao",
+            "kaise ho", "kaise ho bhai", "tum kaise ho", "kya haal hai", "kya hal hai", "kya haal", "kaisa hai", "aur batao",
+            "how are you", "how r u", "how are u", "what s up", "whats up", "sab thik", "sab theek",
             "good morning", "good afternoon", "good evening", "good night", "gm", "gn",
             "thanks", "thank you", "thx", "shukriya", "dhanyawad", "ok", "okay", "okk", "thik hai", "theek hai", "nice", "mast", "awesome", "cool"
         )
-        if (wc <= 4 && norm in exactGreetings) {
+        val strippedGreetingNorm = norm
+            .replace(Regex("""^(hi+|hello+|hey+|yo+|bro|bhai|yaar|dost|namaste|salam)\s+"""), "")
+            .replace(Regex("""\s+(bro|bhai|yaar|dost|ji)$"""), "")
+            .trim()
+        if (wc <= 6 && (norm in exactGreetings || strippedGreetingNorm in exactGreetings)) {
             return NovaIntent.CASUAL_GREETING
         }
 
@@ -1381,7 +1386,7 @@ object NovaAiAssistant {
             if (attachedTrack != null) append("Attached Song Card: ${attachedTrack.title} by ${attachedTrack.artist}\n")
             append("Recent 5 Songs: $recentStr\n\n")
             append("=== STRICT ACTION & RICH-CARD RULES ===\n")
-            append("1. NEVER confuse 'App Info' with 'User Account Info'! For App Info use block {\"type\":\"app_info\"}. For Owner/Developer use block {\"type\":\"developer_info\"}. For Privacy/Policy/Terms use block {\"type\":\"policy_info\"}.\n")
+            append("1. NEVER attach app_info / developer_info / policy_info / subscription / playlists blocks unless the user EXPLICITLY asks for them! For casual greetings or small talk, keep \"blocks\":[] empty.\n")
             append("2. NEVER say 'song is not available in our streaming catalog' or mention Spotify/Apple/YouTube Music! The app searches the live catalog automatically.\n")
             append("3. EXACT SONG MATCHING: When user asks for a specific song (Hindi, Punjabi, or English like 'Mood 24kGoldn'), put THAT EXACT requested song in \"songs\":[{\"title\":\"Exact Song\",\"artist\":\"Exact Artist\"}] — NEVER substitute Now Playing! Set \"action\":\"PLAY_SONG\" when they say play/chalao/bajao/sunao.\n")
             append("4. SONG REVIEWS & INFO ('kaisa song hai', 'about this song', or attached song question): Give a punchy 1-line intro in \"reply\" + a rich \"kv\" block (Vibe, Vocals, Mood, Best For, Rating with pill 'gold') + a short \"card\" (style 'takeaway').\n")
@@ -1715,6 +1720,23 @@ object NovaAiAssistant {
 
             val activeSongRef = attachedTrack ?: NovaMusicEngine.currentTrack
 
+            // STRICT POST-LLM CARD GUARD: strip unrequested special cards (prevents LLM dumping App Info on casual chat!)
+            val sanitizedBlocks = JSONArray()
+            for (bi in 0 until parsedBlocks.length()) {
+                val bo = parsedBlocks.optJSONObject(bi) ?: continue
+                val bt = bo.optString("type", "").trim().lowercase(Locale.ENGLISH)
+                val allowed = when (bt) {
+                    "app_info" -> asksAppInfo
+                    "developer_info" -> asksOwnerInfo || deniedOwner
+                    "policy_info" -> asksPolicyInfo
+                    "subscription" -> asksPlanOrQuota
+                    "playlists" -> asksPlaylists || action == "SHOW_PLAYLISTS"
+                    else -> true
+                }
+                if (allowed) sanitizedBlocks.put(bo)
+            }
+            parsedBlocks = sanitizedBlocks
+
             // Attach official cards cleanly when combined prompts ask about App / Owner / Policy / Plans / Playlists
             if (asksAppInfo) {
                 val hasApp = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "app_info" }
@@ -1975,7 +1997,7 @@ object NovaAiAssistant {
     }
 
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
-    private fun buildAppInfoCardView(activity: Activity): LinearLayout {
+    private fun buildAppInfoCardView(activity: Activity, lightMode: Boolean = false): LinearLayout {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
         fun springTap(v: View) {
@@ -1995,18 +2017,19 @@ object NovaAiAssistant {
         }
 
         val GOLD = Color.parseColor("#D4AF37")
-        val GOLD_LIGHT = Color.parseColor("#F5D67B")
-        val GREEN = Color.parseColor("#22C55E")
-        val SUB = Color.parseColor("#9DA3B4")
+        val GOLD_LIGHT = Color.parseColor(if (lightMode) "#B45309" else "#F5D67B")
+        val GREEN = Color.parseColor(if (lightMode) "#15803D" else "#22C55E")
+        val SUB = Color.parseColor(if (lightMode) "#64748B" else "#9DA3B4")
+        val INK = if (lightMode) Color.parseColor("#0F172A") else Color.WHITE
 
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#11141E"), Color.parseColor("#0A0D14"))
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F8FAFC")) else intArrayOf(Color.parseColor("#11141E"), Color.parseColor("#0A0D14"))
             ).apply {
                 cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#38D4AF37"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#E2E8F0" else "#38D4AF37"))
             }
             setPadding(dp(14), dp(14), dp(14), dp(14))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2025,8 +2048,8 @@ object NovaAiAssistant {
             layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(12) }
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#151926"))
-                setStroke(dp(1), Color.parseColor("#66D4AF37"))
+                setColor(Color.parseColor(if (lightMode) "#F1F5F9" else "#151926"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#CBD5E1" else "#66D4AF37"))
             }
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
@@ -2043,7 +2066,7 @@ object NovaAiAssistant {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
         headInfo.addView(TextView(activity).apply {
-            text = "NovaPulse"; setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
+            text = "NovaPulse"; setTextColor(INK); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
         })
         headInfo.addView(TextView(activity).apply {
             text = "Official Android App"; setTextColor(SUB); textSize = 11.4f
@@ -2051,11 +2074,11 @@ object NovaAiAssistant {
         })
         headInfo.addView(TextView(activity).apply {
             text = "Free · Zero Ads"
-            setTextColor(Color.parseColor("#4ADE80")); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (lightMode) "#15803D" else "#4ADE80")); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor("#1E22C55E"))
-                setStroke(dp(1), Color.parseColor("#4D22C55E"))
+                setColor(Color.parseColor(if (lightMode) "#DCFCE7" else "#1E22C55E"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#86EFAC" else "#4D22C55E"))
             }
             setPadding(dp(9), dp(3), dp(9), dp(3))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -2072,15 +2095,15 @@ object NovaAiAssistant {
             orientation = LinearLayout.HORIZONTAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#131825"))
-                setStroke(dp(1), Color.parseColor("#1AFFFFFF"))
+                setColor(Color.parseColor(if (lightMode) "#F1F5F9" else "#131825"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#E2E8F0" else "#1AFFFFFF"))
             }
             setPadding(dp(12), dp(12), dp(12), dp(12))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(15)
             }
         }
-        fun addMetric(big: String, lbl: String, accent: Int = Color.WHITE) {
+        fun addMetric(big: String, lbl: String, accent: Int = INK) {
             statsRow.addView(LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -2089,13 +2112,13 @@ object NovaAiAssistant {
             })
         }
         addMetric("36", "Widgets", GOLD_LIGHT)
-        addMetric(computeInstalledApkSizeMb(activity), "APK Size", Color.WHITE)
-        addMetric("144Hz", "Ready", Color.parseColor("#7DD3FC"))
+        addMetric(computeInstalledApkSizeMb(activity), "APK Size", INK)
+        addMetric("144Hz", "Ready", Color.parseColor(if (lightMode) "#0284C7" else "#7DD3FC"))
         card.addView(statsRow)
 
         // Core Features List
         card.addView(TextView(activity).apply {
-            text = "Core Features"; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
+            text = "Core Features"; setTextColor(INK); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
             setPadding(dp(2), 0, 0, dp(10))
         })
         val features = listOf(
@@ -2115,8 +2138,8 @@ object NovaAiAssistant {
                 layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(11) }
                 background = GradientDrawable().apply {
                     cornerRadius = dp(10).toFloat()
-                    setColor(Color.parseColor("#1CD4AF37"))
-                    setStroke(dp(1), Color.parseColor("#35D4AF37"))
+                    setColor(Color.parseColor(if (lightMode) "#FEF3C7" else "#1CD4AF37"))
+                    setStroke(dp(1), Color.parseColor(if (lightMode) "#FDE68A" else "#35D4AF37"))
                 }
                 addView(ImageView(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
@@ -2127,7 +2150,7 @@ object NovaAiAssistant {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            fCol.addView(TextView(activity).apply { text = fTitle; setTextColor(Color.WHITE); textSize = 13.6f; setTypeface(null, Typeface.BOLD) })
+            fCol.addView(TextView(activity).apply { text = fTitle; setTextColor(INK); textSize = 13.6f; setTypeface(null, Typeface.BOLD) })
             fCol.addView(TextView(activity).apply { text = fSub; setTextColor(SUB); textSize = 11.2f; setPadding(0, dp(1), 0, 0) })
             fRow.addView(fCol)
             card.addView(fRow)
@@ -2138,7 +2161,7 @@ object NovaAiAssistant {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
                 topMargin = dp(4); bottomMargin = dp(11)
             }
-            setBackgroundColor(Color.parseColor("#1AFFFFFF"))
+            setBackgroundColor(Color.parseColor(if (lightMode) "#E2E8F0" else "#1AFFFFFF"))
         })
         val specs = listOf(
             "Developer" to "Mohammad Arshad · @Dark_eio",
@@ -2158,7 +2181,7 @@ object NovaAiAssistant {
             })
             sRow.addView(TextView(activity).apply {
                 text = v
-                setTextColor(if (k == "Package") Color.parseColor("#CBD5E1") else Color.WHITE)
+                setTextColor(if (k == "Package") SUB else INK)
                 textSize = if (k == "Package") 11.5f else 12.6f
                 setTypeface(if (k == "Package") Typeface.MONOSPACE else null, if (k == "Package") Typeface.NORMAL else Typeface.BOLD)
             })
@@ -2170,7 +2193,7 @@ object NovaAiAssistant {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(999).toFloat()
-                setColor(Color.parseColor("#F8FAFC"))
+                setColor(Color.parseColor(if (lightMode) "#0F172A" else "#F8FAFC"))
             }
             setPadding(dp(16), dp(12), dp(16), dp(12))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2178,10 +2201,10 @@ object NovaAiAssistant {
             }
             addView(ImageView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
-                setImageDrawable(AiGlyph("external_link", Color.parseColor("#0A0C12")))
+                setImageDrawable(AiGlyph("external_link", if (lightMode) Color.WHITE else Color.parseColor("#0A0C12")))
             })
             addView(TextView(activity).apply {
-                text = "Open Official Website"; setTextColor(Color.parseColor("#0A0C12")); textSize = 13.5f; setTypeface(null, Typeface.BOLD)
+                text = "Open Official Website"; setTextColor(if (lightMode) Color.WHITE else Color.parseColor("#0A0C12")); textSize = 13.5f; setTypeface(null, Typeface.BOLD)
             })
             setOnClickListener { openOfficialWebsite(activity) }
         }
@@ -2191,7 +2214,7 @@ object NovaAiAssistant {
     }
 
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
-    private fun buildDeveloperInfoCardView(activity: Activity): LinearLayout {
+    private fun buildDeveloperInfoCardView(activity: Activity, lightMode: Boolean = false): LinearLayout {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
         fun springTap(v: View) {
@@ -2210,17 +2233,18 @@ object NovaAiAssistant {
             }
         }
 
-        val GOLD_LIGHT = Color.parseColor("#F5D67B")
-        val SUB = Color.parseColor("#9DA3B4")
+        val GOLD_LIGHT = Color.parseColor(if (lightMode) "#B45309" else "#F5D67B")
+        val SUB = Color.parseColor(if (lightMode) "#64748B" else "#9DA3B4")
+        val INK = if (lightMode) Color.parseColor("#0F172A") else Color.WHITE
 
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#11141E"), Color.parseColor("#090B12"))
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F8FAFC")) else intArrayOf(Color.parseColor("#11141E"), Color.parseColor("#090B12"))
             ).apply {
                 cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#44D4AF37"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#E2E8F0" else "#44D4AF37"))
             }
             setPadding(dp(13), dp(13), dp(13), dp(14))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2233,10 +2257,10 @@ object NovaAiAssistant {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#1A1F2E"), Color.parseColor("#121622"))
+                if (lightMode) intArrayOf(Color.parseColor("#F8FAFC"), Color.parseColor("#F1F5F9")) else intArrayOf(Color.parseColor("#1A1F2E"), Color.parseColor("#121622"))
             ).apply {
                 cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#E2E8F0" else "#2AFFFFFF"))
             }
             setPadding(dp(13), dp(11), dp(13), dp(13))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2252,11 +2276,11 @@ object NovaAiAssistant {
         }
         badgeTop.addView(TextView(activity).apply {
             text = "OFFICIAL DEVELOPER"
-            setTextColor(Color.parseColor("#4ADE80")); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+            setTextColor(Color.parseColor(if (lightMode) "#15803D" else "#4ADE80")); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(Color.parseColor("#1E22C55E"))
-                setStroke(dp(1), Color.parseColor("#5522C55E"))
+                setColor(Color.parseColor(if (lightMode) "#DCFCE7" else "#1E22C55E"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#86EFAC" else "#5522C55E"))
             }
             setPadding(dp(9), dp(3), dp(9), dp(3))
         })
@@ -2292,7 +2316,7 @@ object NovaAiAssistant {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         devMeta.addView(TextView(activity).apply {
-            text = "Mohammad Arshad"; setTextColor(Color.WHITE); textSize = 18.2f; setTypeface(null, Typeface.BOLD)
+            text = "Mohammad Arshad"; setTextColor(INK); textSize = 18.2f; setTypeface(null, Typeface.BOLD)
         })
         devMeta.addView(TextView(activity).apply {
             text = "@Dark_eio"; setTextColor(SUB); textSize = 12.2f
@@ -2308,18 +2332,18 @@ object NovaAiAssistant {
 
         // Brand Identity Section
         card.addView(TextView(activity).apply {
-            text = "NovaPulse"; setTextColor(Color.WHITE); textSize = 20f; setTypeface(null, Typeface.BOLD)
+            text = "NovaPulse"; setTextColor(INK); textSize = 20f; setTypeface(null, Typeface.BOLD)
             setPadding(dp(2), 0, 0, dp(4))
         })
         card.addView(TextView(activity).apply {
             text = "An independent app project, built with creativity and technology."
-            setTextColor(Color.parseColor("#B8C1D4")); textSize = 12.4f
+            setTextColor(SUB); textSize = 12.4f
             setPadding(dp(2), 0, dp(2), dp(12))
         })
 
         card.addView(View(activity).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply { bottomMargin = dp(12) }
-            setBackgroundColor(Color.parseColor("#1AFFFFFF"))
+            setBackgroundColor(Color.parseColor(if (lightMode) "#E2E8F0" else "#1AFFFFFF"))
         })
 
         // Creator Row
@@ -2335,7 +2359,7 @@ object NovaAiAssistant {
         })
         creatorRow.addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            addView(TextView(activity).apply { text = "Creator"; setTextColor(Color.WHITE); textSize = 13.4f; setTypeface(null, Typeface.BOLD) })
+            addView(TextView(activity).apply { text = "Creator"; setTextColor(INK); textSize = 13.4f; setTypeface(null, Typeface.BOLD) })
             addView(TextView(activity).apply { text = "Mohammad Arshad"; setTextColor(SUB); textSize = 11.4f })
         })
         card.addView(creatorRow)
@@ -2354,23 +2378,23 @@ object NovaAiAssistant {
         webRow.addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-            addView(TextView(activity).apply { text = "Official Website"; setTextColor(Color.WHITE); textSize = 13.4f; setTypeface(null, Typeface.BOLD) })
+            addView(TextView(activity).apply { text = "Official Website"; setTextColor(INK); textSize = 13.4f; setTypeface(null, Typeface.BOLD) })
             addView(TextView(activity).apply { text = "getnovapulse.vercel.app"; setTextColor(SUB); textSize = 11.4f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         })
         val btnVisit = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(999).toFloat()
-                setColor(Color.parseColor("#161B29"))
-                setStroke(dp(1), Color.parseColor("#40FFFFFF"))
+                setColor(Color.parseColor(if (lightMode) "#F1F5F9" else "#161B29"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#CBD5E1" else "#40FFFFFF"))
             }
             setPadding(dp(13), dp(7), dp(13), dp(7))
             addView(TextView(activity).apply {
-                text = "Visit"; setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                text = "Visit"; setTextColor(INK); textSize = 12f; setTypeface(null, Typeface.BOLD)
             })
             addView(ImageView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(6) }
-                setImageDrawable(AiGlyph("external_link", Color.WHITE))
+                setImageDrawable(AiGlyph("external_link", INK))
             })
             setOnClickListener { openOfficialWebsite(activity) }
         }
@@ -2389,7 +2413,7 @@ object NovaAiAssistant {
         })
         visionRow.addView(TextView(activity).apply {
             text = "One Vision. Multiple Experiences."
-            setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+            setTextColor(INK); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
         })
         card.addView(visionRow)
 
@@ -2398,7 +2422,7 @@ object NovaAiAssistant {
 
 
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
-    private fun buildPolicyPrivacyCardView(activity: Activity): LinearLayout {
+    private fun buildPolicyPrivacyCardView(activity: Activity, lightMode: Boolean = false): LinearLayout {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
         fun springTap(v: View) {
@@ -2417,18 +2441,19 @@ object NovaAiAssistant {
             }
         }
 
-        val GOLD_LIGHT = Color.parseColor("#F5D67B")
-        val GREEN = Color.parseColor("#4ADE80")
-        val SUB = Color.parseColor("#9DA3B4")
+        val GOLD_LIGHT = Color.parseColor(if (lightMode) "#B45309" else "#F5D67B")
+        val GREEN = Color.parseColor(if (lightMode) "#15803D" else "#4ADE80")
+        val SUB = Color.parseColor(if (lightMode) "#64748B" else "#9DA3B4")
+        val INK = if (lightMode) Color.parseColor("#0F172A") else Color.WHITE
 
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#111623"), Color.parseColor("#0A0D14"))
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F8FAFC")) else intArrayOf(Color.parseColor("#111623"), Color.parseColor("#0A0D14"))
             ).apply {
                 cornerRadius = dp(20).toFloat()
-                setStroke(dp(1), Color.parseColor("#441ED760"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#BBF7D0" else "#441ED760"))
             }
             setPadding(dp(14), dp(14), dp(14), dp(14))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2446,8 +2471,8 @@ object NovaAiAssistant {
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(11) }
             background = GradientDrawable().apply {
                 cornerRadius = dp(13).toFloat()
-                setColor(Color.parseColor("#201ED760"))
-                setStroke(dp(1), Color.parseColor("#551ED760"))
+                setColor(Color.parseColor(if (lightMode) "#DCFCE7" else "#201ED760"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#86EFAC" else "#551ED760"))
             }
             addView(ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
@@ -2459,7 +2484,7 @@ object NovaAiAssistant {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
         headCol.addView(TextView(activity).apply {
-            text = "Privacy Policy & Terms"; setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+            text = "Privacy Policy & Terms"; setTextColor(INK); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
         })
         headCol.addView(TextView(activity).apply {
             text = "NovaPulse Official Safety Guarantee"; setTextColor(SUB); textSize = 11f
@@ -2470,8 +2495,8 @@ object NovaAiAssistant {
             setTextColor(GREEN); textSize = 9.4f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.06f
             background = GradientDrawable().apply {
                 cornerRadius = dp(9).toFloat()
-                setColor(Color.parseColor("#1E22C55E"))
-                setStroke(dp(1), Color.parseColor("#5022C55E"))
+                setColor(Color.parseColor(if (lightMode) "#DCFCE7" else "#1E22C55E"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#86EFAC" else "#5022C55E"))
             }
             setPadding(dp(8), dp(4), dp(8), dp(4))
         })
@@ -2490,7 +2515,7 @@ object NovaAiAssistant {
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
                         topMargin = dp(8); bottomMargin = dp(8)
                     }
-                    setBackgroundColor(Color.parseColor("#14FFFFFF"))
+                    setBackgroundColor(Color.parseColor(if (lightMode) "#E2E8F0" else "#14FFFFFF"))
                 })
             }
             val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
@@ -2502,7 +2527,7 @@ object NovaAiAssistant {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            c.addView(TextView(activity).apply { text = title; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD) })
+            c.addView(TextView(activity).apply { text = title; setTextColor(INK); textSize = 13f; setTypeface(null, Typeface.BOLD) })
             c.addView(TextView(activity).apply {
                 text = desc; setTextColor(SUB); textSize = 11.2f
                 setLineSpacing(dp(2).toFloat(), 1.12f); setPadding(0, dp(2), 0, 0)
@@ -2515,8 +2540,8 @@ object NovaAiAssistant {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(999).toFloat()
-                setColor(Color.parseColor("#182132"))
-                setStroke(dp(1), Color.parseColor("#441ED760"))
+                setColor(Color.parseColor(if (lightMode) "#F0FDF4" else "#182132"))
+                setStroke(dp(1), Color.parseColor(if (lightMode) "#BBF7D0" else "#441ED760"))
             }
             setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2527,7 +2552,7 @@ object NovaAiAssistant {
                 setImageDrawable(AiGlyph("external_link", GREEN))
             })
             addView(TextView(activity).apply {
-                text = "Read Full Policy on Official Website"; setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
+                text = "Read Full Policy on Official Website"; setTextColor(INK); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
             })
             setOnClickListener { openOfficialWebsite(activity) }
         }
@@ -2782,28 +2807,29 @@ object NovaAiAssistant {
                     setImageDrawable(AiGlyph(if (activeNow) "pause" else "play", playIconTint))
                 }
                 onRegisterPlayIcon?.invoke(trk.id, trk.title, ivPlay)
+                val doToggleSong = {
+                    if (onSongCardToggle != null) {
+                        onSongCardToggle.invoke(trk)
+                    } else {
+                        val c = NovaMusicEngine.currentTrack
+                        val same = c != null && (c.id == trk.id || c.title.equals(trk.title, true))
+                        if (same) {
+                            NovaMusicEngine.togglePlayPause(activity)
+                            val nowOn = NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading
+                            ivPlay.setImageDrawable(AiGlyph(if (nowOn) "pause" else "play", playIconTint))
+                        } else {
+                            onPlaySong(trk)
+                            ivPlay.setImageDrawable(AiGlyph("pause", playIconTint))
+                        }
+                    }
+                }
                 val btnPlay = FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(playBgCol) }
                     addView(ivPlay)
-                    setOnClickListener {
-                        if (onSongCardToggle != null) {
-                            onSongCardToggle.invoke(trk)
-                        } else {
-                            val c = NovaMusicEngine.currentTrack
-                            val same = c != null && (c.id == trk.id || c.title.equals(trk.title, true))
-                            if (same) {
-                                NovaMusicEngine.togglePlayPause(activity)
-                                val nowOn = NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading
-                                ivPlay.setImageDrawable(AiGlyph(if (nowOn) "pause" else "play", playIconTint))
-                            } else {
-                                onPlaySong(trk)
-                                ivPlay.setImageDrawable(AiGlyph("pause", playIconTint))
-                            }
-                        }
-                    }
+                    setOnClickListener { doToggleSong() }
                 }
-                sRow.setOnClickListener { btnPlay.performClick() }
+                sRow.setOnClickListener { doToggleSong() }
                 sRow.addView(ivArt); sRow.addView(col); sRow.addView(btnPlay)
                 sWrap.addView(sRow)
             }
@@ -2977,9 +3003,9 @@ object NovaAiAssistant {
                     })
                     bubble.addView(blockCard)
                 }
-                "app_info" -> bubble.addView(buildAppInfoCardView(activity))
-                "developer_info" -> bubble.addView(buildDeveloperInfoCardView(activity))
-                "policy_info" -> bubble.addView(buildPolicyPrivacyCardView(activity))
+                "app_info" -> bubble.addView(buildAppInfoCardView(activity, lightMode))
+                "developer_info" -> bubble.addView(buildDeveloperInfoCardView(activity, lightMode))
+                "policy_info" -> bubble.addView(buildPolicyPrivacyCardView(activity, lightMode))
             }
         }
     }
@@ -3159,20 +3185,23 @@ object NovaAiAssistant {
             }
         }
 
+        var lastAiSongTapMs = 0L
         fun triggerTrackPlayWithLock(track: NovaTrack) {
+            val now = System.currentTimeMillis()
+            if (now - lastAiSongTapMs < 420L) return
+            lastAiSongTapMs = now
             val cur = NovaMusicEngine.currentTrack
             val same = cur != null && (cur.id == track.id || cur.title.equals(track.title, ignoreCase = true))
             if (same && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading)) {
-                optimisticUntilMs = 0L
+                optimisticTrackId = ""; optimisticTrackTitle = ""; optimisticUntilMs = 0L
                 NovaMusicEngine.togglePlayPause(activity)
                 syncAllSongPlayButtons()
             } else {
                 optimisticTrackId = track.id
                 optimisticTrackTitle = track.title
-                optimisticUntilMs = System.currentTimeMillis() + 3200L
+                optimisticUntilMs = now + 4500L
                 if (same) NovaMusicEngine.togglePlayPause(activity) else onPlaySong(track)
                 syncAllSongPlayButtons()
-                mainHandler.postDelayed({ if (dlg.isShowing) syncAllSongPlayButtons() }, 950L)
             }
         }
 

@@ -13017,6 +13017,31 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val chatFriendUid = intent?.getStringExtra("open_chat_friend_uid")?.trim().orEmpty()
+        if (chatFriendUid.isNotBlank()) {
+            val chatFriendName = intent?.getStringExtra("open_chat_friend_name")?.trim().orEmpty()
+            intent?.removeExtra("open_chat_friend_uid")
+            intent?.removeExtra("open_chat_friend_name")
+            switchTab(2)
+            ensureFriendZoneInitialized()
+            ensureSpotifyMusicUi()?.openFriendZone()
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    NovaFriendZone.openChatByUidWhenReady(this, chatFriendUid, chatFriendName) { trk ->
+                        NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(this, trk)
+                    }
+                }
+            }, 240L)
+            return
+        }
+        if (intent?.getBooleanExtra("open_friend_zone", false) == true) {
+            intent.removeExtra("open_friend_zone")
+            switchTab(2)
+            ensureFriendZoneInitialized()
+            ensureSpotifyMusicUi()?.openFriendZone()
+            return
+        }
+
         val actionTag = intent?.getStringExtra(WidgetRefreshHelper.EXTRA_WIDGET_ACTION) ?: return
         intent.removeExtra(WidgetRefreshHelper.EXTRA_WIDGET_ACTION)
 

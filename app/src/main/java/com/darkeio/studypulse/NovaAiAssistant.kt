@@ -46,7 +46,10 @@ import android.view.ViewOutlineProvider
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.os.Build
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -3138,7 +3141,14 @@ object NovaAiAssistant {
             else fallbackTone to raw.trim()
         }
 
-        val dlg = Dialog(activity)
+        var isClosingAiChat = false
+        var closeAiChatAction: (() -> Unit)? = null
+        val dlg = object : Dialog(activity) {
+            @Suppress("DEPRECATION")
+            override fun onBackPressed() {
+                closeAiChatAction?.invoke() ?: super.onBackPressed()
+            }
+        }
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
         var attachedSong: NovaTrack? = initialTrack
@@ -3212,11 +3222,22 @@ object NovaAiAssistant {
         }
         NovaMusicEngine.addListener(musicStateListener)
 
+        val aiDialogHost = FrameLayout(activity).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val aiScrim = View(activity).apply {
+            setBackgroundColor(Color.BLACK)
+            alpha = 0f
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
         // Root FrameLayout so floating glass footer overlays smoothly with ZERO solid bar behind it!
         val rootFrame = FrameLayout(activity).apply {
             setBackgroundColor(Color.parseColor("#07090F"))
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
+        aiDialogHost.addView(aiScrim)
+        aiDialogHost.addView(rootFrame)
 
         // 1. FULL-BLEED MESSAGES SCROLL AREA (glides smoothly behind floating glass header & footer!)
         val msgScroll = ScrollView(activity).apply {
@@ -3277,7 +3298,7 @@ object NovaAiAssistant {
                 layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
                 setImageDrawable(AiGlyph("back", Color.WHITE))
             })
-            setOnClickListener { dlg.dismiss() }
+            setOnClickListener { closeAiChatAction?.invoke() ?: dlg.dismiss() }
         }
         springTap(btnBack, 0.88f)
 
@@ -3596,6 +3617,7 @@ object NovaAiAssistant {
 
         // IME Insets: lifts floating glass composer cleanly above keyboard!
         ViewCompat.setOnApplyWindowInsetsListener(rootFrame) { _, insets ->
+            if (isClosingAiChat) return@setOnApplyWindowInsetsListener insets
             val sysTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
             val navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
@@ -5393,20 +5415,71 @@ object NovaAiAssistant {
 
         btnSend.setOnClickListener { submitPromptFn(etPrompt.text.toString()) }
 
+        val screenWAi = activity.resources.displayMetrics.widthPixels.toFloat()
+        var aiBackInvokedCb: Any? = null
+
+        fun closeAiChatSmoothly() {
+            if (isClosingAiChat) return
+            if (menuBackdrop.visibility == View.VISIBLE) { closeOverflowMenu(); return }
+            isClosingAiChat = true
+            activeRevealTask?.let { mainHandler.removeCallbacks(it) }
+            try {
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(etPrompt.windowToken, 0)
+            } catch (_: Throwable) {}
+            aiScrim.animate().cancel()
+            rootFrame.animate().cancel()
+            aiScrim.animate().alpha(0f).setDuration(175L).start()
+            rootFrame.animate()
+                .translationX(screenWAi)
+                .setDuration(190L)
+                .setInterpolator(PathInterpolator(0.25f, 0.85f, 0.25f, 1.0f))
+                .withEndAction { try { dlg.dismiss() } catch (_: Throwable) {} }
+                .start()
+        }
+        closeAiChatAction = { closeAiChatSmoothly() }
+
         dlg.setOnDismissListener {
             activeRevealTask?.let { mainHandler.removeCallbacks(it) }
             setHeaderThinking(false)
             NovaMusicEngine.removeListener(musicStateListener)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                (aiBackInvokedCb as? android.window.OnBackInvokedCallback)?.let { cb ->
+                    try { dlg.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) } catch (_: Throwable) {}
+                }
+            }
         }
 
-        dlg.setContentView(rootFrame)
+        dlg.setContentView(aiDialogHost)
         dlg.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.parseColor("#07090F")))
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setWindowAnimations(0)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val cb = android.window.OnBackInvokedCallback { closeAiChatSmoothly() }
+                aiBackInvokedCb = cb
+                dlg.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb
+                )
+            } catch (_: Throwable) {}
+        }
+        rootFrame.translationX = screenWAi
+        aiScrim.alpha = 0f
         dlg.show()
-        // Render AFTER dlg.show() so chat history ALWAYS loads immediately on open!
         renderAllMessagesFn(false)
+        rootFrame.post {
+            if (!isClosingAiChat && dlg.isShowing) {
+                aiScrim.animate().alpha(0.32f).setDuration(200L).start()
+                rootFrame.animate()
+                    .translationX(0f)
+                    .setDuration(210L)
+                    .setInterpolator(PathInterpolator(0.20f, 0.90f, 0.20f, 1.0f))
+                    .start()
+            }
+        }
     }
 }

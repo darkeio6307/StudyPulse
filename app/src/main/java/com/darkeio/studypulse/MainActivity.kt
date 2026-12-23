@@ -802,6 +802,17 @@ class MainActivity : AppCompatActivity() {
         NovaCloudHub.showStartupPopupNewsIfAvailable(this) { url -> openNewsAdLink(url) }
     }
 
+    private val chatMediaPickerLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            for (u in uris) {
+                try {
+                    contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Throwable) {}
+            }
+            NovaFriendZone.deliverPickedChatMediaUris(this, uris)
+        }
+    }
+
     private var pendingPremiumWidgetPhotoKey: String = ""
 
     private val premiumWidgetPhotoPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
@@ -1485,6 +1496,13 @@ class MainActivity : AppCompatActivity() {
             (tabMusic as? ViewGroup)?.removeAllViews()
             (fullPlayerOverlay as? ViewGroup)?.removeAllViews()
             uiInitialized = true
+            NovaFriendZone.setChatMediaPickerTrigger { mimeTypes ->
+                try {
+                    chatMediaPickerLauncher.launch(mimeTypes)
+                } catch (_: Throwable) {
+                    Toast.makeText(this, "Could not open file picker", Toast.LENGTH_SHORT).show()
+                }
+            }
         } catch (t: Throwable) {
             showFatalCrashScreen("bindViews", t)
             return
@@ -1709,6 +1727,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         if (uiInitialized) {
             try { NovaLiveHub.leaveActiveRoom(this) } catch (_: Throwable) {}
+            try { NovaFriendZone.setChatMediaPickerTrigger(null) } catch (_: Throwable) {}
             try { NovaFriendZone.markOfflineImmediately(this) } catch (_: Throwable) {}
             NovaMusicEngine.removeListener(novaMusicListener)
             NovaSpotifyTasteEngine.removeUiListener(ownerHomeSyncListener)

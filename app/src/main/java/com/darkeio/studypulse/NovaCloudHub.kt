@@ -90,6 +90,8 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import com.onesignal.OneSignal
 import com.onesignal.debug.LogLevel
+import com.onesignal.notifications.INotificationReceivedEvent
+import com.onesignal.notifications.INotificationServiceExtension
 import org.json.JSONArray
 import org.json.JSONObject
 import androidx.core.content.FileProvider
@@ -627,6 +629,8 @@ object NovaCloudHub {
             OneSignal.login(user.uid)
             if (email.isNotBlank()) OneSignal.User.addEmail(email)
             OneSignal.User.addTag("is_admin", if (isAdmin) "true" else "false")
+            val fzUid = try { NovaFriendZone.resolveMyUid(appCtx) } catch (_: Throwable) { "" }
+            if (fzUid.isNotBlank()) OneSignal.User.addTag("fz_uid", fzUid)
         } catch (_: Throwable) {
         }
 
@@ -900,6 +904,8 @@ object NovaCloudHub {
 
             // 6. Start Payment Request Watchers automatically once Auth & Firebase are active!
             try { NovaPremiumSystem.startPaymentWatchers(appCtx) } catch (_: Throwable) {}
+            // 7. Attach live Friend Chat inbox bridge so messages & stacked notifications arrive immediately on ANY tab!
+            try { NovaFriendZone.attachIncomingChatBridgeOnly(appCtx) } catch (_: Throwable) {}
         } catch (_: Throwable) {
         }
     }
@@ -7544,5 +7550,23 @@ object NovaCloudHub {
         val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
         rootFrame.addView(overlay, idx)
         return overlay
+    }
+}
+
+/**
+ * OneSignal v5 Background Notification Extension for Instant WA/IG/TG-Style Stacked Chat Notifications
+ * Works even when NovaPulse is completely swiped away / closed!
+ */
+class NovaChatPushExtension : INotificationServiceExtension {
+    override fun onNotificationReceived(event: INotificationReceivedEvent) {
+        try {
+            val data = event.notification.additionalData ?: return
+            if (data.optString("type") != "nova_chat_msg") return
+            val handled = NovaFriendZone.handleIncomingPushFromBackground(event.context, data)
+            if (handled) {
+                event.preventDefault()
+            }
+        } catch (_: Throwable) {
+        }
     }
 }

@@ -64,6 +64,7 @@ class MusicPlaybackService : Service() {
             }
             ACTION_STOP -> {
                 NovaMusicEngine.stopAndRelease(this)
+                try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
                 stopCleanly()
                 return START_NOT_STICKY
             }
@@ -73,14 +74,14 @@ class MusicPlaybackService : Service() {
     }
 
     /**
-     * Real music app behavior: swiping the app from Recents will NOT kill active playback.
-     * It only cleans up if the player is already paused/idle.
+     * Instant cleanup when user swipes the app away from Recents:
+     * Immediately stops playback, leaves any active Live Room, marks user Offline, and clears notification.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!NovaMusicEngine.isPlaying && !NovaMusicEngine.isLoading) {
-            NovaMusicEngine.stopAndRelease(this)
-            stopCleanly()
-        }
+        try { NovaLiveHub.leaveActiveRoom(this) } catch (_: Throwable) {}
+        try { NovaFriendZone.markOfflineImmediately(this) } catch (_: Throwable) {}
+        try { NovaMusicEngine.stopAndRelease(this) } catch (_: Throwable) {}
+        stopCleanly()
         super.onTaskRemoved(rootIntent)
     }
 

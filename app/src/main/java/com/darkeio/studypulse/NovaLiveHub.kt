@@ -107,7 +107,8 @@ object NovaLiveHub {
         val byName: String,
         val trackStreamUrl: String = "",
         val byUid: String = "",
-        val syncSeq: Long = 0L
+        val syncSeq: Long = 0L,
+        val memberEntries: Map<String, String> = emptyMap()
     )
 
     private val RANDOM_ROOM_NAMES = listOf(
@@ -134,6 +135,8 @@ object NovaLiveHub {
     @Volatile private var lastPushedAtMs = 0L
     @Volatile private var lastAppliedRemoteKey = ""
     @Volatile private var lastAppliedRemoteTrackId = ""
+    @Volatile private var lastAppliedResolvedTrackId = ""
+    @Volatile private var lastKnownSyncSeq = 0L
     @Volatile private var hasSeenCloudRoomSnapshot = false
     @Volatile private var directoryAttached = false
 
@@ -146,6 +149,55 @@ object NovaLiveHub {
     private var activeRoomListener: ValueEventListener? = null
     private var remoteSyncClearTask: Runnable? = null
 
+    private val driftWatchdogTask: Runnable = object : Runnable {
+        override fun run() {
+            val ctx = appCtx
+            val room = activeRoom
+            if (ctx == null || room == null || currentRoomCode != room.code) return
+            if (!applyingRemoteSync && room.trackId.isNotBlank() && !NovaMusicEngine.isLoading) {
+                val cur = NovaMusicEngine.currentTrack
+                val matchesRoomTrack = cur != null && (
+                    cur.id == room.trackId ||
+                        cur.id == lastAppliedResolvedTrackId ||
+                        (room.trackTitle.isNotBlank() && cur.title.equals(room.trackTitle, ignoreCase = true))
+                    )
+                if (!matchesRoomTrack && room.byUid != resolveUserUid(ctx)) {
+                    // Self-heal if local player drifted onto a different song!
+                    lastAppliedRemoteKey = ""
+                    lastAppliedRemoteTrackId = ""
+                    maybeApplyRemoteTrackSync(ctx, null, room)
+                } else if (matchesRoomTrack) {
+                    val elapsed = (System.currentTimeMillis() - room.updatedAt).coerceIn(0L, 600_000L)
+                    val expectedPos = (room.positionMs + if (room.isPlaying) elapsed else 0L).toInt().coerceAtLeast(0)
+                    if (NovaMusicEngine.isPlaying != room.isPlaying) {
+                        markApplyingRemoteSync(1400L)
+                        lastPushedPlaying = room.isPlaying
+                        NovaMusicEngine.togglePlayPause(ctx)
+                    } else if (room.isPlaying) {
+                        val myPos = NovaMusicEngine.getCurrentPositionMs()
+                        val dur = NovaMusicEngine.getDurationMs()
+                        if (dur > 5000 && expectedPos in 1000 until (dur - 1500) && kotlin.math.abs(expectedPos - myPos) > 2600) {
+                            markApplyingRemoteSync(1200L)
+                            lastPushedPosMs = expectedPos.toLong()
+                            lastPushedAtMs = System.currentTimeMillis()
+                            NovaMusicEngine.seekTo(expectedPos)
+                        }
+                    }
+                }
+            }
+            mainHandler.postDelayed(this, 4500L)
+        }
+    }
+
+    private fun startDriftWatchdog() {
+        mainHandler.removeCallbacks(driftWatchdogTask)
+        mainHandler.postDelayed(driftWatchdogTask, 4500L)
+    }
+
+    private fun stopDriftWatchdog() {
+        mainHandler.removeCallbacks(driftWatchdogTask)
+    }
+
     private fun markApplyingRemoteSync(holdMs: Long) {
         applyingRemoteSync = true
         remoteSyncClearTask?.let { mainHandler.removeCallbacks(it) }
@@ -154,31 +206,53 @@ object NovaLiveHub {
         mainHandler.postDelayed(r, holdMs)
     }
 
+    fun shouldSuppressLocalAutoNext(ctx: Context): Boolean {
+        val room = activeRoom ?: return false
+        val myUid = resolveUserUid(ctx)
+        // Guests in a Live Room wait for Host/Room sync instead of jumping to a random local queue song!
+        return room.hostUid.isNotBlank() && room.hostUid != myUid
+    }
+
     private val musicSyncListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
         val ctx = appCtx
         val room = activeRoom
-        if (ctx != null && room != null && !applyingRemoteSync) {
-            val myUid = resolveUserUid(ctx)
-            val canControl = !room.locked || room.hostUid == myUid
-            if (canControl && track != null && !track.isLocal) {
-                val isLoadingNow = NovaMusicEngine.isLoading
-                val trackChanged = track.id != lastPushedTrackId
-                // CRITICAL: When user taps a new song, MediaPlayer fires (playing=false, isLoading=true) before preparing!
-                // NEVER push a fake "paused" state while a new song is still buffering — push playing=true intent instead!
-                val effectivePlaying = if (trackChanged && isLoadingNow && !playing) true else playing
-                val posMs = if (trackChanged && isLoadingNow) 0L else NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
-                val now = System.currentTimeMillis()
-                val stateChanged = effectivePlaying != lastPushedPlaying
-                val seekedSignificantly = !trackChanged && !isLoadingNow && lastPushedPosMs >= 0L &&
-                    kotlin.math.abs(posMs - (lastPushedPosMs + if (lastPushedPlaying) (now - lastPushedAtMs) else 0L)) > 4500L
+        if (ctx != null && room != null) {
+            // Release remote sync lock early once the synced track has actually started playing cleanly!
+            if (applyingRemoteSync && playing && !NovaMusicEngine.isLoading && track != null &&
+                (track.id == room.trackId || track.id == lastAppliedResolvedTrackId)
+            ) {
+                lastPushedTrackId = track.id
+                lastPushedPlaying = true
+                lastPushedPosMs = NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
+                lastPushedAtMs = System.currentTimeMillis()
+                markApplyingRemoteSync(650L)
+            } else if (!applyingRemoteSync) {
+                val myUid = resolveUserUid(ctx)
+                val canControl = !room.locked || room.hostUid == myUid
+                if (canControl && track != null && !track.isLocal) {
+                    val isLoadingNow = NovaMusicEngine.isLoading
+                    val isSameAsRoomTrack = track.id == lastPushedTrackId ||
+                        track.id == room.trackId ||
+                        track.id == lastAppliedResolvedTrackId
+                    val trackChanged = !isSameAsRoomTrack
+                    // CRITICAL: When user taps a new song, MediaPlayer fires (playing=false, isLoading=true) before preparing!
+                    // NEVER push a fake "paused" state while a new song is still buffering — push playing=true intent instead!
+                    val effectivePlaying = if (trackChanged && isLoadingNow && !playing) true else playing
+                    val posMs = if (trackChanged && isLoadingNow) 0L else NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
+                    val now = System.currentTimeMillis()
+                    val stateChanged = effectivePlaying != lastPushedPlaying
+                    val expectedLocalPos = lastPushedPosMs + if (lastPushedPlaying) (now - lastPushedAtMs) else 0L
+                    val seekedSignificantly = !trackChanged && !isLoadingNow && lastPushedPosMs >= 0L &&
+                        kotlin.math.abs(posMs - expectedLocalPos) > 2800L
 
-                val shouldPush = trackChanged || (!isLoadingNow && (stateChanged || seekedSignificantly))
-                if (shouldPush) {
-                    lastPushedTrackId = track.id
-                    lastPushedPlaying = effectivePlaying
-                    lastPushedPosMs = posMs
-                    lastPushedAtMs = now
-                    pushRoomPlaybackState(ctx, room.code, track, effectivePlaying, posMs)
+                    val shouldPush = trackChanged || (!isLoadingNow && (stateChanged || seekedSignificantly))
+                    if (shouldPush) {
+                        lastPushedTrackId = track.id
+                        lastPushedPlaying = effectivePlaying
+                        lastPushedPosMs = posMs
+                        lastPushedAtMs = now
+                        pushRoomPlaybackState(ctx, room.code, track, effectivePlaying, posMs)
+                    }
                 }
             }
         }
@@ -272,12 +346,16 @@ object NovaLiveHub {
             if (updatedAt > 0L && (System.currentTimeMillis() - updatedAt) > 6L * 3_600_000L) return null
 
             val membersMap = map["members"] as? Map<*, *>
-            val memberNames = membersMap?.entries
-                ?.mapNotNull { (_, v) -> v?.toString()?.trim()?.takeIf { it.isNotBlank() } }
-                .orEmpty()
+            val parsedEntries = LinkedHashMap<String, String>()
+            membersMap?.entries?.forEach { (k, v) ->
+                val mk = k?.toString()?.trim().orEmpty()
+                val mv = v?.toString()?.trim().orEmpty()
+                if (mk.isNotBlank() && mv.isNotBlank()) parsedEntries[mk] = mv
+            }
+            val memberNames = parsedEntries.values.toList()
             // Count actual unique UIDs in members map (NEVER collapse users with same display name!)
             val memberCount = when {
-                membersMap != null && membersMap.isNotEmpty() -> membersMap.size
+                parsedEntries.isNotEmpty() -> parsedEntries.size
                 else -> ((map["memberCount"] as? Number)?.toInt() ?: 1).coerceAtLeast(1)
             }
 
@@ -299,7 +377,8 @@ object NovaLiveHub {
                 byName = map["byName"]?.toString().orEmpty(),
                 trackStreamUrl = map["trackStreamUrl"]?.toString().orEmpty(),
                 byUid = map["byUid"]?.toString().orEmpty(),
-                syncSeq = (map["syncSeq"] as? Number)?.toLong() ?: updatedAt
+                syncSeq = (map["syncSeq"] as? Number)?.toLong() ?: updatedAt,
+                memberEntries = parsedEntries
             )
         } catch (_: Throwable) {
             null
@@ -311,6 +390,7 @@ object NovaLiveHub {
     }
 
     private fun detachActiveRoomListener() {
+        stopDriftWatchdog()
         val ref = activeRoomRef
         val lst = activeRoomListener
         activeRoomRef = null
@@ -322,11 +402,23 @@ object NovaLiveHub {
         }
     }
 
+    private fun attachMemberOnDisconnect(ref: DatabaseReference, uid: String, isSoloHost: Boolean) {
+        try {
+            if (isSoloHost) {
+                ref.child("members").child(uid).onDisconnect().removeValue()
+            } else {
+                ref.child("members").child(uid).onDisconnect().removeValue()
+            }
+        } catch (_: Throwable) {}
+    }
+
     private fun attachActiveRoomListener(ctx: Context, code: String) {
         detachActiveRoomListener()
         val app = ctx.applicationContext
         val ref = getRoomsRootRef()?.child(code) ?: return
         try { ref.keepSynced(true) } catch (_: Throwable) {}
+        val myUid = resolveUserUid(app)
+        attachMemberOnDisconnect(ref, myUid, activeRoom?.hostUid == myUid)
 
         val listener = object : ValueEventListener {
             override fun onDataChange(snapshot: DataSnapshot) {
@@ -344,6 +436,7 @@ object NovaLiveHub {
                     hasSeenCloudRoomSnapshot = true
                     val prev = activeRoom
                     activeRoom = parsed
+                    if (parsed.syncSeq > lastKnownSyncSeq) lastKnownSyncSeq = parsed.syncSeq
                     maybeApplyRemoteTrackSync(app, prev, parsed)
                     notifyStatusAndUi()
                 }
@@ -354,6 +447,7 @@ object NovaLiveHub {
         activeRoomRef = ref
         activeRoomListener = listener
         ref.addValueEventListener(listener)
+        startDriftWatchdog()
     }
 
     private fun cleanTitleForFallbackLookup(rawTitle: String): String {
@@ -374,14 +468,19 @@ object NovaLiveHub {
             if (next.byName.equals(myName, ignoreCase = true) && !myName.equals("Listener", true)) return
         }
 
-        val syncKey = "${next.trackId}|${next.isPlaying}|${next.syncSeq}"
-        if (syncKey == lastAppliedRemoteKey && NovaMusicEngine.currentTrack?.id == next.trackId) return
-
         val curTrack = NovaMusicEngine.currentTrack
-        val needsTrackStart = next.trackId.isNotBlank() &&
-            (curTrack?.id != next.trackId || lastAppliedRemoteTrackId != next.trackId)
+        val sameAsCur = curTrack != null && (
+            curTrack.id == next.trackId ||
+                curTrack.id == lastAppliedResolvedTrackId ||
+                (next.trackTitle.isNotBlank() && curTrack.title.equals(next.trackTitle, ignoreCase = true))
+            )
+        val syncKey = "${next.trackId}|${next.isPlaying}|${next.syncSeq}"
+        if (syncKey == lastAppliedRemoteKey && sameAsCur) return
 
-        val elapsed = (System.currentTimeMillis() - next.updatedAt).coerceIn(0L, 180_000L)
+        val needsTrackStart = next.trackId.isNotBlank() &&
+            (!sameAsCur || lastAppliedRemoteTrackId != next.trackId)
+
+        val elapsed = (System.currentTimeMillis() - next.updatedAt).coerceIn(0L, 600_000L)
         val targetPos = (next.positionMs + if (next.isPlaying) elapsed else 0L).toInt().coerceAtLeast(0)
 
         if (needsTrackStart) {
@@ -389,17 +488,22 @@ object NovaLiveHub {
             lastAppliedRemoteTrackId = next.trackId
             lastPushedTrackId = next.trackId
             lastPushedPlaying = next.isPlaying
-            markApplyingRemoteSync(2800L)
+            lastPushedPosMs = targetPos.toLong()
+            lastPushedAtMs = System.currentTimeMillis()
+            markApplyingRemoteSync(5200L)
 
             fun startSyncedTrack(resolved: NovaTrack) {
-                NovaMusicEngine.playTrackAtPosition(ctx, resolved, if (targetPos > 2000) targetPos else 0)
+                lastAppliedResolvedTrackId = resolved.id
+                lastPushedTrackId = resolved.id
+                NovaMusicEngine.playTrackAtPosition(ctx, resolved, if (targetPos > 1500) targetPos else 0)
                 if (!next.isPlaying) {
                     mainHandler.postDelayed({
-                        if (activeRoom?.trackId == resolved.id && activeRoom?.isPlaying == false && NovaMusicEngine.isPlaying) {
-                            markApplyingRemoteSync(1000L)
+                        val rmNow = activeRoom
+                        if (rmNow != null && (rmNow.trackId == next.trackId || rmNow.trackId == resolved.id) && !rmNow.isPlaying && NovaMusicEngine.isPlaying) {
+                            markApplyingRemoteSync(1400L)
                             NovaMusicEngine.togglePlayPause(ctx)
                         }
-                    }, 1200L)
+                    }, 1250L)
                 }
             }
 
@@ -447,13 +551,13 @@ object NovaLiveHub {
             return
         }
 
-        // SAME TRACK: Sync Play / Pause & Seek drift!
-        if (curTrack?.id == next.trackId) {
+        // SAME TRACK: Tight Beat-Sync Play / Pause & Seek drift (> 2.5s)!
+        if (sameAsCur) {
             lastAppliedRemoteKey = syncKey
             val myPlaying = NovaMusicEngine.isPlaying
             val myLoading = NovaMusicEngine.isLoading
             if (!myLoading && myPlaying != next.isPlaying) {
-                markApplyingRemoteSync(1200L)
+                markApplyingRemoteSync(1400L)
                 lastPushedPlaying = next.isPlaying
                 mainHandler.post {
                     if (NovaMusicEngine.isPlaying != next.isPlaying) {
@@ -464,8 +568,8 @@ object NovaLiveHub {
             if (!myLoading && next.isPlaying) {
                 val myPos = NovaMusicEngine.getCurrentPositionMs()
                 val drift = kotlin.math.abs(targetPos - myPos)
-                if (drift > 5500 && targetPos > 1000) {
-                    markApplyingRemoteSync(1000L)
+                if (drift > 2500 && targetPos > 1000) {
+                    markApplyingRemoteSync(1200L)
                     lastPushedPosMs = targetPos.toLong()
                     lastPushedAtMs = System.currentTimeMillis()
                     mainHandler.post { NovaMusicEngine.seekTo(targetPos) }
@@ -474,11 +578,16 @@ object NovaLiveHub {
         }
     }
 
-    // ================= ROOM LIFECYCLE (1-TAP INSTANT CREATE, RENAME, LOCK, LEAVE, CLOSE, JOIN) =================
+    // ================= ROOM LIFECYCLE (ONE TIME ONLY ONE ROOM + INSTANT CREATE, RENAME, LOCK, LEAVE, CLOSE, JOIN) =================
 
     fun createInstantRoom(ctx: Context, customName: String? = null, onDone: ((LiveRoom) -> Unit)? = null) {
         ensureMusicSyncAttached(ctx)
         val app = ctx.applicationContext
+        // STRICT ONE-ROOM POLICY: Automatically leave/close any existing active room before creating a new one!
+        activeRoom?.let { existing ->
+            val myUidNow = resolveUserUid(app)
+            if (existing.hostUid == myUidNow) closeActiveRoom(app) else leaveActiveRoom(app)
+        }
         val code = generateRoomCode()
         val roomName = customName?.trim()?.takeIf { it.isNotBlank() } ?: pickRandomRoomName()
         val uid = resolveUserUid(app)
@@ -507,7 +616,8 @@ object NovaLiveHub {
             byName = userName,
             trackStreamUrl = if (isOnlineCur) cur!!.streamUrl else "",
             byUid = uid,
-            syncSeq = now
+            syncSeq = now,
+            memberEntries = linkedMapOf(uid to userName)
         )
 
         activeRoom = room
@@ -517,8 +627,10 @@ object NovaLiveHub {
         lastPushedPlaying = room.isPlaying
         lastPushedPosMs = room.positionMs
         lastPushedAtMs = now
+        lastKnownSyncSeq = now
         lastAppliedRemoteKey = ""
         lastAppliedRemoteTrackId = room.trackId
+        lastAppliedResolvedTrackId = room.trackId
         notifyStatusAndUi()
         onDone?.invoke(room)
 
@@ -625,6 +737,8 @@ object NovaLiveHub {
         val byName = resolveUserName(ctx)
         val byUid = resolveUserUid(ctx)
         val now = System.currentTimeMillis()
+        val nextSeq = maxOf(lastKnownSyncSeq + 1L, now)
+        lastKnownSyncSeq = nextSeq
         activeRoom = activeRoom?.copy(
             trackId = track.id,
             trackTitle = track.title,
@@ -636,7 +750,7 @@ object NovaLiveHub {
             updatedAt = now,
             byName = byName,
             byUid = byUid,
-            syncSeq = now
+            syncSeq = nextSeq
         )
         notifyStatusAndUi()
         val patch = hashMapOf<String, Any>(
@@ -650,7 +764,7 @@ object NovaLiveHub {
             "updatedAt" to now,
             "byName" to byName,
             "byUid" to byUid,
-            "syncSeq" to now
+            "syncSeq" to nextSeq
         )
         getRoomsRootRef()?.child(code)?.updateChildren(patch)
     }
@@ -677,6 +791,21 @@ object NovaLiveHub {
             mainHandler.post { onDone(false, "Invalid room code") }
             return
         }
+        // STRICT ONE-ROOM POLICY: If already in this exact room, just re-sync; if in another room, leave/close it first!
+        val curExisting = activeRoom
+        if (curExisting != null) {
+            if (curExisting.code.equals(code, ignoreCase = true)) {
+                lastAppliedRemoteKey = ""
+                lastAppliedRemoteTrackId = ""
+                maybeApplyRemoteTrackSync(app, null, curExisting)
+                mainHandler.post { onDone(true, "Already in \"${curExisting.name}\" • Synced!") }
+                return
+            } else {
+                val myUidPrev = resolveUserUid(app)
+                if (curExisting.hostUid == myUidPrev && curExisting.memberCount <= 1) closeActiveRoom(app)
+                else leaveActiveRoom(app)
+            }
+        }
         val uid = resolveUserUid(app)
         val userName = resolveUserName(app)
 
@@ -696,8 +825,14 @@ object NovaLiveHub {
                 }
                 val rawMembers = (snapshot.child("members").value as? Map<*, *>)?.toMutableMap() ?: mutableMapOf<Any?, Any?>()
                 rawMembers[uid] = userName
-                val updatedMemberNames = rawMembers.values.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotBlank() } }
-                val updatedCount = rawMembers.size.coerceAtLeast(1)
+                val updatedEntries = LinkedHashMap<String, String>()
+                rawMembers.entries.forEach { (k, v) ->
+                    val mk = k?.toString()?.trim().orEmpty()
+                    val mv = v?.toString()?.trim().orEmpty()
+                    if (mk.isNotBlank() && mv.isNotBlank()) updatedEntries[mk] = mv
+                }
+                val updatedMemberNames = updatedEntries.values.toList()
+                val updatedCount = updatedEntries.size.coerceAtLeast(1)
                 val now = System.currentTimeMillis()
 
                 val joinPatch = hashMapOf<String, Any>(
@@ -707,14 +842,20 @@ object NovaLiveHub {
                 )
                 ref.updateChildren(joinPatch)
                     .addOnSuccessListener {
-                        val joined = parsed.copy(members = updatedMemberNames, memberCount = updatedCount)
+                        val joined = parsed.copy(
+                            members = updatedMemberNames,
+                            memberCount = updatedCount,
+                            memberEntries = updatedEntries
+                        )
                         activeRoom = joined
                         currentRoomCode = code
                         hasSeenCloudRoomSnapshot = true
                         lastAppliedRemoteKey = ""
                         lastAppliedRemoteTrackId = ""
+                        lastAppliedResolvedTrackId = ""
                         lastPushedTrackId = joined.trackId
                         lastPushedPlaying = joined.isPlaying
+                        lastKnownSyncSeq = maxOf(lastKnownSyncSeq, joined.syncSeq)
                         attachActiveRoomListener(app, code)
                         maybeApplyRemoteTrackSync(app, null, joined)
                         notifyStatusAndUi()
@@ -1130,6 +1271,7 @@ object NovaLiveHub {
             val sig = buildString {
                 append(curRoom?.code).append('|').append(curRoom?.name).append('|')
                 append(curRoom?.locked).append('|').append(curRoom?.memberCount).append('|')
+                append(curRoom?.members?.joinToString(",")).append('|')
                 append(curRoom?.trackId).append('|').append(curRoom?.isPlaying).append('|')
                 append(curTrk?.id).append('|').append(isEngPlaying).append('|')
                 append(allPub.joinToString(",") { "${it.code}:${it.name}:${it.memberCount}:${it.trackId}" })
@@ -1489,17 +1631,107 @@ object NovaLiveHub {
                 inviteDock.addView(btnSharePoster)
                 activeCard.addView(inviteDock)
 
-                // Listeners list
-                if (curRoom.members.isNotEmpty()) {
-                    activeCard.addView(TextView(activity).apply {
-                        text = "Listening now: ${curRoom.members.joinToString(", ")}"
-                        setTextColor(Color.parseColor("#8E8E98"))
-                        textSize = 11f
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(dp(4), dp(10), dp(4), 0)
-                    })
+                // Live Room Members Panel (Shows EVERY member clearly with Host Crown + Live Dot!)
+                val membersBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(18).toFloat()
+                        setColor(Color.parseColor("#12FFFFFF"))
+                        setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+                    }
+                    setPadding(dp(12), dp(10), dp(12), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(12)
+                    }
                 }
+                val memHead = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8)
+                    }
+                }
+                memHead.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(7) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1ED760")) }
+                })
+                memHead.addView(TextView(activity).apply {
+                    text = "MEMBERS IN ROOM (${curRoom.memberCount})"
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    textSize = 9.8f
+                    setTypeface(null, Typeface.BOLD)
+                    letterSpacing = 0.12f
+                })
+                membersBox.addView(memHead)
+
+                val memList = if (curRoom.memberEntries.isNotEmpty()) {
+                    curRoom.memberEntries.entries.map { it.key to it.value }
+                } else {
+                    curRoom.members.mapIndexed { idx, nm -> "m_$idx" to nm }
+                }
+                val chipsScroll = HorizontalScrollView(activity).apply {
+                    isHorizontalScrollBarEnabled = false
+                    overScrollMode = View.OVER_SCROLL_NEVER
+                }
+                val chipsRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                for ((mUid, mName) in memList) {
+                    val isMemHost = mUid == curRoom.hostUid || (curRoom.memberEntries.isEmpty() && mName == curRoom.hostName)
+                    val isMemMe = mUid == myUid
+                    val chip = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat()
+                            setColor(if (isMemHost) Color.parseColor("#24D4AF37") else Color.parseColor("#1CFFFFFF"))
+                            setStroke(dp(1), if (isMemHost) Color.parseColor("#66D4AF37") else Color.parseColor("#2EFFFFFF"))
+                        }
+                        setPadding(dp(9), dp(5), dp(10), dp(5))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(7)
+                        }
+                    }
+                    if (isMemHost) {
+                        chip.addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginEnd = dp(5) }
+                            setImageDrawable(glyph("crown", Color.parseColor("#FDE047")))
+                        })
+                    } else {
+                        chip.addView(View(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(6) }
+                            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1ED760")) }
+                        })
+                    }
+                    chip.addView(TextView(activity).apply {
+                        text = buildString {
+                            append(mName)
+                            if (isMemMe) append(" (You)")
+                        }
+                        setTextColor(if (isMemHost) Color.parseColor("#FEF08A") else Color.WHITE)
+                        textSize = 11.4f
+                        setTypeface(null, Typeface.BOLD)
+                        maxLines = 1
+                    })
+                    if (isMemHost) {
+                        chip.addView(TextView(activity).apply {
+                            text = "HOST"
+                            setTextColor(Color.parseColor("#0B0D12"))
+                            textSize = 7.8f
+                            setTypeface(null, Typeface.BOLD)
+                            background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(Color.parseColor("#FDE047")) }
+                            setPadding(dp(4), dp(1), dp(4), dp(1))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                marginStart = dp(5)
+                            }
+                        })
+                    }
+                    chipsRow.addView(chip)
+                }
+                chipsScroll.addView(chipsRow)
+                membersBox.addView(chipsScroll)
+                activeCard.addView(membersBox)
 
                 bodyCol.addView(activeCard)
             }

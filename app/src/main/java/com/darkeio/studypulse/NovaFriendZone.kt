@@ -2270,6 +2270,23 @@ object NovaFriendZone {
         else -> "Fingerprint or PIN"
     }
 
+    private const val HIDDEN_ACCESS_CODE_ONLY = "CODE_ONLY"
+    private const val HIDDEN_ACCESS_PULL_ONLY = "PULL_ONLY"
+    private const val HIDDEN_ACCESS_BOTH = "BOTH"
+
+    private fun getHiddenAccessMode(ctx: Context): String =
+        fPrefs(ctx).getString("hidden_access_mode_v1", HIDDEN_ACCESS_CODE_ONLY).orEmpty().ifBlank { HIDDEN_ACCESS_CODE_ONLY }
+
+    private fun setHiddenAccessMode(ctx: Context, mode: String) {
+        fPrefs(ctx).edit().putString("hidden_access_mode_v1", mode).apply()
+    }
+
+    private fun formatHiddenAccessModeLabel(mode: String): String = when (mode) {
+        HIDDEN_ACCESS_PULL_ONLY -> "Pull-Down Slide Only"
+        HIDDEN_ACCESS_BOTH -> "Both (Slide + Secret Code)"
+        else -> "Search Secret Code Only"
+    }
+
     private fun getHiddenChatSecretCode(ctx: Context): String {
         val custom = fPrefs(ctx).getString("hidden_chat_secret_word_v1", "").orEmpty().trim()
         return if (custom.isNotBlank()) custom else getChatLockPin(ctx)
@@ -2277,6 +2294,57 @@ object NovaFriendZone {
 
     private fun setHiddenChatSecretCode(ctx: Context, word: String) {
         fPrefs(ctx).edit().putString("hidden_chat_secret_word_v1", word.trim()).apply()
+    }
+
+    private fun showSetSecretCodeDialog(activity: Activity, lightMode: Boolean, onSaved: (String) -> Unit) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val ink = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val sub = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val surf = if (lightMode) Color.WHITE else Color.parseColor("#131928")
+        val stroke = if (lightMode) Color.parseColor("#1F0F172A") else Color.parseColor("#2AFFFFFF")
+        val inBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1D2538")
+        val sDlg = Dialog(activity)
+        sDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(surf); setStroke(dp(1), stroke) }
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+        box.addView(TextView(activity).apply { text = "Secret Search Code (WhatsApp Style)"; setTextColor(ink); textSize = 15.5f; setTypeface(null, Typeface.BOLD) })
+        box.addView(TextView(activity).apply { text = "Type this word/code in Friend Zone Search to unlock Hidden Chats directly (no extra PIN!)."; setTextColor(sub); textSize = 11.4f; setPadding(0, dp(4), 0, dp(10)) })
+        val etSw = EditText(activity).apply {
+            setText(getHiddenChatSecretCode(activity))
+            hint = "e.g. secret / 2026 / nova"
+            setTextColor(ink); setHintTextColor(sub); textSize = 14.5f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(inBg); setStroke(dp(1), Color.parseColor("#3B82F6")) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        box.addView(etSw)
+        val btnSaveSw = TextView(activity).apply {
+            text = "Save Secret Code"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#EC4899")) }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            setOnClickListener {
+                val w = etSw.text.toString().trim()
+                if (w.length < 2) { Toast.makeText(activity, "Enter at least 2 characters", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                setHiddenChatSecretCode(activity, w)
+                sDlg.dismiss()
+                onSaved(w)
+            }
+        }
+        box.addView(btnSaveSw)
+        sDlg.setContentView(box)
+        sDlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setLayout((activity.resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        }
+        sDlg.show()
+        etSw.requestFocus()
     }
 
     private fun canUseNativeBiometric(ctx: Context): Boolean {
@@ -8767,7 +8835,8 @@ object NovaFriendZone {
                 qLockTile.performClick()
             }
 
-            val (_, lockModeSub) = addSettingsRow(
+            var lockModeSub: TextView? = null
+            lockModeSub = addSettingsRow(
                 iconKind = "fingerprint",
                 iconTint = Color.parseColor("#06B6D4"),
                 title = "Lock Method (Fingerprint / PIN)",
@@ -8803,7 +8872,7 @@ object NovaFriendZone {
                         addView(TextView(activity).apply { text = desc; setTextColor(colTextSub()); textSize = 11f; setPadding(0, dp(2), 0, 0) })
                         setOnClickListener {
                             setChatLockMode(activity, mk)
-                            lockModeSub.text = formatChatLockModeLabel(mk)
+                            lockModeSub?.text = formatChatLockModeLabel(mk)
                             mDlg.dismiss()
                             Toast.makeText(activity, "Lock method: ${formatChatLockModeLabel(mk)}", Toast.LENGTH_SHORT).show()
                         }
@@ -8818,7 +8887,7 @@ object NovaFriendZone {
                     setDimAmount(0.55f)
                 }
                 mDlg.show()
-            }
+            }.second
 
             addSettingsRow(
                 iconKind = "key_pin",
@@ -8830,86 +8899,111 @@ object NovaFriendZone {
                 showChangeChatLockPinFlow(activity, isLight)
             }
 
-            val (_, secretWordSub) = addSettingsRow(
-                iconKind = "search",
-                iconTint = Color.parseColor("#EC4899"),
-                title = "Hidden Chat Secret Code",
-                subtitle = "Type \"${getHiddenChatSecretCode(activity).ifBlank { "your PIN" }}\" in Friend Zone search to open hidden chats",
+            var hiddenAccessSub: TextView? = null
+            hiddenAccessSub = addSettingsRow(
+                iconKind = "unlock",
+                iconTint = Color.parseColor("#A855F7"),
+                title = "Hidden Chat Unlock Style",
+                subtitle = formatHiddenAccessModeLabel(getHiddenAccessMode(activity)),
                 showDividerTop = true
             ) {
-                val sDlg = Dialog(activity)
-                sDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val hModes = listOf(
+                    HIDDEN_ACCESS_CODE_ONLY to "Type secret code in Search -> unlocks directly (No extra PIN!)",
+                    HIDDEN_ACCESS_PULL_ONLY to "Pull down Friend Zone chat list -> unlock with Fingerprint/PIN",
+                    HIDDEN_ACCESS_BOTH to "Use either Search Secret Code (no PIN) OR Pull-Down Slide"
+                )
+                val hDlg = Dialog(activity)
+                hDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
                 val box = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(cardSurface); setStroke(dp(1), cardStroke) }
-                    setPadding(dp(18), dp(16), dp(18), dp(16))
+                    setPadding(dp(16), dp(16), dp(16), dp(16))
                 }
-                box.addView(TextView(activity).apply { text = "Secret Search Code (WhatsApp Style)"; setTextColor(colTextPrimary()); textSize = 15.5f; setTypeface(null, Typeface.BOLD) })
-                box.addView(TextView(activity).apply { text = "Type this word/code in Friend Zone search bar (or pull down chat list) to reveal Hidden Chats."; setTextColor(colTextSub()); textSize = 11.4f; setPadding(0, dp(4), 0, dp(10)) })
-                val etSw = EditText(activity).apply {
-                    setText(getHiddenChatSecretCode(activity))
-                    hint = "e.g. secret / 2026 / nova"
-                    setTextColor(colTextPrimary()); setHintTextColor(colTextSub()); textSize = 14.5f; setSingleLine(true)
-                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colIconPillBg()); setStroke(dp(1), ACCENT_SKY) }
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
-                }
-                box.addView(etSw)
-                val btnSaveSw = TextView(activity).apply {
-                    text = "Save Secret Code"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
-                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#EC4899")) }
-                    setPadding(dp(12), dp(11), dp(12), dp(11))
-                    setOnClickListener {
-                        val w = etSw.text.toString().trim()
-                        if (w.length < 2) { Toast.makeText(activity, "Enter at least 2 characters", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
-                        setHiddenChatSecretCode(activity, w)
-                        secretWordSub.text = "Type \"$w\" in Friend Zone search to open hidden chats"
-                        sDlg.dismiss()
-                        Toast.makeText(activity, "Secret code saved!", Toast.LENGTH_SHORT).show()
+                box.addView(TextView(activity).apply { text = "Hidden Chat Access Style"; setTextColor(colTextPrimary()); textSize = 16f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(10)) })
+                val curH = getHiddenAccessMode(activity)
+                for ((hk, hDesc) in hModes) {
+                    val isSelH = hk == curH
+                    val item = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat()
+                            setColor(if (isSelH) Color.argb(28, 168, 85, 247) else colIconPillBg())
+                            setStroke(dp(1), if (isSelH) Color.parseColor("#A855F7") else cardStroke)
+                        }
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                        addView(TextView(activity).apply { text = formatHiddenAccessModeLabel(hk); setTextColor(if (isSelH) Color.parseColor("#A855F7") else colTextPrimary()); textSize = 13.6f; setTypeface(null, Typeface.BOLD) })
+                        addView(TextView(activity).apply { text = hDesc; setTextColor(colTextSub()); textSize = 11f; setPadding(0, dp(2), 0, 0) })
+                        setOnClickListener {
+                            setHiddenAccessMode(activity, hk)
+                            hiddenAccessSub?.text = formatHiddenAccessModeLabel(hk)
+                            hDlg.dismiss()
+                            Toast.makeText(activity, "Hidden access: ${formatHiddenAccessModeLabel(hk)}", Toast.LENGTH_SHORT).show()
+                        }
                     }
+                    box.addView(item)
                 }
-                box.addView(btnSaveSw)
-                sDlg.setContentView(box)
-                sDlg.window?.apply {
+                hDlg.setContentView(box)
+                hDlg.window?.apply {
                     setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                     setGravity(Gravity.CENTER)
                     setLayout((activity.resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
                     setDimAmount(0.55f)
                 }
-                sDlg.show()
-            }
+                hDlg.show()
+            }.second
+
+            var secretWordSub: TextView? = null
+            secretWordSub = addSettingsRow(
+                iconKind = "search",
+                iconTint = Color.parseColor("#EC4899"),
+                title = "Hidden Chat Secret Code",
+                subtitle = "Type \"${getHiddenChatSecretCode(activity).ifBlank { "not set" }}\" in Friend Zone Search (direct unlock, no PIN)",
+                showDividerTop = true
+            ) {
+                showSetSecretCodeDialog(activity, isLight) { w ->
+                    secretWordSub?.text = "Type \"$w\" in Friend Zone Search (direct unlock, no PIN)"
+                    Toast.makeText(activity, "Secret code saved!", Toast.LENGTH_SHORT).show()
+                }
+            }.second
 
             lateinit var syncHideUi: () -> Unit
             val (hideRowIv, hideRowSub) = addSettingsRow(
                 iconKind = "eye_off",
                 iconTint = Color.parseColor("#EC4899"),
                 title = "Hide Chat",
-                subtitle = if (hiddenNow) "Hidden • Pull down Friend Zone or search secret code" else "Hide from Friend Zone • Alerts stay active",
+                subtitle = if (hiddenNow) "Hidden • ${formatHiddenAccessModeLabel(getHiddenAccessMode(activity))}" else "Hide from Friend Zone • Alerts stay active",
                 trailingView = hideSw,
                 showDividerTop = true
             ) {
+                val hMode = getHiddenAccessMode(activity)
+                val hasSecret = getHiddenChatSecretCode(activity).length >= 2
                 val hasPin = getChatLockPin(activity).length == 4
                 if (!hiddenNow) {
-                    if (!hasPin) {
+                    if (hMode == HIDDEN_ACCESS_CODE_ONLY && !hasSecret) {
+                        showSetSecretCodeDialog(activity, isLight) { w ->
+                            secretWordSub?.text = "Type \"$w\" in Friend Zone Search (direct unlock, no PIN)"
+                            hiddenNow = true; setFriendChatHidden(activity, friend.uid, true); syncHideUi()
+                            Toast.makeText(activity, "Chat hidden! Type \"$w\" in Search to unlock.", Toast.LENGTH_LONG).show()
+                        }
+                    } else if (hMode != HIDDEN_ACCESS_CODE_ONLY && !hasPin) {
                         showChatLockPinGate(activity, "Create Secret PIN", "Set a 4-digit PIN for Hidden Chats", isSetupMode = true, lightMode = isLight) {
                             hiddenNow = true; setFriendChatHidden(activity, friend.uid, true); syncHideUi()
-                            Toast.makeText(activity, "Chat hidden! Pull down or type secret code in Search.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(activity, "Chat hidden!", Toast.LENGTH_SHORT).show()
                         }
                     } else {
                         hiddenNow = true; setFriendChatHidden(activity, friend.uid, true); syncHideUi()
-                        Toast.makeText(activity, "Chat hidden! Pull down or type secret code in Search.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "Chat hidden!", Toast.LENGTH_SHORT).show()
                     }
                 } else {
-                    showChatSecurityGate(activity, "Unhide Chat", "Verify to show ${fresh.name} in Friend Zone", lightMode = isLight) {
-                        hiddenNow = false; setFriendChatHidden(activity, friend.uid, false); syncHideUi()
-                        Toast.makeText(activity, "${fresh.name} is visible again", Toast.LENGTH_SHORT).show()
-                    }
+                    hiddenNow = false; setFriendChatHidden(activity, friend.uid, false); syncHideUi()
+                    Toast.makeText(activity, "${fresh.name} is visible again", Toast.LENGTH_SHORT).show()
                 }
             }
             syncHideUi = {
                 setHideSw(hiddenNow)
                 hideRowIv.setImageDrawable(FzGlyph("eye_off", if (hiddenNow) Color.parseColor("#EC4899") else colTextSub()))
-                hideRowSub.text = if (hiddenNow) "Hidden • Pull down Friend Zone or search secret code" else "Hide from Friend Zone • Alerts stay active"
+                hideRowSub.text = if (hiddenNow) "Hidden • ${formatHiddenAccessModeLabel(getHiddenAccessMode(activity))}" else "Hide from Friend Zone • Alerts stay active"
             }
 
             val curFontNice = loadAvailableChatFonts(activity).firstOrNull { it.first == activeChatFontKey }?.second ?: "Default Clean"
@@ -10797,8 +10891,9 @@ object NovaFriendZone {
         mainCol.addView(actionBar)
 
         // ---- 3. SCROLLABLE BODY (INCOMING ROOM INVITES + SOLID FRIENDS LIST) ----
-        // WHATSAPP-STYLE PULL-DOWN REVEALED HIDDEN CHATS BAR (Slides smoothly when pulling down from top!)
+        // WHATSAPP-STYLE PULL-DOWN REVEALED HIDDEN CHATS BAR (Active ONLY when Pull-Down or Both is selected!)
         var pullRevealShown = false
+        var justUnlockedHiddenAnim = false
         val pullHiddenDrawer = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -10839,9 +10934,9 @@ object NovaFriendZone {
                 lightMode = false
             ) {
                 hiddenChatsUnlockedSession = true
+                justUnlockedHiddenAnim = true
                 pullRevealShown = false
                 pullHiddenDrawer.visibility = View.GONE
-                Toast.makeText(activity, "Hidden chats unlocked", Toast.LENGTH_SHORT).show()
                 scheduleUiNotify()
             }
         }
@@ -10854,7 +10949,9 @@ object NovaFriendZone {
         }
         var pullStartY = 0f
         scroll.setOnTouchListener { _, ev ->
-            if (!hiddenChatsUnlockedSession && hasAnyHiddenChats(activity)) {
+            val hAccess = getHiddenAccessMode(activity)
+            val pullEnabled = hAccess == HIDDEN_ACCESS_PULL_ONLY || hAccess == HIDDEN_ACCESS_BOTH
+            if (pullEnabled && !hiddenChatsUnlockedSession && hasAnyHiddenChats(activity)) {
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> { pullStartY = ev.rawY }
                     MotionEvent.ACTION_MOVE -> {
@@ -12595,42 +12692,46 @@ object NovaFriendZone {
             tvFriendsLabel.text = "CHATS & FRIENDS (${allFriends.size})"
             friendsListCol.removeAllViews()
 
-            // WHATSAPP-STYLE SECRET WORD IN SEARCH BOX -> INSTANTLY REVEALS HIDDEN CHATS CARD!
+            // WHATSAPP-STYLE SECRET CODE IN SEARCH -> DIRECT 1-TAP UNLOCK (NO EXTRA PIN!) + SMOOTH WA UNLOCK ANIMATION!
+            val hAccessModeNow = getHiddenAccessMode(activity)
+            val codeSearchEnabled = hAccessModeNow == HIDDEN_ACCESS_CODE_ONLY || hAccessModeNow == HIDDEN_ACCESS_BOTH
             val secretCode = getHiddenChatSecretCode(activity).lowercase(Locale.ENGLISH)
-            val matchedSecretWord = !hiddenChatsUnlockedSession && secretCode.isNotBlank() && q == secretCode && hasAnyHiddenChats(activity)
+            val matchedSecretWord = codeSearchEnabled && !hiddenChatsUnlockedSession && secretCode.isNotBlank() && q == secretCode && hasAnyHiddenChats(activity)
             if (matchedSecretWord) {
                 val hCnt = friendUids.count { isFriendChatHidden(activity, it) }
                 val secretCard = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable(
                         GradientDrawable.Orientation.LEFT_RIGHT,
-                        intArrayOf(Color.parseColor("#2EE64899"), Color.parseColor("#2A3B82F6"))
+                        intArrayOf(Color.parseColor("#3310B981"), Color.parseColor("#2A3B82F6"))
                     ).apply {
                         cornerRadius = dp(16).toFloat()
-                        setStroke(dp(1), Color.parseColor("#88EC4899"))
+                        setStroke(dp(1), Color.parseColor("#8810B981"))
                     }
                     setPadding(dp(12), dp(12), dp(12), dp(12))
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
-                    setOnClickListener {
-                        showChatSecurityGate(
-                            activity = activity,
-                            title = "Hidden Chats",
-                            subtitle = "Verify to open $hCnt hidden chat${if (hCnt == 1) "" else "s"}",
-                            lightMode = false
-                        ) {
+                    setOnClickListener { v ->
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        // Direct unlock — ZERO extra PIN / Fingerprint!
+                        try {
+                            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            imm?.hideSoftInputFromWindow(etFriendSearch.windowToken, 0)
+                        } catch (_: Throwable) {}
+                        v.animate().scaleX(1.03f).scaleY(1.03f).setDuration(90L).withEndAction {
                             hiddenChatsUnlockedSession = true
+                            justUnlockedHiddenAnim = true
                             etFriendSearch.setText("")
                             scheduleUiNotify()
-                        }
+                        }.start()
                     }
                 }
                 spring(secretCard, 0.96f)
                 secretCard.addView(FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(12) }
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#33EC4899")) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#3310B981")) }
                     addView(ImageView(activity).apply {
                         layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
-                        setImageDrawable(glyph("lock", Color.parseColor("#F472B6")))
+                        setImageDrawable(glyph("unlock", Color.parseColor("#4ADE80")))
                     })
                 })
                 val scCol = LinearLayout(activity).apply {
@@ -12638,8 +12739,10 @@ object NovaFriendZone {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 }
                 scCol.addView(TextView(activity).apply { text = "Hidden Chats ($hCnt)"; setTextColor(Color.WHITE); textSize = 14.6f; setTypeface(null, Typeface.BOLD) })
-                scCol.addView(TextView(activity).apply { text = "Tap to unlock with ${formatChatLockModeLabel(getChatLockMode(activity))}"; setTextColor(Color.parseColor("#FBCFE8")); textSize = 11.2f })
+                scCol.addView(TextView(activity).apply { text = "Secret code matched • Tap to open"; setTextColor(Color.parseColor("#A7F3D0")); textSize = 11.2f })
                 secretCard.addView(scCol)
+                secretCard.alpha = 0f; secretCard.translationY = -dp(8).toFloat()
+                secretCard.animate().alpha(1f).translationY(0f).setDuration(165L).setInterpolator(DecelerateInterpolator()).start()
                 friendsListCol.addView(secretCard)
             }
 
@@ -12701,24 +12804,29 @@ object NovaFriendZone {
                 friendsListCol.addView(aiRow)
             }
 
+            val animateRevealThisPass = justUnlockedHiddenAnim && hiddenChatsUnlockedSession
+            if (animateRevealThisPass) justUnlockedHiddenAnim = false
             if (hiddenChatsUnlockedSession) {
                 val hBar = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setColor(Color.parseColor("#24EC4899"))
-                        setStroke(dp(1), Color.parseColor("#66EC4899"))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#2E10B981"), Color.parseColor("#24EC4899"))
+                    ).apply {
+                        cornerRadius = dp(15).toFloat()
+                        setStroke(dp(1), Color.parseColor("#7710B981"))
                     }
-                    setPadding(dp(12), dp(8), dp(10), dp(8))
+                    setPadding(dp(12), dp(9), dp(10), dp(9))
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
                 }
-                hBar.addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(8) }
-                    setImageDrawable(glyph("eye_off", Color.parseColor("#F472B6")))
-                })
+                val ivUnl = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(8) }
+                    setImageDrawable(glyph("unlock", Color.parseColor("#4ADE80")))
+                }
+                hBar.addView(ivUnl)
                 hBar.addView(TextView(activity).apply {
                     text = "Hidden Chats Unlocked"
-                    setTextColor(Color.parseColor("#FBCFE8")); textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#D1FAE5")); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 val btnReLock = TextView(activity).apply {
@@ -12732,6 +12840,13 @@ object NovaFriendZone {
                     }
                 }
                 hBar.addView(btnReLock)
+                if (animateRevealThisPass) {
+                    hBar.alpha = 0f; hBar.scaleX = 0.92f; hBar.scaleY = 0.92f; hBar.translationY = -dp(12).toFloat()
+                    hBar.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(240L)
+                        .setInterpolator(OvershootInterpolator(1.35f)).start()
+                    ivUnl.rotation = -32f
+                    ivUnl.animate().rotation(0f).setDuration(280L).setInterpolator(OvershootInterpolator(1.8f)).start()
+                }
                 friendsListCol.addView(hBar)
             }
 
@@ -12779,8 +12894,10 @@ object NovaFriendZone {
                 return
             }
 
+            var hiddenRevealStagger = 0
             for (f in allFriends) {
                 val listening = f.isActivelyListening()
+                val isHiddenRowNow = isFriendChatHidden(activity, f.uid)
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
@@ -12811,6 +12928,13 @@ object NovaFriendZone {
                     }
                 }
                 spring(row, 0.97f)
+                if (animateRevealThisPass && isHiddenRowNow) {
+                    val delayMs = (hiddenRevealStagger++ * 45L).coerceAtMost(220L)
+                    row.alpha = 0f; row.translationY = -dp(14).toFloat(); row.scaleX = 0.96f; row.scaleY = 0.96f
+                    row.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                        .setStartDelay(delayMs).setDuration(220L)
+                        .setInterpolator(PathInterpolator(0.22f, 1f, 0.36f, 1f)).start()
+                }
 
                 val fStoriesRow = NovaLiveHub.getActiveStoriesForUid(f.uid)
                 val fHasUnseenStory = NovaLiveHub.hasUnseenStories(activity, f.uid)

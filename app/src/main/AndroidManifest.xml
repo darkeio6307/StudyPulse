@@ -100,6 +100,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.StudyPulse">
 
+        <meta-data
+            android:name="com.onesignal.NotificationServiceExtension"
+            android:value="com.darkeio.studypulse.NovaChatPushExtension" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

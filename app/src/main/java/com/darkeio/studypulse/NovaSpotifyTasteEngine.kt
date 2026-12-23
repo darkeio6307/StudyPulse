@@ -423,13 +423,17 @@ object NovaSpotifyTasteEngine {
         ownerPlaylistCache = loadLocalOwnerPlaylist(app)
         NovaMusicEngine.addListener(engineListener)
         NovaMusicEngine.externalAutoNextHandler = { ctxNow, _ ->
-            val p = PrefsManager(ctxNow)
-            if (manualQueue.isNotEmpty() || p.musicAutoNextSimilar) {
-                finalizeCurrentTrackSession(ctxNow)
-                playNextSmartOrQueued(ctxNow)
+            if (NovaLiveHub.shouldSuppressLocalAutoNext(ctxNow)) {
                 true
             } else {
-                false
+                val p = PrefsManager(ctxNow)
+                if (manualQueue.isNotEmpty() || p.musicAutoNextSimilar) {
+                    finalizeCurrentTrackSession(ctxNow)
+                    playNextSmartOrQueued(ctxNow)
+                    true
+                } else {
+                    false
+                }
             }
         }
         syncOwnerPlaylistFromCloud(app)
@@ -576,6 +580,14 @@ object NovaSpotifyTasteEngine {
         frequentSongsMem.clear()
         excludedReplayIdsMem.clear()
         val nowMs = System.currentTimeMillis()
+        // One-time cleanup: clear legacy songs that were mistakenly auto-blocked by early skips
+        if (!p.getBoolean("cleared_legacy_autoblock_v1", false)) {
+            p.edit()
+                .remove("blocked_tracks")
+                .remove("blocked_songs_meta_json")
+                .putBoolean("cleared_legacy_autoblock_v1", true)
+                .apply()
+        }
         try {
             val obj = JSONObject(p.getString("blocked_tracks", "{}") ?: "{}")
             val ks = obj.keys()
@@ -1013,7 +1025,8 @@ object NovaSpotifyTasteEngine {
         val prev = trackedTrack ?: return
         val ratio = trackedMaxRatio
         if (!trackedPositiveDone && ratio > 0.004f && ratio < 0.16f) {
-            recordSkipPenalty(ctx, prev, heavy = (ratio <= 0.055f))
+            // Soft taste nudge only — NEVER auto-blocks songs!
+            recordSkipPenalty(ctx, prev, heavy = false, explicitBlock = false)
         }
     }
 
@@ -1072,18 +1085,18 @@ object NovaSpotifyTasteEngine {
         notifyUiChanged()
     }
 
-    fun recordSkipPenalty(ctx: Context, track: NovaTrack, heavy: Boolean) {
+    fun recordSkipPenalty(ctx: Context, track: NovaTrack, heavy: Boolean, explicitBlock: Boolean = false) {
         val artistKey = normalizeArtist(track.artist)
         val mood = detectMood(track.title, track.artist)
 
-        val penA = if (heavy) -3.5 else -1.5
-        val penM = if (heavy) -2.0 else -0.8
-        val penT = if (heavy) -8.0 else -4.0
+        val penA = if (explicitBlock) -3.5 else if (heavy) -1.2 else -0.6
+        val penM = if (explicitBlock) -2.0 else -0.4
+        val penT = if (explicitBlock) -8.0 else -1.5
 
         if (artistKey.isNotBlank()) artistScoresMem[artistKey] = ((artistScoresMem[artistKey] ?: 0.0) + penA).coerceIn(-30.0, 120.0)
         moodScoresMem[mood] = ((moodScoresMem[mood] ?: 0.0) + penM).coerceIn(-20.0, 120.0)
         trackScoresMem[track.id] = ((trackScoresMem[track.id] ?: 0.0) + penT).coerceIn(-30.0, 100.0)
-        if (heavy) {
+        if (explicitBlock) {
             val now = System.currentTimeMillis()
             val exp = now + 180L * 86_400_000L
             blockedTracksMem[track.id] = exp
@@ -1096,11 +1109,10 @@ object NovaSpotifyTasteEngine {
                 expiresAt = exp
             )
             frequentSongsMem.remove(track.id)
+            smartPool.removeAll { it.id == track.id }
+            ytAutoplayQueue.removeAll { it.id == track.id }
+            manualQueue.removeAll { it.id == track.id }
         }
-
-        smartPool.removeAll { it.id == track.id }
-        ytAutoplayQueue.removeAll { it.id == track.id }
-        manualQueue.removeAll { it.id == track.id }
         persistTasteAsync(ctx)
         notifyUiChanged()
     }
@@ -1118,7 +1130,7 @@ object NovaSpotifyTasteEngine {
     }
 
     fun blockSong(ctx: Context, track: NovaTrack) {
-        recordSkipPenalty(ctx, track, heavy = true)
+        recordSkipPenalty(ctx, track, heavy = true, explicitBlock = true)
         if (NovaMusicEngine.currentTrack?.id == track.id) playNextSmartOrQueued(ctx)
     }
 

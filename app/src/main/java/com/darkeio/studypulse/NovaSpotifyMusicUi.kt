@@ -959,17 +959,7 @@ class NovaSpotifyMusicUi(
                 topInsetPx = resolveTopInsetPx(),
                 onJoinRoomCode = { code -> onJoinRoomCode(code) },
                 onPlayFriendSong = { friend ->
-                    val q = "${friend.nowPlayingTitle} ${friend.nowPlayingArtist}".trim()
-                    NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, 1) { res ->
-                        val match = res.firstOrNull { it.id == friend.nowPlayingId }
-                            ?: res.firstOrNull { it.title.equals(friend.nowPlayingTitle, true) }
-                            ?: res.firstOrNull()
-                        if (match != null) {
-                            NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, match, res)
-                        } else {
-                            Toast.makeText(activity, "Song not available", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    NovaFriendZone.resolveAndToggleFriendProfileSong(activity, friend)
                 },
                 onClose = { closeFriendZone() }
             )

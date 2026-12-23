@@ -64,7 +64,14 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.provider.OpenableColumns
+import android.text.style.BackgroundColorSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.TypefaceSpan
+import android.view.ViewTreeObserver
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -122,6 +129,8 @@ object NovaFriendZone {
     private const val CLOUDINARY_UPLOAD_PRESET = "Novapulse"
     private const val CLOUDINARY_DELETE_ENDPOINT = "https://getnovapulse.vercel.app/api/delete-media"
     private const val CHAT_MEDIA_MAX_BYTES = 50L * 1024L * 1024L
+    private const val CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES = 10L * 1024L * 1024L
+    private const val CHAT_RAW_FILE_MAX_BYTES = 10L * 1024L * 1024L
     private const val CHAT_MEDIA_MAX_SELECT = 5
     private const val CHAT_MEDIA_AUTO_DELETE_DELAY_MS = 10L * 60_000L
     private const val DIRECTORY_CACHE_TTL_MS = 25_000L
@@ -210,9 +219,22 @@ object NovaFriendZone {
     @Volatile private var hiddenChatsUnlockedSession: Boolean = false
     private val mediaIoExec = Executors.newFixedThreadPool(2)
     private val mediaTransferProgress = ConcurrentHashMap<String, Int>()
+    private val mediaTransferLabel = ConcurrentHashMap<String, String>()
     private val mediaTransferErrors = ConcurrentHashMap<String, String>()
+    private val mediaProgressListeners = CopyOnWriteArrayList<(String, Int, String) -> Unit>()
     private val chatFontCache = ConcurrentHashMap<String, Typeface>()
     private val chatFontChangeListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
+    private var lastFriendsCacheSaveMs = 0L
+
+    private fun dispatchMediaProgressInPlace(msgId: String, pct: Int, subLabel: String) {
+        mediaTransferProgress[msgId] = pct
+        mediaTransferLabel[msgId] = subLabel
+        mainHandler.post {
+            for (l in mediaProgressListeners) {
+                try { l.invoke(msgId, pct, subLabel) } catch (_: Throwable) {}
+            }
+        }
+    }
     @Volatile private var mediaPickerLauncherHook: ((Array<String>) -> Unit)? = null
     @Volatile private var pendingMediaPickerTarget: Pair<FriendProfile, ((List<Uri>) -> Unit)>? = null
     private val profileChangeListeners = CopyOnWriteArrayList<(String) -> Unit>()
@@ -404,7 +426,9 @@ object NovaFriendZone {
         val mediaSizeBytes: Long = 0L,
         val mediaMime: String = "",
         val mediaPublicId: String = "",
-        val mediaResourceType: String = ""
+        val mediaResourceType: String = "",
+        val albumItemsJson: String = "[]",
+        val isSystemMsg: Boolean = false
     )
 
     private const val DELETE_FOR_EVERYONE_WINDOW_MS = 6L * 3_600_000L
@@ -641,7 +665,9 @@ object NovaFriendZone {
                         mediaSizeBytes = o.optLong("mediaSizeBytes", 0L),
                         mediaMime = o.optString("mediaMime", ""),
                         mediaPublicId = o.optString("mediaPublicId", ""),
-                        mediaResourceType = o.optString("mediaResourceType", "")
+                        mediaResourceType = o.optString("mediaResourceType", ""),
+                        albumItemsJson = o.optString("albumItemsJson", "[]"),
+                        isSystemMsg = o.optBoolean("isSystemMsg", false)
                     )
                 )
             }
@@ -695,6 +721,8 @@ object NovaFriendZone {
                         if (m.mediaMime.isNotBlank()) put("mediaMime", m.mediaMime)
                         if (m.mediaPublicId.isNotBlank()) put("mediaPublicId", m.mediaPublicId)
                         if (m.mediaResourceType.isNotBlank()) put("mediaResourceType", m.mediaResourceType)
+                        if (m.albumItemsJson.isNotBlank() && m.albumItemsJson != "[]") put("albumItemsJson", m.albumItemsJson)
+                        if (m.isSystemMsg) put("isSystemMsg", true)
                     })
                 }
                 chatPrefs(app).edit().putString("chat_$key", arr.toString()).apply()
@@ -716,15 +744,23 @@ object NovaFriendZone {
     }
 
     private fun notifyChatUpdated(friendUidKey: String) {
-        appCtx?.let { saveFriendsToLocalCacheAsync(it) }
+        val now = System.currentTimeMillis()
+        if (now - lastFriendsCacheSaveMs > 2200L) {
+            lastFriendsCacheSaveMs = now
+            appCtx?.let { saveFriendsToLocalCacheAsync(it) }
+        }
         mainHandler.post {
             for (l in activeChatRefreshListeners) {
                 try { l.invoke(friendUidKey) } catch (_: Throwable) {}
             }
-            for (b in badgeListeners.toList()) {
-                try { b.invoke() } catch (_: Throwable) {}
+            if (activeOpenChatFriendUid != friendUidKey) {
+                for (b in badgeListeners.toList()) {
+                    try { b.invoke() } catch (_: Throwable) {}
+                }
+                scheduleUiNotify()
+            } else {
+                friendZonePendingRefresh = true
             }
-            scheduleUiNotify()
         }
     }
 
@@ -1110,6 +1146,8 @@ object NovaFriendZone {
                     val mMime = map["mediaMime"]?.toString().orEmpty().trim()
                     val mPubId = map["mediaPublicId"]?.toString().orEmpty().trim()
                     val mResType = map["mediaResourceType"]?.toString().orEmpty().trim()
+                    val albJson = map["albumItemsJson"]?.toString().orEmpty().ifBlank { "[]" }
+                    val isSys = (map["isSystemMsg"] as? Boolean) == true
                     val ts = (map["tsMs"] as? Number)?.toLong() ?: now
                     val msg = DirectChatMessage(
                         id = msgId,
@@ -1139,17 +1177,22 @@ object NovaFriendZone {
                         mediaSizeBytes = mSize,
                         mediaMime = mMime,
                         mediaPublicId = mPubId,
-                        mediaResourceType = mResType
+                        mediaResourceType = mResType,
+                        albumItemsJson = albJson,
+                        isSystemMsg = isSys
                     )
                     curList.add(msg)
                     saveLocalMessagesWith(app, fKey, curList)
-                    if (mUrl.startsWith("http") && (mType == "IMAGE" || (mSize in 1L..(15L * 1024L * 1024L)))) {
+                    if (mType == "ALBUM" && albJson != "[]") {
+                        downloadAlbumLocallyAsync(app, fromUid, msg)
+                    } else if (mUrl.startsWith("http") && (mType == "IMAGE" || (mSize in 1L..(15L * 1024L * 1024L)))) {
                         downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
                     }
                     if (!isOpenNow) {
                         unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
                         val preview = txt.ifBlank {
                             when {
+                                mType == "ALBUM" -> "Album (${try { JSONArray(albJson).length() } catch (_: Throwable) { 2 }} items)"
                                 mType == "IMAGE" -> "Photo"
                                 mType == "VIDEO" -> "Video${if (mFileName.isNotBlank()) " • $mFileName" else ""}"
                                 mType == "PDF" -> "PDF • ${mFileName.ifBlank { "Document.pdf" }}"
@@ -1217,7 +1260,23 @@ object NovaFriendZone {
             }
             "CHAT_FONT" -> {
                 val fontKey = map["fontKey"]?.toString()?.trim().orEmpty()
+                val fontLabel = map["fontName"]?.toString()?.trim().orEmpty()
+                    .ifBlank { loadAvailableChatFonts(app).firstOrNull { it.first == fontKey }?.second ?: "Default" }
                 setChatFontKeyLocal(app, myUid, fromUid, fontKey)
+                val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
+                val sysId = "sys_fnt_${now}_${(10..99).random()}"
+                curList.add(
+                    DirectChatMessage(
+                        id = sysId,
+                        senderUid = "__system__",
+                        text = "$who changed the chat font to $fontLabel",
+                        tsMs = now,
+                        sentToCloud = true,
+                        isSystemMsg = true
+                    )
+                )
+                saveLocalMessagesWith(app, fKey, curList)
+                notifyChatUpdated(fKey)
                 mainHandler.post {
                     for (fl in chatFontChangeListeners) {
                         try { fl.invoke(fKey, fontKey) } catch (_: Throwable) {}
@@ -2192,12 +2251,122 @@ object NovaFriendZone {
         fPrefs(ctx).edit().putString("chat_font_$ck", fontKey.ifBlank { "builtin:default" }).apply()
     }
 
-    private fun changeAndSyncChatFont(ctx: Context, friendUid: String, fontKey: String) {
+    // ================= 3-MODE FINGERPRINT + PIN BIOMETRIC SECURITY & WA SECRET CODE =================
+
+    private const val LOCK_MODE_PIN_ONLY = "PIN_ONLY"
+    private const val LOCK_MODE_BIO_OR_PIN = "BIO_OR_PIN"
+    private const val LOCK_MODE_BIO_AND_PIN = "BIO_AND_PIN"
+
+    private fun getChatLockMode(ctx: Context): String =
+        fPrefs(ctx).getString("chat_lock_mode_v1", LOCK_MODE_BIO_OR_PIN).orEmpty().ifBlank { LOCK_MODE_BIO_OR_PIN }
+
+    private fun setChatLockMode(ctx: Context, mode: String) {
+        fPrefs(ctx).edit().putString("chat_lock_mode_v1", mode).apply()
+    }
+
+    private fun formatChatLockModeLabel(mode: String): String = when (mode) {
+        LOCK_MODE_PIN_ONLY -> "Only PIN"
+        LOCK_MODE_BIO_AND_PIN -> "Fingerprint + PIN (Both)"
+        else -> "Fingerprint or PIN"
+    }
+
+    private fun getHiddenChatSecretCode(ctx: Context): String {
+        val custom = fPrefs(ctx).getString("hidden_chat_secret_word_v1", "").orEmpty().trim()
+        return if (custom.isNotBlank()) custom else getChatLockPin(ctx)
+    }
+
+    private fun setHiddenChatSecretCode(ctx: Context, word: String) {
+        fPrefs(ctx).edit().putString("hidden_chat_secret_word_v1", word.trim()).apply()
+    }
+
+    private fun canUseNativeBiometric(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        return try {
+            val pm = ctx.packageManager
+            pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT)
+        } catch (_: Throwable) { false }
+    }
+
+    private fun showChatSecurityGate(
+        activity: Activity,
+        title: String,
+        subtitle: String,
+        lightMode: Boolean,
+        onSuccess: () -> Unit
+    ) {
+        val mode = getChatLockMode(activity)
+        val hasBio = canUseNativeBiometric(activity)
+        if (!hasBio || mode == LOCK_MODE_PIN_ONLY || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+            return
+        }
+        try {
+            val cancelSig = CancellationSignal()
+            val prompt = BiometricPrompt.Builder(activity)
+                .setTitle(title)
+                .setSubtitle(if (mode == LOCK_MODE_BIO_AND_PIN) "Step 1 of 2 • Verify Fingerprint first" else subtitle)
+                .setNegativeButton(if (mode == LOCK_MODE_BIO_AND_PIN) "Cancel" else "Use PIN", activity.mainExecutor) { _, _ ->
+                    if (mode == LOCK_MODE_BIO_OR_PIN) {
+                        showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+                    }
+                }
+                .build()
+            prompt.authenticate(cancelSig, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                    mainHandler.post {
+                        if (activity.isFinishing || activity.isDestroyed) return@post
+                        if (mode == LOCK_MODE_BIO_AND_PIN) {
+                            showChatLockPinGate(
+                                activity = activity,
+                                title = "Step 2 of 2 • Enter PIN",
+                                subtitle = "Fingerprint verified! Enter your 4-digit PIN",
+                                isSetupMode = false,
+                                lightMode = lightMode
+                            ) { onSuccess() }
+                        } else {
+                            onSuccess()
+                        }
+                    }
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
+                        errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ||
+                        errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE
+                    ) {
+                        mainHandler.post {
+                            if (!activity.isFinishing && !activity.isDestroyed) {
+                                showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+                            }
+                        }
+                    }
+                }
+            })
+        } catch (_: Throwable) {
+            showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+        }
+    }
+
+    private fun changeAndSyncChatFont(ctx: Context, friendUid: String, fontKey: String, fontName: String) {
         val app = ctx.applicationContext
         val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
         val clean = fontKey.ifBlank { "builtin:default" }
         setChatFontKeyLocal(app, myUid, friendUid, clean)
         val fKey = safeKey(friendUid)
+        val now = System.currentTimeMillis()
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        cur.add(
+            DirectChatMessage(
+                id = "sys_fnt_${now}_${(10..99).random()}",
+                senderUid = "__system__",
+                text = "You changed the chat font to $fontName",
+                tsMs = now,
+                sentToCloud = true,
+                isSystemMsg = true
+            )
+        )
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
         mainHandler.post {
             for (fl in chatFontChangeListeners) {
                 try { fl.invoke(fKey, clean) } catch (_: Throwable) {}
@@ -2205,12 +2374,14 @@ object NovaFriendZone {
         }
         pushEphemeralBridgePacket(
             targetUid = friendUid,
-            pktId = "fnt_${myUid}_${System.currentTimeMillis()}",
+            pktId = "fnt_${myUid}_$now",
             payload = hashMapOf(
                 "type" to "CHAT_FONT",
                 "fromUid" to myUid,
+                "fromName" to myName,
                 "fontKey" to clean,
-                "tsMs" to System.currentTimeMillis()
+                "fontName" to fontName,
+                "tsMs" to now
             )
         )
     }
@@ -2277,34 +2448,10 @@ object NovaFriendZone {
         val safeBase = origName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(44).ifBlank { "media.bin" }
         val targetFile = java.io.File(dir, "${msgId}_$safeBase")
         try {
-            if (mediaType == "IMAGE") {
-                val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, optsBounds) }
-                val bw = optsBounds.outWidth
-                val bh = optsBounds.outHeight
-                if (bw > 0 && bh > 0) {
-                    var sample = 1
-                    val maxEdge = maxOf(bw, bh)
-                    while (maxEdge / sample > 2200) sample *= 2
-                    val optsDecode = BitmapFactory.Options().apply { inSampleSize = sample }
-                    val decoded = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, optsDecode) }
-                    if (decoded != null) {
-                        val finalBmp = if (maxOf(decoded.width, decoded.height) > 1920) {
-                            val scale = 1920f / maxOf(decoded.width, decoded.height).toFloat()
-                            val nw = (decoded.width * scale).toInt().coerceAtLeast(1)
-                            val nh = (decoded.height * scale).toInt().coerceAtLeast(1)
-                            Bitmap.createScaledBitmap(decoded, nw, nh, true).also {
-                                if (it !== decoded) try { decoded.recycle() } catch (_: Throwable) {}
-                            }
-                        } else decoded
-                        val jpgOut = java.io.File(dir, "${msgId}_${safeBase.substringBeforeLast('.')}.jpg")
-                        java.io.FileOutputStream(jpgOut).use { fos ->
-                            finalBmp.compress(Bitmap.CompressFormat.JPEG, 84, fos)
-                        }
-                        try { finalBmp.recycle() } catch (_: Throwable) {}
-                        if (jpgOut.exists() && jpgOut.length() > 0L) return jpgOut
-                    }
-                }
+            val hardLimit = when (mediaType) {
+                "VIDEO" -> CHAT_MEDIA_MAX_BYTES
+                "PDF", "FILE" -> CHAT_RAW_FILE_MAX_BYTES
+                else -> CHAT_MEDIA_MAX_BYTES
             }
             ctx.contentResolver.openInputStream(uri)?.use { ins ->
                 java.io.BufferedOutputStream(java.io.FileOutputStream(targetFile), 64 * 1024).use { bos ->
@@ -2314,7 +2461,7 @@ object NovaFriendZone {
                         val r = ins.read(buf)
                         if (r <= 0) break
                         total += r
-                        if (total > CHAT_MEDIA_MAX_BYTES) {
+                        if (total > hardLimit) {
                             try { targetFile.delete() } catch (_: Throwable) {}
                             return null
                         }
@@ -2322,10 +2469,94 @@ object NovaFriendZone {
                     }
                 }
             }
-            return if (targetFile.exists() && targetFile.length() > 0L) targetFile else null
+            if (!targetFile.exists() || targetFile.length() <= 0L) return null
+
+            // Photo <= 10MB -> 100% ORIGINAL HD (Zero compression!)
+            if (mediaType != "IMAGE" || targetFile.length() <= CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES) {
+                return targetFile
+            }
+
+            // Photo > 10MB -> gentle compression ONLY so it fits Cloudinary's 10MB free image limit
+            val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(targetFile.absolutePath, optsBounds)
+            val bw = optsBounds.outWidth; val bh = optsBounds.outHeight
+            if (bw > 0 && bh > 0) {
+                var sample = 1
+                val maxEdge = maxOf(bw, bh)
+                while (maxEdge / sample > 3000) sample *= 2
+                val decoded = BitmapFactory.decodeFile(targetFile.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                if (decoded != null) {
+                    val jpgOut = java.io.File(dir, "${msgId}_hd_${safeBase.substringBeforeLast('.')}.jpg")
+                    var quality = 90
+                    while (quality >= 65) {
+                        java.io.FileOutputStream(jpgOut).use { fos -> decoded.compress(Bitmap.CompressFormat.JPEG, quality, fos) }
+                        if (jpgOut.length() <= 9_600_000L) break
+                        quality -= 8
+                    }
+                    try { decoded.recycle() } catch (_: Throwable) {}
+                    if (jpgOut.exists() && jpgOut.length() in 1L..CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES) {
+                        try { targetFile.delete() } catch (_: Throwable) {}
+                        return jpgOut
+                    }
+                }
+            }
+            return targetFile
         } catch (_: Throwable) {
             try { targetFile.delete() } catch (_: Throwable) {}
             return null
+        }
+    }
+
+    private fun downloadAlbumLocallyAsync(ctx: Context, friendUid: String, msg: DirectChatMessage) {
+        val app = ctx.applicationContext
+        val fKey = safeKey(friendUid)
+        mediaIoExec.execute {
+            try {
+                val arr = JSONArray(msg.albumItemsJson.ifBlank { "[]" })
+                var changed = false
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val existing = item.optString("localPath", "")
+                    if (existing.isNotBlank() && java.io.File(existing).exists()) continue
+                    val u = item.optString("url", "")
+                    if (!u.startsWith("http")) continue
+                    val mType = item.optString("mediaType", "IMAGE")
+                    val fName = item.optString("fileName", "item_$i.jpg").replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(40)
+                    val dst = java.io.File(getChatMediaDir(app), "alb_${msg.id}_${i}_$fName")
+                    var conn: HttpURLConnection? = null
+                    try {
+                        conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 15_000; readTimeout = 90_000; instanceFollowRedirects = true
+                        }
+                        if (conn.responseCode in 200..299) {
+                            conn.inputStream.use { ins ->
+                                java.io.BufferedOutputStream(java.io.FileOutputStream(dst), 64 * 1024).use { bos ->
+                                    ins.copyTo(bos, 64 * 1024)
+                                }
+                            }
+                            if (dst.exists() && dst.length() > 0L) {
+                                item.put("localPath", dst.absolutePath)
+                                changed = true
+                                val pubId = item.optString("publicId", "")
+                                val resT = item.optString("resourceType", if (mType == "VIDEO") "video" else "image")
+                                if (pubId.isNotBlank()) scheduleMediaAutoDeleteAfter10Min(app, pubId, resT)
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { conn?.disconnect() } catch (_: Throwable) {}
+                    }
+                }
+                if (changed) {
+                    val cur = getLocalMessagesWith(app, fKey).toMutableList()
+                    val idx = cur.indexOfFirst { it.id == msg.id }
+                    if (idx >= 0) {
+                        cur[idx] = cur[idx].copy(albumItemsJson = arr.toString())
+                        saveLocalMessagesWith(app, fKey, cur)
+                        notifyChatUpdated(fKey)
+                    }
+                }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -2588,18 +2819,177 @@ object NovaFriendZone {
         val myName = resolveMyName(app)
         val fKey = safeKey(friend.uid)
 
-        uris.forEachIndexed { idx, uri ->
-            val (origName, rawSize, mime) = queryUriMeta(app, uri)
-            if (rawSize > CHAT_MEDIA_MAX_BYTES) {
+        val metas = uris.map { u ->
+            val (nm, sz, mm) = queryUriMeta(app, u)
+            val (mt, rt) = classifyChatMediaType(mm, nm)
+            Triple(u, Triple(nm, sz, mm), mt to rt)
+        }
+        val visualBatch = metas.filter { it.third.first == "IMAGE" || it.third.first == "VIDEO" }
+        val singleBatch = if (visualBatch.size >= 2) metas.filterNot { it.third.first == "IMAGE" || it.third.first == "VIDEO" } else metas
+
+        // 1. ALWAYS-ON TELEGRAM ALBUM UPLOAD (2..5 photos/videos in ONE mosaic bubble!)
+        if (visualBatch.size >= 2) {
+            val now = System.currentTimeMillis()
+            val msgId = "alb_${now}_${(100..999).random()}"
+            val cap = captionText.trim()
+            val initArr = JSONArray()
+            for ((u, meta, types) in visualBatch) {
+                initArr.put(JSONObject().apply {
+                    put("mediaType", types.first)
+                    put("resourceType", types.second)
+                    put("fileName", meta.first)
+                    put("sizeBytes", meta.second.coerceAtLeast(0L))
+                    put("mime", meta.third)
+                    put("uri", u.toString())
+                    put("localPath", "")
+                    put("url", "")
+                    put("publicId", "")
+                })
+            }
+            val totalEstBytes = visualBatch.sumOf { it.second.second.coerceAtLeast(0L) }
+            val placeholder = DirectChatMessage(
+                id = msgId,
+                senderUid = myUid,
+                text = cap,
+                tsMs = now,
+                sentToCloud = false,
+                replyToId = replyToId,
+                replyToSender = replyToSender,
+                replyToPreview = replyToPreview,
+                replyIsQuote = replyIsQuote,
+                mediaType = "ALBUM",
+                mediaFileName = "${visualBatch.size} items",
+                mediaSizeBytes = totalEstBytes,
+                albumItemsJson = initArr.toString()
+            )
+            mediaTransferProgress[msgId] = 1
+            mediaTransferLabel[msgId] = "0/${visualBatch.size}"
+            mediaTransferErrors.remove(msgId)
+            val cur = getLocalMessagesWith(app, fKey).toMutableList()
+            cur.add(placeholder)
+            saveLocalMessagesWith(app, fKey, cur)
+            notifyChatUpdated(fKey)
+            touchMyPresenceNow(app)
+
+            mediaIoExec.execute {
+                val finalArr = JSONArray()
+                var totalActual = 0L
+                val nItems = visualBatch.size
+                try {
+                    visualBatch.forEachIndexed { i, (u, meta, types) ->
+                        val localF = prepareLocalMediaFileForSend(app, u, "${msgId}_$i", meta.first, types.first)
+                            ?: throw RuntimeException("\"${meta.first}\" exceeds limit")
+                        totalActual += localF.length()
+                        val itemObj = JSONObject().apply {
+                            put("mediaType", types.first)
+                            put("resourceType", types.second)
+                            put("fileName", meta.first)
+                            put("sizeBytes", localF.length())
+                            put("mime", meta.third)
+                            put("localPath", localF.absolutePath)
+                            put("url", "")
+                            put("publicId", "")
+                        }
+                        finalArr.put(itemObj)
+                    }
+                    val curPrep = getLocalMessagesWith(app, fKey).toMutableList()
+                    val pIdx = curPrep.indexOfFirst { it.id == msgId }
+                    if (pIdx >= 0) {
+                        curPrep[pIdx] = curPrep[pIdx].copy(albumItemsJson = finalArr.toString(), mediaSizeBytes = totalActual)
+                        saveLocalMessagesWith(app, fKey, curPrep)
+                        notifyChatUpdated(fKey)
+                    }
+
+                    for (i in 0 until nItems) {
+                        val obj = finalArr.getJSONObject(i)
+                        val f = java.io.File(obj.getString("localPath"))
+                        val resT = obj.optString("resourceType", "image")
+                        val mm = obj.optString("mime", "")
+                        val uploaded = uploadFileToCloudinaryStreaming(f, resT, mm) { itemPct ->
+                            val overall = (((i * 100) + itemPct) / nItems).coerceIn(1, 99)
+                            dispatchMediaProgressInPlace(msgId, overall, "${i + 1}/$nItems • ${formatMediaSizeShort(f.length())}")
+                        } ?: throw RuntimeException("Upload failed on item ${i + 1}")
+                        obj.put("url", uploaded.first)
+                        obj.put("publicId", uploaded.second)
+                        obj.put("resourceType", uploaded.third)
+                    }
+
+                    mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
+
+                    val wireArr = JSONArray()
+                    for (i in 0 until finalArr.length()) {
+                        val o = finalArr.getJSONObject(i)
+                        wireArr.put(JSONObject().apply {
+                            put("mediaType", o.optString("mediaType"))
+                            put("resourceType", o.optString("resourceType"))
+                            put("fileName", o.optString("fileName"))
+                            put("sizeBytes", o.optLong("sizeBytes"))
+                            put("mime", o.optString("mime"))
+                            put("url", o.optString("url"))
+                            put("publicId", o.optString("publicId"))
+                        })
+                    }
+
+                    val curDone = getLocalMessagesWith(app, fKey).toMutableList()
+                    val dIdx = curDone.indexOfFirst { it.id == msgId }
+                    if (dIdx >= 0) {
+                        curDone[dIdx] = curDone[dIdx].copy(
+                            albumItemsJson = finalArr.toString(),
+                            sentToCloud = true
+                        )
+                        saveLocalMessagesWith(app, fKey, curDone)
+                        notifyChatUpdated(fKey)
+                    }
+
+                    val payload = hashMapOf<String, Any>(
+                        "type" to "MSG",
+                        "msgId" to msgId,
+                        "fromUid" to myUid,
+                        "fromName" to myName,
+                        "text" to cap,
+                        "tsMs" to now,
+                        "replyToId" to replyToId,
+                        "replyToSender" to replyToSender,
+                        "replyToPreview" to replyToPreview,
+                        "replyIsQuote" to replyIsQuote,
+                        "mediaType" to "ALBUM",
+                        "mediaFileName" to "$nItems items",
+                        "mediaSizeBytes" to totalActual,
+                        "albumItemsJson" to wireArr.toString()
+                    )
+                    pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                        if (ok) {
+                            triggerVercelChatPushAsync(app, friend, msgId, cap.ifBlank { "Sent $nItems photos/videos" }, null, now, isAiReply = false)
+                        } else {
+                            mainHandler.post { Toast.makeText(app, "Album send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
+                    mediaTransferErrors[msgId] = e.message ?: "Upload failed"
+                    notifyChatUpdated(fKey)
+                    mainHandler.post { Toast.makeText(app, "Album upload failed: ${e.message ?: "Error"}", Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+
+        // 2. SINGLE PHOTO / VIDEO / PDF / FILE UPLOADS
+        singleBatch.forEachIndexed { idx, (uri, meta, types) ->
+            val (origName, rawSize, mime) = meta
+            val (mType, resType) = types
+            val maxAllowed = if (mType == "PDF" || mType == "FILE") CHAT_RAW_FILE_MAX_BYTES else CHAT_MEDIA_MAX_BYTES
+            if (rawSize > maxAllowed) {
+                val limMb = (maxAllowed / (1024L * 1024L)).toInt()
                 mainHandler.post {
-                    Toast.makeText(activity, "\"$origName\" is over 50MB limit!", Toast.LENGTH_LONG).show()
+                    Toast.makeText(activity, "\"$origName\" is over ${limMb}MB limit!", Toast.LENGTH_LONG).show()
                 }
                 return@forEachIndexed
             }
-            val (mType, resType) = classifyChatMediaType(mime, origName)
-            val now = System.currentTimeMillis() + idx
+            val now = System.currentTimeMillis() + idx + 10
             val msgId = "med_${now}_${(100..999).random()}"
-            val cap = if (idx == 0) captionText.trim() else ""
+            val cap = if (visualBatch.size < 2 && idx == 0) captionText.trim() else ""
 
             val placeholderMsg = DirectChatMessage(
                 id = msgId,
@@ -2607,10 +2997,10 @@ object NovaFriendZone {
                 text = cap,
                 tsMs = now,
                 sentToCloud = false,
-                replyToId = if (idx == 0) replyToId else "",
-                replyToSender = if (idx == 0) replyToSender else "",
-                replyToPreview = if (idx == 0) replyToPreview else "",
-                replyIsQuote = idx == 0 && replyIsQuote,
+                replyToId = if (visualBatch.size < 2 && idx == 0) replyToId else "",
+                replyToSender = if (visualBatch.size < 2 && idx == 0) replyToSender else "",
+                replyToPreview = if (visualBatch.size < 2 && idx == 0) replyToPreview else "",
+                replyIsQuote = visualBatch.size < 2 && idx == 0 && replyIsQuote,
                 mediaType = mType,
                 mediaFileName = origName,
                 mediaSizeBytes = rawSize.coerceAtLeast(0L),
@@ -2618,6 +3008,7 @@ object NovaFriendZone {
                 mediaResourceType = resType
             )
             mediaTransferProgress[msgId] = 1
+            mediaTransferLabel[msgId] = formatMediaSizeShort(rawSize.coerceAtLeast(0L))
             mediaTransferErrors.remove(msgId)
             val cur = getLocalMessagesWith(app, fKey).toMutableList()
             cur.add(placeholderMsg)
@@ -2629,9 +3020,10 @@ object NovaFriendZone {
                 val localFile = prepareLocalMediaFileForSend(app, uri, msgId, origName, mType)
                 if (localFile == null || !localFile.exists()) {
                     mediaTransferProgress.remove(msgId)
-                    mediaTransferErrors[msgId] = "File exceeds 50MB or unreadable"
+                    mediaTransferLabel.remove(msgId)
+                    mediaTransferErrors[msgId] = "File exceeds limit or unreadable"
                     notifyChatUpdated(fKey)
-                    mainHandler.post { Toast.makeText(app, "Could not prepare \"$origName\" (max 50MB)", Toast.LENGTH_LONG).show() }
+                    mainHandler.post { Toast.makeText(app, "Could not prepare \"$origName\"", Toast.LENGTH_LONG).show() }
                     return@execute
                 }
                 val actualSize = localFile.length()
@@ -2647,17 +3039,18 @@ object NovaFriendZone {
                 }
 
                 try {
+                    val sizeStr = formatMediaSizeShort(actualSize)
                     val uploaded = uploadFileToCloudinaryStreaming(
                         file = localFile,
                         resourceType = resType,
                         mimeType = mime
                     ) { pct ->
-                        mediaTransferProgress[msgId] = pct
-                        notifyChatUpdated(fKey)
+                        dispatchMediaProgressInPlace(msgId, pct, sizeStr)
                     }
                     if (uploaded == null) throw RuntimeException("Upload failed")
                     val (secureUrl, pubId, finalResType) = uploaded
                     mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
 
                     val curDone = getLocalMessagesWith(app, fKey).toMutableList()
                     val dIdx = curDone.indexOfFirst { it.id == msgId }
@@ -2706,6 +3099,7 @@ object NovaFriendZone {
                     }
                 } catch (e: Throwable) {
                     mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
                     mediaTransferErrors[msgId] = e.message ?: "Upload failed"
                     notifyChatUpdated(fKey)
                     mainHandler.post {
@@ -2821,6 +3215,198 @@ object NovaFriendZone {
             }
         } else {
             Toast.makeText(activity, "Media not ready yet", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    private fun openAlbumGalleryViewer(activity: Activity, friendUid: String, m: DirectChatMessage, startIndex: Int) {
+        val arr = try { JSONArray(m.albumItemsJson.ifBlank { "[]" }) } catch (_: Throwable) { JSONArray() }
+        if (arr.length() == 0) return
+        var curIdx = startIndex.coerceIn(0, arr.length() - 1)
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+
+        val vDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = FrameLayout(activity).apply { setBackgroundColor(Color.parseColor("#F805070B")) }
+        val contentSlot = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val tvCounter = TextView(activity).apply {
+            setTextColor(Color.WHITE); textSize = 13.5f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#88000000")) }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                topMargin = dp(40); marginStart = dp(16)
+            }
+        }
+        var activeVideo: VideoView? = null
+        fun renderSlide() {
+            try { activeVideo?.stopPlayback() } catch (_: Throwable) {}
+            activeVideo = null
+            contentSlot.removeAllViews()
+            val item = arr.optJSONObject(curIdx) ?: return
+            val mType = item.optString("mediaType", "IMAGE")
+            val lp = item.optString("localPath", "")
+            val url = item.optString("url", "")
+            val sz = formatMediaSizeShort(item.optLong("sizeBytes", 0L))
+            tvCounter.text = "${curIdx + 1} / ${arr.length()}${if (sz.isNotBlank()) " • $sz" else ""}"
+            val localFile = lp.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() }
+            if (mType == "VIDEO") {
+                val vv = VideoView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+                    if (localFile != null) setVideoPath(localFile.absolutePath)
+                    else if (url.startsWith("http")) setVideoURI(Uri.parse(url))
+                    val mc = android.widget.MediaController(activity)
+                    mc.setAnchorView(this)
+                    setMediaController(mc)
+                    setOnPreparedListener { start() }
+                }
+                activeVideo = vv
+                contentSlot.addView(vv)
+            } else {
+                val iv = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                val src: Any? = localFile ?: url.takeIf { it.startsWith("http") }
+                if (src != null) Glide.with(activity).load(src).into(iv)
+                contentSlot.addView(iv)
+            }
+        }
+        val btnClose = TextView(activity).apply {
+            text = "✕"; setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#88000000")) }
+            layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(38); marginEnd = dp(16)
+            }
+            setOnClickListener { try { activeVideo?.stopPlayback() } catch (_: Throwable) {}; vDlg.dismiss() }
+        }
+        val btnPrev = TextView(activity).apply {
+            text = "‹"; setTextColor(Color.WHITE); textSize = 26f; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#77000000")) }
+            layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(10) }
+            setOnClickListener { curIdx = if (curIdx <= 0) arr.length() - 1 else curIdx - 1; renderSlide() }
+        }
+        val btnNext = TextView(activity).apply {
+            text = "›"; setTextColor(Color.WHITE); textSize = 26f; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#77000000")) }
+            layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(10) }
+            setOnClickListener { curIdx = if (curIdx >= arr.length() - 1) 0 else curIdx + 1; renderSlide() }
+        }
+        root.addView(contentSlot); root.addView(tvCounter); root.addView(btnClose)
+        if (arr.length() > 1) { root.addView(btnPrev); root.addView(btnNext) }
+        renderSlide()
+        vDlg.setContentView(root)
+        vDlg.show()
+    }
+
+    private class CircularProgressRingView(ctx: Context) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#AA0B1220")
+            style = Paint.Style.FILL
+        }
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#44FFFFFF")
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f * d
+        }
+        private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 3.6f * d
+        }
+        private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            textSize = 11.5f * d
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val rect = RectF()
+        var progress: Int = 0
+            set(value) {
+                val c = value.coerceIn(0, 100)
+                if (field != c) {
+                    field = c
+                    postInvalidateOnAnimation()
+                }
+            }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            val cx = w / 2f; val cy = h / 2f
+            val r = (minOf(w, h) / 2f) - 4f * d
+            canvas.drawCircle(cx, cy, r + 2f * d, bgPaint)
+            rect.set(cx - r, cy - r, cx + r, cy + r)
+            canvas.drawArc(rect, 0f, 360f, false, trackPaint)
+            val sweep = (progress.coerceAtLeast(4) / 100f) * 360f
+            canvas.drawArc(rect, -90f, sweep, false, arcPaint)
+            val fm = txtPaint.fontMetrics
+            val ty = cy - (fm.ascent + fm.descent) / 2f
+            canvas.drawText("$progress%", cx, ty, txtPaint)
+        }
+    }
+
+    private class DustDisintegrateView(
+        ctx: Context,
+        private val startX: Float,
+        private val startY: Float,
+        private val boxW: Float,
+        private val boxH: Float,
+        baseColor: Int
+    ) : View(ctx) {
+        private val count = 52
+        private val px = FloatArray(count)
+        private val py = FloatArray(count)
+        private val vx = FloatArray(count)
+        private val vy = FloatArray(count)
+        private val rad = FloatArray(count)
+        private val cols = IntArray(count)
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private var frac = 0f
+
+        init {
+            val rnd = Random()
+            val d = ctx.resources.displayMetrics.density
+            val palette = intArrayOf(baseColor, Color.parseColor("#93C5FD"), Color.parseColor("#FDE047"), Color.WHITE)
+            for (i in 0 until count) {
+                px[i] = startX + rnd.nextFloat() * boxW.coerceAtLeast(20f)
+                py[i] = startY + rnd.nextFloat() * boxH.coerceAtLeast(16f)
+                vx[i] = (rnd.nextFloat() - 0.35f) * 85f * d
+                vy[i] = (-18f - rnd.nextFloat() * 64f) * d
+                rad[i] = (1.6f + rnd.nextFloat() * 2.8f) * d
+                cols[i] = palette[i % palette.size]
+            }
+        }
+
+        fun startAndCleanup(parent: ViewGroup) {
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 390L
+                interpolator = DecelerateInterpolator(1.3f)
+                addUpdateListener { a ->
+                    frac = a.animatedValue as Float
+                    invalidate()
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        try { parent.removeView(this@DustDisintegrateView) } catch (_: Throwable) {}
+                    }
+                })
+                start()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val alpha = ((1f - frac) * 255f).toInt().coerceIn(0, 255)
+            for (i in 0 until count) {
+                paint.color = cols[i]
+                paint.alpha = alpha
+                val cx = px[i] + vx[i] * frac
+                val cy = py[i] + vy[i] * frac
+                val rr = rad[i] * (1f - frac * 0.55f)
+                canvas.drawCircle(cx, cy, rr, paint)
+            }
         }
     }
 
@@ -3438,41 +4024,79 @@ object NovaFriendZone {
         return if (hit.startsWith("http", ignoreCase = true)) hit else "https://$hit"
     }
 
+    private val MD_BOLD2_RX = Regex("""\*\*([^\s*](?:.*?[^\s*])?)\*\*""")
+    private val MD_BOLD1_RX = Regex("""(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)""")
+    private val MD_ITALIC_RX = Regex("""(?<!\w)_([^\s_](?:[^_\n]*?[^\s_])?)_(?!\w)""")
+    private val MD_STRIKE_RX = Regex("""~([^\s~](?:[^~\n]*?[^\s~])?)~""")
+    private val MD_CODE_RX = Regex("""`([^`\n]+)`""")
+
     private fun buildRichChatTextWithCustomEmojis(
         ctx: Context,
         raw: String,
         emojiPx: Int,
         mentionColor: Int,
-        liftPx: Int = 0
+        liftPx: Int = 0,
+        searchHighlightQuery: String = ""
     ): CharSequence {
         val hasMention = raw.contains('@')
         val hasUrl = raw.contains("http", ignoreCase = true) || raw.contains("www.", ignoreCase = true)
         val hasEmoji = containsPossibleEmojiChar(raw)
-        if (!hasMention && !hasUrl && !hasEmoji) return raw
+        val hasMd = raw.contains('*') || raw.contains('_') || raw.contains('~') || raw.contains('`')
+        val hasSearch = searchHighlightQuery.isNotBlank()
+        if (!hasMention && !hasUrl && !hasEmoji && !hasMd && !hasSearch) return "$raw\u200A"
 
         val ssb = SpannableStringBuilder(raw)
+        if (hasMd) {
+            fun applyMd(rx: Regex, spanMaker: () -> Any) {
+                val hits = rx.findAll(ssb.toString()).toList().reversed()
+                for (m in hits) {
+                    val s = m.range.first; val e = m.range.last + 1
+                    val inner = m.groupValues[1]
+                    ssb.replace(s, e, inner)
+                    ssb.setSpan(spanMaker(), s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+            applyMd(MD_BOLD2_RX) { StyleSpan(Typeface.BOLD) }
+            applyMd(MD_BOLD1_RX) { StyleSpan(Typeface.BOLD) }
+            applyMd(MD_ITALIC_RX) { StyleSpan(Typeface.ITALIC) }
+            applyMd(MD_STRIKE_RX) { StrikethroughSpan() }
+            applyMd(MD_CODE_RX) { TypefaceSpan("monospace") }
+        }
+        val cleanText = ssb.toString()
         if (hasMention) {
-            for (m in NOVA_AI_MENTION_RX.findAll(raw)) {
+            for (m in NOVA_AI_MENTION_RX.findAll(cleanText)) {
                 ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 ssb.setSpan(StyleSpan(Typeface.BOLD), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         if (hasUrl) {
-            for (m in CHAT_URL_RX.findAll(raw)) {
+            for (m in CHAT_URL_RX.findAll(cleanText)) {
                 ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 ssb.setSpan(android.text.style.UnderlineSpan(), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
-        if (!hasEmoji) return ssb
-        ensureCustomEmojisScanned(ctx)
-        val matches = scanEmojiMatchesFast(raw)
-        for ((idx, endIdx, assetPath) in matches) {
-            val bmp = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
-            val bd = BitmapDrawable(ctx.resources, bmp).apply {
-                setBounds(0, 0, emojiPx, emojiPx)
+        if (hasSearch) {
+            val lowClean = cleanText.lowercase(Locale.ENGLISH)
+            val lowQ = searchHighlightQuery.lowercase(Locale.ENGLISH)
+            var idx = lowClean.indexOf(lowQ)
+            while (idx >= 0) {
+                ssb.setSpan(BackgroundColorSpan(Color.parseColor("#CCFEF08A")), idx, idx + lowQ.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                ssb.setSpan(ForegroundColorSpan(Color.parseColor("#0F172A")), idx, idx + lowQ.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                idx = lowClean.indexOf(lowQ, idx + lowQ.length)
             }
-            ssb.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        if (hasEmoji) {
+            ensureCustomEmojisScanned(ctx)
+            val matches = scanEmojiMatchesFast(cleanText)
+            for ((idx, endIdx, assetPath) in matches) {
+                val bmp = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
+                val bd = BitmapDrawable(ctx.resources, bmp).apply {
+                    setBounds(0, 0, emojiPx, emojiPx)
+                }
+                ssb.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        ssb.append("\u200A")
         return ssb
     }
 
@@ -3572,11 +4196,10 @@ object NovaFriendZone {
         onJoinRoomCode: ((String) -> Unit)? = null
     ) {
         if (isFriendChatLocked(activity, friend.uid)) {
-            showChatLockPinGate(
+            showChatSecurityGate(
                 activity = activity,
                 title = "Chat Locked",
-                subtitle = "Enter your 4-digit PIN to open chat with ${friend.name}",
-                isSetupMode = false,
+                subtitle = "Verify to open chat with ${friend.name}",
                 lightMode = isChatLightTheme(activity)
             ) {
                 openFriendChatDialogUnlocked(activity, friend, onPlaySong, onViewProfile, onJoinRoomCode)
@@ -3705,8 +4328,9 @@ object NovaFriendZone {
             msgScroll.postDelayed(doScroll, 75L)
         }
 
+        var chatSearchActiveRef = false
         msgScroll.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, oldBottom ->
-            if (oldBottom > 0 && bottom < oldBottom) {
+            if (oldBottom > 0 && bottom < oldBottom && !chatSearchActiveRef) {
                 scrollChatToBottom(false)
             }
         }
@@ -4151,10 +4775,196 @@ object NovaFriendZone {
                 setTextColor(colTextSub()); textSize = 11f; setPadding(0, dp(3), 0, dp(14))
             })
 
-            fun launchPick(mimes: Array<String>) {
-                aDlg.dismiss()
-                pendingMediaPickerTarget = friend to { pickedUris ->
-                    val cap = etMsg.text.toString().trim()
+            fun openMediaSendPreviewDialog(initialUris: List<Uri>) {
+                val chosenUris = initialUris.toMutableList()
+                if (chosenUris.isEmpty()) return
+                var selIdx = 0
+                val pDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                val pRoot = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(Color.parseColor("#FF070A10"))
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    setPadding(dp(12), dp(38), dp(12), dp(16))
+                }
+                val pTop = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+                }
+                val btnPClose = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#24FFFFFF")) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("close", Color.WHITE))
+                    })
+                    setOnClickListener { pDlg.dismiss() }
+                }
+                val tvPTitle = TextView(activity).apply {
+                    setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val tvPBadge = TextView(activity).apply {
+                    setTextColor(Color.parseColor("#0B0C10")); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#38BDF8")) }
+                    setPadding(dp(9), dp(4), dp(9), dp(4))
+                }
+                pTop.addView(btnPClose); pTop.addView(tvPTitle); pTop.addView(tvPBadge)
+                pRoot.addView(pTop)
+
+                val bigPreviewBox = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(12) }
+                    background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(Color.parseColor("#111623")) }
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(18).toFloat()) }
+                    }
+                    clipToOutline = true
+                }
+                pRoot.addView(bigPreviewBox)
+
+                val thumbStripRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val thumbScroll = HorizontalScrollView(activity).apply {
+                    isHorizontalScrollBarEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+                    addView(thumbStripRow)
+                }
+                pRoot.addView(thumbScroll)
+
+                val botRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(26).toFloat()
+                        setColor(Color.parseColor("#182032"))
+                        setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+                    }
+                    setPadding(dp(14), dp(5), dp(6), dp(5))
+                }
+                val etCap = EditText(activity).apply {
+                    setText(etMsg.text.toString().trim())
+                    hint = "Add a caption..."
+                    setHintTextColor(Color.parseColor("#94A3B8"))
+                    setTextColor(Color.WHITE); textSize = 14f; maxLines = 3; background = null
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val btnPSend = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(ACCENT_SKY, ACCENT_BLUE)).apply { shape = GradientDrawable.OVAL }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("send", Color.WHITE))
+                    })
+                }
+                botRow.addView(etCap); botRow.addView(btnPSend)
+                pRoot.addView(botRow)
+
+                fun refreshPreviewUi() {
+                    if (chosenUris.isEmpty()) { pDlg.dismiss(); return }
+                    selIdx = selIdx.coerceIn(0, chosenUris.lastIndex)
+                    val curU = chosenUris[selIdx]
+                    val (nm, sz, mm) = queryUriMeta(activity, curU)
+                    val (mt, _) = classifyChatMediaType(mm, nm)
+                    val visualCnt = chosenUris.count { u ->
+                        val (fn, _, fm) = queryUriMeta(activity, u)
+                        val t = classifyChatMediaType(fm, fn).first
+                        t == "IMAGE" || t == "VIDEO"
+                    }
+                    tvPTitle.text = "Preview (${selIdx + 1}/${chosenUris.size}) • ${formatMediaSizeShort(sz)}"
+                    tvPBadge.text = when {
+                        visualCnt >= 2 -> "HD ALBUM ($visualCnt)"
+                        mt == "IMAGE" && sz <= CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES -> "ORIGINAL HD"
+                        mt == "IMAGE" -> "AUTO FIT 10MB"
+                        mt == "VIDEO" -> "HD VIDEO"
+                        else -> mt
+                    }
+
+                    bigPreviewBox.removeAllViews()
+                    if (mt == "IMAGE" || mt == "VIDEO") {
+                        val iv = ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                        }
+                        Glide.with(activity).load(curU).into(iv)
+                        bigPreviewBox.addView(iv)
+                        if (mt == "VIDEO") {
+                            bigPreviewBox.addView(TextView(activity).apply {
+                                text = "VIDEO • $nm (${formatMediaSizeShort(sz)})"
+                                setTextColor(Color.WHITE); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+                                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#AA000000")) }
+                                setPadding(dp(10), dp(5), dp(10), dp(5))
+                                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(12) }
+                            })
+                        }
+                    } else {
+                        val docV = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(24), dp(24), dp(24), dp(24))
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        }
+                        docV.addView(FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply { bottomMargin = dp(14) }
+                            background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(if (mt == "PDF") Color.parseColor("#EF4444") else ACCENT_SKY) }
+                            addView(ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+                                setImageDrawable(FzGlyph("file_doc", Color.WHITE))
+                            })
+                        })
+                        docV.addView(TextView(activity).apply { text = nm; setTextColor(Color.WHITE); textSize = 15.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER })
+                        docV.addView(TextView(activity).apply {
+                            text = "${formatMediaSizeShort(sz)} • ${if (sz > CHAT_RAW_FILE_MAX_BYTES) "Exceeds 10MB raw limit!" else "Ready to send"}"
+                            setTextColor(if (sz > CHAT_RAW_FILE_MAX_BYTES) Color.parseColor("#FCA5A5") else Color.parseColor("#94A3B8"))
+                            textSize = 12f; setPadding(0, dp(6), 0, 0)
+                        })
+                        bigPreviewBox.addView(docV)
+                    }
+
+                    thumbStripRow.removeAllViews()
+                    chosenUris.forEachIndexed { idx, u ->
+                        val (tn, _, tm) = queryUriMeta(activity, u)
+                        val (tt, _) = classifyChatMediaType(tm, tn)
+                        val isCur = idx == selIdx
+                        val box = FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(8) }
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(12).toFloat()
+                                setColor(Color.parseColor("#182032"))
+                                setStroke(dp(if (isCur) 2 else 1), if (isCur) Color.parseColor("#38BDF8") else Color.parseColor("#33FFFFFF"))
+                            }
+                            outlineProvider = object : ViewOutlineProvider() {
+                                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(12).toFloat()) }
+                            }
+                            clipToOutline = true
+                            setOnClickListener { selIdx = idx; refreshPreviewUi() }
+                        }
+                        if (tt == "IMAGE" || tt == "VIDEO") {
+                            val tiv = ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                                scaleType = ImageView.ScaleType.CENTER_CROP
+                            }
+                            Glide.with(activity).load(u).override(140, 140).centerCrop().into(tiv)
+                            box.addView(tiv)
+                        } else {
+                            box.addView(ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+                                setImageDrawable(FzGlyph("file_doc", if (tt == "PDF") Color.parseColor("#EF4444") else ACCENT_SKY))
+                            })
+                        }
+                        val rm = TextView(activity).apply {
+                            text = "✕"; setTextColor(Color.WHITE); textSize = 9.5f; gravity = Gravity.CENTER
+                            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#CCEF4444")) }
+                            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END).apply { topMargin = dp(3); marginEnd = dp(3) }
+                            setOnClickListener {
+                                chosenUris.removeAt(idx)
+                                refreshPreviewUi()
+                            }
+                        }
+                        box.addView(rm)
+                        thumbStripRow.addView(box)
+                    }
+                }
+
+                btnPSend.setOnClickListener {
+                    val finalList = chosenUris.toList()
+                    val cap = etCap.text.toString().trim()
+                    pDlg.dismiss()
+                    if (finalList.isEmpty()) return@setOnClickListener
                     val rRef = activeReplyTarget
                     val rQ = activeReplyCustomQuote
                     etMsg.text?.clear()
@@ -4163,13 +4973,25 @@ object NovaFriendZone {
                     uploadAndSendMediaUrisToFriend(
                         activity = activity,
                         friend = friend,
-                        uris = pickedUris,
+                        uris = finalList,
                         captionText = cap,
                         replyToId = rRef?.id.orEmpty(),
                         replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
                         replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
                         replyIsQuote = rQ != null
                     )
+                }
+
+                refreshPreviewUi()
+                pDlg.setContentView(pRoot)
+                pDlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                pDlg.show()
+            }
+
+            fun launchPick(mimes: Array<String>) {
+                aDlg.dismiss()
+                pendingMediaPickerTarget = friend to { pickedUris ->
+                    openMediaSendPreviewDialog(pickedUris)
                 }
                 trigger.invoke(mimes)
             }
@@ -4992,6 +5814,8 @@ object NovaFriendZone {
         val renderedContentSigs = HashMap<String, String>()
         val renderedStatusIcons = HashMap<String, Pair<ImageView, Boolean>>()
         val renderedReactionBars = HashMap<String, LinearLayout>()
+        val renderedProgressRings = HashMap<String, Triple<View, CircularProgressRingView, TextView>>()
+        var activeSearchQueryText = ""
         var lastRenderedMsgIds = ArrayList<String>()
         var lastRenderedIsLight: Boolean? = null
         var visibleMsgLimit = 28
@@ -5796,6 +6620,27 @@ object NovaFriendZone {
         }
 
         fun buildSingleMessageRowView(m: DirectChatMessage, sameSenderAsNext: Boolean): LinearLayout {
+            if (m.isSystemMsg || m.senderUid == "__system__") {
+                return LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(4); bottomMargin = dp(8)
+                    }
+                    addView(TextView(activity).apply {
+                        text = m.text
+                        setTextColor(colDatePillFg())
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(13).toFloat()
+                            setColor(colDatePillBg())
+                        }
+                        setPadding(dp(12), dp(5), dp(12), dp(5))
+                    })
+                }
+            }
             val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
             val isMine = !isAi && m.senderUid == myUid
 
@@ -6205,7 +7050,123 @@ object NovaFriendZone {
                 wireBubbleTapAndLongPress(mCard) { openChatMediaViewer(activity, friend.uid, m) }
                 addQuotedReplyStripIfAny(mCard, onBlueBg = isMine)
 
-                if (m.mediaType == "IMAGE" || m.mediaType == "VIDEO") {
+                fun attachCircularProgressOverlay(host: FrameLayout) {
+                    if (progPct == null) return
+                    val ov = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                        setBackgroundColor(Color.parseColor("#66050810"))
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    }
+                    val ring = CircularProgressRingView(activity).apply {
+                        progress = progPct
+                        layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+                    }
+                    val lbl = TextView(activity).apply {
+                        text = mediaTransferLabel[m.id]?.takeIf { it.isNotBlank() } ?: formatMediaSizeShort(m.mediaSizeBytes)
+                        setTextColor(Color.WHITE); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#990B1220")) }
+                        setPadding(dp(8), dp(3), dp(8), dp(3))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+                    }
+                    ov.addView(ring); ov.addView(lbl)
+                    renderedProgressRings[m.id] = Triple(ov, ring, lbl)
+                    host.addView(ov)
+                }
+
+                if (m.mediaType == "ALBUM") {
+                    val albArr = try { JSONArray(m.albumItemsJson.ifBlank { "[]" }) } catch (_: Throwable) { JSONArray() }
+                    val nAlb = albArr.length()
+                    val mosaicHost = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+                        }
+                        clipToOutline = true
+                    }
+                    val gridCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    }
+                    fun makeAlbumCell(idx: Int, cellH: Int, endGap: Int): FrameLayout {
+                        val o = albArr.optJSONObject(idx)
+                        val lp = o?.optString("localPath", "").orEmpty()
+                        val u = o?.optString("url", "").orEmpty()
+                        val uriStr = o?.optString("uri", "").orEmpty()
+                        val mt = o?.optString("mediaType", "IMAGE").orEmpty()
+                        val cell = FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(0, cellH, 1f).apply { if (endGap > 0) marginEnd = endGap }
+                            setBackgroundColor(Color.parseColor("#111827"))
+                            setOnClickListener {
+                                if (multiSelectActive) toggleMessageSelection(m.id)
+                                else openAlbumGalleryViewer(activity, friend.uid, m, idx)
+                            }
+                        }
+                        val iv = ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                        }
+                        val srcA: Any? = when {
+                            lp.isNotBlank() && java.io.File(lp).exists() -> java.io.File(lp)
+                            u.startsWith("http") -> u
+                            uriStr.isNotBlank() -> Uri.parse(uriStr)
+                            else -> null
+                        }
+                        if (srcA != null) try { Glide.with(activity).load(srcA).override(360, 360).centerCrop().into(iv) } catch (_: Throwable) {}
+                        cell.addView(iv)
+                        if (mt == "VIDEO") {
+                            cell.addView(FrameLayout(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+                                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#99000000")) }
+                                addView(ImageView(activity).apply {
+                                    layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                                    setImageDrawable(FzGlyph("play", Color.WHITE))
+                                })
+                            })
+                        }
+                        return cell
+                    }
+                    val gGap = dp(2)
+                    when {
+                        nAlb == 2 -> {
+                            val r1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                            r1.addView(makeAlbumCell(0, dp(164), gGap))
+                            r1.addView(makeAlbumCell(1, dp(164), 0))
+                            gridCol.addView(r1)
+                        }
+                        nAlb == 3 -> {
+                            val r1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = gGap } }
+                            r1.addView(makeAlbumCell(0, dp(144), 0))
+                            val r2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                            r2.addView(makeAlbumCell(1, dp(104), gGap))
+                            r2.addView(makeAlbumCell(2, dp(104), 0))
+                            gridCol.addView(r1); gridCol.addView(r2)
+                        }
+                        nAlb == 4 -> {
+                            val r1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = gGap } }
+                            r1.addView(makeAlbumCell(0, dp(116), gGap)); r1.addView(makeAlbumCell(1, dp(116), 0))
+                            val r2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                            r2.addView(makeAlbumCell(2, dp(116), gGap)); r2.addView(makeAlbumCell(3, dp(116), 0))
+                            gridCol.addView(r1); gridCol.addView(r2)
+                        }
+                        nAlb >= 5 -> {
+                            val r1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = gGap } }
+                            r1.addView(makeAlbumCell(0, dp(120), gGap)); r1.addView(makeAlbumCell(1, dp(120), 0))
+                            val r2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                            r2.addView(makeAlbumCell(2, dp(88), gGap)); r2.addView(makeAlbumCell(3, dp(88), gGap)); r2.addView(makeAlbumCell(4, dp(88), 0))
+                            gridCol.addView(r1); gridCol.addView(r2)
+                        }
+                    }
+                    mosaicHost.addView(gridCol)
+                    attachCircularProgressOverlay(mosaicHost)
+                    if (!errMsg.isNullOrBlank()) {
+                        mosaicHost.addView(TextView(activity).apply {
+                            text = "Failed: $errMsg"; setTextColor(Color.WHITE); textSize = 10.6f; gravity = Gravity.CENTER
+                            setBackgroundColor(Color.parseColor("#BB991B1B")); setPadding(dp(8), dp(6), dp(8), dp(6))
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+                        })
+                    }
+                    mCard.addView(mosaicHost)
+                } else if (m.mediaType == "IMAGE" || m.mediaType == "VIDEO") {
                     val thumbBox = FrameLayout(activity).apply {
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(196))
                         outlineProvider = object : ViewOutlineProvider() {
@@ -6252,22 +7213,8 @@ object NovaFriendZone {
                             })
                         }
                     }
-                    if (progPct != null) {
-                        val ov = LinearLayout(activity).apply {
-                            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                            setBackgroundColor(Color.parseColor("#99000000"))
-                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                        }
-                        ov.addView(ProgressBar(activity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-                        })
-                        ov.addView(TextView(activity).apply {
-                            text = if (isMine) "Uploading $progPct%" else "Downloading $progPct%"
-                            setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
-                            setPadding(0, dp(6), 0, 0)
-                        })
-                        thumbBox.addView(ov)
-                    } else if (!errMsg.isNullOrBlank()) {
+                    attachCircularProgressOverlay(thumbBox)
+                    if (!errMsg.isNullOrBlank()) {
                         thumbBox.addView(TextView(activity).apply {
                             text = "Failed: $errMsg"
                             setTextColor(Color.WHITE); textSize = 10.6f; gravity = Gravity.CENTER
@@ -6562,7 +7509,7 @@ object NovaFriendZone {
                     }
 
                     addQuotedReplyStripIfAny(bubble, onBlueBg = isMine)
-                    val formattedBody = buildRichChatTextWithCustomEmojis(activity, m.text, dp(26), mentionCol, liftPx = dp(3))
+                    val formattedBody = buildRichChatTextWithCustomEmojis(activity, m.text, dp(26), mentionCol, liftPx = dp(3), searchHighlightQuery = activeSearchQueryText)
                     val hasUrlInBody = m.text.contains("http", ignoreCase = true) || m.text.contains("www.", ignoreCase = true)
                     val isShortSingleLine = m.replyToPreview.isBlank() && !hasUrlInBody && m.text.isNotBlank() && m.text.length <= 16 && !m.text.contains('\n')
 
@@ -6620,9 +7567,9 @@ object NovaFriendZone {
         }
 
         fun contentSig(m: DirectChatMessage): String {
-            val pct = mediaTransferProgress[m.id] ?: -1
+            val uploading = mediaTransferProgress.containsKey(m.id)
             val err = mediaTransferErrors[m.id].orEmpty()
-            return "${m.text}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaLocalPath}|$pct|$err|$activeChatFontKey"
+            return "${m.text}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaLocalPath}|${m.albumItemsJson.length}|$uploading|$err|$activeChatFontKey|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.22f, 1f, 0.36f, 1f)
@@ -6735,14 +7682,46 @@ object NovaFriendZone {
                     }
                     val visibleIdSet = visibleMsgs.map { it.id }.toHashSet()
 
-                    // 1. Remove deleted messages cleanly in-place
+                    // 1. Remove deleted messages with Thanos Dust Disintegration + Smooth Collapse (Works LIVE for both sides!)
                     val removedIds = lastRenderedMsgIds.filter { it !in visibleIdSet }
                     for (rid in removedIds) {
-                        renderedRowWraps.remove(rid)?.let { msgCol.removeView(it) }
+                        val rowToKill = renderedRowWraps.remove(rid)
                         renderedContentSigs.remove(rid)
                         renderedStatusIcons.remove(rid)
                         renderedReactionBars.remove(rid)
+                        renderedProgressRings.remove(rid)
                         selectedMsgIds.remove(rid)
+                        if (rowToKill != null) {
+                            val rLoc = IntArray(2); val cLoc = IntArray(2)
+                            rootFrame.getLocationOnScreen(rLoc); rowToKill.getLocationOnScreen(cLoc)
+                            val relX = (cLoc[0] - rLoc[0]).toFloat()
+                            val relY = (cLoc[1] - rLoc[1]).toFloat()
+                            val rw = rowToKill.width.toFloat().coerceAtLeast(dp(120).toFloat())
+                            val rh = rowToKill.height.toFloat().coerceAtLeast(dp(36).toFloat())
+                            if (relY in -rh..(rootFrame.height.toFloat() + rh)) {
+                                val dust = DustDisintegrateView(activity, relX, relY, rw, rh, ACCENT_SKY).apply {
+                                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                                }
+                                rootFrame.addView(dust)
+                                dust.startAndCleanup(rootFrame)
+                            }
+                            val startH = rowToKill.height.coerceAtLeast(1)
+                            rowToKill.animate().alpha(0f).scaleX(0.92f).scaleY(0.92f).setDuration(180L).start()
+                            ValueAnimator.ofInt(startH, 0).apply {
+                                duration = 220L
+                                interpolator = DecelerateInterpolator()
+                                addUpdateListener { a ->
+                                    rowToKill.layoutParams = rowToKill.layoutParams?.apply { height = a.animatedValue as Int }
+                                    rowToKill.requestLayout()
+                                }
+                                addListener(object : android.animation.AnimatorListenerAdapter() {
+                                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                                        try { msgCol.removeView(rowToKill) } catch (_: Throwable) {}
+                                    }
+                                })
+                                start()
+                            }
+                        }
                     }
                     if (removedIds.isNotEmpty() && multiSelectActive) syncMultiSelectBarUi()
 
@@ -6793,6 +7772,10 @@ object NovaFriendZone {
                                     renderedRowWraps[m.id] = updatedRow
                                     renderedContentSigs[m.id] = newSig
                                     updateSelectionVisualForId(m.id)
+                                    if (m.editedAtMs > 0L) {
+                                        updatedRow.scaleX = 0.96f; updatedRow.scaleY = 0.96f
+                                        updatedRow.animate().scaleX(1f).scaleY(1f).setDuration(170L).setInterpolator(OvershootInterpolator(1.4f)).start()
+                                    }
                                 }
                             } else {
                                 // O(1) Status Icon Update (Sent / Delivered / Read)
@@ -6825,32 +7808,73 @@ object NovaFriendZone {
             }
         }
 
-        // AUTO-LOAD EARLIER MESSAGES WHEN USER SCROLLS TO TOP (Zero button + Header "Loading messages..." animation!)
+        // ZERO-JUMP TRUE PREPEND AUTO-LOAD WHEN USER SCROLLS TO TOP (0% full rebuild, 0% visual jump!)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             msgScroll.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
                 if (!dlg.isShowing || isLoadingEarlierMsgs || !hasCompletedInitialRender) return@setOnScrollChangeListener
-                if (scrollY <= dp(32) && scrollY <= oldScrollY) {
+                if (scrollY <= dp(40) && scrollY < oldScrollY) {
                     val allNow = getLocalMessagesWith(activity, fKey)
                     if (allNow.size > visibleMsgLimit) {
                         isLoadingEarlierMsgs = true
                         loadingMsgsDotStep = 0
                         mainHandler.removeCallbacks(headerLoadingDotsRunnable)
                         mainHandler.post(headerLoadingDotsRunnable)
-                        val prevColH = msgCol.height
-                        val prevScrollY = msgScroll.scrollY
                         mainHandler.postDelayed({
                             if (!dlg.isShowing) return@postDelayed
-                            visibleMsgLimit = (visibleMsgLimit + 32).coerceAtMost(allNow.size)
-                            hasCompletedInitialRender = false
-                            renderChatMessages(false)
-                            msgCol.post {
-                                val deltaH = (msgCol.height - prevColH).coerceAtLeast(0)
-                                msgScroll.scrollTo(0, (prevScrollY + deltaH).coerceAtLeast(0))
+                            val oldStart = (allNow.size - visibleMsgLimit).coerceAtLeast(0)
+                            val newLimit = (visibleMsgLimit + 28).coerceAtMost(allNow.size)
+                            val newStart = (allNow.size - newLimit).coerceAtLeast(0)
+                            val prependBatch = if (newStart < oldStart) allNow.subList(newStart, oldStart) else emptyList()
+                            visibleMsgLimit = newLimit
+                            if (prependBatch.isEmpty()) {
                                 isLoadingEarlierMsgs = false
                                 mainHandler.removeCallbacks(headerLoadingDotsRunnable)
                                 refreshFriendHeaderStatus()
+                                return@postDelayed
                             }
-                        }, 260L)
+                            val prevColH = msgCol.height
+                            val prevScrollY = msgScroll.scrollY
+                            var insertAt = 0
+                            var lastB = -1
+                            val prependedIds = ArrayList<String>(prependBatch.size)
+                            for (idx in prependBatch.indices) {
+                                val m = prependBatch[idx]
+                                val nextM = prependBatch.getOrNull(idx + 1)
+                                val dayB = chatDayBucket(m.tsMs)
+                                if (dayB != lastB) {
+                                    lastB = dayB
+                                    msgCol.addView(TextView(activity).apply {
+                                        text = formatChatDayDivider(m.tsMs)
+                                        setTextColor(colDatePillFg()); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                                        background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(colDatePillBg()) }
+                                        setPadding(dp(11), dp(4), dp(11), dp(4))
+                                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                            gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8); bottomMargin = dp(10)
+                                        }
+                                    }, insertAt++)
+                                }
+                                val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
+                                val sameNext = nextM != null && !isAi && nextM.senderUid == m.senderUid && (nextM.tsMs - m.tsMs) < 3L * 60_000L
+                                val row = buildSingleMessageRowView(m, sameNext)
+                                renderedRowWraps[m.id] = row
+                                renderedContentSigs[m.id] = contentSig(m)
+                                seenRenderedIds.add(m.id)
+                                prependedIds.add(m.id)
+                                msgCol.addView(row, insertAt++)
+                            }
+                            lastRenderedMsgIds = ArrayList(prependedIds + lastRenderedMsgIds)
+                            msgCol.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                                override fun onPreDraw(): Boolean {
+                                    msgCol.viewTreeObserver.removeOnPreDrawListener(this)
+                                    val deltaH = (msgCol.height - prevColH).coerceAtLeast(0)
+                                    msgScroll.scrollTo(0, (prevScrollY + deltaH).coerceAtLeast(0))
+                                    isLoadingEarlierMsgs = false
+                                    mainHandler.removeCallbacks(headerLoadingDotsRunnable)
+                                    refreshFriendHeaderStatus()
+                                    return false
+                                }
+                            })
+                        }, 140L)
                     }
                 }
             }
@@ -6907,7 +7931,7 @@ object NovaFriendZone {
                         activeChatFontKey = fk
                         activeChatTypeface = tf
                         etMsg.typeface = tf
-                        changeAndSyncChatFont(activity, friend.uid, fk)
+                        changeAndSyncChatFont(activity, friend.uid, fk, fName)
                         hasCompletedInitialRender = false
                         renderChatMessages(false)
                         Toast.makeText(activity, "Chat font set to $fName (synced!)", Toast.LENGTH_SHORT).show()
@@ -6947,9 +7971,21 @@ object NovaFriendZone {
             fDlg.show()
         }
 
-        // TELEGRAM-STYLE IN-CHAT SEARCH LOGIC (Live Total Count + Match Index + Jump + Pulse Highlight!)
+        // TELEGRAM-STYLE IN-CHAT SEARCH LOGIC (Debounced, Exact Substring Highlight, Accurate Scroll, Zero Stale Yellow!)
+        var activeSearchHighlightedRow: View? = null
+        var clearSearchHighlightTask: Runnable? = null
+        var searchDebounceTask: Runnable? = null
+
+        fun clearActiveSearchRowHighlight() {
+            clearSearchHighlightTask?.let { mainHandler.removeCallbacks(it) }
+            clearSearchHighlightTask = null
+            activeSearchHighlightedRow?.background = null
+            activeSearchHighlightedRow = null
+        }
+
         fun jumpToSearchMatch(index: Int) {
             if (searchMatchIds.isEmpty()) return
+            clearActiveSearchRowHighlight()
             val safeIdx = index.coerceIn(0, searchMatchIds.lastIndex)
             searchMatchCursor = safeIdx
             val targetId = searchMatchIds[safeIdx]
@@ -6957,41 +7993,56 @@ object NovaFriendZone {
             val totalMsgs = allNow.size
             tvSrStats.text = "${safeIdx + 1}/${searchMatchIds.size} • $totalMsgs"
             if (!renderedRowWraps.containsKey(targetId)) {
-                visibleMsgLimit = totalMsgs.coerceAtLeast(visibleMsgLimit)
+                val posInAll = allNow.indexOfFirst { it.id == targetId }
+                val needed = if (posInAll >= 0) (allNow.size - posInAll + 8) else totalMsgs
+                visibleMsgLimit = needed.coerceAtLeast(visibleMsgLimit)
                 hasCompletedInitialRender = false
                 renderChatMessages(false)
             }
             msgCol.post {
                 renderedRowWraps[targetId]?.let { rowV ->
-                    msgScroll.smoothScrollTo(0, (rowV.top - dp(110)).coerceAtLeast(0))
-                    val origBg = rowV.background
+                    val targetY = (rowV.top - dp(124)).coerceAtLeast(0)
+                    activeScrollAnim?.cancel()
+                    msgScroll.scrollTo(0, targetY)
+                    activeSearchHighlightedRow = rowV
                     rowV.background = GradientDrawable().apply {
                         cornerRadius = dp(14).toFloat()
                         setColor(Color.parseColor("#44FACC15"))
                     }
-                    rowV.animate().scaleX(1.03f).scaleY(1.03f).setDuration(120L).withEndAction {
-                        rowV.animate().scaleX(1f).scaleY(1f).setDuration(160L).start()
+                    rowV.animate().scaleX(1.025f).scaleY(1.025f).setDuration(110L).withEndAction {
+                        rowV.animate().scaleX(1f).scaleY(1f).setDuration(150L).start()
                     }.start()
-                    mainHandler.postDelayed({
-                        if (dlg.isShowing) rowV.background = origBg
-                    }, 950L)
+                    val clr = Runnable {
+                        if (dlg.isShowing && activeSearchHighlightedRow === rowV) {
+                            rowV.background = null
+                            activeSearchHighlightedRow = null
+                        }
+                    }
+                    clearSearchHighlightTask = clr
+                    mainHandler.postDelayed(clr, 1600L)
                 }
             }
         }
 
         fun runChatSearch(queryRaw: String) {
+            clearActiveSearchRowHighlight()
             val allNow = getLocalMessagesWith(activity, fKey)
             val q = queryRaw.trim().lowercase(Locale.ENGLISH)
+            val prevQ = activeSearchQueryText
+            activeSearchQueryText = q
             searchMatchIds.clear()
             searchMatchCursor = -1
             if (q.isEmpty()) {
                 tvSrStats.text = "Total: ${allNow.size}"
+                if (prevQ.isNotEmpty()) renderChatMessages(false)
                 return
             }
             for (m in allNow) {
+                if (m.isSystemMsg) continue
                 val hay = "${m.text} ${m.songTitle} ${m.mediaFileName} ${m.roomInviteName}".lowercase(Locale.ENGLISH)
                 if (hay.contains(q)) searchMatchIds.add(m.id)
             }
+            renderChatMessages(false)
             if (searchMatchIds.isEmpty()) {
                 tvSrStats.text = "0/${allNow.size}"
             } else {
@@ -7001,6 +8052,7 @@ object NovaFriendZone {
 
         enterChatSearchMode = {
             chatSearchActive = true
+            chatSearchActiveRef = true
             header.visibility = View.GONE
             multiSelectHeader.visibility = View.GONE
             chatSearchHeader.visibility = View.VISIBLE
@@ -7015,11 +8067,17 @@ object NovaFriendZone {
 
         exitChatSearchMode = {
             if (chatSearchActive) {
+                searchDebounceTask?.let { mainHandler.removeCallbacks(it) }
+                clearActiveSearchRowHighlight()
                 chatSearchActive = false
+                chatSearchActiveRef = false
+                val hadQuery = activeSearchQueryText.isNotEmpty()
+                activeSearchQueryText = ""
                 searchMatchIds.clear()
                 searchMatchCursor = -1
                 chatSearchHeader.visibility = View.GONE
                 header.visibility = if (multiSelectActive) View.GONE else View.VISIBLE
+                if (hadQuery) renderChatMessages(false)
                 try {
                     val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                     imm?.hideSoftInputFromWindow(etChatSearch.windowToken, 0)
@@ -7044,7 +8102,12 @@ object NovaFriendZone {
         etChatSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
-                if (chatSearchActive) runChatSearch(s?.toString().orEmpty())
+                if (!chatSearchActive) return
+                searchDebounceTask?.let { mainHandler.removeCallbacks(it) }
+                val qText = s?.toString().orEmpty()
+                val task = Runnable { if (chatSearchActive && dlg.isShowing) runChatSearch(qText) }
+                searchDebounceTask = task
+                mainHandler.postDelayed(task, 180L)
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -7704,6 +8767,59 @@ object NovaFriendZone {
                 qLockTile.performClick()
             }
 
+            val (_, lockModeSub) = addSettingsRow(
+                iconKind = "fingerprint",
+                iconTint = Color.parseColor("#06B6D4"),
+                title = "Lock Method (Fingerprint / PIN)",
+                subtitle = formatChatLockModeLabel(getChatLockMode(activity)),
+                showDividerTop = true
+            ) {
+                val modes = listOf(
+                    LOCK_MODE_PIN_ONLY to "Only 4-Digit PIN (Blocks all phone fingerprints)",
+                    LOCK_MODE_BIO_OR_PIN to "Fingerprint or PIN (Fast unlock + PIN fallback)",
+                    LOCK_MODE_BIO_AND_PIN to "Fingerprint + PIN Both (Maximum double security)"
+                )
+                val mDlg = Dialog(activity)
+                mDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val box = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(cardSurface); setStroke(dp(1), cardStroke) }
+                    setPadding(dp(16), dp(16), dp(16), dp(16))
+                }
+                box.addView(TextView(activity).apply { text = "Choose Lock Method"; setTextColor(colTextPrimary()); textSize = 16f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(10)) })
+                val curMode = getChatLockMode(activity)
+                for ((mk, desc) in modes) {
+                    val isM = mk == curMode
+                    val item = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat()
+                            setColor(if (isM) Color.argb(28, 37, 99, 235) else colIconPillBg())
+                            setStroke(dp(1), if (isM) ACCENT_SKY else cardStroke)
+                        }
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                        addView(TextView(activity).apply { text = formatChatLockModeLabel(mk); setTextColor(if (isM) ACCENT_SKY else colTextPrimary()); textSize = 13.6f; setTypeface(null, Typeface.BOLD) })
+                        addView(TextView(activity).apply { text = desc; setTextColor(colTextSub()); textSize = 11f; setPadding(0, dp(2), 0, 0) })
+                        setOnClickListener {
+                            setChatLockMode(activity, mk)
+                            lockModeSub.text = formatChatLockModeLabel(mk)
+                            mDlg.dismiss()
+                            Toast.makeText(activity, "Lock method: ${formatChatLockModeLabel(mk)}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    box.addView(item)
+                }
+                mDlg.setContentView(box)
+                mDlg.window?.apply {
+                    setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                    setGravity(Gravity.CENTER)
+                    setLayout((activity.resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setDimAmount(0.55f)
+                }
+                mDlg.show()
+            }
+
             addSettingsRow(
                 iconKind = "key_pin",
                 iconTint = Color.parseColor("#F59E0B"),
@@ -7714,28 +8830,77 @@ object NovaFriendZone {
                 showChangeChatLockPinFlow(activity, isLight)
             }
 
+            val (_, secretWordSub) = addSettingsRow(
+                iconKind = "search",
+                iconTint = Color.parseColor("#EC4899"),
+                title = "Hidden Chat Secret Code",
+                subtitle = "Type \"${getHiddenChatSecretCode(activity).ifBlank { "your PIN" }}\" in Friend Zone search to open hidden chats",
+                showDividerTop = true
+            ) {
+                val sDlg = Dialog(activity)
+                sDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val box = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(cardSurface); setStroke(dp(1), cardStroke) }
+                    setPadding(dp(18), dp(16), dp(18), dp(16))
+                }
+                box.addView(TextView(activity).apply { text = "Secret Search Code (WhatsApp Style)"; setTextColor(colTextPrimary()); textSize = 15.5f; setTypeface(null, Typeface.BOLD) })
+                box.addView(TextView(activity).apply { text = "Type this word/code in Friend Zone search bar (or pull down chat list) to reveal Hidden Chats."; setTextColor(colTextSub()); textSize = 11.4f; setPadding(0, dp(4), 0, dp(10)) })
+                val etSw = EditText(activity).apply {
+                    setText(getHiddenChatSecretCode(activity))
+                    hint = "e.g. secret / 2026 / nova"
+                    setTextColor(colTextPrimary()); setHintTextColor(colTextSub()); textSize = 14.5f; setSingleLine(true)
+                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colIconPillBg()); setStroke(dp(1), ACCENT_SKY) }
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+                }
+                box.addView(etSw)
+                val btnSaveSw = TextView(activity).apply {
+                    text = "Save Secret Code"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#EC4899")) }
+                    setPadding(dp(12), dp(11), dp(12), dp(11))
+                    setOnClickListener {
+                        val w = etSw.text.toString().trim()
+                        if (w.length < 2) { Toast.makeText(activity, "Enter at least 2 characters", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                        setHiddenChatSecretCode(activity, w)
+                        secretWordSub.text = "Type \"$w\" in Friend Zone search to open hidden chats"
+                        sDlg.dismiss()
+                        Toast.makeText(activity, "Secret code saved!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                box.addView(btnSaveSw)
+                sDlg.setContentView(box)
+                sDlg.window?.apply {
+                    setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                    setGravity(Gravity.CENTER)
+                    setLayout((activity.resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setDimAmount(0.55f)
+                }
+                sDlg.show()
+            }
+
             lateinit var syncHideUi: () -> Unit
             val (hideRowIv, hideRowSub) = addSettingsRow(
                 iconKind = "eye_off",
                 iconTint = Color.parseColor("#EC4899"),
                 title = "Hide Chat",
-                subtitle = if (hiddenNow) "Hidden • Hold Nova AI box 2s to unlock" else "Hide from Friend Zone • Alerts stay active",
+                subtitle = if (hiddenNow) "Hidden • Pull down Friend Zone or search secret code" else "Hide from Friend Zone • Alerts stay active",
                 trailingView = hideSw,
                 showDividerTop = true
             ) {
                 val hasPin = getChatLockPin(activity).length == 4
                 if (!hiddenNow) {
                     if (!hasPin) {
-                        showChatLockPinGate(activity, "Create Secret PIN", "Set a 4-digit PIN to hide & unhide chats", isSetupMode = true, lightMode = isLight) {
+                        showChatLockPinGate(activity, "Create Secret PIN", "Set a 4-digit PIN for Hidden Chats", isSetupMode = true, lightMode = isLight) {
                             hiddenNow = true; setFriendChatHidden(activity, friend.uid, true); syncHideUi()
-                            Toast.makeText(activity, "Chat hidden! Hold Nova AI box 2s to view.", Toast.LENGTH_LONG).show()
+                            Toast.makeText(activity, "Chat hidden! Pull down or type secret code in Search.", Toast.LENGTH_LONG).show()
                         }
                     } else {
                         hiddenNow = true; setFriendChatHidden(activity, friend.uid, true); syncHideUi()
-                        Toast.makeText(activity, "Chat hidden! Hold Nova AI box 2s to view.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "Chat hidden! Pull down or type secret code in Search.", Toast.LENGTH_LONG).show()
                     }
                 } else {
-                    showChatLockPinGate(activity, "Unhide Chat", "Enter PIN to show ${fresh.name} in Friend Zone", isSetupMode = false, lightMode = isLight) {
+                    showChatSecurityGate(activity, "Unhide Chat", "Verify to show ${fresh.name} in Friend Zone", lightMode = isLight) {
                         hiddenNow = false; setFriendChatHidden(activity, friend.uid, false); syncHideUi()
                         Toast.makeText(activity, "${fresh.name} is visible again", Toast.LENGTH_SHORT).show()
                     }
@@ -7744,7 +8909,7 @@ object NovaFriendZone {
             syncHideUi = {
                 setHideSw(hiddenNow)
                 hideRowIv.setImageDrawable(FzGlyph("eye_off", if (hiddenNow) Color.parseColor("#EC4899") else colTextSub()))
-                hideRowSub.text = if (hiddenNow) "Hidden • Hold Nova AI box 2s to unlock" else "Hide from Friend Zone • Alerts stay active"
+                hideRowSub.text = if (hiddenNow) "Hidden • Pull down Friend Zone or search secret code" else "Hide from Friend Zone • Alerts stay active"
             }
 
             val curFontNice = loadAvailableChatFonts(activity).firstOrNull { it.first == activeChatFontKey }?.second ?: "Default Clean"
@@ -7894,16 +9059,18 @@ object NovaFriendZone {
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
                 clearTypingTask?.let { mainHandler.removeCallbacks(it) }
                 val hasTxt = !s.isNullOrBlank()
-                if (hasTxt != sendBtnBoosted) {
-                    sendBtnBoosted = hasTxt
-                    btnSend.animate()
-                        .scaleX(if (hasTxt) 1.04f else 0.95f)
-                        .scaleY(if (hasTxt) 1.04f else 0.95f)
-                        .setDuration(120L)
+                if (hasTxt) {
+                    (composerPill.background as? GradientDrawable)?.setStroke(dp(1), Color.parseColor("#773B82F6"))
+                    btnSend.animate().cancel()
+                    btnSend.scaleX = 0.93f; btnSend.scaleY = 0.93f
+                    btnSend.animate().scaleX(1.03f).scaleY(1.03f).setDuration(85L)
                         .setInterpolator(DecelerateInterpolator())
                         .withEndAction { btnSend.animate().scaleX(1f).scaleY(1f).setDuration(90L).start() }
                         .start()
+                } else {
+                    (composerPill.background as? GradientDrawable)?.setStroke(dp(1), colHeaderStroke())
                 }
+                sendBtnBoosted = hasTxt
                 val rawStr = s?.toString().orEmpty()
                 val selIdx = etMsg.selectionStart.coerceIn(0, rawStr.length)
                 val beforeCursor = rawStr.substring(0, selIdx)
@@ -8047,6 +9214,14 @@ object NovaFriendZone {
         }
         mainHandler.postDelayed(presenceHeartbeat, 25_000L)
 
+        val mediaProgListener: (String, Int, String) -> Unit = { mid, pct, lbl ->
+            renderedProgressRings[mid]?.let { (_, ring, tv) ->
+                ring.progress = pct
+                if (lbl.isNotBlank()) tv.text = lbl
+            }
+        }
+        mediaProgressListeners.add(mediaProgListener)
+
         val fontSyncListener: (String, String) -> Unit = { changedKey, newFontKey ->
             if (changedKey == fKey && dlg.isShowing) {
                 activeChatFontKey = newFontKey
@@ -8117,6 +9292,9 @@ object NovaFriendZone {
             activeChatOnForegroundResume = null
             activeChatRefreshListeners.remove(chatListener)
             chatFontChangeListeners.remove(fontSyncListener)
+            mediaProgressListeners.remove(mediaProgListener)
+            searchDebounceTask?.let { mainHandler.removeCallbacks(it) }
+            clearSearchHighlightTask?.let { mainHandler.removeCallbacks(it) }
             mainHandler.removeCallbacks(headerLoadingDotsRunnable)
             profileChangeListeners.remove(profileLiveListener)
             NovaMusicEngine.removeListener(fcMusicListener)
@@ -9619,15 +10797,92 @@ object NovaFriendZone {
         mainCol.addView(actionBar)
 
         // ---- 3. SCROLLABLE BODY (INCOMING ROOM INVITES + SOLID FRIENDS LIST) ----
+        // WHATSAPP-STYLE PULL-DOWN REVEALED HIDDEN CHATS BAR (Slides smoothly when pulling down from top!)
+        var pullRevealShown = false
+        val pullHiddenDrawer = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#24EC4899"), Color.parseColor("#243B82F6"))
+            ).apply {
+                cornerRadius = dp(15).toFloat()
+                setStroke(dp(1), Color.parseColor("#66EC4899"))
+            }
+            setPadding(dp(13), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        pullHiddenDrawer.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(10) }
+            setImageDrawable(glyph("lock", Color.parseColor("#F472B6")))
+        })
+        val tvPullHiddenTitle = TextView(activity).apply {
+            text = "Hidden Chats"
+            setTextColor(Color.WHITE); textSize = 13.6f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val tvPullHiddenBadge = TextView(activity).apply {
+            text = "Unlock"
+            setTextColor(Color.WHITE); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#EC4899")) }
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+        }
+        pullHiddenDrawer.addView(tvPullHiddenTitle); pullHiddenDrawer.addView(tvPullHiddenBadge)
+        pullHiddenDrawer.setOnClickListener {
+            showChatSecurityGate(
+                activity = activity,
+                title = "Hidden Chats",
+                subtitle = "Verify to view hidden chats",
+                lightMode = false
+            ) {
+                hiddenChatsUnlockedSession = true
+                pullRevealShown = false
+                pullHiddenDrawer.visibility = View.GONE
+                Toast.makeText(activity, "Hidden chats unlocked", Toast.LENGTH_SHORT).show()
+                scheduleUiNotify()
+            }
+        }
+        spring(pullHiddenDrawer, 0.96f)
+
         val scroll = ScrollView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) }
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
         }
+        var pullStartY = 0f
+        scroll.setOnTouchListener { _, ev ->
+            if (!hiddenChatsUnlockedSession && hasAnyHiddenChats(activity)) {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { pullStartY = ev.rawY }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (scroll.scrollY == 0) {
+                            val dy = ev.rawY - pullStartY
+                            if (dy > dp(64) && !pullRevealShown) {
+                                pullRevealShown = true
+                                val hCnt = friendUids.count { isFriendChatHidden(activity, it) }
+                                tvPullHiddenTitle.text = "Hidden Chats ($hCnt)"
+                                pullHiddenDrawer.visibility = View.VISIBLE
+                                pullHiddenDrawer.alpha = 0f; pullHiddenDrawer.translationY = -dp(14).toFloat()
+                                pullHiddenDrawer.animate().alpha(1f).translationY(0f).setDuration(180L).setInterpolator(DecelerateInterpolator()).start()
+                                scroll.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                            } else if (dy < -dp(24) && pullRevealShown) {
+                                pullRevealShown = false
+                                pullHiddenDrawer.visibility = View.GONE
+                            }
+                        }
+                    }
+                }
+            }
+            false
+        }
         val bodyCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, dp(24))
         }
+        bodyCol.addView(pullHiddenDrawer)
         val storiesSection = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -11340,13 +12595,56 @@ object NovaFriendZone {
             tvFriendsLabel.text = "CHATS & FRIENDS (${allFriends.size})"
             friendsListCol.removeAllViews()
 
-            // PINNED NOVA AI CHAT ENTRY INSIDE FRIEND ZONE (Tap = Nova AI • Hold 2s = Unlock Hidden Chats!)
-            if (q.isEmpty() || "nova ai".contains(q)) {
-                var aiHoldTriggered = false
-                var aiDownX = 0f
-                var aiDownY = 0f
-                var aiHoldRunnable: Runnable? = null
+            // WHATSAPP-STYLE SECRET WORD IN SEARCH BOX -> INSTANTLY REVEALS HIDDEN CHATS CARD!
+            val secretCode = getHiddenChatSecretCode(activity).lowercase(Locale.ENGLISH)
+            val matchedSecretWord = !hiddenChatsUnlockedSession && secretCode.isNotBlank() && q == secretCode && hasAnyHiddenChats(activity)
+            if (matchedSecretWord) {
+                val hCnt = friendUids.count { isFriendChatHidden(activity, it) }
+                val secretCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#2EE64899"), Color.parseColor("#2A3B82F6"))
+                    ).apply {
+                        cornerRadius = dp(16).toFloat()
+                        setStroke(dp(1), Color.parseColor("#88EC4899"))
+                    }
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+                    setOnClickListener {
+                        showChatSecurityGate(
+                            activity = activity,
+                            title = "Hidden Chats",
+                            subtitle = "Verify to open $hCnt hidden chat${if (hCnt == 1) "" else "s"}",
+                            lightMode = false
+                        ) {
+                            hiddenChatsUnlockedSession = true
+                            etFriendSearch.setText("")
+                            scheduleUiNotify()
+                        }
+                    }
+                }
+                spring(secretCard, 0.96f)
+                secretCard.addView(FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(12) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#33EC4899")) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+                        setImageDrawable(glyph("lock", Color.parseColor("#F472B6")))
+                    })
+                })
+                val scCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                scCol.addView(TextView(activity).apply { text = "Hidden Chats ($hCnt)"; setTextColor(Color.WHITE); textSize = 14.6f; setTypeface(null, Typeface.BOLD) })
+                scCol.addView(TextView(activity).apply { text = "Tap to unlock with ${formatChatLockModeLabel(getChatLockMode(activity))}"; setTextColor(Color.parseColor("#FBCFE8")); textSize = 11.2f })
+                secretCard.addView(scCol)
+                friendsListCol.addView(secretCard)
+            }
 
+            // PINNED NOVA AI CHAT ENTRY INSIDE FRIEND ZONE
+            if (q.isEmpty() || "nova ai".contains(q)) {
                 val aiRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
@@ -11359,10 +12657,6 @@ object NovaFriendZone {
                         bottomMargin = dp(10)
                     }
                     setOnClickListener {
-                        if (aiHoldTriggered) {
-                            aiHoldTriggered = false
-                            return@setOnClickListener
-                        }
                         NovaLiveHub.openNovaAiChatSheet(
                             activity = activity,
                             initialTrack = null,
@@ -11370,55 +12664,7 @@ object NovaFriendZone {
                         )
                     }
                 }
-                aiRow.setOnTouchListener { t, ev ->
-                    when (ev.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            aiHoldTriggered = false
-                            aiDownX = ev.rawX; aiDownY = ev.rawY
-                            t.animate().cancel()
-                            t.animate().scaleX(0.96f).scaleY(0.96f).setDuration(68L).setInterpolator(DecelerateInterpolator()).start()
-                            val r = Runnable {
-                                aiHoldTriggered = true
-                                t.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                t.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
-                                if (hiddenChatsUnlockedSession) {
-                                    hiddenChatsUnlockedSession = false
-                                    Toast.makeText(activity, "Hidden chats locked", Toast.LENGTH_SHORT).show()
-                                    scheduleUiNotify()
-                                } else if (getChatLockPin(activity).length == 4) {
-                                    showChatLockPinGate(
-                                        activity = activity,
-                                        title = "Hidden Chats",
-                                        subtitle = "Enter your 4-digit PIN to unhide secret chats",
-                                        isSetupMode = false,
-                                        lightMode = false
-                                    ) {
-                                        hiddenChatsUnlockedSession = true
-                                        Toast.makeText(activity, "Hidden chats unlocked", Toast.LENGTH_SHORT).show()
-                                        scheduleUiNotify()
-                                    }
-                                } else {
-                                    Toast.makeText(activity, "Hide any chat from Contact Info first", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            aiHoldRunnable = r
-                            mainHandler.postDelayed(r, 2000L)
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            if (kotlin.math.abs(ev.rawX - aiDownX) > dp(16) || kotlin.math.abs(ev.rawY - aiDownY) > dp(16)) {
-                                aiHoldRunnable?.let { mainHandler.removeCallbacks(it) }
-                                aiHoldRunnable = null
-                            }
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            aiHoldRunnable?.let { mainHandler.removeCallbacks(it) }
-                            aiHoldRunnable = null
-                            t.animate().cancel()
-                            t.animate().scaleX(1f).scaleY(1f).setDuration(175L).setInterpolator(OvershootInterpolator(1.75f)).start()
-                        }
-                    }
-                    false
-                }
+                spring(aiRow, 0.96f)
                 val ivAiEmb = ImageView(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(12) }
                     setImageDrawable(NovaLiveHub.createNovaAiEmblemDrawable())
@@ -11678,6 +12924,7 @@ object NovaFriendZone {
                         else -> ""
                     }
                     val previewBody = when {
+                        lastChatMsg.mediaType == "ALBUM" -> "Album (${lastChatMsg.mediaFileName.ifBlank { "Photos" }})${if (lastChatMsg.text.isNotBlank()) " • ${lastChatMsg.text}" else ""}"
                         lastChatMsg.mediaType == "IMAGE" -> "Photo${if (lastChatMsg.text.isNotBlank()) " • ${lastChatMsg.text}" else ""}"
                         lastChatMsg.mediaType == "VIDEO" -> "Video${if (lastChatMsg.text.isNotBlank()) " • ${lastChatMsg.text}" else ""}"
                         lastChatMsg.mediaType == "PDF" -> "PDF • ${lastChatMsg.mediaFileName.ifBlank { "Document.pdf" }}"
@@ -11893,19 +13140,19 @@ object NovaFriendZone {
                         addSheetAction(
                             "eye_off",
                             if (isHidRow) "Unhide Chat" else "Hide Chat",
-                            if (isHidRow) "Move back to normal Friend Zone list" else "Hide from list • Hold Nova AI 2s to view",
+                            if (isHidRow) "Move back to normal Friend Zone list" else "Pull down list or type secret code in Search to view",
                             Color.parseColor("#F472B6"),
                             Color.parseColor("#24EC4899")
                         ) {
                             if (!isHidRow) {
                                 if (getChatLockPin(activity).length != 4) {
-                                    showChatLockPinGate(activity, "Create Secret PIN", "Set a 4-digit PIN to hide chats", isSetupMode = true, lightMode = false) {
+                                    showChatLockPinGate(activity, "Create Secret PIN", "Set a 4-digit PIN for Hidden Chats", isSetupMode = true, lightMode = false) {
                                         setFriendChatHidden(activity, f.uid, true)
-                                        Toast.makeText(activity, "Chat hidden! Hold Nova AI box 2s to view.", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(activity, "Chat hidden! Pull down or search your secret code.", Toast.LENGTH_LONG).show()
                                     }
                                 } else {
                                     setFriendChatHidden(activity, f.uid, true)
-                                    Toast.makeText(activity, "Chat hidden! Hold Nova AI box 2s to view.", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(activity, "Chat hidden! Pull down or search your secret code.", Toast.LENGTH_LONG).show()
                                 }
                             } else {
                                 setFriendChatHidden(activity, f.uid, false)
@@ -12328,6 +13575,14 @@ object NovaFriendZone {
                     canvas.drawLine(12.4f, 12.0f, 20.4f, 12.0f, stroke)
                     canvas.drawLine(17.2f, 12.0f, 17.2f, 15.4f, stroke)
                     canvas.drawLine(20.0f, 12.0f, 20.0f, 14.8f, stroke)
+                }
+                "fingerprint" -> {
+                    canvas.drawArc(RectF(5.0f, 4.2f, 19.0f, 18.2f), 205f, 130f, false, stroke)
+                    canvas.drawArc(RectF(7.4f, 6.8f, 16.6f, 16.4f), 195f, 155f, false, stroke)
+                    canvas.drawArc(RectF(9.8f, 9.4f, 14.2f, 14.4f), 190f, 170f, false, stroke)
+                    canvas.drawLine(12.0f, 11.8f, 12.0f, 19.8f, stroke)
+                    canvas.drawLine(8.8f, 13.8f, 8.8f, 18.8f, stroke)
+                    canvas.drawLine(15.2f, 13.8f, 15.2f, 18.4f, stroke)
                 }
             }
             canvas.restore()

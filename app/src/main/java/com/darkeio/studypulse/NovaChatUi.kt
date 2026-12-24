@@ -255,6 +255,15 @@ import com.darkeio.studypulse.NovaChatEngine.openStickerPacksManagerSheet
 import com.darkeio.studypulse.NovaChatEngine.removeStickerPackChangeListener
 import com.darkeio.studypulse.NovaChatEngine.toggleFavoriteSticker
 import com.darkeio.studypulse.NovaChatEngine.uploadAndSendStickerFileToFriend
+import com.darkeio.studypulse.NovaChatEngine.GifItem
+import com.darkeio.studypulse.NovaChatEngine.attachGifApiConfigSync
+import com.darkeio.studypulse.NovaChatEngine.fetchGifsAsync
+import com.darkeio.studypulse.NovaChatEngine.getFavoriteGifItems
+import com.darkeio.studypulse.NovaChatEngine.getRecentGifItems
+import com.darkeio.studypulse.NovaChatEngine.isFavoriteGif
+import com.darkeio.studypulse.NovaChatEngine.openGifApiConfigEditorDialog
+import com.darkeio.studypulse.NovaChatEngine.sendGifMessageToFriend
+import com.darkeio.studypulse.NovaChatEngine.toggleFavoriteGif
 import com.darkeio.studypulse.NovaChatEngine.uploadAndSendStickerPackToFriend
 import com.darkeio.studypulse.NovaChatEngine.uploadAndSendVoiceNoteToFriend
 import com.darkeio.studypulse.NovaChatEngine.voicePlaybackListeners
@@ -329,6 +338,7 @@ internal object NovaChatUi {
     ) {
         ensureCustomEmojisScanned(activity)
         ensureTgsPackExtractedAsync(activity)
+        attachGifApiConfigSync(activity)
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
         fun springTap(v: View, down: Float = 0.92f) {
@@ -1022,6 +1032,7 @@ internal object NovaChatUi {
 
         fun resolveReplyPreviewLine(m: DirectChatMessage): String = when {
             m.isViewOnce -> if (m.viewOnceOpenedAtMs > 0L) "View Once • Opened" else if (m.mediaType == "VIDEO") "View Once Video" else "View Once Photo"
+            m.mediaType == "GIF" -> "GIF"
             m.mediaType == "STICKER_PACK" -> "Sticker Pack • ${m.mediaFileName.ifBlank { "Pack" }}"
             m.mediaType == "STICKER" -> "Sticker"
             m.mediaType == "VOICE" -> "Voice message (${formatVoiceDurationShort(m.voiceDurationMs)})"
@@ -2215,30 +2226,275 @@ internal object NovaChatUi {
             }
 
             if (activeTrayMode == "GIF") {
-                val gifCol = LinearLayout(activity).apply {
+                val gifRoot = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    setPadding(dp(16), dp(12), dp(16), dp(12))
                     layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                 }
-                gifCol.addView(FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { bottomMargin = dp(10) }
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(30, 59, 130, 246)) }
-                    addView(ImageView(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
-                        setImageDrawable(FzGlyph("search", ACCENT_SKY))
+                var activeGifFilter = "TRENDING" // TRENDING | SAVED | RECENT | <keyword>
+                var activeGifSearchText = ""
+                var gifSearchTask: Runnable? = null
+                var gifRequestSeq = 0
+
+                // 1. Live GIF Search Bar
+                val gSearchBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(colIconPillBg())
+                    }
+                    setPadding(dp(10), dp(5), dp(8), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(6)
+                    }
+                }
+                gSearchBox.addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(7) }
+                    setImageDrawable(FzGlyph("search", colTextSub()))
+                })
+                val etGifSearch = EditText(activity).apply {
+                    hint = "Search GIFs (funny, cat, anime, love...)"
+                    setHintTextColor(colTextSub()); setTextColor(colTextPrimary())
+                    textSize = 12.4f; setSingleLine(true); background = null
+                    setPadding(0, dp(2), 0, dp(2))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val btnClearGifSr = TextView(activity).apply {
+                    text = "✕"; setTextColor(colTextSub()); textSize = 12f; gravity = Gravity.CENTER
+                    visibility = View.GONE
+                    setPadding(dp(6), dp(2), dp(4), dp(2))
+                    setOnClickListener { etGifSearch.setText("") }
+                }
+                gSearchBox.addView(etGifSearch)
+                gSearchBox.addView(btnClearGifSr)
+                gifRoot.addView(gSearchBox)
+
+                // 2. Quick Category / Trending / Saved / Recent Chips
+                val gifChips = listOf(
+                    "TRENDING" to "Trending",
+                    "SAVED" to "Saved ★",
+                    "RECENT" to "Recent",
+                    "funny" to "Funny",
+                    "love" to "Love",
+                    "anime" to "Anime",
+                    "cat" to "Cats",
+                    "clap" to "Clap",
+                    "cry" to "Sad",
+                    "fire" to "Fire"
+                )
+                val gChipRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val gChipViews = LinkedHashMap<String, TextView>()
+                val gGridCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(1), dp(2), dp(1), dp(10))
+                }
+                val gScroll = ScrollView(activity).apply {
+                    isVerticalScrollBarEnabled = false
+                    overScrollMode = View.OVER_SCROLL_NEVER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                    addView(gGridCol)
+                }
+
+                fun styleGifChips() {
+                    for ((k, tv) in gChipViews) {
+                        val sel = activeGifSearchText.isBlank() && k == activeGifFilter
+                        tv.setTextColor(if (sel) Color.WHITE else colTextSub())
+                        tv.background = GradientDrawable().apply {
+                            cornerRadius = dp(12).toFloat()
+                            setColor(if (sel) ACCENT_BLUE else colIconPillBg())
+                        }
+                    }
+                }
+
+                fun renderGifItemsGrid(items: List<GifItem>, emptyTitle: String, emptySub: String, showConfigCta: Boolean = false) {
+                    gGridCol.removeAllViews()
+                    if (items.isEmpty()) {
+                        val eCol = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                            setPadding(dp(14), dp(26), dp(14), dp(22))
+                        }
+                        eCol.addView(TextView(activity).apply {
+                            text = emptyTitle
+                            setTextColor(colTextPrimary()); textSize = 13.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                        })
+                        eCol.addView(TextView(activity).apply {
+                            text = emptySub
+                            setTextColor(colTextSub()); textSize = 11.2f; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(10))
+                        })
+                        if (showConfigCta) {
+                            eCol.addView(TextView(activity).apply {
+                                text = "Configure GIF API"
+                                setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+                                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(ACCENT_BLUE) }
+                                setPadding(dp(14), dp(8), dp(14), dp(8))
+                                setOnClickListener {
+                                    openGifApiConfigEditorDialog(activity, isLight) {
+                                        if (activeTrayMode == "GIF" && emojiTrayOpen) populateEmojiTray()
+                                    }
+                                }
+                            })
+                        }
+                        gGridCol.addView(eCol)
+                        return
+                    }
+                    val cols = 3
+                    var i = 0
+                    while (i < items.size) {
+                        val row = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
+                        }
+                        for (c in 0 until cols) {
+                            val idx = i + c
+                            if (idx < items.size) {
+                                val gif = items[idx]
+                                val cell = FrameLayout(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(0, dp(84), 1f).apply { if (c < cols - 1) marginEnd = dp(5) }
+                                    background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(colIconPillBg()) }
+                                    outlineProvider = object : ViewOutlineProvider() {
+                                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(11).toFloat()) }
+                                    }
+                                    clipToOutline = true
+                                    setOnClickListener {
+                                        val rRef = activeReplyTarget
+                                        val rQ = activeReplyCustomQuote
+                                        if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
+                                        playChatSoundFx(activity, isSend = true)
+                                        sendGifMessageToFriend(
+                                            activity = activity,
+                                            friend = friend,
+                                            gif = gif,
+                                            replyToId = rRef?.id.orEmpty(),
+                                            replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
+                                            replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
+                                            replyIsQuote = rQ != null
+                                        )
+                                    }
+                                    setOnLongClickListener {
+                                        val nowFav = toggleFavoriteGif(activity, gif)
+                                        Toast.makeText(activity, if (nowFav) "Saved to Favorite GIFs ★" else "Removed from Favorite GIFs", Toast.LENGTH_SHORT).show()
+                                        if (activeGifFilter == "SAVED" && activeGifSearchText.isBlank()) {
+                                            renderGifItemsGrid(getFavoriteGifItems(activity), "No Saved GIFs Yet", "Long-press any GIF to save it to Favorites ★")
+                                        }
+                                        true
+                                    }
+                                }
+                                val ivG = ImageView(activity).apply {
+                                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                                    scaleType = ImageView.ScaleType.CENTER_CROP
+                                }
+                                try {
+                                    Glide.with(activity)
+                                        .asGif()
+                                        .load(gif.previewUrl)
+                                        .diskCacheStrategy(DiskCacheStrategy.ALL)
+                                        .override(220, 220)
+                                        .centerCrop()
+                                        .into(ivG)
+                                } catch (_: Throwable) {}
+                                cell.addView(ivG)
+                                springTap(cell, 0.90f)
+                                row.addView(cell)
+                            } else {
+                                row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(84), 1f) })
+                            }
+                        }
+                        gGridCol.addView(row)
+                        i += cols
+                    }
+                }
+
+                fun loadCurrentGifView() {
+                    val q = activeGifSearchText.trim()
+                    if (q.isEmpty() && activeGifFilter == "SAVED") {
+                        renderGifItemsGrid(getFavoriteGifItems(activity), "No Saved GIFs Yet", "Long-press any GIF to star it for instant access ★")
+                        return
+                    }
+                    if (q.isEmpty() && activeGifFilter == "RECENT") {
+                        renderGifItemsGrid(getRecentGifItems(activity), "No Recent GIFs", "GIFs you send will show up right here!")
+                        return
+                    }
+                    val apiQuery = if (q.isNotEmpty()) q else if (activeGifFilter == "TRENDING") "" else activeGifFilter
+                    val reqId = ++gifRequestSeq
+                    gGridCol.removeAllViews()
+                    gGridCol.addView(LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                        setPadding(0, dp(42), 0, dp(42))
+                        addView(ProgressBar(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) } })
+                        addView(TextView(activity).apply {
+                            text = if (apiQuery.isEmpty()) "Loading trending GIFs..." else "Searching \"$apiQuery\"..."
+                            setTextColor(colTextSub()); textSize = 12f
+                        })
                     })
+                    fetchGifsAsync(activity, apiQuery, 24) { items, err ->
+                        if (!dlg.isShowing || activeTrayMode != "GIF" || reqId != gifRequestSeq) return@fetchGifsAsync
+                        if (items.isNotEmpty()) {
+                            renderGifItemsGrid(items, "", "")
+                        } else {
+                            renderGifItemsGrid(
+                                emptyList(),
+                                "Couldn't Load GIFs",
+                                err ?: "Check internet or update GIF API key in Settings",
+                                showConfigCta = true
+                            )
+                        }
+                    }
+                }
+
+                for ((gk, glbl) in gifChips) {
+                    val tv = TextView(activity).apply {
+                        text = glbl; textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(11), dp(5), dp(11), dp(5))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                        setOnClickListener {
+                            activeGifFilter = gk
+                            if (etGifSearch.text.isNotEmpty()) etGifSearch.setText("")
+                            styleGifChips()
+                            loadCurrentGifView()
+                        }
+                    }
+                    gChipViews[gk] = tv; gChipRow.addView(tv)
+                }
+                styleGifChips()
+                gifRoot.addView(HorizontalScrollView(activity).apply {
+                    isHorizontalScrollBarEnabled = false
+                    overScrollMode = View.OVER_SCROLL_NEVER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                    addView(gChipRow)
                 })
-                gifCol.addView(TextView(activity).apply {
-                    text = "GIFs Ready for Live API (Part 4)"
-                    setTextColor(colTextPrimary()); textSize = 14.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                gifRoot.addView(gScroll)
+
+                etGifSearch.addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                    override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                        activeGifSearchText = s?.toString().orEmpty()
+                        btnClearGifSr.visibility = if (activeGifSearchText.isNotEmpty()) View.VISIBLE else View.GONE
+                        styleGifChips()
+                        gifSearchTask?.let { mainHandler.removeCallbacks(it) }
+                        val t = Runnable { if (dlg.isShowing && activeTrayMode == "GIF") loadCurrentGifView() }
+                        gifSearchTask = t
+                        mainHandler.postDelayed(t, 320L)
+                    }
+                    override fun afterTextChanged(s: Editable?) {}
                 })
-                gifCol.addView(TextView(activity).apply {
-                    text = "Trending GIFs + instant search + remote-editable API key coming in Part 4!"
-                    setTextColor(colTextSub()); textSize = 11.4f; gravity = Gravity.CENTER; setPadding(dp(10), dp(5), dp(10), 0)
-                })
-                contentHost.addView(gifCol)
-                emojiTrayCard.addView(buildTgBottomSwitcherBar(null))
+
+                loadCurrentGifView()
+                contentHost.addView(gifRoot)
+
+                val btnGifGear = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(2) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("settings_gear", colIconTint()))
+                    })
+                    setOnClickListener {
+                        openGifApiConfigEditorDialog(activity, isLight) {
+                            if (activeTrayMode == "GIF" && emojiTrayOpen) populateEmojiTray()
+                        }
+                    }
+                }
+                springTap(btnGifGear, 0.86f)
+                emojiTrayCard.addView(buildTgBottomSwitcherBar(btnGifGear))
                 return
             }
 
@@ -3955,6 +4211,16 @@ internal object NovaChatUi {
                     }
                 }
             }
+            if (m.mediaType == "GIF" && m.mediaUrl.startsWith("http")) {
+                val isFavG = isFavoriteGif(activity, m.mediaUrl)
+                addCompactAction(if (isFavG) "star_filled" else "star", if (isFavG) "Remove Favorite GIF" else "Save to Favorite GIFs", Color.parseColor("#F59E0B")) {
+                    val dims = m.mediaFileName.split("x")
+                    val gw = dims.getOrNull(0)?.toIntOrNull() ?: 320
+                    val gh = dims.getOrNull(1)?.toIntOrNull() ?: 240
+                    val nowF = toggleFavoriteGif(activity, GifItem(m.id, m.mediaUrl, m.mediaUrl, gw, gh, "GIF"))
+                    Toast.makeText(activity, if (nowF) "Saved to Favorite GIFs ★" else "Removed from Favorite GIFs", Toast.LENGTH_SHORT).show()
+                }
+            }
             if (m.mediaType == "STICKER" && (m.mediaLocalPath.isNotBlank() || m.mediaUrl.startsWith("http"))) {
                 addCompactAction("sticker_add", "Add to Sticker Pack", GREEN) {
                     val f = m.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() }
@@ -5339,6 +5605,96 @@ internal object NovaChatUi {
                 }
                 pCard.addView(pFoot)
                 bubbleStack.addView(pCard)
+            } else if (m.mediaType == "GIF") {
+                val dims = m.mediaFileName.split("x")
+                val gw = (dims.getOrNull(0)?.toIntOrNull() ?: 320).coerceIn(120, 900)
+                val gh = (dims.getOrNull(1)?.toIntOrNull() ?: 240).coerceIn(100, 900)
+                val gifCardW = (activity.resources.displayMetrics.widthPixels * 0.68f).toInt().coerceIn(dp(210), dp(286))
+                val gifH = ((gifCardW.toFloat() * gh.toFloat()) / gw.toFloat()).toInt().coerceIn(dp(120), dp(270))
+
+                val gifShell = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(17).toFloat()
+                        setColor(if (isLight) Color.WHITE else Color.parseColor("#131A29"))
+                        setStroke(dp(1), if (isMine) Color.parseColor("#4460A5FA") else (if (isLight) Color.parseColor("#1A0F172A") else Color.parseColor("#26FFFFFF")))
+                    }
+                    val rim = dp(1)
+                    setPadding(rim, rim, rim, rim)
+                    layoutParams = LinearLayout.LayoutParams(gifCardW, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                wireBubbleTapAndLongPress(gifShell)
+                if (m.isForwarded || m.replyToPreview.isNotBlank()) {
+                    val headPad = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(8), dp(6), dp(8), dp(2))
+                    }
+                    addForwardedBadgeIfAny(headPad, onBlueBg = false)
+                    addQuotedReplyStripIfAny(headPad, onBlueBg = false)
+                    gifShell.addView(headPad)
+                }
+
+                val gifFrame = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, gifH)
+                    setBackgroundColor(Color.parseColor("#111827"))
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(16).toFloat()) }
+                    }
+                    clipToOutline = true
+                }
+                val ivGif = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                val gifSrc: Any? = m.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) }
+                    ?: m.mediaUrl.takeIf { it.startsWith("http") }
+                if (gifSrc != null) {
+                    try {
+                        Glide.with(activity)
+                            .asGif()
+                            .load(gifSrc)
+                            .diskCacheStrategy(DiskCacheStrategy.ALL)
+                            .centerCrop()
+                            .into(ivGif)
+                    } catch (_: Throwable) {}
+                }
+                gifFrame.addView(ivGif)
+
+                // Crisp top-left GIF badge
+                gifFrame.addView(TextView(activity).apply {
+                    text = "GIF"
+                    setTextColor(Color.WHITE); textSize = 9.4f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#9E080D18")) }
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                        topMargin = dp(7); marginStart = dp(7)
+                    }
+                })
+
+                // Floating translucent time + tick pill bottom-right
+                val gTimePill = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#9E080D18")) }
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                        marginEnd = dp(6); bottomMargin = dp(6)
+                    }
+                }
+                gTimePill.addView(TextView(activity).apply {
+                    text = formatChatClockTime(m.tsMs); setTextColor(Color.WHITE); textSize = 9.6f; setTypeface(null, Typeface.BOLD)
+                })
+                if (isMine) {
+                    val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = true)
+                    val ivStat = ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) }
+                        setImageDrawable(FzGlyph(icKind, icCol))
+                    }
+                    renderedStatusIcons[m.id] = ivStat to true
+                    gTimePill.addView(ivStat)
+                }
+                gifFrame.addView(gTimePill)
+                gifShell.addView(gifFrame)
+                bubbleStack.addView(gifShell)
             } else if (m.mediaType.isNotBlank()) {
                 val progPct = mediaTransferProgress[m.id]
                 val errMsg = mediaTransferErrors[m.id]
@@ -7628,7 +7984,7 @@ internal object NovaChatUi {
             // 5. UNIFIED SHARED MEDIA, SONGS, VOICE & FILES HUB CARD (AT TOP — TAP FOR FULL FILTERED HUB!)
             val allChatMsgsInfo = getLocalMessagesWith(activity, fKey)
             val unifiedPreviewItems = allChatMsgsInfo.asReversed().filter {
-                !it.isViewOnce && (it.mediaType.isNotBlank() || it.songTitle.isNotBlank()) && it.mediaType != "STICKER" && it.mediaType != "STICKER_PACK"
+                !it.isViewOnce && (it.mediaType.isNotBlank() || it.songTitle.isNotBlank()) && it.mediaType != "STICKER" && it.mediaType != "STICKER_PACK" && it.mediaType != "GIF"
             }
             val unifiedCard = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL

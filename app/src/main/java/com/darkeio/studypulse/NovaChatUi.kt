@@ -199,6 +199,7 @@ import com.darkeio.studypulse.NovaChatEngine.parseWaveformBars
 import com.darkeio.studypulse.NovaChatEngine.pendingMediaPickerTarget
 import com.darkeio.studypulse.NovaChatEngine.pinOrUnpinChatMessage
 import com.darkeio.studypulse.NovaChatEngine.playChatSoundFx
+import com.darkeio.studypulse.NovaChatEngine.prewarmCloudinaryUploadConnectionAsync
 import com.darkeio.studypulse.NovaChatEngine.queryUriMeta
 import com.darkeio.studypulse.NovaChatEngine.readVipReactionFreqMap
 import com.darkeio.studypulse.NovaChatEngine.resolveChatTypeface
@@ -1008,6 +1009,7 @@ internal object NovaChatUi {
         btnReplyCancel.setOnClickListener { setReplyTarget(null, openKeyboard = false) }
 
         fun openAttachMediaSheet() {
+            prewarmCloudinaryUploadConnectionAsync()
             val trigger = mediaPickerLauncherHook
             if (trigger == null) {
                 Toast.makeText(activity, "Media picker ready after reopening app", Toast.LENGTH_SHORT).show()
@@ -4843,6 +4845,12 @@ internal object NovaChatUi {
                 val rv = cached.second
                 renderedRowWraps[m.id] = rv
                 updateSelectionVisualOnView(rv, m.id)
+                mediaTransferProgress[m.id]?.let { livePct ->
+                    renderedProgressRings[m.id]?.let { (_, ring, tv) ->
+                        ring.progress = livePct
+                        mediaTransferLabel[m.id]?.takeIf { it.isNotBlank() }?.let { tv.text = it }
+                    }
+                }
                 renderedStatusIcons[m.id]?.let { (ivStat, onBlue) ->
                     val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = onBlue)
                     val sTag = "${icKind}_$icCol"
@@ -6616,6 +6624,7 @@ internal object NovaChatUi {
                 Toast.makeText(activity, "Microphone busy or unavailable", Toast.LENGTH_SHORT).show()
                 return false
             }
+            prewarmCloudinaryUploadConnectionAsync()
             voiceRecLocked = false
             voiceRecCancelledBySwipe = false
             tvRecTimer.text = "0:00"

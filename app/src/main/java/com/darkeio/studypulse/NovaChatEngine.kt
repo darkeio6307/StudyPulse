@@ -1,0 +1,6140 @@
+package com.darkeio.studypulse
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Dialog
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.text.SpannableStringBuilder
+import android.text.style.ImageSpan
+import android.util.LruCache
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.view.Gravity
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.view.Window
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
+import android.provider.OpenableColumns
+import android.text.style.BackgroundColorSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.TypefaceSpan
+import android.view.ViewTreeObserver
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import android.widget.VideoView
+import androidx.core.content.FileProvider
+import android.text.SpannableString
+import android.text.Spanned
+import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
+import com.google.firebase.database.ChildEventListener
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DecodeFormat
+import com.bumptech.glide.load.engine.DiskCacheStrategy
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.Random
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import com.darkeio.studypulse.NovaFriendZone.DirectChatMessage
+import com.darkeio.studypulse.NovaFriendZone.FriendProfile
+import com.darkeio.studypulse.NovaFriendZone.appCtx
+import com.darkeio.studypulse.NovaFriendZone.badgeListeners
+import com.darkeio.studypulse.NovaFriendZone.fPrefs
+import com.darkeio.studypulse.NovaFriendZone.fetchFriendProfileOnce
+import com.darkeio.studypulse.NovaFriendZone.friendProfiles
+import com.darkeio.studypulse.NovaFriendZone.friendUids
+import com.darkeio.studypulse.NovaFriendZone.friendZonePendingRefresh
+import com.darkeio.studypulse.NovaFriendZone.getRootRef
+import com.darkeio.studypulse.NovaFriendZone.hydrateFriendsFromLocalCache
+import com.darkeio.studypulse.NovaFriendZone.ioExec
+import com.darkeio.studypulse.NovaFriendZone.isAppInForeground
+import com.darkeio.studypulse.NovaFriendZone.lastPushedPresenceAtMs
+import com.darkeio.studypulse.NovaFriendZone.mainHandler
+import com.darkeio.studypulse.NovaFriendZone.resolveMyName
+import com.darkeio.studypulse.NovaFriendZone.resolveMyPhotoUrl
+import com.darkeio.studypulse.NovaFriendZone.resolveMyUid
+import com.darkeio.studypulse.NovaFriendZone.safeKey
+import com.darkeio.studypulse.NovaFriendZone.saveFriendsToLocalCacheAsync
+import com.darkeio.studypulse.NovaFriendZone.scheduleUiNotify
+
+/**
+ * NovaChatEngine — Unlimited File Chat DB, Real-Time Ephemeral Bridge, 50MB Cloudinary Media & Albums,
+ * 209 Custom VIP Emojis, Synced Fonts/Privacy/Lock, Rich Markdown/LaTeX/Pills & Vector Glyphs.
+ */
+internal object NovaChatEngine {
+
+    internal const val CHAT_CHANNEL_ID = "novapulse_friend_chat_v1"
+    internal const val CHAT_NOTIF_STACK_PREFS = "novapulse_chat_notif_stack_v1"
+    internal const val CHAT_PUSH_ENDPOINT = "https://getnovapulse.vercel.app/api/chat-push"
+    internal const val CHAT_PUSH_SECRET = "novapulse_chat_v1_secret"
+    internal const val CLOUDINARY_CLOUD_NAME = "omwo2g8n"
+    internal const val CLOUDINARY_UPLOAD_PRESET = "Novapulse"
+    internal const val CLOUDINARY_DELETE_ENDPOINT = "https://getnovapulse.vercel.app/api/delete-media"
+    internal const val CHAT_MEDIA_MAX_BYTES = 50L * 1024L * 1024L
+    internal const val CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES = 10L * 1024L * 1024L
+    internal const val CHAT_RAW_FILE_MAX_BYTES = 10L * 1024L * 1024L
+    internal const val CHAT_MEDIA_MAX_SELECT = 5
+    internal const val CHAT_MEDIA_AUTO_DELETE_DELAY_MS = 10L * 60_000L
+
+    internal val mediaIoExec = Executors.newFixedThreadPool(2)
+    internal val mediaTransferProgress = ConcurrentHashMap<String, Int>()
+    internal val mediaTransferLabel = ConcurrentHashMap<String, String>()
+    internal val mediaTransferErrors = ConcurrentHashMap<String, String>()
+    internal val cancelledMediaTransfers = ConcurrentHashMap.newKeySet<String>()
+    internal val mediaProgressListeners = CopyOnWriteArrayList<(String, Int, String) -> Unit>()
+    internal val chatFontCache = ConcurrentHashMap<String, Typeface>()
+    internal val chatFontChangeListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
+    internal val chatScreenshotListeners = CopyOnWriteArrayList<(String, Boolean) -> Unit>()
+    internal val chatPinListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
+    internal val voicePlaybackListeners = CopyOnWriteArrayList<(String, Boolean, Int, Int, Float) -> Unit>()
+    internal val pendingChatFileWrites = ConcurrentHashMap<String, Boolean>()
+    internal var lastFriendsCacheSaveMs = 0L
+
+    internal fun dispatchMediaProgressInPlace(msgId: String, pct: Int, subLabel: String) {
+        mediaTransferProgress[msgId] = pct
+        mediaTransferLabel[msgId] = subLabel
+        mainHandler.post {
+            for (l in mediaProgressListeners) {
+                try { l.invoke(msgId, pct, subLabel) } catch (_: Throwable) {}
+            }
+        }
+    }
+    @Volatile internal var mediaPickerLauncherHook: ((Array<String>) -> Unit)? = null
+    @Volatile internal var pendingMediaPickerTarget: Pair<FriendProfile, ((List<Uri>) -> Unit)>? = null
+
+    fun setChatMediaPickerTrigger(trigger: ((Array<String>) -> Unit)?) {
+        mediaPickerLauncherHook = trigger
+    }
+
+    fun deliverPickedChatMediaUris(ctx: Context, uris: List<Uri>) {
+        val target = pendingMediaPickerTarget ?: return
+        pendingMediaPickerTarget = null
+        val capped = if (uris.size > CHAT_MEDIA_MAX_SELECT) {
+            mainHandler.post {
+                Toast.makeText(ctx, "Max $CHAT_MEDIA_MAX_SELECT files at once — sending first $CHAT_MEDIA_MAX_SELECT", Toast.LENGTH_LONG).show()
+            }
+            uris.take(CHAT_MEDIA_MAX_SELECT)
+        } else uris
+        mainHandler.post { target.second.invoke(capped) }
+    }
+
+    internal fun isChatActivelyVisible(fKey: String): Boolean =
+        isAppInForeground && activeOpenChatFriendUid == fKey
+
+
+    internal const val DELETE_FOR_EVERYONE_WINDOW_MS = 6L * 3_600_000L
+
+    internal fun canDeleteMessageForEveryone(m: DirectChatMessage, myUid: String): Boolean {
+        if (m.isAiReply || m.senderUid != myUid) return false
+        return (System.currentTimeMillis() - m.tsMs) <= DELETE_FOR_EVERYONE_WINDOW_MS
+    }
+
+    internal fun parseReactionsMap(raw: String): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        if (raw.isBlank() || raw == "{}") return out
+        try {
+            val obj = JSONObject(raw)
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val v = obj.optString(k, "").trim()
+                if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    internal fun serializeReactionsMap(map: Map<String, String>): String {
+        if (map.isEmpty()) return "{}"
+        val obj = JSONObject()
+        for ((k, v) in map) {
+            if (k.isNotBlank() && v.isNotBlank()) obj.put(k, v)
+        }
+        return obj.toString()
+    }
+
+    // ================= SYNTHESIZED TG/WA IN-CHAT SEND & RECEIVE SOUND FX (ZERO EXTERNAL FILES, ZERO AUDIOFOCUS STEAL!) =================
+    @Volatile internal var sendSoundPcm: ShortArray? = null
+    @Volatile internal var recvSoundPcm: ShortArray? = null
+    internal val soundExec = Executors.newSingleThreadExecutor()
+
+    internal fun buildSendPcm24k(): ShortArray {
+        val sr = 24000
+        val durSamples = (sr * 0.068).toInt()
+        val pcm = ShortArray(durSamples)
+        var phase = 0.0
+        for (i in 0 until durSamples) {
+            val t = i.toDouble() / durSamples.toDouble()
+            // Crisp upward soft pop (540Hz -> 980Hz) with smooth raised-cosine envelope
+            val freq = 540.0 + 440.0 * (t * t)
+            phase += 2.0 * Math.PI * freq / sr
+            val env = kotlin.math.sin(Math.PI * t) * kotlin.math.exp(-2.2 * t)
+            val sample = (kotlin.math.sin(phase) * 0.78 + kotlin.math.sin(phase * 2.0) * 0.22) * env * 0.26
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return pcm
+    }
+
+    internal fun buildReceivePcm24k(): ShortArray {
+        val sr = 24000
+        val durSamples = (sr * 0.145).toInt()
+        val split = (sr * 0.058).toInt()
+        val pcm = ShortArray(durSamples)
+        var phase = 0.0
+        for (i in 0 until durSamples) {
+            val sample = if (i < split) {
+                val u = i.toDouble() / split.toDouble()
+                phase += 2.0 * Math.PI * 660.0 / sr
+                val env = kotlin.math.sin(Math.PI * u) * kotlin.math.exp(-1.6 * u)
+                (kotlin.math.sin(phase) * 0.82 + kotlin.math.sin(phase * 2.0) * 0.18) * env * 0.24
+            } else {
+                val u = (i - split).toDouble() / (durSamples - split).toDouble()
+                phase += 2.0 * Math.PI * 988.0 / sr
+                val env = kotlin.math.sin(Math.PI * u.coerceAtMost(0.25) / 0.25) * kotlin.math.exp(-3.8 * u)
+                (kotlin.math.sin(phase) * 0.85 + kotlin.math.sin(phase * 2.0) * 0.15) * env * 0.27
+            }
+            pcm[i] = (sample * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return pcm
+    }
+
+    internal fun playChatSoundFx(ctx: Context, isSend: Boolean) {
+        val app = ctx.applicationContext
+        if (!isChatSoundEnabled(app)) return
+        soundExec.execute {
+            try {
+                val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@execute
+                if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return@execute
+                val pcm = if (isSend) {
+                    sendSoundPcm ?: buildSendPcm24k().also { sendSoundPcm = it }
+                } else {
+                    recvSoundPcm ?: buildReceivePcm24k().also { recvSoundPcm = it }
+                }
+                val sr = 24000
+                val byteLen = pcm.size * 2
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val fmt = AudioFormat.Builder()
+                    .setSampleRate(sr)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                val at = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(fmt)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(byteLen)
+                    .build()
+                at.write(pcm, 0, pcm.size)
+                at.play()
+                val holdMs = if (isSend) 130L else 210L
+                Thread.sleep(holdMs)
+                try { at.stop() } catch (_: Throwable) {}
+                try { at.release() } catch (_: Throwable) {}
+            } catch (_: Throwable) {}
+        }
+    }
+
+    internal const val LOCAL_CHAT_PREFS = "novapulse_local_chats_v1"
+    internal val localChatsMem = ConcurrentHashMap<String, MutableList<DirectChatMessage>>()
+    internal val unreadChatCounts = ConcurrentHashMap<String, Int>()
+    internal val activeChatRefreshListeners = CopyOnWriteArrayList<(String) -> Unit>()
+    internal val activeChatStatusListeners = CopyOnWriteArrayList<(String, String, Long, Long, Boolean) -> Unit>()
+    @Volatile internal var activeOpenChatFriendUid: String = ""
+    @Volatile internal var chatBridgeAttachedUid: String = ""
+    internal var chatInboxRef: DatabaseReference? = null
+    internal var chatInboxChildListener: ChildEventListener? = null
+    internal val pushExec = Executors.newSingleThreadExecutor()
+
+    internal fun chatPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(LOCAL_CHAT_PREFS, Context.MODE_PRIVATE)
+
+    internal fun chatNotifStackPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(CHAT_NOTIF_STACK_PREFS, Context.MODE_PRIVATE)
+
+    internal fun isChatLightTheme(ctx: Context): Boolean =
+        fPrefs(ctx).getBoolean("chat_theme_light_v1", true)
+
+    internal fun setChatLightTheme(ctx: Context, light: Boolean) {
+        fPrefs(ctx).edit().putBoolean("chat_theme_light_v1", light).apply()
+    }
+
+    internal fun canonicalChatKey(uidA: String, uidB: String): String {
+        val a = safeKey(uidA); val b = safeKey(uidB)
+        return if (a <= b) "${a}__${b}" else "${b}__${a}"
+    }
+
+    // Store ephemeral chat inbox & typing INSIDE `novapulse_friends_v1` (same proven RTDB rules as friends & roomInvites!)
+    internal fun getChatInboxRefForUid(uid: String): DatabaseReference? =
+        getRootRef()?.child("users")?.child(safeKey(uid))?.child("chatInbox")
+
+    internal fun getChatTypingRef(chatKey: String, uid: String): DatabaseReference? =
+        getRootRef()?.child("chatTyping")?.child(chatKey)?.child(safeKey(uid))
+
+    internal fun scopedChatKey(ctx: Context, friendUid: String): String {
+        val myUid = safeKey(resolveMyUid(ctx).ifBlank { "guest" })
+        return "${myUid}__${safeKey(friendUid)}"
+    }
+
+    internal fun detachEphemeralChatBridgeListener() {
+        val ref = chatInboxRef
+        val lst = chatInboxChildListener
+        chatInboxRef = null
+        chatInboxChildListener = null
+        chatBridgeAttachedUid = ""
+        if (ref != null && lst != null) {
+            try { ref.removeEventListener(lst) } catch (_: Throwable) {}
+            try { ref.keepSynced(false) } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun resetChatStateForAccountSwitch() {
+        localChatsMem.clear()
+        unreadChatCounts.clear()
+        activeOpenChatFriendUid = ""
+        detachEphemeralChatBridgeListener()
+    }
+
+    internal fun getChatDbDir(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.filesDir, "nova_chats_db_v2")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        return dir
+    }
+
+    internal fun getChatDbFile(ctx: Context, scopedKey: String): java.io.File =
+        java.io.File(getChatDbDir(ctx), "chat_${scopedKey.replace(Regex("[^A-Za-z0-9_.-]"), "_")}.json")
+
+    internal fun parseChatMessageObj(o: JSONObject): DirectChatMessage? {
+        val id = o.optString("id", "").trim()
+        if (id.isBlank()) return null
+        val delMs = o.optLong("deliveredAtMs", 0L)
+        val rdMs = o.optLong("readAtMs", 0L)
+        return DirectChatMessage(
+            id = id,
+            senderUid = o.optString("senderUid", ""),
+            text = o.optString("text", ""),
+            tsMs = o.optLong("tsMs", 0L),
+            editedAtMs = o.optLong("editedAtMs", 0L),
+            deliveredAtMs = delMs,
+            readAtMs = rdMs,
+            songId = o.optString("songId", ""),
+            songTitle = o.optString("songTitle", ""),
+            songArtist = o.optString("songArtist", ""),
+            songArtUrl = o.optString("songArtUrl", ""),
+            songStreamUrl = o.optString("songStreamUrl", ""),
+            isAiReply = o.optBoolean("isAiReply", false),
+            aiBlocksJson = o.optString("aiBlocksJson", "[]"),
+            aiSongsJson = o.optString("aiSongsJson", "[]"),
+            sentToCloud = o.optBoolean("sentToCloud", delMs > 0L || rdMs > 0L),
+            reactionsJson = o.optString("reactionsJson", "{}"),
+            replyToId = o.optString("replyToId", ""),
+            replyToSender = o.optString("replyToSender", ""),
+            replyToPreview = o.optString("replyToPreview", ""),
+            replyIsQuote = o.optBoolean("replyIsQuote", false),
+            roomInviteCode = o.optString("roomInviteCode", ""),
+            roomInviteName = o.optString("roomInviteName", ""),
+            mediaType = o.optString("mediaType", ""),
+            mediaUrl = o.optString("mediaUrl", ""),
+            mediaLocalPath = o.optString("mediaLocalPath", ""),
+            mediaFileName = o.optString("mediaFileName", ""),
+            mediaSizeBytes = o.optLong("mediaSizeBytes", 0L),
+            mediaMime = o.optString("mediaMime", ""),
+            mediaPublicId = o.optString("mediaPublicId", ""),
+            mediaResourceType = o.optString("mediaResourceType", ""),
+            albumItemsJson = o.optString("albumItemsJson", "[]"),
+            isSystemMsg = o.optBoolean("isSystemMsg", false),
+            isForwarded = o.optBoolean("isForwarded", false),
+            voiceDurationMs = o.optLong("voiceDurationMs", 0L),
+            voiceWaveform = o.optString("voiceWaveform", ""),
+            isViewOnce = o.optBoolean("isViewOnce", false),
+            viewOnceOpenedAtMs = o.optLong("viewOnceOpenedAtMs", 0L)
+        )
+    }
+
+    internal fun isChatHydratedInMem(ctx: Context, friendUid: String): Boolean =
+        localChatsMem.containsKey(scopedChatKey(ctx, friendUid))
+
+    fun getLocalMessagesWith(ctx: Context, friendUid: String): List<DirectChatMessage> {
+        val key = scopedChatKey(ctx, friendUid)
+        localChatsMem[key]?.let { return it.toList() }
+        val list = ArrayList<DirectChatMessage>()
+        try {
+            val dbFile = getChatDbFile(ctx, key)
+            val raw = when {
+                dbFile.exists() && dbFile.length() > 2L -> dbFile.readText(Charsets.UTF_8)
+                else -> {
+                    val legacy = chatPrefs(ctx).getString("chat_$key", "[]") ?: "[]"
+                    if (legacy.length > 2) {
+                        val app = ctx.applicationContext
+                        ioExec.execute {
+                            try {
+                                val tmp = java.io.File(getChatDbDir(app), "${dbFile.name}.tmp")
+                                tmp.writeText(legacy, Charsets.UTF_8)
+                                if (dbFile.exists()) dbFile.delete()
+                                tmp.renameTo(dbFile)
+                                chatPrefs(app).edit().remove("chat_$key").apply()
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                    legacy
+                }
+            }
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                parseChatMessageObj(o)?.let { list.add(it) }
+            }
+        } catch (_: Throwable) {}
+        val sorted = list.sortedBy { it.tsMs }.toMutableList()
+        localChatsMem[key] = sorted
+        return sorted.toList()
+    }
+
+    fun getLastChatMessageWith(ctx: Context, friendUid: String): DirectChatMessage? =
+        getLocalMessagesWith(ctx, friendUid).lastOrNull()
+
+    internal fun scheduleChatFileWrite(ctx: Context, key: String) {
+        if (pendingChatFileWrites.putIfAbsent(key, true) != null) return
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                Thread.sleep(90L)
+                pendingChatFileWrites.remove(key)
+                val snap = localChatsMem[key]?.toList() ?: return@execute
+                val arr = JSONArray()
+                for (m in snap) {
+                    arr.put(JSONObject().apply {
+                        put("id", m.id)
+                        put("senderUid", m.senderUid)
+                        put("text", m.text)
+                        put("tsMs", m.tsMs)
+                        if (m.editedAtMs > 0L) put("editedAtMs", m.editedAtMs)
+                        if (m.deliveredAtMs > 0L) put("deliveredAtMs", m.deliveredAtMs)
+                        if (m.readAtMs > 0L) put("readAtMs", m.readAtMs)
+                        if (m.songId.isNotBlank()) put("songId", m.songId)
+                        if (m.songTitle.isNotBlank()) put("songTitle", m.songTitle)
+                        if (m.songArtist.isNotBlank()) put("songArtist", m.songArtist)
+                        if (m.songArtUrl.isNotBlank()) put("songArtUrl", m.songArtUrl)
+                        if (m.songStreamUrl.isNotBlank()) put("songStreamUrl", m.songStreamUrl)
+                        if (m.sentToCloud) put("sentToCloud", true)
+                        if (m.isAiReply) put("isAiReply", true)
+                        if (m.aiBlocksJson.isNotBlank() && m.aiBlocksJson != "[]") put("aiBlocksJson", m.aiBlocksJson)
+                        if (m.aiSongsJson.isNotBlank() && m.aiSongsJson != "[]") put("aiSongsJson", m.aiSongsJson)
+                        if (m.reactionsJson.isNotBlank() && m.reactionsJson != "{}") put("reactionsJson", m.reactionsJson)
+                        if (m.replyToId.isNotBlank()) put("replyToId", m.replyToId)
+                        if (m.replyToSender.isNotBlank()) put("replyToSender", m.replyToSender)
+                        if (m.replyToPreview.isNotBlank()) put("replyToPreview", m.replyToPreview)
+                        if (m.replyIsQuote) put("replyIsQuote", true)
+                        if (m.roomInviteCode.isNotBlank()) put("roomInviteCode", m.roomInviteCode)
+                        if (m.roomInviteName.isNotBlank()) put("roomInviteName", m.roomInviteName)
+                        if (m.mediaType.isNotBlank()) put("mediaType", m.mediaType)
+                        if (m.mediaUrl.isNotBlank()) put("mediaUrl", m.mediaUrl)
+                        if (m.mediaLocalPath.isNotBlank()) put("mediaLocalPath", m.mediaLocalPath)
+                        if (m.mediaFileName.isNotBlank()) put("mediaFileName", m.mediaFileName)
+                        if (m.mediaSizeBytes > 0L) put("mediaSizeBytes", m.mediaSizeBytes)
+                        if (m.mediaMime.isNotBlank()) put("mediaMime", m.mediaMime)
+                        if (m.mediaPublicId.isNotBlank()) put("mediaPublicId", m.mediaPublicId)
+                        if (m.mediaResourceType.isNotBlank()) put("mediaResourceType", m.mediaResourceType)
+                        if (m.albumItemsJson.isNotBlank() && m.albumItemsJson != "[]") put("albumItemsJson", m.albumItemsJson)
+                        if (m.isSystemMsg) put("isSystemMsg", true)
+                        if (m.isForwarded) put("isForwarded", true)
+                        if (m.voiceDurationMs > 0L) put("voiceDurationMs", m.voiceDurationMs)
+                        if (m.voiceWaveform.isNotBlank()) put("voiceWaveform", m.voiceWaveform)
+                        if (m.isViewOnce) put("isViewOnce", true)
+                        if (m.viewOnceOpenedAtMs > 0L) put("viewOnceOpenedAtMs", m.viewOnceOpenedAtMs)
+                    })
+                }
+                val dbFile = getChatDbFile(app, key)
+                val tmp = java.io.File(getChatDbDir(app), "${dbFile.name}.tmp")
+                tmp.writeText(arr.toString(), Charsets.UTF_8)
+                if (dbFile.exists()) dbFile.delete()
+                tmp.renameTo(dbFile)
+            } catch (_: Throwable) {
+                pendingChatFileWrites.remove(key)
+            }
+        }
+    }
+
+    internal fun appendLocalMessageFast(ctx: Context, friendUid: String, msg: DirectChatMessage) {
+        val key = scopedChatKey(ctx, friendUid)
+        val existing = localChatsMem[key]
+        if (existing != null) {
+            existing.add(msg)
+            scheduleChatFileWrite(ctx, key)
+        } else {
+            val loaded = getLocalMessagesWith(ctx, friendUid).toMutableList()
+            loaded.add(msg)
+            localChatsMem[key] = loaded
+            scheduleChatFileWrite(ctx, key)
+        }
+    }
+
+    internal fun dispatchStatusTickO1(fKey: String, msgId: String, delMs: Long, rdMs: Long, sent: Boolean) {
+        mainHandler.post {
+            for (sl in activeChatStatusListeners) {
+                try { sl.invoke(fKey, msgId, delMs, rdMs, sent) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    internal fun saveLocalMessagesWith(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
+        val key = scopedChatKey(ctx, friendUid)
+        // UNLIMITED CHAT HISTORY (Thousands / Lakhs of messages, ZERO 180-message cap!)
+        val sorted = list.sortedBy { it.tsMs }.toMutableList()
+        localChatsMem[key] = sorted
+        scheduleChatFileWrite(ctx, key)
+    }
+
+    fun getUnreadChatCountFor(friendUid: String): Int = unreadChatCounts[safeKey(friendUid)] ?: 0
+    fun getTotalUnreadChatCount(): Int = unreadChatCounts.values.sum()
+
+    fun clearLocalChatWith(ctx: Context, friendUid: String) {
+        val fKey = safeKey(friendUid)
+        val key = scopedChatKey(ctx, friendUid)
+        localChatsMem[key] = mutableListOf()
+        unreadChatCounts.remove(fKey)
+        chatPrefs(ctx).edit().remove("chat_$key").apply()
+        try { getChatDbFile(ctx, key).delete() } catch (_: Throwable) {}
+        clearChatNotificationForFriend(ctx, friendUid)
+        notifyChatUpdated(fKey)
+    }
+
+    internal fun notifyChatUpdated(friendUidKey: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastFriendsCacheSaveMs > 2200L) {
+            lastFriendsCacheSaveMs = now
+            appCtx?.let { saveFriendsToLocalCacheAsync(it) }
+        }
+        mainHandler.post {
+            for (l in activeChatRefreshListeners) {
+                try { l.invoke(friendUidKey) } catch (_: Throwable) {}
+            }
+            if (activeOpenChatFriendUid != friendUidKey) {
+                for (b in badgeListeners.toList()) {
+                    try { b.invoke() } catch (_: Throwable) {}
+                }
+                scheduleUiNotify()
+            } else {
+                friendZonePendingRefresh = true
+            }
+        }
+    }
+
+    // ================= WA / IG / TG STACKED MessagingStyle CHAT NOTIFICATIONS (WORKS EVEN WHEN APP IS KILLED!) =================
+
+    internal fun ensureChatNotificationChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (nm.getNotificationChannel(CHAT_CHANNEL_ID) == null) {
+                    val ch = NotificationChannel(
+                        CHAT_CHANNEL_ID,
+                        "Friend Chat Messages",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Instant real-time messages from Friend Zone"
+                        enableLights(true)
+                        lightColor = Color.parseColor("#2AABEE")
+                        enableVibration(true)
+                    }
+                    nm.createNotificationChannel(ch)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun chatNotificationIdFor(friendUid: String): Int =
+        (safeKey(friendUid).hashCode() and 0x7FFF) + 9100
+
+    internal fun clearChatNotificationForFriend(ctx: Context, friendUid: String) {
+        val fKey = safeKey(friendUid)
+        try {
+            chatNotifStackPrefs(ctx).edit().remove("stack_$fKey").apply()
+            val nm = ctx.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(chatNotificationIdFor(fKey))
+        } catch (_: Throwable) {}
+    }
+
+    internal fun postStackedChatNotification(
+        ctx: Context,
+        fromUid: String,
+        fromNameRaw: String,
+        msgId: String,
+        previewText: String,
+        tsMs: Long,
+        isAiReply: Boolean = false
+    ) {
+        val app = ctx.applicationContext
+        val fKey = safeKey(fromUid)
+        if (isChatActivelyVisible(fKey)) return
+        if (isFriendChatMuted(app, fromUid)) return
+        try {
+            ensureChatNotificationChannel(app)
+            val resolvedName = fromNameRaw.takeIf { it.isNotBlank() }
+                ?: friendProfiles[fromUid]?.name
+                ?: friendProfiles[fKey]?.name
+                ?: "Friend"
+            val isLocked = isFriendChatLocked(app, fromUid)
+            val isHidden = isFriendChatHidden(app, fromUid)
+            val isPrivateNotif = isLocked || isHidden
+
+            val sp = chatNotifStackPrefs(app)
+            val rawArr = sp.getString("stack_$fKey", "[]") ?: "[]"
+            val arr = try { JSONArray(rawArr) } catch (_: Throwable) { JSONArray() }
+
+            // Deduplicate by msgId so RTDB + OneSignal never double-stack the same message!
+            for (i in 0 until arr.length()) {
+                if (arr.optJSONObject(i)?.optString("id") == msgId) return
+            }
+            val storedText = if (isPrivateNotif) "Received a new message" else previewText.ifBlank { "New message" }
+            val storedSender = when {
+                isHidden -> "NovaPulse"
+                isLocked -> "Locked Chat"
+                isAiReply -> "Nova AI"
+                else -> resolvedName
+            }
+            arr.put(JSONObject().apply {
+                put("id", msgId)
+                put("sender", storedSender)
+                put("text", storedText)
+                put("ts", if (tsMs > 0L) tsMs else System.currentTimeMillis())
+            })
+            val trimmed = JSONArray()
+            val startIdx = (arr.length() - 8).coerceAtLeast(0)
+            for (i in startIdx until arr.length()) trimmed.put(arr.get(i))
+            sp.edit().putString("stack_$fKey", trimmed.toString()).apply()
+
+            val openIntent = Intent(app, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (!isHidden) {
+                    putExtra("open_chat_friend_uid", fromUid)
+                    putExtra("open_chat_friend_name", resolvedName)
+                } else {
+                    putExtra("open_friend_zone", true)
+                }
+            }
+            val pi = PendingIntent.getActivity(
+                app,
+                chatNotificationIdFor(fKey),
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notif = if (isPrivateNotif) {
+                val cnt = trimmed.length()
+                val titlePrivate = if (isHidden) "NovaPulse" else resolvedName
+                val bodyPrivate = if (cnt <= 1) "Received a new message" else "Received $cnt new messages"
+                NotificationCompat.Builder(app, CHAT_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_clock)
+                    .setColor(Color.parseColor("#2AABEE"))
+                    .setContentTitle(titlePrivate)
+                    .setContentText(bodyPrivate)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setNumber(cnt)
+                    .setOnlyAlertOnce(false)
+                    .setAutoCancel(true)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+                    .setContentIntent(pi)
+                    .build()
+            } else {
+                val mePerson = Person.Builder().setName("You").build()
+                val style = NotificationCompat.MessagingStyle(mePerson)
+                    .setConversationTitle(resolvedName)
+                for (i in 0 until trimmed.length()) {
+                    val o = trimmed.optJSONObject(i) ?: continue
+                    val sName = o.optString("sender", resolvedName)
+                    val p = Person.Builder().setName(sName).setKey(if (sName == "Nova AI") "nova_ai" else fKey).build()
+                    style.addMessage(o.optString("text", ""), o.optLong("ts", System.currentTimeMillis()), p)
+                }
+                val latestText = trimmed.optJSONObject(trimmed.length() - 1)?.optString("text", previewText) ?: previewText
+                NotificationCompat.Builder(app, CHAT_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_clock)
+                    .setColor(Color.parseColor("#2AABEE"))
+                    .setContentTitle(resolvedName)
+                    .setContentText(latestText)
+                    .setStyle(style)
+                    .setNumber(trimmed.length())
+                    .setOnlyAlertOnce(false)
+                    .setAutoCancel(true)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+                    .setContentIntent(pi)
+                    .build()
+            }
+
+            val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(chatNotificationIdFor(fKey), notif)
+        } catch (_: Throwable) {}
+    }
+
+    /**
+     * Called by OneSignal NovaChatPushExtension even when the app is COMPLETELY CLOSED/KILLED!
+     * Saves message locally (deduped by msgId) and updates the single WA/IG/TG stacked notification.
+     */
+    fun handleIncomingPushFromBackground(ctx: Context, data: JSONObject): Boolean {
+        val app = ctx.applicationContext
+        val fromUid = data.optString("fromUid", "").trim()
+        val msgId = data.optString("msgId", "").trim()
+        if (fromUid.isBlank() || msgId.isBlank()) return false
+        val myUid = resolveMyUid(app)
+        if (fromUid == myUid) return true
+
+        val fKey = safeKey(fromUid)
+        val fromName = data.optString("fromName", "").trim()
+        val text = data.optString("text", "").trim()
+        val songId = data.optString("songId", "").trim()
+        val songTitle = data.optString("songTitle", "").trim()
+        val songArtist = data.optString("songArtist", "").trim()
+        val songArtUrl = data.optString("songArtUrl", "").trim()
+        val songStreamUrl = data.optString("songStreamUrl", "").trim()
+        val isAi = data.optBoolean("isAiReply", false)
+        val tsMs = data.optLong("tsMs", System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val isOpenNow = isChatActivelyVisible(fKey)
+        val rInvCode = data.optString("roomInviteCode", "").trim()
+        val rInvName = data.optString("roomInviteName", "").trim()
+        val mType = data.optString("mediaType", "").trim().uppercase(Locale.ENGLISH)
+        val mUrl = data.optString("mediaUrl", "").trim()
+        val mFileName = data.optString("mediaFileName", "").trim()
+        val mSize = data.optLong("mediaSizeBytes", 0L)
+        val mMime = data.optString("mediaMime", "").trim()
+        val mPubId = data.optString("mediaPublicId", "").trim()
+        val mResType = data.optString("mediaResourceType", "").trim()
+
+        val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        if (curList.none { it.id == msgId }) {
+            val newMsg = DirectChatMessage(
+                id = msgId,
+                senderUid = if (isAi) "__nova_ai__" else fromUid,
+                text = text,
+                tsMs = tsMs,
+                deliveredAtMs = now,
+                readAtMs = if (isOpenNow) now else 0L,
+                songId = songId,
+                songTitle = songTitle,
+                songArtist = songArtist,
+                songArtUrl = songArtUrl,
+                songStreamUrl = songStreamUrl,
+                isAiReply = isAi,
+                sentToCloud = true,
+                replyToId = data.optString("replyToId", "").trim(),
+                replyToSender = data.optString("replyToSender", "").trim(),
+                replyToPreview = data.optString("replyToPreview", "").trim(),
+                replyIsQuote = data.optBoolean("replyIsQuote", false),
+                roomInviteCode = rInvCode,
+                roomInviteName = rInvName,
+                mediaType = mType,
+                mediaUrl = mUrl,
+                mediaFileName = mFileName,
+                mediaSizeBytes = mSize,
+                mediaMime = mMime,
+                mediaPublicId = mPubId,
+                mediaResourceType = mResType
+            )
+            curList.add(newMsg)
+            if (!data.optBoolean("isViewOnce", false) && mType == "IMAGE" && mUrl.startsWith("http")) {
+                downloadMediaMessageLocallyAsync(app, fromUid, newMsg, silent = true)
+            }
+            saveLocalMessagesWith(app, fKey, curList)
+            if (!isOpenNow) {
+                unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+            }
+            pushEphemeralBridgePacket(
+                targetUid = fromUid,
+                pktId = "ack_${msgId}_${now}",
+                payload = hashMapOf(
+                    "type" to (if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"),
+                    "fromUid" to myUid,
+                    "msgId" to msgId,
+                    "ackAtMs" to now
+                )
+            )
+            notifyChatUpdated(fKey)
+        }
+
+        if (!isOpenNow) {
+            val preview = text.ifBlank {
+                if (songTitle.isNotBlank()) "Song: $songTitle" else "New message"
+            }
+            postStackedChatNotification(app, fromUid, fromName, msgId, preview, tsMs, isAi)
+        }
+        return true
+    }
+
+    internal fun triggerVercelChatPushAsync(
+        app: Context,
+        friend: FriendProfile,
+        msgId: String,
+        text: String,
+        song: NovaTrack?,
+        tsMs: Long,
+        isAiReply: Boolean = false
+    ) {
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val myPhoto = resolveMyPhotoUrl(app)
+        val targetAuth = friend.authUid.ifBlank { friendProfiles[friend.uid]?.authUid.orEmpty() }
+        val targetFz = safeKey(friend.uid)
+        pushExec.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                val payload = JSONObject().apply {
+                    put("secret", CHAT_PUSH_SECRET)
+                    put("targetAuthUid", targetAuth)
+                    put("targetFzUid", targetFz)
+                    put("fromUid", myUid)
+                    put("fromName", myName)
+                    put("fromPhotoUrl", myPhoto)
+                    put("msgId", msgId)
+                    put("text", text)
+                    put("songId", song?.id.orEmpty())
+                    put("songTitle", song?.title.orEmpty())
+                    put("songArtist", song?.artist.orEmpty())
+                    put("songArtUrl", song?.artworkUrl.orEmpty())
+                    put("songStreamUrl", song?.streamUrl.orEmpty())
+                    put("tsMs", tsMs)
+                    put("isAiReply", isAiReply)
+                }
+                conn = (URL(CHAT_PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 7000
+                    readTimeout = 9000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
+                    w.write(payload.toString())
+                    w.flush()
+                }
+                conn.responseCode
+            } catch (_: Throwable) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    /**
+     * Opens a friend's chat directly (used when user taps a stacked chat notification!).
+     */
+    fun openChatByUidWhenReady(
+        activity: Activity,
+        friendUid: String,
+        fallbackName: String = "",
+        onPlaySong: (NovaTrack) -> Unit = { NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, it) }
+    ) {
+        val cleanUid = friendUid.trim()
+        if (cleanUid.isBlank()) return
+        clearChatNotificationForFriend(activity, cleanUid)
+        val existing = friendProfiles[cleanUid] ?: friendProfiles[safeKey(cleanUid)]
+        if (existing != null) {
+            NovaChatUi.openFriendChatDialog(activity, existing, onPlaySong = onPlaySong)
+            return
+        }
+        val stub = FriendProfile(
+            uid = cleanUid,
+            friendCode = "",
+            name = fallbackName.ifBlank { "Friend" },
+            photoUrl = "",
+            primaryLang = "Hindi",
+            mood = "Romantic",
+            topArtists = "",
+            nowPlayingId = "",
+            nowPlayingTitle = "",
+            nowPlayingArtist = "",
+            nowPlayingArt = "",
+            isPlaying = false,
+            roomCode = "",
+            roomName = "",
+            lastSeenMs = System.currentTimeMillis()
+        )
+        fetchFriendProfileOnce(cleanUid)
+        NovaChatUi.openFriendChatDialog(activity, stub, onPlaySong = onPlaySong)
+    }
+
+    internal fun pushEphemeralBridgePacket(
+        targetUid: String,
+        pktId: String,
+        payload: HashMap<String, Any>,
+        onResult: ((Boolean, String?) -> Unit)? = null
+    ) {
+        val node = getChatInboxRefForUid(targetUid)?.child(safeKey(pktId))
+        if (node == null) {
+            onResult?.invoke(false, "Cloud database unavailable")
+            return
+        }
+        node.setValue(payload)
+            .addOnSuccessListener { onResult?.invoke(true, null) }
+            .addOnFailureListener { err -> onResult?.invoke(false, err.message ?: "Network error") }
+    }
+
+    internal fun processSingleInboxPacket(app: Context, myUid: String, inboxRef: DatabaseReference, ch: DataSnapshot) {
+        val pktKey = ch.key.orEmpty()
+        val map = ch.value as? Map<*, *> ?: return
+        val now = System.currentTimeMillis()
+        val type = map["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+        val fromUid = map["fromUid"]?.toString()?.trim().orEmpty()
+        val fromName = map["fromName"]?.toString()?.trim().orEmpty()
+        if (fromUid.isBlank() || fromUid == myUid) {
+            if (pktKey.isNotBlank()) try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
+            return
+        }
+
+        val fKey = safeKey(fromUid)
+        val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        when (type) {
+            "MSG" -> {
+                val msgId = map["msgId"]?.toString().orEmpty().ifBlank { pktKey }
+                if (curList.none { it.id == msgId }) {
+                    val isOpenNow = isChatActivelyVisible(fKey)
+                    val isAiMsg = (map["isAiReply"] as? Boolean) == true
+                    val txt = map["text"]?.toString().orEmpty()
+                    val sTitle = map["songTitle"]?.toString().orEmpty()
+                    val rInvCode = map["roomInviteCode"]?.toString().orEmpty().trim()
+                    val rInvName = map["roomInviteName"]?.toString().orEmpty().trim()
+                    val mType = map["mediaType"]?.toString().orEmpty().trim().uppercase(Locale.ENGLISH)
+                    val mUrl = map["mediaUrl"]?.toString().orEmpty().trim()
+                    val mFileName = map["mediaFileName"]?.toString().orEmpty().trim()
+                    val mSize = (map["mediaSizeBytes"] as? Number)?.toLong() ?: 0L
+                    val mMime = map["mediaMime"]?.toString().orEmpty().trim()
+                    val mPubId = map["mediaPublicId"]?.toString().orEmpty().trim()
+                    val mResType = map["mediaResourceType"]?.toString().orEmpty().trim()
+                    val albJson = map["albumItemsJson"]?.toString().orEmpty().ifBlank { "[]" }
+                    val isSys = (map["isSystemMsg"] as? Boolean) == true
+                    val isFwd = (map["isForwarded"] as? Boolean) == true
+                    val vDurMs = (map["voiceDurationMs"] as? Number)?.toLong() ?: 0L
+                    val vWave = map["voiceWaveform"]?.toString().orEmpty()
+                    val isVo = (map["isViewOnce"] as? Boolean) == true
+                    val voOpened = (map["viewOnceOpenedAtMs"] as? Number)?.toLong() ?: 0L
+                    val ts = (map["tsMs"] as? Number)?.toLong() ?: now
+                    val msg = DirectChatMessage(
+                        id = msgId,
+                        senderUid = if (isAiMsg) "__nova_ai__" else fromUid,
+                        text = txt,
+                        tsMs = ts,
+                        deliveredAtMs = now,
+                        readAtMs = if (isOpenNow) now else 0L,
+                        songId = map["songId"]?.toString().orEmpty(),
+                        songTitle = sTitle,
+                        songArtist = map["songArtist"]?.toString().orEmpty(),
+                        songArtUrl = map["songArtUrl"]?.toString().orEmpty(),
+                        songStreamUrl = map["songStreamUrl"]?.toString().orEmpty(),
+                        isAiReply = isAiMsg,
+                        aiBlocksJson = map["aiBlocksJson"]?.toString().orEmpty().ifBlank { "[]" },
+                        aiSongsJson = map["aiSongsJson"]?.toString().orEmpty().ifBlank { "[]" },
+                        sentToCloud = true,
+                        replyToId = map["replyToId"]?.toString().orEmpty(),
+                        replyToSender = map["replyToSender"]?.toString().orEmpty(),
+                        replyToPreview = map["replyToPreview"]?.toString().orEmpty(),
+                        replyIsQuote = (map["replyIsQuote"] as? Boolean) == true,
+                        roomInviteCode = rInvCode,
+                        roomInviteName = rInvName,
+                        mediaType = mType,
+                        mediaUrl = mUrl,
+                        mediaFileName = mFileName,
+                        mediaSizeBytes = mSize,
+                        mediaMime = mMime,
+                        mediaPublicId = mPubId,
+                        mediaResourceType = mResType,
+                        albumItemsJson = albJson,
+                        isSystemMsg = isSys,
+                        isForwarded = isFwd,
+                        voiceDurationMs = vDurMs,
+                        voiceWaveform = vWave,
+                        isViewOnce = isVo,
+                        viewOnceOpenedAtMs = voOpened
+                    )
+                    curList.add(msg)
+                    saveLocalMessagesWith(app, fKey, curList)
+                    if (!isVo && mType == "IMAGE" && mUrl.startsWith("http") && mSize in 0L..(3L * 1024L * 1024L)) {
+                        downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
+                    } else if (mType == "VOICE" && mUrl.startsWith("http")) {
+                        downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
+                    }
+                    if (!isOpenNow) {
+                        unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+                        val preview = if (isVo) {
+                            if (mType == "VIDEO") "View Once Video" else "View Once Photo"
+                        } else txt.ifBlank {
+                            when {
+                                mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
+                                mType == "ALBUM" -> "Album (${try { JSONArray(albJson).length() } catch (_: Throwable) { 2 }} items)"
+                                mType == "IMAGE" -> "Photo"
+                                mType == "VIDEO" -> "Video${if (mFileName.isNotBlank()) " • $mFileName" else ""}"
+                                mType == "PDF" -> "PDF • ${mFileName.ifBlank { "Document.pdf" }}"
+                                mType == "FILE" -> "File • ${mFileName.ifBlank { "Attachment" }}"
+                                rInvCode.isNotBlank() -> "Live Room Invite: ${rInvName.ifBlank { rInvCode }}"
+                                sTitle.isNotBlank() -> "Song: $sTitle"
+                                else -> "New message"
+                            }
+                        }
+                        postStackedChatNotification(app, fromUid, fromName, msgId, preview, ts, isAiMsg)
+                    } else if (!isFriendChatMuted(app, fromUid)) {
+                        playChatSoundFx(app, isSend = false)
+                    }
+                    // Instant DELIVERED or READ ack back to sender!
+                    val ackType = if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"
+                    pushEphemeralBridgePacket(
+                        targetUid = fromUid,
+                        pktId = "ack_${msgId}_${now}",
+                        payload = hashMapOf(
+                            "type" to ackType,
+                            "fromUid" to myUid,
+                            "msgId" to msgId,
+                            "ackAtMs" to now
+                        )
+                    )
+                    notifyChatUpdated(fKey)
+                }
+            }
+            "EDIT" -> {
+                val msgId = map["msgId"]?.toString().orEmpty()
+                val newText = map["text"]?.toString().orEmpty()
+                val editedAt = (map["editedAtMs"] as? Number)?.toLong() ?: now
+                val idx = curList.indexOfFirst { it.id == msgId }
+                if (idx >= 0) {
+                    curList[idx] = curList[idx].copy(text = newText, editedAtMs = editedAt)
+                    saveLocalMessagesWith(app, fKey, curList)
+                    notifyChatUpdated(fKey)
+                }
+            }
+            "DELETE_BOTH" -> {
+                val msgId = map["msgId"]?.toString().orEmpty()
+                if (msgId.isNotBlank()) {
+                    val idx = curList.indexOfFirst { it.id == msgId && (it.senderUid == fromUid || safeKey(it.senderUid) == fKey) }
+                    if (idx >= 0) {
+                        curList.removeAt(idx)
+                        saveLocalMessagesWith(app, fKey, curList)
+                        notifyChatUpdated(fKey)
+                    }
+                }
+            }
+            "REACT" -> {
+                val msgId = map["msgId"]?.toString().orEmpty()
+                val emoji = map["emoji"]?.toString()?.trim().orEmpty()
+                val idx = curList.indexOfFirst { it.id == msgId }
+                if (idx >= 0) {
+                    val rMap = parseReactionsMap(curList[idx].reactionsJson)
+                    rMap.remove(fromUid)
+                    val normFrom = safeKey(fromUid)
+                    if (emoji.isBlank()) rMap.remove(normFrom)
+                    else rMap[normFrom] = emoji
+                    curList[idx] = curList[idx].copy(reactionsJson = serializeReactionsMap(rMap))
+                    saveLocalMessagesWith(app, fKey, curList)
+                    notifyChatUpdated(fKey)
+                }
+            }
+            "CHAT_FONT" -> {
+                val fontKey = map["fontKey"]?.toString()?.trim().orEmpty()
+                val fontLabel = map["fontName"]?.toString()?.trim().orEmpty()
+                    .ifBlank { loadAvailableChatFonts(app).firstOrNull { it.first == fontKey }?.second ?: "Default" }
+                setChatFontKeyLocal(app, myUid, fromUid, fontKey)
+                val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
+                val sysId = "sys_fnt_${now}_${(10..99).random()}"
+                curList.add(
+                    DirectChatMessage(
+                        id = sysId,
+                        senderUid = "__system__",
+                        text = "$who changed the chat font to $fontLabel",
+                        tsMs = now,
+                        sentToCloud = true,
+                        isSystemMsg = true
+                    )
+                )
+                saveLocalMessagesWith(app, fKey, curList)
+                notifyChatUpdated(fKey)
+                mainHandler.post {
+                    for (fl in chatFontChangeListeners) {
+                        try { fl.invoke(fKey, fontKey) } catch (_: Throwable) {}
+                    }
+                }
+            }
+            "CHAT_SCREENSHOT_BLOCK" -> {
+                val blocked = (map["blocked"] as? Boolean) == true
+                setChatScreenshotBlockedLocal(app, myUid, fromUid, blocked)
+                val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
+                val sysId = "sys_ss_${now}_${(10..99).random()}"
+                curList.add(
+                    DirectChatMessage(
+                        id = sysId,
+                        senderUid = "__system__",
+                        text = if (blocked) "$who turned on Screenshot Protection (both sides)" else "$who turned off Screenshot Protection",
+                        tsMs = now,
+                        sentToCloud = true,
+                        isSystemMsg = true
+                    )
+                )
+                saveLocalMessagesWith(app, fKey, curList)
+                notifyChatUpdated(fKey)
+                mainHandler.post {
+                    for (sl in chatScreenshotListeners) {
+                        try { sl.invoke(fKey, blocked) } catch (_: Throwable) {}
+                    }
+                }
+            }
+            "CHAT_PIN" -> {
+                val pinMsgId = map["msgId"]?.toString()?.trim().orEmpty()
+                val pinPrev = map["preview"]?.toString()?.trim().orEmpty()
+                setPinnedMessageIdLocal(app, myUid, fromUid, pinMsgId)
+                val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
+                val sysId = "sys_pin_${now}_${(10..99).random()}"
+                val sysTxt = if (pinMsgId.isNotBlank()) {
+                    if (pinPrev.isNotBlank()) "$who pinned: \"${pinPrev.take(42)}\"" else "$who pinned a message"
+                } else {
+                    "$who unpinned the message"
+                }
+                curList.add(
+                    DirectChatMessage(
+                        id = sysId,
+                        senderUid = "__system__",
+                        text = sysTxt,
+                        tsMs = now,
+                        sentToCloud = true,
+                        isSystemMsg = true
+                    )
+                )
+                saveLocalMessagesWith(app, fKey, curList)
+                notifyChatUpdated(fKey)
+                mainHandler.post {
+                    for (pl in chatPinListeners) {
+                        try { pl.invoke(fKey, pinMsgId) } catch (_: Throwable) {}
+                    }
+                }
+            }
+            "VIEW_ONCE_OPENED" -> {
+                val msgId = map["msgId"]?.toString()?.trim().orEmpty()
+                val openedAt = (map["openedAtMs"] as? Number)?.toLong() ?: now
+                val idx = curList.indexOfFirst { it.id == msgId }
+                if (idx >= 0) {
+                    val target = curList[idx]
+                    if (target.mediaLocalPath.isNotBlank()) {
+                        ioExec.execute { try { java.io.File(target.mediaLocalPath).delete() } catch (_: Throwable) {} }
+                    }
+                    curList[idx] = target.copy(
+                        viewOnceOpenedAtMs = openedAt,
+                        mediaLocalPath = "",
+                        mediaUrl = ""
+                    )
+                    saveLocalMessagesWith(app, fKey, curList)
+                    notifyChatUpdated(fKey)
+                }
+            }
+            "READ_ACK", "DELIVERED_ACK" -> {
+                val msgId = map["msgId"]?.toString().orEmpty()
+                val ackMs = (map["ackAtMs"] as? Number)?.toLong() ?: now
+                var patched = false
+                for (idx in curList.indices) {
+                    val m = curList[idx]
+                    if (m.senderUid == myUid && (msgId == "ALL" || m.id == msgId)) {
+                        val nextDel = if (m.deliveredAtMs <= 0L) ackMs else m.deliveredAtMs
+                        val nextRead = if (type == "READ_ACK" && m.readAtMs <= 0L) ackMs else m.readAtMs
+                        if (nextDel != m.deliveredAtMs || nextRead != m.readAtMs || !m.sentToCloud) {
+                            curList[idx] = m.copy(deliveredAtMs = nextDel, readAtMs = nextRead, sentToCloud = true)
+                            patched = true
+                        }
+                    }
+                }
+                if (patched) {
+                    saveLocalMessagesWith(app, fKey, curList)
+                    notifyChatUpdated(fKey)
+                }
+            }
+        }
+        // Delete packet from Firebase ephemeral inbox immediately after local save!
+        if (pktKey.isNotBlank()) {
+            try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Lightweight public entry called from NovaCloudHub on app start so incoming messages
+     * arrive instantly on ANY tab without loading full Friend Zone directory!
+     */
+    fun attachIncomingChatBridgeOnly(ctx: Context) {
+        val app = ctx.applicationContext
+        appCtx = app
+        hydrateFriendsFromLocalCache(app)
+        prewarmTopVipEmojisAsync(app)
+        attachEphemeralChatBridgeListener(app)
+    }
+
+    /**
+     * Direct Firebase SDK ChildEventListener Ephemeral Delivery Bridge (Millisecond Real-Time!):
+     * Fires `onChildAdded` instantaneously for each packet without scanning the full inbox!
+     */
+    internal fun attachEphemeralChatBridgeListener(ctx: Context) {
+        val myUid = resolveMyUid(ctx)
+        if (myUid.isBlank()) return
+        if (chatBridgeAttachedUid == myUid && chatInboxChildListener != null) return
+        val app = ctx.applicationContext
+        val inboxRef = getChatInboxRefForUid(myUid) ?: return
+
+        detachEphemeralChatBridgeListener()
+        chatBridgeAttachedUid = myUid
+        try { inboxRef.keepSynced(true) } catch (_: Throwable) {}
+
+        val listener = object : ChildEventListener {
+            override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
+                try { processSingleInboxPacket(app, myUid, inboxRef, snapshot) } catch (_: Throwable) {}
+            }
+            override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {
+                try { processSingleInboxPacket(app, myUid, inboxRef, snapshot) } catch (_: Throwable) {}
+            }
+            override fun onChildRemoved(snapshot: DataSnapshot) {}
+            override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        chatInboxRef = inboxRef
+        chatInboxChildListener = listener
+        inboxRef.addChildEventListener(listener)
+    }
+
+    internal fun forcePullChatInboxOnce(ctx: Context) {
+        val myUid = resolveMyUid(ctx)
+        if (myUid.isBlank()) return
+        val app = ctx.applicationContext
+        val inboxRef = getChatInboxRefForUid(myUid) ?: return
+        inboxRef.addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                for (ch in snapshot.children) {
+                    try { processSingleInboxPacket(app, myUid, inboxRef, ch) } catch (_: Throwable) {}
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        })
+    }
+
+    fun sendDirectMessageToFriend(
+        ctx: Context,
+        friend: FriendProfile,
+        text: String,
+        song: NovaTrack? = null,
+        replyToId: String = "",
+        replyToSender: String = "",
+        replyToPreview: String = "",
+        replyIsQuote: Boolean = false,
+        roomInviteCode: String = "",
+        roomInviteName: String = "",
+        skipOpenChatNotify: Boolean = false,
+        isForwarded: Boolean = false
+    ): DirectChatMessage {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val now = System.currentTimeMillis()
+        val msgId = "m_${now}_${(100..999).random()}"
+        val cleanText = text.trim()
+        val msg = DirectChatMessage(
+            id = msgId,
+            senderUid = myUid,
+            text = cleanText,
+            tsMs = now,
+            songId = song?.id.orEmpty(),
+            songTitle = song?.title.orEmpty(),
+            songArtist = song?.artist.orEmpty(),
+            songArtUrl = song?.artworkUrl.orEmpty(),
+            songStreamUrl = song?.streamUrl.orEmpty(),
+            sentToCloud = false,
+            replyToId = replyToId.trim(),
+            replyToSender = replyToSender.trim(),
+            replyToPreview = replyToPreview.trim().take(160),
+            replyIsQuote = replyIsQuote,
+            roomInviteCode = roomInviteCode.trim().uppercase(Locale.ENGLISH),
+            roomInviteName = roomInviteName.trim(),
+            isForwarded = isForwarded
+        )
+        val fKey = safeKey(friend.uid)
+        // O(1) direct append in memory — ZERO full list copy or sort on main thread!
+        appendLocalMessageFast(app, fKey, msg)
+        if (!skipOpenChatNotify) {
+            notifyChatUpdated(fKey)
+        } else {
+            friendZonePendingRefresh = true
+        }
+
+        val payload = hashMapOf<String, Any>(
+            "type" to "MSG",
+            "msgId" to msgId,
+            "fromUid" to myUid,
+            "fromName" to myName,
+            "text" to cleanText,
+            "tsMs" to now,
+            "songId" to msg.songId,
+            "songTitle" to msg.songTitle,
+            "songArtist" to msg.songArtist,
+            "songArtUrl" to msg.songArtUrl,
+            "songStreamUrl" to msg.songStreamUrl,
+            "replyToId" to msg.replyToId,
+            "replyToSender" to msg.replyToSender,
+            "replyToPreview" to msg.replyToPreview,
+            "replyIsQuote" to msg.replyIsQuote,
+            "roomInviteCode" to msg.roomInviteCode,
+            "roomInviteName" to msg.roomInviteName,
+            "isForwarded" to msg.isForwarded
+        )
+        // 100% off-thread network dispatch so the Send tap frame stays locked at 144Hz!
+        ioExec.execute {
+            try { touchMyPresenceNow(app) } catch (_: Throwable) {}
+            pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                if (ok) {
+                    val key = scopedChatKey(app, fKey)
+                    val mem = localChatsMem[key]
+                    if (mem != null) {
+                        val idx = mem.indexOfLast { it.id == msgId }
+                        if (idx >= 0 && !mem[idx].sentToCloud) {
+                            val patched = mem[idx].copy(sentToCloud = true)
+                            mem[idx] = patched
+                            scheduleChatFileWrite(app, key)
+                            // O(1) single-icon tick update (ZERO renderChatMessages rebuild/diff!)
+                            dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
+                        }
+                    }
+                    triggerVercelChatPushAsync(app, friend, msgId, cleanText, song, now, isAiReply = false)
+                } else {
+                    mainHandler.post {
+                        Toast.makeText(app, "Message send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        return msg
+    }
+
+    internal fun sendAiReplyMessageInFriendChat(
+        ctx: Context,
+        friend: FriendProfile,
+        reply: NovaAiAssistantReply
+    ): DirectChatMessage {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val now = System.currentTimeMillis()
+        val msgId = "ai_${now}_${(100..999).random()}"
+        val songsJson = NovaAiAssistant.serializeTracksToJson(reply.songs)
+        val blocksJson = reply.richBlocksJson.ifBlank { "[]" }
+        val msg = DirectChatMessage(
+            id = msgId,
+            senderUid = "__nova_ai__",
+            text = reply.replyText,
+            tsMs = now,
+            deliveredAtMs = now,
+            readAtMs = now,
+            isAiReply = true,
+            aiBlocksJson = blocksJson,
+            aiSongsJson = songsJson,
+            sentToCloud = true
+        )
+        val fKey = safeKey(friend.uid)
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        cur.add(msg)
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+
+        pushEphemeralBridgePacket(
+            targetUid = friend.uid,
+            pktId = msgId,
+            payload = hashMapOf(
+                "type" to "MSG",
+                "msgId" to msgId,
+                "fromUid" to myUid,
+                "fromName" to myName,
+                "text" to reply.replyText,
+                "tsMs" to now,
+                "isAiReply" to true,
+                "aiBlocksJson" to blocksJson,
+                "aiSongsJson" to songsJson
+            )
+        ) { ok, _ ->
+            if (ok) triggerVercelChatPushAsync(app, friend, msgId, reply.replyText.take(180), null, now, isAiReply = true)
+        }
+        return msg
+    }
+
+    internal fun editLocalAndBridgeMessage(ctx: Context, friendUid: String, msgId: String, newText: String) {
+        val clean = newText.trim()
+        if (clean.isBlank()) return
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val fKey = safeKey(friendUid)
+        val now = System.currentTimeMillis()
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        val idx = cur.indexOfFirst { it.id == msgId && it.senderUid == myUid }
+        if (idx < 0) return
+        cur[idx] = cur[idx].copy(text = clean, editedAtMs = now)
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+
+        pushEphemeralBridgePacket(
+            targetUid = friendUid,
+            pktId = "ed_${msgId}_${now}",
+            payload = hashMapOf(
+                "type" to "EDIT",
+                "fromUid" to myUid,
+                "msgId" to msgId,
+                "text" to clean,
+                "editedAtMs" to now
+            )
+        )
+    }
+
+    internal fun deleteMessagesWithSync(
+        ctx: Context,
+        friendUid: String,
+        msgIds: List<String>,
+        forEveryone: Boolean
+    ) {
+        if (msgIds.isEmpty()) return
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val fKey = safeKey(friendUid)
+        val idSet = msgIds.toHashSet()
+        val existing = getLocalMessagesWith(app, fKey)
+        val now = System.currentTimeMillis()
+        val eligibleForBoth = if (forEveryone) {
+            existing.filter { it.id in idSet && canDeleteMessageForEveryone(it, myUid) }.map { it.id }
+        } else emptyList()
+
+        val remaining = existing.filterNot { it.id in idSet }
+        saveLocalMessagesWith(app, fKey, remaining)
+        notifyChatUpdated(fKey)
+
+        for (mid in eligibleForBoth) {
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "del_${mid}_${now}",
+                payload = hashMapOf(
+                    "type" to "DELETE_BOTH",
+                    "fromUid" to myUid,
+                    "msgId" to mid,
+                    "deletedAtMs" to now
+                )
+            )
+        }
+    }
+
+    internal fun incrementVipReactionUsage(ctx: Context, emojiUnicode: String) {
+        if (emojiUnicode.isBlank()) return
+        try {
+            val sp = fPrefs(ctx)
+            val obj = JSONObject(sp.getString("vip_react_freq_v1", "{}") ?: "{}")
+            obj.put(emojiUnicode, obj.optInt(emojiUnicode, 0) + 1)
+            sp.edit().putString("vip_react_freq_v1", obj.toString()).apply()
+        } catch (_: Throwable) {}
+    }
+
+    internal fun readVipReactionFreqMap(ctx: Context): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        try {
+            val raw = fPrefs(ctx).getString("vip_react_freq_v1", "{}") ?: "{}"
+            val obj = JSONObject(raw)
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val v = obj.optInt(k, 0)
+                if (v > 0) out[k] = v
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    internal fun toggleVipReactionOnMessage(
+        ctx: Context,
+        friendUid: String,
+        msgId: String,
+        emojiUnicode: String
+    ): Boolean {
+        val app = ctx.applicationContext
+        ensureCustomEmojisScanned(app)
+        if (emojiUnicode.isNotBlank() && !availableCustomEmojiAssets.containsKey(emojiUnicode)) {
+            return false
+        }
+        val myUid = resolveMyUid(app)
+        val myKey = safeKey(myUid)
+        val fKey = safeKey(friendUid)
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        val idx = cur.indexOfFirst { it.id == msgId }
+        if (idx < 0) return false
+        val rMap = parseReactionsMap(cur[idx].reactionsJson)
+        val prevMine = rMap[myKey] ?: rMap[myUid]
+        rMap.remove(myUid)
+        val finalEmoji = if (emojiUnicode.isBlank() || prevMine == emojiUnicode) {
+            rMap.remove(myKey)
+            ""
+        } else {
+            rMap[myKey] = emojiUnicode
+            incrementVipReactionUsage(app, emojiUnicode)
+            emojiUnicode
+        }
+        cur[idx] = cur[idx].copy(reactionsJson = serializeReactionsMap(rMap))
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+
+        val now = System.currentTimeMillis()
+        pushEphemeralBridgePacket(
+            targetUid = friendUid,
+            pktId = "rx_${msgId}_${now}",
+            payload = hashMapOf(
+                "type" to "REACT",
+                "fromUid" to myUid,
+                "msgId" to msgId,
+                "emoji" to finalEmoji,
+                "tsMs" to now
+            )
+        )
+        return true
+    }
+
+    internal val PREFERRED_VIP_REACTIONS = listOf("❤️", "😂", "😍", "🔥", "🥺", "👍", "😭", "😮", "🙏", "✨", "😎", "🎉")
+
+    internal fun getTopVipReactionEmojis(ctx: Context, limit: Int = 6): List<String> {
+        ensureCustomEmojisScanned(ctx)
+        if (availableCustomEmojiAssets.isEmpty()) return emptyList()
+        val freq = readVipReactionFreqMap(ctx)
+        val out = LinkedHashSet<String>()
+
+        // 1. Most-used VIP reactions bubble to the front automatically!
+        if (freq.isNotEmpty()) {
+            val byUsage = freq.entries
+                .filter { availableCustomEmojiAssets.containsKey(it.key) }
+                .sortedByDescending { it.value }
+            for (e in byUsage) {
+                out.add(e.key)
+                if (out.size >= limit) break
+            }
+        }
+        // 2. Fill remaining slots with curated VIP defaults
+        if (out.size < limit) {
+            for (e in PREFERRED_VIP_REACTIONS) {
+                if (availableCustomEmojiAssets.containsKey(e)) out.add(e)
+                if (out.size >= limit) break
+            }
+        }
+        // 3. Fallback to any other available VIP emoji
+        if (out.size < limit) {
+            for ((uni, _, _) in CUSTOM_EMOJI_REGISTRY) {
+                if (availableCustomEmojiAssets.containsKey(uni)) out.add(uni)
+                if (out.size >= limit) break
+            }
+        }
+        return out.toList()
+    }
+
+    internal fun prewarmTopVipEmojisAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                if (sendSoundPcm == null) sendSoundPcm = buildSendPcm24k()
+                if (recvSoundPcm == null) recvSoundPcm = buildReceivePcm24k()
+                ensureCustomEmojisScanned(app)
+                for (uni in getTopVipReactionEmojis(app, 18)) {
+                    val path = availableCustomEmojiAssets[uni] ?: continue
+                    loadCustomEmojiBitmap(app, path)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun markChatReadWith(ctx: Context, friendUid: String) {
+        if (!isAppInForeground) return
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val fKey = safeKey(friendUid)
+        clearChatNotificationForFriend(app, friendUid)
+        val hadUnread = (unreadChatCounts.remove(fKey) ?: 0) > 0
+        val now = System.currentTimeMillis()
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        var markedAny = false
+        for (i in cur.indices) {
+            if (cur[i].senderUid != myUid && cur[i].readAtMs <= 0L) {
+                cur[i] = cur[i].copy(readAtMs = now)
+                markedAny = true
+            }
+        }
+        if (markedAny) saveLocalMessagesWith(app, fKey, cur)
+        if (hadUnread || markedAny) {
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "rd_${myUid}_${now}",
+                payload = hashMapOf(
+                    "type" to "READ_ACK",
+                    "fromUid" to myUid,
+                    "msgId" to "ALL",
+                    "ackAtMs" to now
+                )
+            )
+            notifyChatUpdated(fKey)
+        }
+    }
+
+    internal fun setEphemeralTypingSignal(ctx: Context, friendUid: String, typing: Boolean) {
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                val myUid = resolveMyUid(app)
+                if (myUid.isBlank()) return@execute
+                val chatKey = canonicalChatKey(myUid, friendUid)
+                val tNode = getChatTypingRef(chatKey, myUid) ?: return@execute
+                if (typing) {
+                    tNode.setValue(System.currentTimeMillis())
+                    touchMyPresenceNow(app)
+                } else {
+                    tNode.removeValue()
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun touchMyPresenceNow(ctx: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastPushedPresenceAtMs < 20_000L) return
+        val uid = resolveMyUid(ctx)
+        if (uid.isBlank()) return
+        lastPushedPresenceAtMs = now
+        val patch = hashMapOf<String, Any>("lastSeenMs" to now, "isOnline" to true)
+        getRootRef()?.child("users")?.child(uid)?.child("profile")?.updateChildren(patch)
+    }
+
+    internal fun formatChatDayDivider(tsMs: Long): String {
+        if (tsMs <= 0L) return "Today"
+        val nowCal = Calendar.getInstance()
+        val msgCal = Calendar.getInstance().apply { timeInMillis = tsMs }
+        val sameYear = nowCal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR)
+        val dayDiff = nowCal.get(Calendar.DAY_OF_YEAR) - msgCal.get(Calendar.DAY_OF_YEAR)
+        return when {
+            sameYear && dayDiff == 0 -> "Today"
+            sameYear && dayDiff == 1 -> "Yesterday"
+            else -> try { SimpleDateFormat("d MMM", Locale.ENGLISH).format(Date(tsMs)) } catch (_: Throwable) { "Earlier" }
+        }
+    }
+
+    internal fun chatDayBucket(tsMs: Long): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = tsMs }
+        return cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
+    }
+
+
+    // ================= AUTO-DETECT FULL CUSTOM EMOJI ENGINE (209 EMOJIS — assets/emojis/) =================
+
+    internal val CUSTOM_EMOJI_REGISTRY: List<Triple<String, String, String>> = listOf(
+        Triple("😊", "face_smile", "FACE"),
+        Triple("😄", "face_grin", "FACE"),
+        Triple("😂", "face_laugh_tears", "FACE"),
+        Triple("🤣", "face_rofl", "FACE"),
+        Triple("🙂", "face_slightly_smile", "FACE"),
+        Triple("😉", "face_wink", "FACE"),
+        Triple("🥰", "face_blush_hearts", "FACE"),
+        Triple("😍", "face_heart_eyes", "FACE"),
+        Triple("😘", "face_kiss_heart", "FACE"),
+        Triple("🤩", "face_star_struck", "FACE"),
+        Triple("😎", "face_sunglasses", "FACE"),
+        Triple("😏", "face_smirk", "FACE"),
+        Triple("😋", "face_yum", "FACE"),
+        Triple("😜", "face_tongue_wink", "FACE"),
+        Triple("🤗", "face_hug", "FACE"),
+        Triple("🫡", "face_salute", "FACE"),
+        Triple("😔", "face_sad", "FACE"),
+        Triple("😞", "face_disappointed", "FACE"),
+        Triple("😢", "face_cry", "FACE"),
+        Triple("😭", "face_loud_cry", "FACE"),
+        Triple("🥺", "face_pleading", "FACE"),
+        Triple("🥹", "face_holding_tears", "FACE"),
+        Triple("😠", "face_angry", "FACE"),
+        Triple("😡", "face_rage", "FACE"),
+        Triple("😤", "face_triumph", "FACE"),
+        Triple("🙄", "face_eye_roll", "FACE"),
+        Triple("😒", "face_unamused", "FACE"),
+        Triple("🤔", "face_thinking", "FACE"),
+        Triple("🤨", "face_raised_eyebrow", "FACE"),
+        Triple("🧐", "face_monocle", "FACE"),
+        Triple("😳", "face_flushed", "FACE"),
+        Triple("😅", "face_sweat_smile", "FACE"),
+        Triple("😱", "face_shocked", "FACE"),
+        Triple("🤯", "face_mind_blown", "FACE"),
+        Triple("🫠", "face_melting", "FACE"),
+        Triple("💀", "face_skull", "FACE"),
+        Triple("🤡", "face_clown", "FACE"),
+        Triple("😴", "face_sleep", "FACE"),
+        Triple("🤐", "face_zipper", "FACE"),
+        Triple("🤫", "face_shush", "FACE"),
+        Triple("😀", "face_grinning", "FACE"),
+        Triple("😁", "face_beaming", "FACE"),
+        Triple("😆", "face_squint_laugh", "FACE"),
+        Triple("🙃", "face_upside_down", "FACE"),
+        Triple("😇", "face_angel", "FACE"),
+        Triple("😌", "face_relieved", "FACE"),
+        Triple("🥳", "face_party", "FACE"),
+        Triple("🤪", "face_zany", "FACE"),
+        Triple("😝", "face_squint_tongue", "FACE"),
+        Triple("🤑", "face_money_mouth", "FACE"),
+        Triple("🤓", "face_nerd", "FACE"),
+        Triple("😈", "face_devil_smile", "FACE"),
+        Triple("👿", "face_devil_angry", "FACE"),
+        Triple("🤬", "face_cursing", "FACE"),
+        Triple("😶", "face_no_mouth", "FACE"),
+        Triple("😐", "face_neutral", "FACE"),
+        Triple("😑", "face_expressionless", "FACE"),
+        Triple("😬", "face_grimace", "FACE"),
+        Triple("😮‍💨", "face_exhale", "FACE"),
+        Triple("😪", "face_sleepy", "FACE"),
+        Triple("🥱", "face_yawn", "FACE"),
+        Triple("😵", "face_dizzy", "FACE"),
+        Triple("🤢", "face_nauseated", "FACE"),
+        Triple("🤮", "face_vomit", "FACE"),
+        Triple("🤧", "face_sneeze", "FACE"),
+        Triple("🤒", "face_sick", "FACE"),
+        Triple("🤕", "face_bandage", "FACE"),
+        Triple("🥶", "face_cold", "FACE"),
+        Triple("🥵", "face_hot", "FACE"),
+        Triple("👻", "face_ghost", "FACE"),
+        Triple("😃", "face_big_smile", "FACE"),
+        Triple("🥲", "face_smile_tear", "FACE"),
+        Triple("🤭", "face_giggle", "FACE"),
+        Triple("🫢", "face_gasp", "FACE"),
+        Triple("🫣", "face_peeking", "FACE"),
+        Triple("😮", "face_open_mouth", "FACE"),
+        Triple("😲", "face_astonished", "FACE"),
+        Triple("😨", "face_fearful", "FACE"),
+        Triple("😰", "face_anxious_sweat", "FACE"),
+        Triple("😥", "face_sad_relieved", "FACE"),
+        Triple("😓", "face_downcast_sweat", "FACE"),
+        Triple("😩", "face_weary", "FACE"),
+        Triple("😫", "face_tired", "FACE"),
+        Triple("🫤", "face_diagonal_mouth", "FACE"),
+        Triple("😕", "face_confused", "FACE"),
+        Triple("😟", "face_worried", "FACE"),
+        Triple("🙁", "face_frown", "FACE"),
+        Triple("🥸", "face_disguise", "FACE"),
+        Triple("🤠", "face_cowboy", "FACE"),
+        Triple("🤥", "face_lying", "FACE"),
+        Triple("🤤", "face_drooling", "FACE"),
+        Triple("🥴", "face_woozy", "FACE"),
+        Triple("😵‍💫", "face_spiral_eyes", "FACE"),
+        Triple("😶‍🌫️", "face_in_clouds", "FACE"),
+        Triple("🫨", "face_shaking", "FACE"),
+        Triple("😛", "face_tongue", "FACE"),
+        Triple("😖", "face_confounded", "FACE"),
+        Triple("☠️", "face_skull_crossbones", "FACE"),
+        Triple("☺️", "face_warm_smile", "FACE"),
+        Triple("😗", "face_kissing", "FACE"),
+        Triple("😚", "face_kissing_closed_eyes", "FACE"),
+        Triple("😙", "face_kissing_smiling_eyes", "FACE"),
+        Triple("🫥", "face_dotted_line", "FACE"),
+        Triple("😷", "face_medical_mask", "FACE"),
+        Triple("☹️", "face_big_frown", "FACE"),
+        Triple("😯", "face_hushed", "FACE"),
+        Triple("😦", "face_frown_open_mouth", "FACE"),
+        Triple("😧", "face_anguished", "FACE"),
+        Triple("😣", "face_persevering", "FACE"),
+        Triple("🙂‍↔️", "face_head_shake_no", "FACE"),
+        Triple("🙂‍↕️", "face_head_nod_yes", "FACE"),
+        Triple("🫩", "face_bags_under_eyes", "FACE"),
+        Triple("👺", "char_goblin", "FACE"),
+        Triple("👾", "char_alien_monster", "FACE"),
+        Triple("😺", "cat_grinning", "FACE"),
+        Triple("😸", "cat_grin_eyes", "FACE"),
+        Triple("😹", "cat_joy_tears", "FACE"),
+        Triple("😻", "cat_heart_eyes", "FACE"),
+        Triple("😼", "cat_smirk", "FACE"),
+        Triple("😽", "cat_kissing", "FACE"),
+        Triple("🙀", "cat_weary", "FACE"),
+        Triple("😿", "cat_crying", "FACE"),
+        Triple("😾", "cat_pouting", "FACE"),
+        Triple("❤️", "heart_red", "HEART"),
+        Triple("🖤", "heart_black", "HEART"),
+        Triple("🤍", "heart_white", "HEART"),
+        Triple("💙", "heart_blue", "HEART"),
+        Triple("💜", "heart_purple", "HEART"),
+        Triple("🩷", "heart_pink", "HEART"),
+        Triple("🧡", "heart_orange", "HEART"),
+        Triple("💛", "heart_yellow", "HEART"),
+        Triple("💚", "heart_green", "HEART"),
+        Triple("🩵", "heart_light_blue", "HEART"),
+        Triple("💔", "heart_broken", "HEART"),
+        Triple("❤️‍🔥", "heart_fire", "HEART"),
+        Triple("❤️‍🩹", "heart_mending", "HEART"),
+        Triple("❣️", "heart_exclamation", "HEART"),
+        Triple("💕", "heart_two", "HEART"),
+        Triple("💖", "heart_sparkle", "HEART"),
+        Triple("💘", "heart_arrow", "HEART"),
+        Triple("💝", "heart_ribbon", "HEART"),
+        Triple("💋", "symbol_kiss_mark", "HEART"),
+        Triple("💌", "symbol_love_letter", "HEART"),
+        Triple("🫶", "hand_heart", "HAND"),
+        Triple("🫰", "hand_finger_heart", "HAND"),
+        Triple("👍", "hand_thumbs_up", "HAND"),
+        Triple("👎", "hand_thumbs_down", "HAND"),
+        Triple("👌", "hand_ok", "HAND"),
+        Triple("✌️", "hand_peace", "HAND"),
+        Triple("🤞", "hand_fingers_crossed", "HAND"),
+        Triple("🤟", "hand_love_you", "HAND"),
+        Triple("🙏", "hand_pray", "HAND"),
+        Triple("👏", "hand_clap", "HAND"),
+        Triple("🙌", "hand_raised", "HAND"),
+        Triple("🤝", "hand_shake", "HAND"),
+        Triple("💪", "hand_muscle", "HAND"),
+        Triple("👋", "hand_wave", "HAND"),
+        Triple("🤙", "hand_call_me", "HAND"),
+        Triple("👊", "hand_fist_bump", "HAND"),
+        Triple("✊", "hand_raised_fist", "HAND"),
+        Triple("🤘", "hand_rock_on", "HAND"),
+        Triple("🫵", "hand_pointing_you", "HAND"),
+        Triple("💅", "hand_nail_polish", "HAND"),
+        Triple("🤦", "person_facepalm", "HAND"),
+        Triple("🤷", "person_shrug", "HAND"),
+        Triple("🫂", "person_hug_people", "HAND"),
+        Triple("🔥", "react_fire", "VIBE"),
+        Triple("✨", "react_sparkles", "VIBE"),
+        Triple("💯", "react_hundred", "VIBE"),
+        Triple("💥", "react_boom", "VIBE"),
+        Triple("⚡", "react_bolt", "VIBE"),
+        Triple("👑", "react_crown", "VIBE"),
+        Triple("🎉", "react_party_popper", "VIBE"),
+        Triple("🌹", "react_rose", "VIBE"),
+        Triple("🥀", "react_wilted_rose", "VIBE"),
+        Triple("🎵", "react_music", "VIBE"),
+        Triple("👀", "react_eyes", "VIBE"),
+        Triple("🎧", "vibe_headphones", "VIBE"),
+        Triple("🎤", "vibe_mic", "VIBE"),
+        Triple("🎸", "vibe_guitar", "VIBE"),
+        Triple("📚", "study_books", "VIBE"),
+        Triple("💻", "tech_laptop", "VIBE"),
+        Triple("🎮", "game_controller", "VIBE"),
+        Triple("🏆", "react_trophy", "VIBE"),
+        Triple("🎯", "react_bullseye", "VIBE"),
+        Triple("🚀", "react_rocket", "VIBE"),
+        Triple("🌙", "nature_moon", "VIBE"),
+        Triple("⭐", "nature_star", "VIBE"),
+        Triple("🌈", "nature_rainbow", "VIBE"),
+        Triple("☕", "food_coffee", "VIBE"),
+        Triple("🍕", "food_pizza", "VIBE"),
+        Triple("🎂", "party_cake", "VIBE"),
+        Triple("🍿", "food_popcorn", "VIBE"),
+        Triple("✅", "symbol_check", "VIBE"),
+        Triple("❌", "symbol_cross", "VIBE"),
+        Triple("💤", "symbol_zzz", "VIBE"),
+        Triple("💢", "symbol_anger", "VIBE"),
+        Triple("🗿", "meme_moai", "MEME"),
+        Triple("🗣️", "meme_speaking", "MEME"),
+        Triple("👽", "char_alien", "MEME"),
+        Triple("🤖", "char_robot", "MEME"),
+        Triple("💩", "char_poop", "MEME"),
+        Triple("👹", "char_oni", "MEME"),
+        Triple("🙈", "animal_see_no_evil", "MEME"),
+        Triple("🙉", "animal_hear_no_evil", "MEME"),
+        Triple("🙊", "animal_speak_no_evil", "MEME"),
+        Triple("🐱", "animal_cat", "MEME"),
+        Triple("🐶", "animal_dog", "MEME"),
+        Triple("🦋", "animal_butterfly", "MEME")
+    )
+
+    @Volatile internal var customEmojiScanned = false
+    internal val availableCustomEmojiAssets = ConcurrentHashMap<String, String>()
+    // Sorted longest-first (with & without \uFE0F variants) so ZWJ emojis like ❤️‍🔥 or 😮‍💨 NEVER collide with ❤️ or 😮!
+    @Volatile internal var sortedActiveEmojiMatchers: List<Pair<String, String>> = emptyList()
+    @Volatile internal var emojiMatchersByFirstChar: Map<Char, List<Pair<String, String>>> = emptyMap()
+    internal val customEmojiBitmapCache = LruCache<String, Bitmap>(240)
+    internal val NOVA_AI_MENTION_RX = Regex("""(?i)@nova\s*ai\b""")
+    internal val SORTED_EMOJI_TOKENS: List<String> by lazy {
+        val set = LinkedHashSet<String>()
+        for ((uni, _, _) in CUSTOM_EMOJI_REGISTRY) {
+            set.add(uni)
+            val noFe0f = uni.replace("\uFE0F", "")
+            if (noFe0f != uni && noFe0f.isNotEmpty()) set.add(noFe0f)
+        }
+        set.sortedByDescending { it.length }
+    }
+
+    internal fun containsPossibleEmojiChar(s: CharSequence): Boolean {
+        for (i in 0 until s.length) {
+            val c = s[i]
+            if (Character.isSurrogate(c) || c.code >= 0x2000) return true
+        }
+        return false
+    }
+
+    // ================= PER-FRIEND MUTE, CHAT SOUNDS & 4-DIGIT CHAT LOCK HELPERS =================
+
+    fun isChatSoundEnabled(ctx: Context): Boolean =
+        fPrefs(ctx).getBoolean("chat_sounds_enabled_v1", true)
+
+    fun setChatSoundEnabled(ctx: Context, enabled: Boolean) {
+        fPrefs(ctx).edit().putBoolean("chat_sounds_enabled_v1", enabled).apply()
+    }
+
+    fun isFriendChatMuted(ctx: Context, friendUid: String): Boolean =
+        fPrefs(ctx).getBoolean("chat_muted_${safeKey(friendUid)}", false)
+
+    fun setFriendChatMuted(ctx: Context, friendUid: String, muted: Boolean) {
+        fPrefs(ctx).edit().putBoolean("chat_muted_${safeKey(friendUid)}", muted).apply()
+        scheduleUiNotify()
+    }
+
+    fun isFriendChatLocked(ctx: Context, friendUid: String): Boolean =
+        fPrefs(ctx).getBoolean("chat_locked_${safeKey(friendUid)}", false)
+
+    fun setFriendChatLocked(ctx: Context, friendUid: String, locked: Boolean) {
+        fPrefs(ctx).edit().putBoolean("chat_locked_${safeKey(friendUid)}", locked).apply()
+        scheduleUiNotify()
+    }
+
+    internal fun getChatLockPin(ctx: Context): String =
+        fPrefs(ctx).getString("chat_lock_pin_v1", "").orEmpty()
+
+    internal fun setChatLockPin(ctx: Context, pin: String) {
+        fPrefs(ctx).edit().putString("chat_lock_pin_v1", pin).apply()
+    }
+
+    fun isFriendChatHidden(ctx: Context, friendUid: String): Boolean =
+        fPrefs(ctx).getBoolean("chat_hidden_${safeKey(friendUid)}", false)
+
+    fun setFriendChatHidden(ctx: Context, friendUid: String, hidden: Boolean) {
+        fPrefs(ctx).edit().putBoolean("chat_hidden_${safeKey(friendUid)}", hidden).apply()
+        scheduleUiNotify()
+    }
+
+    fun hasAnyHiddenChats(ctx: Context): Boolean {
+        for (uid in friendUids) {
+            if (isFriendChatHidden(ctx, uid)) return true
+        }
+        return false
+    }
+
+    internal fun showChangeChatLockPinFlow(activity: Activity, lightMode: Boolean, onChanged: (() -> Unit)? = null) {
+        val existing = getChatLockPin(activity)
+        if (existing.length != 4) {
+            showChatLockPinGate(
+                activity = activity,
+                title = "Create Chat Lock PIN",
+                subtitle = "Set a 4-digit PIN for Locked & Hidden chats",
+                isSetupMode = true,
+                lightMode = lightMode
+            ) {
+                Toast.makeText(activity, "Chat Lock PIN saved!", Toast.LENGTH_SHORT).show()
+                onChanged?.invoke()
+            }
+        } else {
+            showChatLockPinGate(
+                activity = activity,
+                title = "Verify Current PIN",
+                subtitle = "Enter your current 4-digit PIN to change it",
+                isSetupMode = false,
+                lightMode = lightMode
+            ) {
+                showChatLockPinGate(
+                    activity = activity,
+                    title = "Set New 4-Digit PIN",
+                    subtitle = "Choose your new Chat Lock & Hidden Chat PIN",
+                    isSetupMode = true,
+                    lightMode = lightMode
+                ) {
+                    Toast.makeText(activity, "Chat Lock PIN updated!", Toast.LENGTH_SHORT).show()
+                    onChanged?.invoke()
+                }
+            }
+        }
+    }
+
+    // ================= SYNCED BOTH-SIDES CHAT FONT ENGINE (assets/fonts/ + Built-ins) =================
+
+    internal fun loadAvailableChatFonts(ctx: Context): List<Triple<String, String, Typeface>> {
+        val out = ArrayList<Triple<String, String, Typeface>>()
+        out.add(Triple("builtin:default", "Default Clean", Typeface.DEFAULT))
+        try {
+            val files = ctx.applicationContext.assets.list("fonts")?.sorted().orEmpty()
+            for (fn in files) {
+                val low = fn.lowercase(Locale.ENGLISH)
+                if (!low.endsWith(".ttf") && !low.endsWith(".otf")) continue
+                val key = "asset:$fn"
+                val tf = chatFontCache.getOrPut(key) {
+                    try { Typeface.createFromAsset(ctx.applicationContext.assets, "fonts/$fn") }
+                    catch (_: Throwable) { Typeface.DEFAULT }
+                }
+                val nice = fn.substringBeforeLast('.')
+                    .replace('_', ' ').replace('-', ' ').trim()
+                    .split(Regex("""\s+"""))
+                    .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
+                    .take(20).ifBlank { "Custom Font" }
+                out.add(Triple(key, nice, tf))
+            }
+        } catch (_: Throwable) {}
+        val builtins = listOf(
+            Triple("builtin:serif", "Classic Serif", Typeface.SERIF),
+            Triple("builtin:mono", "Studio Mono", Typeface.MONOSPACE),
+            Triple("builtin:condensed", "Sleek Condensed", Typeface.create("sans-serif-condensed", Typeface.NORMAL)),
+            Triple("builtin:italic", "Editorial Italic", Typeface.create(Typeface.SERIF, Typeface.ITALIC))
+        )
+        for (b in builtins) {
+            chatFontCache.putIfAbsent(b.first, b.third)
+            out.add(b)
+        }
+        return out
+    }
+
+    internal fun resolveChatTypeface(ctx: Context, fontKey: String): Typeface {
+        val k = fontKey.trim()
+        if (k.isBlank() || k == "builtin:default") return Typeface.DEFAULT
+        chatFontCache[k]?.let { return it }
+        if (k.startsWith("asset:")) {
+            val fname = k.removePrefix("asset:")
+            return try {
+                val tf = Typeface.createFromAsset(ctx.applicationContext.assets, "fonts/$fname")
+                chatFontCache[k] = tf
+                tf
+            } catch (_: Throwable) { Typeface.DEFAULT }
+        }
+        return when (k) {
+            "builtin:serif" -> Typeface.SERIF
+            "builtin:mono" -> Typeface.MONOSPACE
+            "builtin:condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+            "builtin:italic" -> Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+            else -> Typeface.DEFAULT
+        }
+    }
+
+    internal fun getChatFontKeyLocal(ctx: Context, myUid: String, friendUid: String): String {
+        val ck = canonicalChatKey(myUid, friendUid)
+        return fPrefs(ctx).getString("chat_font_$ck", "builtin:default").orEmpty().ifBlank { "builtin:default" }
+    }
+
+    internal fun setChatFontKeyLocal(ctx: Context, myUid: String, friendUid: String, fontKey: String) {
+        val ck = canonicalChatKey(myUid, friendUid)
+        fPrefs(ctx).edit().putString("chat_font_$ck", fontKey.ifBlank { "builtin:default" }).apply()
+    }
+
+    // ================= 3-MODE FINGERPRINT + PIN BIOMETRIC SECURITY & WA SECRET CODE =================
+
+    internal const val LOCK_MODE_PIN_ONLY = "PIN_ONLY"
+    internal const val LOCK_MODE_BIO_OR_PIN = "BIO_OR_PIN"
+    internal const val LOCK_MODE_BIO_AND_PIN = "BIO_AND_PIN"
+
+    internal fun getChatLockMode(ctx: Context): String =
+        fPrefs(ctx).getString("chat_lock_mode_v1", LOCK_MODE_BIO_OR_PIN).orEmpty().ifBlank { LOCK_MODE_BIO_OR_PIN }
+
+    internal fun setChatLockMode(ctx: Context, mode: String) {
+        fPrefs(ctx).edit().putString("chat_lock_mode_v1", mode).apply()
+    }
+
+    internal fun formatChatLockModeLabel(mode: String): String = when (mode) {
+        LOCK_MODE_PIN_ONLY -> "Only PIN"
+        LOCK_MODE_BIO_AND_PIN -> "Fingerprint + PIN (Both)"
+        else -> "Fingerprint or PIN"
+    }
+
+    internal const val HIDDEN_ACCESS_CODE_ONLY = "CODE_ONLY"
+    internal const val HIDDEN_ACCESS_PULL_ONLY = "PULL_ONLY"
+    internal const val HIDDEN_ACCESS_BOTH = "BOTH"
+
+    internal fun getHiddenAccessMode(ctx: Context): String =
+        fPrefs(ctx).getString("hidden_access_mode_v1", HIDDEN_ACCESS_CODE_ONLY).orEmpty().ifBlank { HIDDEN_ACCESS_CODE_ONLY }
+
+    internal fun setHiddenAccessMode(ctx: Context, mode: String) {
+        fPrefs(ctx).edit().putString("hidden_access_mode_v1", mode).apply()
+    }
+
+    internal fun formatHiddenAccessModeLabel(mode: String): String = when (mode) {
+        HIDDEN_ACCESS_PULL_ONLY -> "Pull-Down Slide Only"
+        HIDDEN_ACCESS_BOTH -> "Both (Slide + Secret Code)"
+        else -> "Search Secret Code Only"
+    }
+
+    internal fun getHiddenChatSecretCode(ctx: Context): String {
+        val custom = fPrefs(ctx).getString("hidden_chat_secret_word_v1", "").orEmpty().trim()
+        return if (custom.isNotBlank()) custom else getChatLockPin(ctx)
+    }
+
+    internal fun setHiddenChatSecretCode(ctx: Context, word: String) {
+        fPrefs(ctx).edit().putString("hidden_chat_secret_word_v1", word.trim()).apply()
+    }
+
+    internal fun showSetSecretCodeDialog(activity: Activity, lightMode: Boolean, onSaved: (String) -> Unit) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val ink = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val sub = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val surf = if (lightMode) Color.WHITE else Color.parseColor("#131928")
+        val stroke = if (lightMode) Color.parseColor("#1F0F172A") else Color.parseColor("#2AFFFFFF")
+        val inBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1D2538")
+        val sDlg = Dialog(activity)
+        sDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(surf); setStroke(dp(1), stroke) }
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+        box.addView(TextView(activity).apply { text = "Secret Search Code (WhatsApp Style)"; setTextColor(ink); textSize = 15.5f; setTypeface(null, Typeface.BOLD) })
+        box.addView(TextView(activity).apply { text = "Type this word/code in Friend Zone Search to unlock Hidden Chats directly (no extra PIN!)."; setTextColor(sub); textSize = 11.4f; setPadding(0, dp(4), 0, dp(10)) })
+        val etSw = EditText(activity).apply {
+            setText(getHiddenChatSecretCode(activity))
+            hint = "e.g. secret / 2026 / nova"
+            setTextColor(ink); setHintTextColor(sub); textSize = 14.5f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(inBg); setStroke(dp(1), Color.parseColor("#3B82F6")) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        box.addView(etSw)
+        val btnSaveSw = TextView(activity).apply {
+            text = "Save Secret Code"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#EC4899")) }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            setOnClickListener {
+                val w = etSw.text.toString().trim()
+                if (w.length < 2) { Toast.makeText(activity, "Enter at least 2 characters", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                setHiddenChatSecretCode(activity, w)
+                sDlg.dismiss()
+                onSaved(w)
+            }
+        }
+        box.addView(btnSaveSw)
+        sDlg.setContentView(box)
+        sDlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setLayout((activity.resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        }
+        sDlg.show()
+        etSw.requestFocus()
+    }
+
+    internal fun canUseNativeBiometric(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        return try {
+            val pm = ctx.packageManager
+            pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FINGERPRINT)
+        } catch (_: Throwable) { false }
+    }
+
+    internal fun showChatSecurityGate(
+        activity: Activity,
+        title: String,
+        subtitle: String,
+        lightMode: Boolean,
+        onSuccess: () -> Unit
+    ) {
+        val mode = getChatLockMode(activity)
+        val hasBio = canUseNativeBiometric(activity)
+        if (!hasBio || mode == LOCK_MODE_PIN_ONLY || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+            return
+        }
+        try {
+            val cancelSig = CancellationSignal()
+            val prompt = BiometricPrompt.Builder(activity)
+                .setTitle(title)
+                .setSubtitle(if (mode == LOCK_MODE_BIO_AND_PIN) "Step 1 of 2 • Verify Fingerprint first" else subtitle)
+                .setNegativeButton(if (mode == LOCK_MODE_BIO_AND_PIN) "Cancel" else "Use PIN", activity.mainExecutor) { _, _ ->
+                    if (mode == LOCK_MODE_BIO_OR_PIN) {
+                        showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+                    }
+                }
+                .build()
+            prompt.authenticate(cancelSig, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                    mainHandler.post {
+                        if (activity.isFinishing || activity.isDestroyed) return@post
+                        if (mode == LOCK_MODE_BIO_AND_PIN) {
+                            showChatLockPinGate(
+                                activity = activity,
+                                title = "Step 2 of 2 • Enter PIN",
+                                subtitle = "Fingerprint verified! Enter your 4-digit PIN",
+                                isSetupMode = false,
+                                lightMode = lightMode
+                            ) { onSuccess() }
+                        } else {
+                            onSuccess()
+                        }
+                    }
+                }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
+                        errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ||
+                        errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE
+                    ) {
+                        mainHandler.post {
+                            if (!activity.isFinishing && !activity.isDestroyed) {
+                                showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+                            }
+                        }
+                    }
+                }
+            })
+        } catch (_: Throwable) {
+            showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+        }
+    }
+
+    internal fun changeAndSyncChatFont(ctx: Context, friendUid: String, fontKey: String, fontName: String) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val clean = fontKey.ifBlank { "builtin:default" }
+        setChatFontKeyLocal(app, myUid, friendUid, clean)
+        val fKey = safeKey(friendUid)
+        val now = System.currentTimeMillis()
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        cur.add(
+            DirectChatMessage(
+                id = "sys_fnt_${now}_${(10..99).random()}",
+                senderUid = "__system__",
+                text = "You changed the chat font to $fontName",
+                tsMs = now,
+                sentToCloud = true,
+                isSystemMsg = true
+            )
+        )
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+        mainHandler.post {
+            for (fl in chatFontChangeListeners) {
+                try { fl.invoke(fKey, clean) } catch (_: Throwable) {}
+            }
+        }
+        pushEphemeralBridgePacket(
+            targetUid = friendUid,
+            pktId = "fnt_${myUid}_$now",
+            payload = hashMapOf(
+                "type" to "CHAT_FONT",
+                "fromUid" to myUid,
+                "fromName" to myName,
+                "fontKey" to clean,
+                "fontName" to fontName,
+                "tsMs" to now
+            )
+        )
+    }
+
+    internal fun isChatScreenshotBlocked(ctx: Context, myUid: String, friendUid: String): Boolean {
+        val ck = canonicalChatKey(myUid, friendUid)
+        return fPrefs(ctx).getBoolean("chat_ss_block_$ck", false)
+    }
+
+    internal fun setChatScreenshotBlockedLocal(ctx: Context, myUid: String, friendUid: String, blocked: Boolean) {
+        val ck = canonicalChatKey(myUid, friendUid)
+        fPrefs(ctx).edit().putBoolean("chat_ss_block_$ck", blocked).apply()
+    }
+
+    internal fun toggleAndSyncChatScreenshotBlock(ctx: Context, friendUid: String, blocked: Boolean) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        setChatScreenshotBlockedLocal(app, myUid, friendUid, blocked)
+        val fKey = safeKey(friendUid)
+        val now = System.currentTimeMillis()
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        cur.add(
+            DirectChatMessage(
+                id = "sys_ss_${now}_${(10..99).random()}",
+                senderUid = "__system__",
+                text = if (blocked) "You turned on Screenshot Protection (both sides)" else "You turned off Screenshot Protection",
+                tsMs = now,
+                sentToCloud = true,
+                isSystemMsg = true
+            )
+        )
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+        mainHandler.post {
+            for (sl in chatScreenshotListeners) {
+                try { sl.invoke(fKey, blocked) } catch (_: Throwable) {}
+            }
+        }
+        pushEphemeralBridgePacket(
+            targetUid = friendUid,
+            pktId = "ss_${myUid}_$now",
+            payload = hashMapOf(
+                "type" to "CHAT_SCREENSHOT_BLOCK",
+                "fromUid" to myUid,
+                "fromName" to myName,
+                "blocked" to blocked,
+                "tsMs" to now
+            )
+        )
+    }
+
+    internal fun saveMediaFileToGallery(
+        activity: Activity,
+        file: java.io.File,
+        mediaType: String,
+        displayNameRaw: String
+    ) {
+        val app = activity.applicationContext
+        val isVideo = mediaType.equals("VIDEO", ignoreCase = true)
+        val ext = if (isVideo) "mp4" else "jpg"
+        val cleanName = displayNameRaw.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "NovaPulse_${System.currentTimeMillis()}.$ext" }
+        val finalName = if (cleanName.contains('.')) cleanName else "$cleanName.$ext"
+        val mime = if (isVideo) "video/mp4" else if (finalName.endsWith(".png", true)) "image/png" else "image/jpeg"
+
+        mediaIoExec.execute {
+            var ok = false
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, finalName)
+                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+                        put(
+                            android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                            if (isVideo) "${android.os.Environment.DIRECTORY_MOVIES}/NovaPulse"
+                            else "${android.os.Environment.DIRECTORY_PICTURES}/NovaPulse"
+                        )
+                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val colUri = if (isVideo) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    val uri = app.contentResolver.insert(colUri, values)
+                    if (uri != null) {
+                        app.contentResolver.openOutputStream(uri)?.use { out ->
+                            java.io.FileInputStream(file).use { fis -> fis.copyTo(out, 64 * 1024) }
+                        }
+                        values.clear()
+                        values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                        app.contentResolver.update(uri, values, null, null)
+                        ok = true
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val pubDir = java.io.File(
+                        android.os.Environment.getExternalStoragePublicDirectory(
+                            if (isVideo) android.os.Environment.DIRECTORY_MOVIES else android.os.Environment.DIRECTORY_PICTURES
+                        ),
+                        "NovaPulse"
+                    ).apply { mkdirs() }
+                    val dst = java.io.File(pubDir, finalName)
+                    file.copyTo(dst, overwrite = true)
+                    android.media.MediaScannerConnection.scanFile(app, arrayOf(dst.absolutePath), arrayOf(mime), null)
+                    ok = true
+                }
+            } catch (_: Throwable) {}
+            mainHandler.post {
+                Toast.makeText(
+                    activity,
+                    if (ok) "Saved to Gallery (NovaPulse)!" else "Could not save to Gallery",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    // ================= 50MB PHOTO / VIDEO / PDF / FILE ENGINE (CLOUDINARY + 10-MIN AUTO-DELETE!) =================
+
+    internal fun getChatMediaDir(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.filesDir, "nova_chat_media_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        return dir
+    }
+
+    internal fun formatMediaSizeShort(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val kb = bytes / 1024.0
+        val mb = kb / 1024.0
+        return when {
+            mb >= 1.0 -> String.format(Locale.ENGLISH, "%.1f MB", mb)
+            kb >= 1.0 -> String.format(Locale.ENGLISH, "%.0f KB", kb)
+            else -> "$bytes B"
+        }
+    }
+
+    internal fun queryUriMeta(ctx: Context, uri: Uri): Triple<String, Long, String> {
+        var name = "file_${System.currentTimeMillis()}"
+        var size = -1L
+        val mime = ctx.contentResolver.getType(uri).orEmpty()
+        try {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val n = c.getString(0)
+                    if (!n.isNullOrBlank()) name = n
+                    if (!c.isNull(1)) size = c.getLong(1)
+                }
+            }
+        } catch (_: Throwable) {}
+        return Triple(name, size, mime)
+    }
+
+    internal fun classifyChatMediaType(mime: String, fileName: String): Pair<String, String> {
+        val m = mime.lowercase(Locale.ENGLISH)
+        val f = fileName.lowercase(Locale.ENGLISH)
+        return when {
+            m.startsWith("image/") || f.endsWith(".jpg") || f.endsWith(".jpeg") || f.endsWith(".png") || f.endsWith(".webp") -> "IMAGE" to "image"
+            m.startsWith("video/") || f.endsWith(".mp4") || f.endsWith(".mkv") || f.endsWith(".mov") || f.endsWith(".webm") -> "VIDEO" to "video"
+            m == "application/pdf" || f.endsWith(".pdf") -> "PDF" to "raw"
+            else -> "FILE" to "raw"
+        }
+    }
+
+    /**
+     * Gentle Photo Compression (~25-30% reduction ONLY, preserves crisp detail!):
+     * - Caps max edge at 1920px & saves JPEG at 84% quality.
+     * - Videos, PDFs, and Files are copied byte-for-byte with ZERO quality loss!
+     */
+    internal fun prepareLocalMediaFileForSend(
+        ctx: Context,
+        uri: Uri,
+        msgId: String,
+        origName: String,
+        mediaType: String
+    ): java.io.File? {
+        val dir = getChatMediaDir(ctx)
+        val safeBase = origName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(44).ifBlank { "media.bin" }
+        val targetFile = java.io.File(dir, "${msgId}_$safeBase")
+        try {
+            val hardLimit = when (mediaType) {
+                "VIDEO" -> CHAT_MEDIA_MAX_BYTES
+                "PDF", "FILE" -> CHAT_RAW_FILE_MAX_BYTES
+                else -> CHAT_MEDIA_MAX_BYTES
+            }
+            ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                java.io.BufferedOutputStream(java.io.FileOutputStream(targetFile), 64 * 1024).use { bos ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val r = ins.read(buf)
+                        if (r <= 0) break
+                        total += r
+                        if (total > hardLimit) {
+                            try { targetFile.delete() } catch (_: Throwable) {}
+                            return null
+                        }
+                        bos.write(buf, 0, r)
+                    }
+                }
+            }
+            if (!targetFile.exists() || targetFile.length() <= 0L) return null
+
+            // Photo <= 10MB -> 100% ORIGINAL HD (Zero compression!)
+            if (mediaType != "IMAGE" || targetFile.length() <= CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES) {
+                return targetFile
+            }
+
+            // Photo > 10MB -> gentle compression ONLY so it fits Cloudinary's 10MB free image limit
+            val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(targetFile.absolutePath, optsBounds)
+            val bw = optsBounds.outWidth; val bh = optsBounds.outHeight
+            if (bw > 0 && bh > 0) {
+                var sample = 1
+                val maxEdge = maxOf(bw, bh)
+                while (maxEdge / sample > 3000) sample *= 2
+                val decoded = BitmapFactory.decodeFile(targetFile.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                if (decoded != null) {
+                    val jpgOut = java.io.File(dir, "${msgId}_hd_${safeBase.substringBeforeLast('.')}.jpg")
+                    var quality = 90
+                    while (quality >= 65) {
+                        java.io.FileOutputStream(jpgOut).use { fos -> decoded.compress(Bitmap.CompressFormat.JPEG, quality, fos) }
+                        if (jpgOut.length() <= 9_600_000L) break
+                        quality -= 8
+                    }
+                    try { decoded.recycle() } catch (_: Throwable) {}
+                    if (jpgOut.exists() && jpgOut.length() in 1L..CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES) {
+                        try { targetFile.delete() } catch (_: Throwable) {}
+                        return jpgOut
+                    }
+                }
+            }
+            return targetFile
+        } catch (_: Throwable) {
+            try { targetFile.delete() } catch (_: Throwable) {}
+            return null
+        }
+    }
+
+    internal fun downloadAlbumLocallyAsync(ctx: Context, friendUid: String, msg: DirectChatMessage) {
+        val app = ctx.applicationContext
+        val fKey = safeKey(friendUid)
+        if (mediaTransferProgress.containsKey(msg.id)) return
+        cancelledMediaTransfers.remove(msg.id)
+        mediaTransferProgress[msg.id] = 3
+        mediaTransferLabel[msg.id] = formatMediaSizeShort(msg.mediaSizeBytes)
+        notifyChatUpdated(fKey)
+        mediaIoExec.execute {
+            try {
+                val arr = JSONArray(msg.albumItemsJson.ifBlank { "[]" })
+                val totalN = arr.length().coerceAtLeast(1)
+                var changed = false
+                for (i in 0 until arr.length()) {
+                    if (cancelledMediaTransfers.contains(msg.id)) break
+                    val item = arr.optJSONObject(i) ?: continue
+                    val existing = item.optString("localPath", "")
+                    if (existing.isNotBlank() && java.io.File(existing).exists()) continue
+                    val u = item.optString("url", "")
+                    if (!u.startsWith("http")) continue
+                    val mType = item.optString("mediaType", "IMAGE")
+                    val fName = item.optString("fileName", "item_$i.jpg").replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(40)
+                    val dst = java.io.File(getChatMediaDir(app), "alb_${msg.id}_${i}_$fName")
+                    var conn: HttpURLConnection? = null
+                    try {
+                        conn = (URL(u).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 15_000; readTimeout = 90_000; instanceFollowRedirects = true
+                        }
+                        if (conn.responseCode in 200..299) {
+                            val itemLen = conn.contentLengthLong.takeIf { it > 0L } ?: item.optLong("sizeBytes", 0L).coerceAtLeast(1L)
+                            conn.inputStream.use { ins ->
+                                java.io.BufferedOutputStream(java.io.FileOutputStream(dst), 64 * 1024).use { bos ->
+                                    val buf = ByteArray(64 * 1024)
+                                    var got = 0L
+                                    var lastP = -1
+                                    while (true) {
+                                        if (cancelledMediaTransfers.contains(msg.id)) break
+                                        val r = ins.read(buf)
+                                        if (r <= 0) break
+                                        bos.write(buf, 0, r)
+                                        got += r
+                                        val overall = (((i * 100L) + ((got * 100L) / itemLen).coerceIn(0L, 100L)) / totalN).toInt().coerceIn(4, 99)
+                                        if (overall - lastP >= 4) {
+                                            lastP = overall
+                                            dispatchMediaProgressInPlace(msg.id, overall, "${i + 1}/$totalN")
+                                        }
+                                    }
+                                }
+                            }
+                            if (!cancelledMediaTransfers.contains(msg.id) && dst.exists() && dst.length() > 0L) {
+                                item.put("localPath", dst.absolutePath)
+                                changed = true
+                                val pubId = item.optString("publicId", "")
+                                val resT = item.optString("resourceType", if (mType == "VIDEO") "video" else "image")
+                                if (pubId.isNotBlank()) scheduleMediaAutoDeleteAfter10Min(app, pubId, resT)
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { conn?.disconnect() } catch (_: Throwable) {}
+                    }
+                }
+                mediaTransferProgress.remove(msg.id)
+                mediaTransferLabel.remove(msg.id)
+                cancelledMediaTransfers.remove(msg.id)
+                if (changed) {
+                    val cur = getLocalMessagesWith(app, fKey).toMutableList()
+                    val idx = cur.indexOfFirst { it.id == msg.id }
+                    if (idx >= 0) {
+                        cur[idx] = cur[idx].copy(albumItemsJson = arr.toString())
+                        saveLocalMessagesWith(app, fKey, cur)
+                    }
+                }
+                notifyChatUpdated(fKey)
+            } catch (_: Throwable) {
+                mediaTransferProgress.remove(msg.id)
+                mediaTransferLabel.remove(msg.id)
+                cancelledMediaTransfers.remove(msg.id)
+                notifyChatUpdated(fKey)
+            }
+        }
+    }
+
+    internal fun uploadFileToCloudinaryStreaming(
+        file: java.io.File,
+        resourceType: String,
+        mimeType: String,
+        onProgress: (Int) -> Unit
+    ): Triple<String, String, String>? {
+        val boundary = "----NovaPulseBoundary${System.currentTimeMillis()}"
+        val endpoint = "https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/$resourceType/upload"
+        var conn: HttpURLConnection? = null
+        return try {
+            val headBytes = buildString {
+                append("--$boundary\r\n")
+                append("Content-Disposition: form-data; name=\"upload_preset\"\r\n\r\n")
+                append("$CLOUDINARY_UPLOAD_PRESET\r\n")
+                append("--$boundary\r\n")
+                append("Content-Disposition: form-data; name=\"folder\"\r\n\r\n")
+                append("novapulse_chat_media\r\n")
+                append("--$boundary\r\n")
+                append("Content-Disposition: form-data; name=\"file\"; filename=\"${file.name}\"\r\n")
+                append("Content-Type: ${mimeType.ifBlank { "application/octet-stream" }}\r\n\r\n")
+            }.toByteArray(Charsets.UTF_8)
+            val tailBytes = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+            val totalSize = file.length().coerceAtLeast(1L)
+
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                doInput = true
+                useCaches = false
+                connectTimeout = 20_000
+                readTimeout = 120_000
+                setChunkedStreamingMode(64 * 1024)
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            }
+            conn.outputStream.use { out ->
+                out.write(headBytes)
+                java.io.FileInputStream(file).use { fis ->
+                    val buf = ByteArray(64 * 1024)
+                    var sent = 0L
+                    var lastPct = -1
+                    while (true) {
+                        val r = fis.read(buf)
+                        if (r <= 0) break
+                        out.write(buf, 0, r)
+                        sent += r
+                        val pct = ((sent * 96L) / totalSize).toInt().coerceIn(1, 96)
+                        if (pct != lastPct && (pct - lastPct >= 3 || pct == 96)) {
+                            lastPct = pct
+                            onProgress(pct)
+                        }
+                    }
+                }
+                out.write(tailBytes)
+                out.flush()
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code in 200..299) {
+                val j = JSONObject(body)
+                val secureUrl = j.optString("secure_url", "").trim()
+                val pubId = j.optString("public_id", "").trim()
+                val rType = j.optString("resource_type", resourceType).trim().ifBlank { resourceType }
+                if (secureUrl.startsWith("http")) {
+                    onProgress(100)
+                    Triple(secureUrl, pubId, rType)
+                } else null
+            } else {
+                val errMsg = try { JSONObject(body).optJSONObject("error")?.optString("message").orEmpty() } catch (_: Throwable) { "" }
+                throw RuntimeException(errMsg.ifBlank { "Upload failed (HTTP $code)" })
+            }
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun scheduleMediaAutoDeleteAfter10Min(ctx: Context, publicId: String, resourceType: String) {
+        if (publicId.isBlank()) return
+        val app = ctx.applicationContext
+        val deleteAtMs = System.currentTimeMillis() + CHAT_MEDIA_AUTO_DELETE_DELAY_MS
+        try {
+            val sp = fPrefs(app)
+            val arr = try { JSONArray(sp.getString("pending_media_del_v1", "[]") ?: "[]") } catch (_: Throwable) { JSONArray() }
+            for (i in 0 until arr.length()) {
+                if (arr.optJSONObject(i)?.optString("publicId") == publicId) return
+            }
+            arr.put(JSONObject().apply {
+                put("publicId", publicId)
+                put("resourceType", resourceType.ifBlank { "image" })
+                put("deleteAtMs", deleteAtMs)
+            })
+            sp.edit().putString("pending_media_del_v1", arr.toString()).apply()
+            mainHandler.postDelayed({ processPendingMediaDeletesAsync(app) }, CHAT_MEDIA_AUTO_DELETE_DELAY_MS + 2000L)
+        } catch (_: Throwable) {}
+    }
+
+    fun processPendingMediaDeletesAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        pushExec.execute {
+            try {
+                val sp = fPrefs(app)
+                val raw = sp.getString("pending_media_del_v1", "[]") ?: "[]"
+                val arr = JSONArray(raw)
+                if (arr.length() == 0) return@execute
+                val now = System.currentTimeMillis()
+                val keep = JSONArray()
+                var changed = false
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val pubId = o.optString("publicId", "").trim()
+                    val rType = o.optString("resourceType", "image").trim()
+                    val delAt = o.optLong("deleteAtMs", 0L)
+                    if (pubId.isBlank()) { changed = true; continue }
+                    if (now >= delAt) {
+                        var deletedOk = false
+                        var conn: HttpURLConnection? = null
+                        try {
+                            val body = JSONObject().apply {
+                                put("secret", CHAT_PUSH_SECRET)
+                                put("publicId", pubId)
+                                put("resourceType", rType)
+                            }
+                            conn = (URL(CLOUDINARY_DELETE_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                connectTimeout = 7000
+                                readTimeout = 9000
+                                doOutput = true
+                                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                            }
+                            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body.toString()) }
+                            deletedOk = conn.responseCode in 200..299
+                        } catch (_: Throwable) {
+                        } finally {
+                            try { conn?.disconnect() } catch (_: Throwable) {}
+                        }
+                        if (deletedOk || (now - delAt) > 24L * 3_600_000L) {
+                            changed = true
+                        } else {
+                            keep.put(o)
+                        }
+                    } else {
+                        keep.put(o)
+                    }
+                }
+                if (changed) {
+                    sp.edit().putString("pending_media_del_v1", keep.toString()).apply()
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun downloadMediaMessageLocallyAsync(
+        ctx: Context,
+        friendUid: String,
+        msg: DirectChatMessage,
+        silent: Boolean = false,
+        onReady: ((java.io.File?) -> Unit)? = null
+    ) {
+        val app = ctx.applicationContext
+        val fKey = safeKey(friendUid)
+        if (msg.mediaLocalPath.isNotBlank()) {
+            val ex = java.io.File(msg.mediaLocalPath)
+            if (ex.exists() && ex.length() > 0L) {
+                mainHandler.post { onReady?.invoke(ex) }
+                return
+            }
+        }
+        if (!msg.mediaUrl.startsWith("http")) {
+            mainHandler.post { onReady?.invoke(null) }
+            return
+        }
+        if (mediaTransferProgress.containsKey(msg.id)) return
+        cancelledMediaTransfers.remove(msg.id)
+        val totalLbl = formatMediaSizeShort(msg.mediaSizeBytes)
+        mediaTransferProgress[msg.id] = 2
+        mediaTransferLabel[msg.id] = totalLbl
+        notifyChatUpdated(fKey)
+
+        mediaIoExec.execute {
+            var conn: HttpURLConnection? = null
+            var savedFile: java.io.File? = null
+            var wasCancelled = false
+            try {
+                val safeName = msg.mediaFileName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(44).ifBlank {
+                    when (msg.mediaType) {
+                        "IMAGE" -> "photo.jpg"
+                        "VIDEO" -> "video.mp4"
+                        "PDF" -> "document.pdf"
+                        else -> "file.bin"
+                    }
+                }
+                val dst = java.io.File(getChatMediaDir(app), "dl_${msg.id}_$safeName")
+                val tmp = java.io.File(getChatMediaDir(app), "tmp_${msg.id}_$safeName")
+                conn = (URL(msg.mediaUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 90_000
+                    instanceFollowRedirects = true
+                }
+                if (conn.responseCode in 200..299) {
+                    val total = conn.contentLengthLong.takeIf { it > 0L } ?: msg.mediaSizeBytes.coerceAtLeast(1L)
+                    conn.inputStream.use { ins ->
+                        java.io.BufferedOutputStream(java.io.FileOutputStream(tmp), 64 * 1024).use { bos ->
+                            val buf = ByteArray(64 * 1024)
+                            var got = 0L
+                            var lastPct = 2
+                            while (true) {
+                                if (cancelledMediaTransfers.contains(msg.id)) {
+                                    wasCancelled = true
+                                    break
+                                }
+                                val r = ins.read(buf)
+                                if (r <= 0) break
+                                bos.write(buf, 0, r)
+                                got += r
+                                val pct = ((got * 100L) / total).toInt().coerceIn(4, 99)
+                                if (pct - lastPct >= 3) {
+                                    lastPct = pct
+                                    dispatchMediaProgressInPlace(msg.id, pct, "${formatMediaSizeShort(got)} / ${formatMediaSizeShort(total)}")
+                                }
+                            }
+                        }
+                    }
+                    if (wasCancelled) {
+                        try { tmp.delete() } catch (_: Throwable) {}
+                    } else if (tmp.exists() && tmp.length() > 0L) {
+                        if (dst.exists()) dst.delete()
+                        tmp.renameTo(dst)
+                        savedFile = dst
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+                mediaTransferProgress.remove(msg.id)
+                mediaTransferLabel.remove(msg.id)
+                cancelledMediaTransfers.remove(msg.id)
+                if (wasCancelled) notifyChatUpdated(fKey)
+            }
+
+            val finalF = savedFile
+            if (finalF != null) {
+                val cur = getLocalMessagesWith(app, fKey).toMutableList()
+                val idx = cur.indexOfFirst { it.id == msg.id }
+                if (idx >= 0) {
+                    cur[idx] = cur[idx].copy(mediaLocalPath = finalF.absolutePath)
+                    saveLocalMessagesWith(app, fKey, cur)
+                }
+                if (msg.mediaPublicId.isNotBlank()) {
+                    scheduleMediaAutoDeleteAfter10Min(app, msg.mediaPublicId, msg.mediaResourceType.ifBlank { "image" })
+                }
+                notifyChatUpdated(fKey)
+            }
+            mainHandler.post { onReady?.invoke(finalF) }
+        }
+    }
+
+    internal fun uploadAndSendMediaUrisToFriend(
+        activity: Activity,
+        friend: FriendProfile,
+        uris: List<Uri>,
+        captionText: String,
+        replyToId: String = "",
+        replyToSender: String = "",
+        replyToPreview: String = "",
+        replyIsQuote: Boolean = false,
+        isViewOnce: Boolean = false
+    ) {
+        val app = activity.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friend.uid)
+
+        val metas = uris.map { u ->
+            val (nm, sz, mm) = queryUriMeta(app, u)
+            val (mt, rt) = classifyChatMediaType(mm, nm)
+            Triple(u, Triple(nm, sz, mm), mt to rt)
+        }
+        val visualBatch = if (isViewOnce) emptyList() else metas.filter { it.third.first == "IMAGE" || it.third.first == "VIDEO" }
+        val singleBatch = if (visualBatch.size >= 2) metas.filterNot { it.third.first == "IMAGE" || it.third.first == "VIDEO" } else metas
+
+        // 1. ALWAYS-ON TELEGRAM ALBUM UPLOAD (2..5 photos/videos in ONE mosaic bubble!)
+        if (visualBatch.size >= 2) {
+            val now = System.currentTimeMillis()
+            val msgId = "alb_${now}_${(100..999).random()}"
+            val cap = captionText.trim()
+            val initArr = JSONArray()
+            for ((u, meta, types) in visualBatch) {
+                initArr.put(JSONObject().apply {
+                    put("mediaType", types.first)
+                    put("resourceType", types.second)
+                    put("fileName", meta.first)
+                    put("sizeBytes", meta.second.coerceAtLeast(0L))
+                    put("mime", meta.third)
+                    put("uri", u.toString())
+                    put("localPath", "")
+                    put("url", "")
+                    put("publicId", "")
+                })
+            }
+            val totalEstBytes = visualBatch.sumOf { it.second.second.coerceAtLeast(0L) }
+            val placeholder = DirectChatMessage(
+                id = msgId,
+                senderUid = myUid,
+                text = cap,
+                tsMs = now,
+                sentToCloud = false,
+                replyToId = replyToId,
+                replyToSender = replyToSender,
+                replyToPreview = replyToPreview,
+                replyIsQuote = replyIsQuote,
+                mediaType = "ALBUM",
+                mediaFileName = "${visualBatch.size} items",
+                mediaSizeBytes = totalEstBytes,
+                albumItemsJson = initArr.toString()
+            )
+            mediaTransferProgress[msgId] = 1
+            mediaTransferLabel[msgId] = "0/${visualBatch.size}"
+            mediaTransferErrors.remove(msgId)
+            val cur = getLocalMessagesWith(app, fKey).toMutableList()
+            cur.add(placeholder)
+            saveLocalMessagesWith(app, fKey, cur)
+            notifyChatUpdated(fKey)
+            touchMyPresenceNow(app)
+
+            mediaIoExec.execute {
+                val finalArr = JSONArray()
+                var totalActual = 0L
+                val nItems = visualBatch.size
+                try {
+                    visualBatch.forEachIndexed { i, (u, meta, types) ->
+                        val localF = prepareLocalMediaFileForSend(app, u, "${msgId}_$i", meta.first, types.first)
+                            ?: throw RuntimeException("\"${meta.first}\" exceeds limit")
+                        totalActual += localF.length()
+                        val itemObj = JSONObject().apply {
+                            put("mediaType", types.first)
+                            put("resourceType", types.second)
+                            put("fileName", meta.first)
+                            put("sizeBytes", localF.length())
+                            put("mime", meta.third)
+                            put("localPath", localF.absolutePath)
+                            put("url", "")
+                            put("publicId", "")
+                        }
+                        finalArr.put(itemObj)
+                    }
+                    val curPrep = getLocalMessagesWith(app, fKey).toMutableList()
+                    val pIdx = curPrep.indexOfFirst { it.id == msgId }
+                    if (pIdx >= 0) {
+                        curPrep[pIdx] = curPrep[pIdx].copy(albumItemsJson = finalArr.toString(), mediaSizeBytes = totalActual)
+                        saveLocalMessagesWith(app, fKey, curPrep)
+                        notifyChatUpdated(fKey)
+                    }
+
+                    for (i in 0 until nItems) {
+                        val obj = finalArr.getJSONObject(i)
+                        val f = java.io.File(obj.getString("localPath"))
+                        val resT = obj.optString("resourceType", "image")
+                        val mm = obj.optString("mime", "")
+                        val uploaded = uploadFileToCloudinaryStreaming(f, resT, mm) { itemPct ->
+                            val overall = (((i * 100) + itemPct) / nItems).coerceIn(1, 99)
+                            dispatchMediaProgressInPlace(msgId, overall, "${i + 1}/$nItems • ${formatMediaSizeShort(f.length())}")
+                        } ?: throw RuntimeException("Upload failed on item ${i + 1}")
+                        obj.put("url", uploaded.first)
+                        obj.put("publicId", uploaded.second)
+                        obj.put("resourceType", uploaded.third)
+                    }
+
+                    mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
+
+                    val wireArr = JSONArray()
+                    for (i in 0 until finalArr.length()) {
+                        val o = finalArr.getJSONObject(i)
+                        wireArr.put(JSONObject().apply {
+                            put("mediaType", o.optString("mediaType"))
+                            put("resourceType", o.optString("resourceType"))
+                            put("fileName", o.optString("fileName"))
+                            put("sizeBytes", o.optLong("sizeBytes"))
+                            put("mime", o.optString("mime"))
+                            put("url", o.optString("url"))
+                            put("publicId", o.optString("publicId"))
+                        })
+                    }
+
+                    val curDone = getLocalMessagesWith(app, fKey).toMutableList()
+                    val dIdx = curDone.indexOfFirst { it.id == msgId }
+                    if (dIdx >= 0) {
+                        curDone[dIdx] = curDone[dIdx].copy(
+                            albumItemsJson = finalArr.toString(),
+                            sentToCloud = true
+                        )
+                        saveLocalMessagesWith(app, fKey, curDone)
+                        notifyChatUpdated(fKey)
+                    }
+
+                    val payload = hashMapOf<String, Any>(
+                        "type" to "MSG",
+                        "msgId" to msgId,
+                        "fromUid" to myUid,
+                        "fromName" to myName,
+                        "text" to cap,
+                        "tsMs" to now,
+                        "replyToId" to replyToId,
+                        "replyToSender" to replyToSender,
+                        "replyToPreview" to replyToPreview,
+                        "replyIsQuote" to replyIsQuote,
+                        "mediaType" to "ALBUM",
+                        "mediaFileName" to "$nItems items",
+                        "mediaSizeBytes" to totalActual,
+                        "albumItemsJson" to wireArr.toString()
+                    )
+                    pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                        if (ok) {
+                            triggerVercelChatPushAsync(app, friend, msgId, cap.ifBlank { "Sent $nItems photos/videos" }, null, now, isAiReply = false)
+                        } else {
+                            mainHandler.post { Toast.makeText(app, "Album send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
+                    mediaTransferErrors[msgId] = e.message ?: "Upload failed"
+                    notifyChatUpdated(fKey)
+                    mainHandler.post { Toast.makeText(app, "Album upload failed: ${e.message ?: "Error"}", Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+
+        // 2. SINGLE PHOTO / VIDEO / PDF / FILE UPLOADS
+        singleBatch.forEachIndexed { idx, (uri, meta, types) ->
+            val (origName, rawSize, mime) = meta
+            val (mType, resType) = types
+            val maxAllowed = if (mType == "PDF" || mType == "FILE") CHAT_RAW_FILE_MAX_BYTES else CHAT_MEDIA_MAX_BYTES
+            if (rawSize > maxAllowed) {
+                val limMb = (maxAllowed / (1024L * 1024L)).toInt()
+                mainHandler.post {
+                    Toast.makeText(activity, "\"$origName\" is over ${limMb}MB limit!", Toast.LENGTH_LONG).show()
+                }
+                return@forEachIndexed
+            }
+            val now = System.currentTimeMillis() + idx + 10
+            val msgId = "med_${now}_${(100..999).random()}"
+            val cap = if (visualBatch.size < 2 && idx == 0) captionText.trim() else ""
+
+            val placeholderMsg = DirectChatMessage(
+                id = msgId,
+                senderUid = myUid,
+                text = cap,
+                tsMs = now,
+                sentToCloud = false,
+                replyToId = if (visualBatch.size < 2 && idx == 0) replyToId else "",
+                replyToSender = if (visualBatch.size < 2 && idx == 0) replyToSender else "",
+                replyToPreview = if (visualBatch.size < 2 && idx == 0) replyToPreview else "",
+                replyIsQuote = visualBatch.size < 2 && idx == 0 && replyIsQuote,
+                mediaType = mType,
+                mediaFileName = origName,
+                mediaSizeBytes = rawSize.coerceAtLeast(0L),
+                mediaMime = mime,
+                mediaResourceType = resType,
+                isViewOnce = isViewOnce && (mType == "IMAGE" || mType == "VIDEO")
+            )
+            mediaTransferProgress[msgId] = 1
+            mediaTransferLabel[msgId] = formatMediaSizeShort(rawSize.coerceAtLeast(0L))
+            mediaTransferErrors.remove(msgId)
+            val cur = getLocalMessagesWith(app, fKey).toMutableList()
+            cur.add(placeholderMsg)
+            saveLocalMessagesWith(app, fKey, cur)
+            notifyChatUpdated(fKey)
+            touchMyPresenceNow(app)
+
+            mediaIoExec.execute {
+                val localFile = prepareLocalMediaFileForSend(app, uri, msgId, origName, mType)
+                if (localFile == null || !localFile.exists()) {
+                    mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
+                    mediaTransferErrors[msgId] = "File exceeds limit or unreadable"
+                    notifyChatUpdated(fKey)
+                    mainHandler.post { Toast.makeText(app, "Could not prepare \"$origName\"", Toast.LENGTH_LONG).show() }
+                    return@execute
+                }
+                val actualSize = localFile.length()
+                val curPrepared = getLocalMessagesWith(app, fKey).toMutableList()
+                val pIdx = curPrepared.indexOfFirst { it.id == msgId }
+                if (pIdx >= 0) {
+                    curPrepared[pIdx] = curPrepared[pIdx].copy(
+                        mediaLocalPath = localFile.absolutePath,
+                        mediaSizeBytes = actualSize
+                    )
+                    saveLocalMessagesWith(app, fKey, curPrepared)
+                    notifyChatUpdated(fKey)
+                }
+
+                try {
+                    val sizeStr = formatMediaSizeShort(actualSize)
+                    val uploaded = uploadFileToCloudinaryStreaming(
+                        file = localFile,
+                        resourceType = resType,
+                        mimeType = mime
+                    ) { pct ->
+                        dispatchMediaProgressInPlace(msgId, pct, sizeStr)
+                    }
+                    if (uploaded == null) throw RuntimeException("Upload failed")
+                    val (secureUrl, pubId, finalResType) = uploaded
+                    mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
+
+                    val curDone = getLocalMessagesWith(app, fKey).toMutableList()
+                    val dIdx = curDone.indexOfFirst { it.id == msgId }
+                    if (dIdx >= 0) {
+                        curDone[dIdx] = curDone[dIdx].copy(
+                            mediaUrl = secureUrl,
+                            mediaPublicId = pubId,
+                            mediaResourceType = finalResType,
+                            sentToCloud = true
+                        )
+                        saveLocalMessagesWith(app, fKey, curDone)
+                        notifyChatUpdated(fKey)
+                    }
+
+                    val payload = hashMapOf<String, Any>(
+                        "type" to "MSG",
+                        "msgId" to msgId,
+                        "fromUid" to myUid,
+                        "fromName" to myName,
+                        "text" to cap,
+                        "tsMs" to now,
+                        "replyToId" to placeholderMsg.replyToId,
+                        "replyToSender" to placeholderMsg.replyToSender,
+                        "replyToPreview" to placeholderMsg.replyToPreview,
+                        "replyIsQuote" to placeholderMsg.replyIsQuote,
+                        "mediaType" to mType,
+                        "mediaUrl" to secureUrl,
+                        "mediaFileName" to origName,
+                        "mediaSizeBytes" to actualSize,
+                        "mediaMime" to mime,
+                        "mediaPublicId" to pubId,
+                        "mediaResourceType" to finalResType,
+                        "isViewOnce" to placeholderMsg.isViewOnce
+                    )
+                    pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                        if (ok) {
+                            val pushLabel = if (placeholderMsg.isViewOnce) {
+                                if (mType == "VIDEO") "Sent a View Once video" else "Sent a View Once photo"
+                            } else when (mType) {
+                                "IMAGE" -> cap.ifBlank { "Sent a photo" }
+                                "VIDEO" -> cap.ifBlank { "Sent a video ($origName)" }
+                                "PDF" -> cap.ifBlank { "Sent a PDF: $origName" }
+                                else -> cap.ifBlank { "Sent a file: $origName" }
+                            }
+                            triggerVercelChatPushAsync(app, friend, msgId, pushLabel, null, now, isAiReply = false)
+                        } else {
+                            mainHandler.post { Toast.makeText(app, "Send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    mediaTransferProgress.remove(msgId)
+                    mediaTransferLabel.remove(msgId)
+                    mediaTransferErrors[msgId] = e.message ?: "Upload failed"
+                    notifyChatUpdated(fKey)
+                    mainHandler.post {
+                        Toast.makeText(app, "Upload failed: ${e.message ?: "Network / size limit"}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun resolveChatFileProviderUri(activity: Activity, file: java.io.File): Uri? {
+        val auth = "${activity.packageName}.fileprovider"
+        try {
+            return FileProvider.getUriForFile(activity, auth, file)
+        } catch (_: Throwable) {}
+        val altDirs = listOfNotNull(activity.cacheDir, activity.externalCacheDir, activity.getExternalFilesDir(null))
+        for (d in altDirs) {
+            try {
+                val target = java.io.File(java.io.File(d, "shared_media").apply { mkdirs() }, file.name)
+                if (!target.exists() || target.length() != file.length()) file.copyTo(target, overwrite = true)
+                return FileProvider.getUriForFile(activity, auth, target)
+            } catch (_: Throwable) {}
+        }
+        return Uri.fromFile(file)
+    }
+
+    internal data class ViewerSlide(
+        val msgId: String,
+        val mediaType: String,
+        val localPath: String,
+        val url: String,
+        val fileName: String,
+        val sizeBytes: Long,
+        val caption: String,
+        val senderLabel: String,
+        val tsMs: Long
+    )
+
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    internal fun openTelegramMediaViewer(
+        activity: Activity,
+        friendUid: String,
+        slides: List<ViewerSlide>,
+        startIndex: Int
+    ) {
+        if (slides.isEmpty()) return
+        val myUid = resolveMyUid(activity)
+        val blockSsNow = isChatScreenshotBlocked(activity, myUid, friendUid)
+        var curIdx = startIndex.coerceIn(0, slides.lastIndex)
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val screenW = activity.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+        val screenH = activity.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
+
+        val vDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val bgBackdrop = View(activity).apply {
+            setBackgroundColor(Color.parseColor("#FF04060A"))
+            alpha = 1f
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val root = FrameLayout(activity).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        root.addView(bgBackdrop)
+
+        val stageHost = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        root.addView(stageHost)
+
+        val topBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#CC000000"), Color.parseColor("#55000000"), Color.TRANSPARENT)
+            )
+            setPadding(dp(12), dp(36), dp(12), dp(18))
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+        }
+        var activeVideo: VideoView? = null
+        var isDismissing = false
+        fun finishDismiss(slideDirY: Float = 0f) {
+            if (isDismissing) return
+            isDismissing = true
+            try { activeVideo?.stopPlayback() } catch (_: Throwable) {}
+            if (slideDirY != 0f) {
+                val targetY = if (slideDirY > 0f) screenH * 0.72f else -screenH * 0.72f
+                bgBackdrop.animate().alpha(0f).setDuration(175L).start()
+                stageHost.animate()
+                    .translationY(targetY).scaleX(0.80f).scaleY(0.80f).alpha(0f)
+                    .setDuration(180L).setInterpolator(DecelerateInterpolator())
+                    .withEndAction { try { vDlg.dismiss() } catch (_: Throwable) {} }
+                    .start()
+            } else {
+                bgBackdrop.animate().alpha(0f).setDuration(145L).start()
+                stageHost.animate().scaleX(0.92f).scaleY(0.92f).alpha(0f).setDuration(145L)
+                    .withEndAction { try { vDlg.dismiss() } catch (_: Throwable) {} }
+                    .start()
+            }
+        }
+
+        val btnBack = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#55000000")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                setImageDrawable(FzGlyph("back", Color.WHITE))
+            })
+            setOnClickListener { finishDismiss(0f) }
+        }
+        val titleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        val tvTitle = TextView(activity).apply {
+            setTextColor(Color.WHITE); textSize = 15.2f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        val tvSub = TextView(activity).apply {
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.2f
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        titleCol.addView(tvTitle); titleCol.addView(tvSub)
+
+        val btnSave = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#6610B981")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                setImageDrawable(FzGlyph("download_arrow", Color.WHITE))
+            })
+        }
+        val btnShare = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#55000000")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                setImageDrawable(FzGlyph("share_fwd", Color.WHITE))
+            })
+        }
+        topBar.addView(btnBack); topBar.addView(titleCol); topBar.addView(btnSave); topBar.addView(btnShare)
+        root.addView(topBar)
+
+        val bottomBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(Color.parseColor("#DD000000"), Color.parseColor("#77000000"), Color.TRANSPARENT)
+            )
+            setPadding(dp(14), dp(18), dp(14), dp(22))
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        }
+        val tvCaption = TextView(activity).apply {
+            setTextColor(Color.WHITE); textSize = 14f
+            setLineSpacing(dp(2).toFloat(), 1.15f)
+            maxLines = 4; ellipsize = TextUtils.TruncateAt.END
+            visibility = View.GONE
+            setPadding(dp(2), 0, dp(2), dp(10))
+        }
+        val filmstripRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val filmstripScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            visibility = if (slides.size > 1) View.VISIBLE else View.GONE
+            addView(filmstripRow)
+        }
+        bottomBar.addView(tvCaption)
+        bottomBar.addView(filmstripScroll)
+        root.addView(bottomBar)
+
+        var chromeVisible = true
+        fun setChromeVisible(show: Boolean) {
+            if (chromeVisible == show) return
+            chromeVisible = show
+            topBar.animate().cancel(); bottomBar.animate().cancel()
+            topBar.animate().alpha(if (show) 1f else 0f).translationY(if (show) 0f else -dp(26).toFloat()).setDuration(175L).start()
+            bottomBar.animate().alpha(if (show) 1f else 0f).translationY(if (show) 0f else dp(26).toFloat()).setDuration(175L).start()
+        }
+
+        val thumbCells = ArrayList<FrameLayout>()
+        var zoomScale = 1f
+        var panX = 0f
+        var panY = 0f
+        var activeMediaView: View? = null
+
+        fun applyZoomTransform(v: View?) {
+            if (v == null) return
+            val maxPanX = ((v.width.coerceAtLeast(screenW.toInt()) * (zoomScale - 1f)) / 2f).coerceAtLeast(0f)
+            val maxPanY = ((v.height.coerceAtLeast(screenH.toInt()) * (zoomScale - 1f)) / 2f).coerceAtLeast(0f)
+            panX = panX.coerceIn(-maxPanX, maxPanX)
+            panY = panY.coerceIn(-maxPanY, maxPanY)
+            v.scaleX = zoomScale
+            v.scaleY = zoomScale
+            v.translationX = panX
+            v.translationY = panY
+        }
+
+        fun resolveSlideFile(sl: ViewerSlide): java.io.File? =
+            sl.localPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() && it.length() > 0L }
+
+        fun highlightActiveFilmstrip() {
+            thumbCells.forEachIndexed { i, box ->
+                val active = i == curIdx
+                val lp = box.layoutParams as LinearLayout.LayoutParams
+                val targetW = if (active) dp(56) else dp(44)
+                val targetH = if (active) dp(56) else dp(44)
+                if (lp.width != targetW || lp.height != targetH) {
+                    lp.width = targetW; lp.height = targetH
+                    box.layoutParams = lp
+                }
+                box.alpha = if (active) 1f else 0.56f
+                box.foreground = if (active) GradientDrawable().apply {
+                    cornerRadius = dp(9).toFloat()
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(2), Color.WHITE)
+                } else null
+                if (active) {
+                    filmstripScroll.post {
+                        val cx = (box.left + box.width / 2) - (filmstripScroll.width / 2)
+                        filmstripScroll.smoothScrollTo(cx.coerceAtLeast(0), 0)
+                    }
+                }
+            }
+        }
+
+        lateinit var bindSlideAt: (Int, Int) -> Unit
+
+        if (slides.size > 1) {
+            slides.forEachIndexed { idx, sl ->
+                val box = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(7) }
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(9).toFloat()) }
+                    }
+                    clipToOutline = true
+                    setBackgroundColor(Color.parseColor("#1E293B"))
+                    setOnClickListener {
+                        if (idx != curIdx) {
+                            val dir = if (idx > curIdx) 1 else -1
+                            bindSlideAt(idx, dir)
+                        }
+                    }
+                }
+                val tiv = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+                val tSrc: Any? = resolveSlideFile(sl) ?: sl.url.takeIf { it.startsWith("http") }
+                if (tSrc != null) try { Glide.with(activity).load(tSrc).override(120, 120).centerCrop().into(tiv) } catch (_: Throwable) {}
+                box.addView(tiv)
+                if (sl.mediaType == "VIDEO") {
+                    box.addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("play", Color.WHITE))
+                    })
+                }
+                thumbCells.add(box)
+                filmstripRow.addView(box)
+            }
+        }
+
+        bindSlideAt = { newIdx, slideDir ->
+            curIdx = newIdx.coerceIn(0, slides.lastIndex)
+            try { activeVideo?.stopPlayback() } catch (_: Throwable) {}
+            activeVideo = null
+            zoomScale = 1f; panX = 0f; panY = 0f
+            stageHost.removeAllViews()
+            stageHost.translationX = 0f; stageHost.translationY = 0f
+            stageHost.scaleX = 1f; stageHost.scaleY = 1f; stageHost.alpha = 1f
+
+            val sl = slides[curIdx]
+            tvTitle.text = if (slides.size > 1) "${curIdx + 1} of ${slides.size}" else sl.senderLabel.ifBlank { "Media" }
+            val szStr = formatMediaSizeShort(sl.sizeBytes)
+            val tmStr = if (sl.tsMs > 0L) formatChatClockTime(sl.tsMs) else ""
+            tvSub.text = listOf(sl.senderLabel.takeIf { slides.size > 1 }, tmStr, szStr).filterNotNull().filter { it.isNotBlank() }.joinToString(" • ")
+
+            if (sl.caption.isNotBlank()) {
+                tvCaption.text = sl.caption
+                tvCaption.visibility = View.VISIBLE
+            } else {
+                tvCaption.visibility = View.GONE
+            }
+
+            val localFile = resolveSlideFile(sl)
+            if (sl.mediaType == "VIDEO") {
+                val vv = VideoView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+                    if (localFile != null) setVideoPath(localFile.absolutePath)
+                    else if (sl.url.startsWith("http")) setVideoURI(Uri.parse(sl.url))
+                    val mc = android.widget.MediaController(activity)
+                    mc.setAnchorView(this)
+                    setMediaController(mc)
+                    setOnPreparedListener { start() }
+                }
+                activeVideo = vv
+                activeMediaView = vv
+                stageHost.addView(vv)
+            } else {
+                val iv = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                val src: Any? = localFile ?: sl.url.takeIf { it.startsWith("http") }
+                if (src != null) try { Glide.with(activity).load(src).into(iv) } catch (_: Throwable) {}
+                activeMediaView = iv
+                stageHost.addView(iv)
+            }
+
+            if (slideDir != 0) {
+                stageHost.translationX = if (slideDir > 0) screenW * 0.36f else -screenW * 0.36f
+                stageHost.alpha = 0.45f
+                stageHost.animate().translationX(0f).alpha(1f).setDuration(190L).setInterpolator(PathInterpolator(0.20f, 0.94f, 0.25f, 1f)).start()
+            }
+            highlightActiveFilmstrip()
+        }
+
+        btnSave.setOnClickListener {
+            val sl = slides[curIdx]
+            val f = resolveSlideFile(sl)
+            if (f != null) {
+                saveMediaFileToGallery(activity, f, sl.mediaType, sl.fileName)
+            } else {
+                Toast.makeText(activity, "Downloading first to save...", Toast.LENGTH_SHORT).show()
+                val msgObj = getLocalMessagesWith(activity, friendUid).firstOrNull { it.id == sl.msgId }
+                if (msgObj != null) {
+                    if (msgObj.mediaType == "ALBUM") downloadAlbumLocallyAsync(activity, friendUid, msgObj)
+                    else downloadMediaMessageLocallyAsync(activity, friendUid, msgObj, silent = false) { dl ->
+                        if (dl != null && dl.exists()) saveMediaFileToGallery(activity, dl, sl.mediaType, sl.fileName)
+                    }
+                }
+            }
+        }
+        btnShare.setOnClickListener {
+            val sl = slides[curIdx]
+            val f = resolveSlideFile(sl)
+            if (f != null) {
+                try {
+                    val uri = resolveChatFileProviderUri(activity, f) ?: return@setOnClickListener
+                    val mime = if (sl.mediaType == "VIDEO") "video/*" else "image/*"
+                    val sh = Intent(Intent.ACTION_SEND).apply {
+                        type = mime
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    activity.startActivity(Intent.createChooser(sh, "Share Media"))
+                } catch (_: Throwable) {
+                    Toast.makeText(activity, "Could not share file", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(activity, "Wait for download to complete before sharing", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val scaleDetector = android.view.ScaleGestureDetector(activity, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                if (slides[curIdx].mediaType == "VIDEO") return false
+                zoomScale = (zoomScale * detector.scaleFactor).coerceIn(1f, 4.5f)
+                if (zoomScale <= 1.02f) { zoomScale = 1f; panX = 0f; panY = 0f }
+                applyZoomTransform(activeMediaView)
+                return true
+            }
+        })
+        val tapDetector = android.view.GestureDetector(activity, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                setChromeVisible(!chromeVisible)
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (slides[curIdx].mediaType == "VIDEO") return false
+                val targetV = activeMediaView ?: return false
+                val targetScale = if (zoomScale > 1.35f) 1f else 2.5f
+                val targetPx = if (targetScale == 1f) 0f else ((screenW / 2f) - e.x) * (targetScale - 1f)
+                val targetPy = if (targetScale == 1f) 0f else ((screenH / 2f) - e.y) * (targetScale - 1f)
+                val startS = zoomScale; val startX = panX; val startY = panY
+                ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 210L
+                    interpolator = PathInterpolator(0.20f, 0.94f, 0.25f, 1f)
+                    addUpdateListener { a ->
+                        val f = a.animatedValue as Float
+                        zoomScale = startS + (targetScale - startS) * f
+                        panX = startX + (targetPx - startX) * f
+                        panY = startY + (targetPy - startY) * f
+                        applyZoomTransform(targetV)
+                    }
+                    start()
+                }
+                return true
+            }
+        })
+
+        var downX = 0f; var downY = 0f; var lastX = 0f; var lastY = 0f; var downAtMs = 0L
+        var dragAxis = 0
+        stageHost.setOnTouchListener { _, ev ->
+            scaleDetector.onTouchEvent(ev)
+            tapDetector.onTouchEvent(ev)
+            if (scaleDetector.isInProgress) {
+                dragAxis = 3
+                return@setOnTouchListener true
+            }
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX; downY = ev.rawY; lastX = ev.rawX; lastY = ev.rawY
+                    downAtMs = System.currentTimeMillis()
+                    dragAxis = if (zoomScale > 1.05f) 3 else 0
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dxTotal = ev.rawX - downX
+                    val dyTotal = ev.rawY - downY
+                    val dxStep = ev.rawX - lastX
+                    val dyStep = ev.rawY - lastY
+                    lastX = ev.rawX; lastY = ev.rawY
+
+                    if (dragAxis == 3 || zoomScale > 1.05f) {
+                        dragAxis = 3
+                        panX += dxStep; panY += dyStep
+                        applyZoomTransform(activeMediaView)
+                        return@setOnTouchListener true
+                    }
+                    if (dragAxis == 0 && (kotlin.math.abs(dxTotal) > dp(10) || kotlin.math.abs(dyTotal) > dp(10))) {
+                        dragAxis = if (kotlin.math.abs(dxTotal) > kotlin.math.abs(dyTotal) * 1.15f && slides.size > 1) 1 else 2
+                        if (dragAxis == 2) {
+                            topBar.alpha = 0f; bottomBar.alpha = 0f
+                        }
+                    }
+                    if (dragAxis == 1) {
+                        val atEdge = (curIdx == 0 && dxTotal > 0f) || (curIdx == slides.lastIndex && dxTotal < 0f)
+                        stageHost.translationX = if (atEdge) dxTotal * 0.28f else dxTotal
+                    } else if (dragAxis == 2) {
+                        stageHost.translationY = dyTotal
+                        val frac = (kotlin.math.abs(dyTotal) / (screenH * 0.45f)).coerceIn(0f, 1f)
+                        bgBackdrop.alpha = (1f - frac * 0.82f).coerceIn(0.12f, 1f)
+                        val sc = 1f - frac * 0.16f
+                        stageHost.scaleX = sc; stageHost.scaleY = sc
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val dxTotal = ev.rawX - downX
+                    val dyTotal = ev.rawY - downY
+                    val dt = (System.currentTimeMillis() - downAtMs).coerceAtLeast(1L)
+                    if (dragAxis == 1) {
+                        val fastSwipe = kotlin.math.abs(dxTotal) > dp(46) && dt < 260L
+                        val passedThresh = kotlin.math.abs(dxTotal) > screenW * 0.22f || fastSwipe
+                        if (passedThresh && dxTotal < 0f && curIdx < slides.lastIndex) {
+                            bindSlideAt(curIdx + 1, 1)
+                        } else if (passedThresh && dxTotal > 0f && curIdx > 0) {
+                            bindSlideAt(curIdx - 1, -1)
+                        } else {
+                            stageHost.animate().translationX(0f).setDuration(180L).setInterpolator(OvershootInterpolator(1.1f)).start()
+                        }
+                    } else if (dragAxis == 2) {
+                        val fastVert = kotlin.math.abs(dyTotal) > dp(68) && dt < 280L
+                        if (kotlin.math.abs(dyTotal) > dp(112) || fastVert) {
+                            finishDismiss(dyTotal)
+                        } else {
+                            stageHost.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(200L).setInterpolator(OvershootInterpolator(1.15f)).start()
+                            bgBackdrop.animate().alpha(1f).setDuration(180L).start()
+                            if (chromeVisible) {
+                                topBar.animate().alpha(1f).setDuration(150L).start()
+                                bottomBar.animate().alpha(1f).setDuration(150L).start()
+                            }
+                        }
+                    }
+                    dragAxis = 0
+                }
+            }
+            true
+        }
+
+        bindSlideAt(curIdx, 0)
+        vDlg.setContentView(root)
+        vDlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            if (blockSsNow) addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        vDlg.setOnDismissListener { try { activeVideo?.stopPlayback() } catch (_: Throwable) {} }
+        stageHost.scaleX = 0.92f; stageHost.scaleY = 0.92f; stageHost.alpha = 0f; bgBackdrop.alpha = 0f
+        vDlg.show()
+        bgBackdrop.animate().alpha(1f).setDuration(170L).start()
+        stageHost.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(195L).setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openChatMediaViewer(activity: Activity, friendUid: String, m: DirectChatMessage) {
+        if (m.isViewOnce) {
+            openViewOnceMediaViewer(activity, friendUid, m)
+            return
+        }
+        if (m.mediaType == "IMAGE" || m.mediaType == "VIDEO") {
+            val myUid = resolveMyUid(activity)
+            val peerName = friendProfiles[friendUid]?.name ?: friendProfiles[safeKey(friendUid)]?.name ?: "Friend"
+            val allMsgs = getLocalMessagesWith(activity, friendUid)
+            val slides = ArrayList<ViewerSlide>()
+            var targetStartIdx = 0
+            for (cm in allMsgs) {
+                if (!cm.isViewOnce && (cm.mediaType == "IMAGE" || cm.mediaType == "VIDEO")) {
+                    if (cm.id == m.id) targetStartIdx = slides.size
+                    slides.add(
+                        ViewerSlide(
+                            msgId = cm.id,
+                            mediaType = cm.mediaType,
+                            localPath = cm.mediaLocalPath,
+                            url = cm.mediaUrl,
+                            fileName = cm.mediaFileName,
+                            sizeBytes = cm.mediaSizeBytes,
+                            caption = cm.text,
+                            senderLabel = if (cm.senderUid == myUid) "You" else peerName,
+                            tsMs = cm.tsMs
+                        )
+                    )
+                }
+            }
+            if (slides.isEmpty()) {
+                slides.add(
+                    ViewerSlide(
+                        msgId = m.id, mediaType = m.mediaType, localPath = m.mediaLocalPath, url = m.mediaUrl,
+                        fileName = m.mediaFileName, sizeBytes = m.mediaSizeBytes, caption = m.text,
+                        senderLabel = if (m.senderUid == myUid) "You" else peerName, tsMs = m.tsMs
+                    )
+                )
+            }
+            val curSlide = slides[targetStartIdx]
+            val hasLoc = curSlide.localPath.isNotBlank() && java.io.File(curSlide.localPath).exists()
+            if (!hasLoc && m.mediaUrl.startsWith("http")) {
+                downloadMediaMessageLocallyAsync(activity, friendUid, m, silent = false)
+            }
+            openTelegramMediaViewer(activity, friendUid, slides, targetStartIdx)
+            return
+        }
+
+        fun openDocNow(localFile: java.io.File) {
+            if (m.mediaType == "PDF") {
+                try {
+                    val contentUri = resolveChatFileProviderUri(activity, localFile) ?: Uri.fromFile(localFile)
+                    val intent = Intent(activity, PdfReaderActivity::class.java).apply {
+                        putExtra(PdfReaderActivity.EXTRA_PDF_URI, contentUri.toString())
+                        putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, m.mediaFileName.ifBlank { "Chat PDF" })
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    activity.startActivity(intent)
+                } catch (_: Throwable) {
+                    Toast.makeText(activity, "Could not open PDF in built-in reader", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                try {
+                    val contentUri = resolveChatFileProviderUri(activity, localFile) ?: return
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(contentUri, m.mediaMime.ifBlank { "*/*" })
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    activity.startActivity(Intent.createChooser(intent, "Open ${m.mediaFileName.ifBlank { "File" }}"))
+                } catch (_: Throwable) {
+                    Toast.makeText(activity, "No app installed to open this file", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        val existing = m.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+        if (existing != null && existing.exists() && existing.length() > 0L) {
+            openDocNow(existing)
+        } else if (m.mediaUrl.startsWith("http")) {
+            Toast.makeText(activity, "Downloading ${m.mediaFileName.ifBlank { "file" }}...", Toast.LENGTH_SHORT).show()
+            downloadMediaMessageLocallyAsync(activity, friendUid, m, silent = false) { f ->
+                if (f != null && f.exists()) openDocNow(f)
+                else Toast.makeText(activity, "File expired or download failed", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(activity, "File not ready yet", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openAlbumGalleryViewer(activity: Activity, friendUid: String, m: DirectChatMessage, startIndex: Int) {
+        val arr = try { JSONArray(m.albumItemsJson.ifBlank { "[]" }) } catch (_: Throwable) { JSONArray() }
+        if (arr.length() == 0) return
+        val myUid = resolveMyUid(activity)
+        val peerName = friendProfiles[friendUid]?.name ?: friendProfiles[safeKey(friendUid)]?.name ?: "Friend"
+        val senderLbl = if (m.senderUid == myUid) "You" else peerName
+        val slides = ArrayList<ViewerSlide>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            slides.add(
+                ViewerSlide(
+                    msgId = m.id,
+                    mediaType = item.optString("mediaType", "IMAGE"),
+                    localPath = item.optString("localPath", ""),
+                    url = item.optString("url", ""),
+                    fileName = item.optString("fileName", "media_$i.jpg"),
+                    sizeBytes = item.optLong("sizeBytes", 0L),
+                    caption = m.text,
+                    senderLabel = senderLbl,
+                    tsMs = m.tsMs
+                )
+            )
+        }
+        if (slides.any { it.localPath.isBlank() || !java.io.File(it.localPath).exists() }) {
+            downloadAlbumLocallyAsync(activity, friendUid, m)
+        }
+        openTelegramMediaViewer(activity, friendUid, slides, startIndex)
+    }
+
+    internal class CircularProgressRingView(ctx: Context) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#AA0B1220")
+            style = Paint.Style.FILL
+        }
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#44FFFFFF")
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f * d
+        }
+        private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 3.6f * d
+        }
+        private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            textSize = 9.8f * d
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        var compactMode: Boolean = false
+        private val rect = RectF()
+        var progress: Int = 0
+            set(value) {
+                val c = value.coerceIn(0, 100)
+                if (field != c) {
+                    field = c
+                    postInvalidateOnAnimation()
+                }
+            }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            val cx = w / 2f; val cy = h / 2f
+            val sw = if (compactMode || minOf(w, h) < 42f * d) 2.5f * d else 3.4f * d
+            trackPaint.strokeWidth = sw
+            arcPaint.strokeWidth = sw + 0.3f * d
+            txtPaint.textSize = if (compactMode || minOf(w, h) < 42f * d) 8.6f * d else 11f * d
+            val r = (minOf(w, h) / 2f) - (sw + 1.5f * d)
+            canvas.drawCircle(cx, cy, r + sw * 0.7f, bgPaint)
+            rect.set(cx - r, cy - r, cx + r, cy + r)
+            canvas.drawArc(rect, 0f, 360f, false, trackPaint)
+            val sweep = (progress.coerceAtLeast(4) / 100f) * 360f
+            canvas.drawArc(rect, -90f, sweep, false, arcPaint)
+            val fm = txtPaint.fontMetrics
+            val ty = cy - (fm.ascent + fm.descent) / 2f
+            canvas.drawText("$progress%", cx, ty, txtPaint)
+        }
+    }
+
+    internal class DustDisintegrateView(
+        ctx: Context,
+        internal val startX: Float,
+        internal val startY: Float,
+        internal val boxW: Float,
+        internal val boxH: Float,
+        baseColor: Int
+    ) : View(ctx) {
+        private val count = 52
+        private val px = FloatArray(count)
+        private val py = FloatArray(count)
+        private val vx = FloatArray(count)
+        private val vy = FloatArray(count)
+        private val rad = FloatArray(count)
+        private val cols = IntArray(count)
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private var frac = 0f
+
+        init {
+            val rnd = Random()
+            val d = ctx.resources.displayMetrics.density
+            val palette = intArrayOf(baseColor, Color.parseColor("#93C5FD"), Color.parseColor("#FDE047"), Color.WHITE)
+            for (i in 0 until count) {
+                px[i] = startX + rnd.nextFloat() * boxW.coerceAtLeast(20f)
+                py[i] = startY + rnd.nextFloat() * boxH.coerceAtLeast(16f)
+                vx[i] = (rnd.nextFloat() - 0.35f) * 85f * d
+                vy[i] = (-18f - rnd.nextFloat() * 64f) * d
+                rad[i] = (1.6f + rnd.nextFloat() * 2.8f) * d
+                cols[i] = palette[i % palette.size]
+            }
+        }
+
+        fun startAndCleanup(parent: ViewGroup) {
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 390L
+                interpolator = DecelerateInterpolator(1.3f)
+                addUpdateListener { a ->
+                    frac = a.animatedValue as Float
+                    invalidate()
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        try { parent.removeView(this@DustDisintegrateView) } catch (_: Throwable) {}
+                    }
+                })
+                start()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val alpha = ((1f - frac) * 255f).toInt().coerceIn(0, 255)
+            for (i in 0 until count) {
+                paint.color = cols[i]
+                paint.alpha = alpha
+                val cx = px[i] + vx[i] * frac
+                val cy = py[i] + vy[i] * frac
+                val rr = rad[i] * (1f - frac * 0.55f)
+                canvas.drawCircle(cx, cy, rr, paint)
+            }
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun showChatLockPinGate(
+        activity: Activity,
+        title: String,
+        subtitle: String,
+        isSetupMode: Boolean,
+        lightMode: Boolean,
+        onSuccess: (String) -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val pDlg = Dialog(activity)
+        pDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val inkCol = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val subCol = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val cardBg = if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC")) else intArrayOf(Color.parseColor("#161D2E"), Color.parseColor("#0C101A"))
+        val strokeCol = if (lightMode) Color.parseColor("#200F172A") else Color.parseColor("#2AFFFFFF")
+        val inputBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1D2538")
+        val accentBlue = Color.parseColor("#2563EB")
+
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, cardBg).apply {
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), strokeCol)
+            }
+            setPadding(dp(22), dp(22), dp(22), dp(18))
+        }
+        card.addView(FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { bottomMargin = dp(12) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(30, 37, 99, 235))
+                setStroke(dp(1), Color.argb(90, 37, 99, 235))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+                setImageDrawable(FzGlyph("lock", accentBlue))
+            })
+        })
+        card.addView(TextView(activity).apply {
+            text = title; setTextColor(inkCol); textSize = 17.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+        })
+        card.addView(TextView(activity).apply {
+            text = subtitle; setTextColor(subCol); textSize = 12.2f; gravity = Gravity.CENTER
+            setPadding(dp(6), dp(5), dp(6), dp(14))
+        })
+
+        val etPin = EditText(activity).apply {
+            hint = "• • • •"
+            setHintTextColor(subCol)
+            setTextColor(inkCol)
+            textSize = 22f
+            letterSpacing = 0.45f
+            gravity = Gravity.CENTER
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(android.text.InputFilter.LengthFilter(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(inputBg)
+                setStroke(dp(1), Color.parseColor("#553B82F6"))
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(dp(188), ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        }
+        val tvErr = TextView(activity).apply {
+            text = ""
+            setTextColor(Color.parseColor("#EF4444"))
+            textSize = 11.4f
+            setTypeface(null, Typeface.BOLD)
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(8))
+        }
+        card.addView(etPin)
+        card.addView(tvErr)
+
+        val btnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val btnCancel = TextView(activity).apply {
+            text = "Cancel"; gravity = Gravity.CENTER; setTextColor(inkCol); textSize = 13f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(inputBg) }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            setOnClickListener { pDlg.dismiss() }
+        }
+        fun verifyOrSave() {
+            val entered = etPin.text.toString().trim()
+            if (entered.length != 4 || !entered.all { it.isDigit() }) {
+                tvErr.text = "Enter a 4-digit PIN"; tvErr.visibility = View.VISIBLE
+                return
+            }
+            if (isSetupMode) {
+                setChatLockPin(activity, entered)
+                pDlg.dismiss()
+                onSuccess(entered)
+            } else {
+                val saved = getChatLockPin(activity)
+                if (saved.isBlank() || entered == saved) {
+                    pDlg.dismiss()
+                    onSuccess(entered)
+                } else {
+                    etPin.setText("")
+                    tvErr.text = "Incorrect PIN. Try again."; tvErr.visibility = View.VISIBLE
+                    card.animate().translationX(dp(10).toFloat()).setDuration(50L).withEndAction {
+                        card.animate().translationX(-dp(10).toFloat()).setDuration(50L).withEndAction {
+                            card.animate().translationX(0f).setDuration(50L).start()
+                        }.start()
+                    }.start()
+                }
+            }
+        }
+        val btnConfirm = TextView(activity).apply {
+            text = if (isSetupMode) "Set PIN" else "Unlock"
+            gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#3B82F6"), accentBlue)
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { verifyOrSave() }
+        }
+        etPin.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                if (tvErr.visibility == View.VISIBLE) tvErr.visibility = View.GONE
+                if (!isSetupMode && (s?.length ?: 0) == 4) {
+                    mainHandler.postDelayed({ if (pDlg.isShowing) verifyOrSave() }, 110L)
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        btnRow.addView(btnCancel); btnRow.addView(btnConfirm)
+        card.addView(btnRow)
+
+        pDlg.setContentView(card)
+        pDlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setLayout((activity.resources.displayMetrics.widthPixels * 0.84f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.62f)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        }
+        pDlg.show()
+        etPin.requestFocus()
+    }
+
+    internal fun ensureCustomEmojisScanned(ctx: Context) {
+        if (customEmojiScanned) return
+        synchronized(this) {
+            if (customEmojiScanned) return
+            try {
+                val files = ctx.applicationContext.assets.list("emojis") ?: emptyArray()
+                val byBase = HashMap<String, String>()
+                for (fn in files) {
+                    val low = fn.lowercase(Locale.ENGLISH)
+                    if (low.endsWith(".png") || low.endsWith(".webp") || low.endsWith(".jpg") || low.endsWith(".jpeg")) {
+                        val base = low.substringBeforeLast('.')
+                        if (!byBase.containsKey(base) || low.endsWith(".webp") || low.endsWith(".png")) {
+                            byBase[base] = "emojis/$fn"
+                        }
+                    }
+                }
+                val matchMap = LinkedHashMap<String, String>()
+                for ((uni, baseName, _) in CUSTOM_EMOJI_REGISTRY) {
+                    val assetPath = byBase[baseName]
+                    if (assetPath != null) {
+                        availableCustomEmojiAssets[uni] = assetPath
+                        matchMap[uni] = assetPath
+                        val noFe0f = uni.replace("\uFE0F", "")
+                        if (noFe0f != uni && noFe0f.isNotEmpty() && !matchMap.containsKey(noFe0f)) {
+                            matchMap[noFe0f] = assetPath
+                        }
+                    }
+                }
+                val sortedList = matchMap.entries
+                    .sortedByDescending { it.key.length }
+                    .map { it.key to it.value }
+                sortedActiveEmojiMatchers = sortedList
+                val byFirst = HashMap<Char, MutableList<Pair<String, String>>>()
+                for (pair in sortedList) {
+                    if (pair.first.isNotEmpty()) {
+                        byFirst.getOrPut(pair.first[0]) { ArrayList() }.add(pair)
+                    }
+                }
+                emojiMatchersByFirstChar = byFirst
+            } catch (_: Throwable) {}
+            customEmojiScanned = true
+        }
+    }
+
+    /**
+     * Automatic In-App Emoji Cleaner & Tight-Cropper (runs ONCE per emoji & caches in LruCache!):
+     * 1. Removes opaque solid black or white matte borders via edge BFS flood-fill + 1px anti-alias feathering.
+     * 2. Detects & erases tiny disconnected bottom-right corner watermarks (e.g. sparkle icons) without touching emoji details.
+     * 3. Tightly crops all empty/transparent outer padding into a crisp centered square so every emoji fits edge-to-edge!
+     */
+    internal fun trimAndCleanEmojiBitmap(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w < 16 || h < 16 || w > 1024 || h > 1024) return src
+        return try {
+            val n = w * h
+            val pixels = IntArray(n)
+            src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            fun maxCh(c: Int): Int {
+                val r = (c ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = c and 0xFF
+                return maxOf(r, maxOf(g, b))
+            }
+            fun minCh(c: Int): Int {
+                val r = (c ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = c and 0xFF
+                return minOf(r, minOf(g, b))
+            }
+
+            val c0 = pixels[0]
+            val c1 = pixels[w - 1]
+            val c2 = pixels[(h - 1) * w]
+            val c3 = pixels[n - 1]
+            val opaqueDarkBg = ((c0 ushr 24) >= 240 && maxCh(c0) <= 32) &&
+                ((c1 ushr 24) >= 240 && maxCh(c1) <= 32) &&
+                ((c2 ushr 24) >= 240 && maxCh(c2) <= 32) &&
+                ((c3 ushr 24) >= 240 && maxCh(c3) <= 32)
+            val opaqueLightBg = !opaqueDarkBg &&
+                ((c0 ushr 24) >= 240 && minCh(c0) >= 235) &&
+                ((c1 ushr 24) >= 240 && minCh(c1) >= 235) &&
+                ((c2 ushr 24) >= 240 && minCh(c2) >= 235) &&
+                ((c3 ushr 24) >= 240 && minCh(c3) >= 235)
+
+            if (opaqueDarkBg || opaqueLightBg) {
+                val bg = BooleanArray(n)
+                val queue = IntArray(n)
+                var head = 0
+                var tail = 0
+                fun isBgColor(c: Int): Boolean =
+                    if (opaqueDarkBg) maxCh(c) <= 34 else minCh(c) >= 228
+
+                for (x in 0 until w) {
+                    val topIdx = x
+                    if (!bg[topIdx] && isBgColor(pixels[topIdx])) { bg[topIdx] = true; queue[tail++] = topIdx }
+                    val botIdx = (h - 1) * w + x
+                    if (!bg[botIdx] && isBgColor(pixels[botIdx])) { bg[botIdx] = true; queue[tail++] = botIdx }
+                }
+                for (y in 0 until h) {
+                    val lIdx = y * w
+                    if (!bg[lIdx] && isBgColor(pixels[lIdx])) { bg[lIdx] = true; queue[tail++] = lIdx }
+                    val rIdx = y * w + (w - 1)
+                    if (!bg[rIdx] && isBgColor(pixels[rIdx])) { bg[rIdx] = true; queue[tail++] = rIdx }
+                }
+                while (head < tail) {
+                    val idx = queue[head++]
+                    val cx = idx % w
+                    val cy = idx / w
+                    if (cx > 0) {
+                        val ni = idx - 1
+                        if (!bg[ni] && isBgColor(pixels[ni])) { bg[ni] = true; queue[tail++] = ni }
+                    }
+                    if (cx + 1 < w) {
+                        val ni = idx + 1
+                        if (!bg[ni] && isBgColor(pixels[ni])) { bg[ni] = true; queue[tail++] = ni }
+                    }
+                    if (cy > 0) {
+                        val ni = idx - w
+                        if (!bg[ni] && isBgColor(pixels[ni])) { bg[ni] = true; queue[tail++] = ni }
+                    }
+                    if (cy + 1 < h) {
+                        val ni = idx + w
+                        if (!bg[ni] && isBgColor(pixels[ni])) { bg[ni] = true; queue[tail++] = ni }
+                    }
+                }
+                for (i in 0 until n) {
+                    if (bg[i]) pixels[i] = 0
+                }
+                // Soft 1px edge anti-aliasing so zero jagged black/white halo remains
+                for (y in 1 until h - 1) {
+                    val rowOff = y * w
+                    for (x in 1 until w - 1) {
+                        val i = rowOff + x
+                        if (!bg[i] && (bg[i - 1] || bg[i + 1] || bg[i - w] || bg[i + w])) {
+                            val c = pixels[i]
+                            val a = (c ushr 24) and 0xFF
+                            if (opaqueDarkBg) {
+                                val lum = maxCh(c)
+                                if (lum < 72) {
+                                    val na = ((a * lum) / 72).coerceIn(0, 255)
+                                    pixels[i] = (na shl 24) or (c and 0x00FFFFFF)
+                                }
+                            } else {
+                                val inv = 255 - minCh(c)
+                                if (inv < 52) {
+                                    val na = ((a * inv) / 52).coerceIn(0, 255)
+                                    pixels[i] = (na shl 24) or (c and 0x00FFFFFF)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Remove small disconnected corner watermark (e.g. tiny bottom-right sparkle in generated PNGs)
+            val vis = BooleanArray(n) { ((pixels[it] ushr 24) and 0xFF) > 24 }
+            val seen = BooleanArray(n)
+            val compQueue = IntArray(n)
+            val compPts = IntArray(n)
+            val brMinX = (w * 0.72f).toInt()
+            val brMinY = (h * 0.72f).toInt()
+            val smallThresh = (n * 0.015f).toInt().coerceAtLeast(180)
+            for (y in brMinY until h) {
+                val rowOff = y * w
+                for (x in brMinX until w) {
+                    val start = rowOff + x
+                    if (vis[start] && !seen[start]) {
+                        var qh = 0; var qt = 0; var cnt = 0
+                        var cMinX = x; var cMinY = y
+                        seen[start] = true
+                        compQueue[qt++] = start
+                        while (qh < qt) {
+                            val idx = compQueue[qh++]
+                            if (cnt < compPts.size) compPts[cnt++] = idx
+                            val cx = idx % w; val cy = idx / w
+                            if (cx < cMinX) cMinX = cx
+                            if (cy < cMinY) cMinY = cy
+                            if (cx > 0) { val ni = idx - 1; if (vis[ni] && !seen[ni]) { seen[ni] = true; compQueue[qt++] = ni } }
+                            if (cx + 1 < w) { val ni = idx + 1; if (vis[ni] && !seen[ni]) { seen[ni] = true; compQueue[qt++] = ni } }
+                            if (cy > 0) { val ni = idx - w; if (vis[ni] && !seen[ni]) { seen[ni] = true; compQueue[qt++] = ni } }
+                            if (cy + 1 < h) { val ni = idx + w; if (vis[ni] && !seen[ni]) { seen[ni] = true; compQueue[qt++] = ni } }
+                        }
+                        if (cnt < smallThresh && cMinX >= brMinX && cMinY >= brMinY) {
+                            for (k in 0 until cnt) {
+                                pixels[compPts[k]] = 0
+                                vis[compPts[k]] = false
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tight Bounding Box Crop + Centered Square Padding (2.5% breathing margin!)
+            var minX = w; var minY = h; var maxX = -1; var maxY = -1
+            for (y in 0 until h) {
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    if (((pixels[rowOff + x] ushr 24) and 0xFF) > 24) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            if (maxX <= minX || maxY <= minY) return src
+
+            val cleanedFull = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            cleanedFull.setPixels(pixels, 0, w, 0, 0, w, h)
+
+            val cw = maxX - minX + 1
+            val ch = maxY - minY + 1
+            val side = maxOf(cw, ch)
+            val pad = (side * 0.025f).toInt().coerceAtLeast(2)
+            val outSide = side + pad * 2
+            val outBmp = Bitmap.createBitmap(outSide, outSide, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(outBmp)
+            val dstLeft = (outSide - cw) / 2
+            val dstTop = (outSide - ch) / 2
+            val srcRect = android.graphics.Rect(minX, minY, maxX + 1, maxY + 1)
+            val dstRect = android.graphics.Rect(dstLeft, dstTop, dstLeft + cw, dstTop + ch)
+            canvas.drawBitmap(cleanedFull, srcRect, dstRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            if (cleanedFull !== src) cleanedFull.recycle()
+            outBmp
+        } catch (_: Throwable) {
+            src
+        }
+    }
+
+    internal fun getCleanEmojiCacheFile(ctx: Context, assetPath: String): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.cacheDir, "nova_clean_emojis_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        val safeName = assetPath.replace('/', '_').replace('.', '_') + ".png"
+        return java.io.File(dir, safeName)
+    }
+
+    internal fun loadCustomEmojiBitmap(ctx: Context, assetPath: String): Bitmap? {
+        customEmojiBitmapCache.get(assetPath)?.let { return it }
+        return try {
+            val app = ctx.applicationContext
+            val diskFile = getCleanEmojiCacheFile(app, assetPath)
+            if (diskFile.exists() && diskFile.length() > 120L) {
+                val cachedBmp = BitmapFactory.decodeFile(diskFile.absolutePath)
+                if (cachedBmp != null) {
+                    customEmojiBitmapCache.put(assetPath, cachedBmp)
+                    return cachedBmp
+                }
+            }
+            app.assets.open(assetPath).use { stream ->
+                val rawBmp = BitmapFactory.decodeStream(stream) ?: return null
+                val cleanBmp = trimAndCleanEmojiBitmap(rawBmp)
+                if (cleanBmp !== rawBmp) {
+                    try { rawBmp.recycle() } catch (_: Throwable) {}
+                }
+                val finalBmp = if (cleanBmp.width > 128 || cleanBmp.height > 128) {
+                    val scaled = Bitmap.createScaledBitmap(cleanBmp, 128, 128, true)
+                    if (scaled !== cleanBmp) try { cleanBmp.recycle() } catch (_: Throwable) {}
+                    scaled
+                } else cleanBmp
+                customEmojiBitmapCache.put(assetPath, finalBmp)
+                // Persist trimmed PNG asynchronously so future app launches load in <0.5ms with ZERO BFS loops!
+                ioExec.execute {
+                    try {
+                        java.io.FileOutputStream(diskFile).use { fos ->
+                            finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                        }
+                    } catch (_: Throwable) {}
+                }
+                finalBmp
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    internal class CenteredEmojiSpan(
+        drawable: Drawable,
+        internal val liftPx: Int = 0,
+        val assetKey: String = ""
+    ) : ImageSpan(drawable, ALIGN_BASELINE) {
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?
+        ): Int {
+            val rect = drawable.bounds
+            if (fm != null) {
+                val pfm = paint.fontMetricsInt
+                val fontH = pfm.descent - pfm.ascent
+                val drH = rect.height()
+                if (drH > fontH) {
+                    val halfExtra = (drH - fontH) / 2 + 2
+                    fm.ascent = pfm.ascent - halfExtra - liftPx
+                    fm.top = fm.ascent
+                    fm.descent = pfm.descent + halfExtra - liftPx
+                    fm.bottom = fm.descent
+                } else {
+                    fm.ascent = pfm.ascent
+                    fm.top = pfm.top
+                    fm.descent = pfm.descent
+                    fm.bottom = pfm.bottom
+                }
+            }
+            return rect.width()
+        }
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint
+        ) {
+            val d = drawable
+            canvas.save()
+            val fm = paint.fontMetricsInt
+            val centerY = y + (fm.descent + fm.ascent) / 2
+            val transY = centerY - d.bounds.height() / 2 - liftPx
+            canvas.translate(x, transY.toFloat())
+            d.draw(canvas)
+            canvas.restore()
+        }
+    }
+
+    internal fun countPureShortEmojiMessage(raw: String): Int {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 22) return 0
+        // 0.001ms fast-path for normal text (English / Hinglish / Devanagari)
+        if (!containsPossibleEmojiChar(trimmed)) return 0
+        var i = 0
+        var count = 0
+        val n = trimmed.length
+        while (i < n) {
+            val ch = trimmed[i]
+            if (ch == ' ' || ch == '\uFE0F') { i++; continue }
+            var matchedLen = 0
+            for (tok in SORTED_EMOJI_TOKENS) {
+                if (trimmed.startsWith(tok, i)) {
+                    matchedLen = tok.length
+                    break
+                }
+            }
+            if (matchedLen == 0) return 0
+            count++
+            if (count > 3) return 0
+            i += matchedLen
+        }
+        return if (count in 1..3) count else 0
+    }
+
+    internal fun isPureShortEmojiMessage(raw: String): Boolean = countPureShortEmojiMessage(raw) in 1..3
+
+    internal fun scanEmojiMatchesFast(raw: String): ArrayList<Triple<Int, Int, String>> {
+        val out = ArrayList<Triple<Int, Int, String>>()
+        val byFirst = emojiMatchersByFirstChar
+        if (raw.isEmpty() || byFirst.isEmpty() || !containsPossibleEmojiChar(raw)) return out
+        var i = 0
+        val n = raw.length
+        while (i < n) {
+            val bucket = byFirst[raw[i]]
+            if (bucket != null) {
+                var matched: Pair<String, String>? = null
+                for (cand in bucket) {
+                    if (raw.startsWith(cand.first, i)) {
+                        matched = cand
+                        break
+                    }
+                }
+                if (matched != null) {
+                    out.add(Triple(i, i + matched.first.length, matched.second))
+                    i += matched.first.length
+                    continue
+                }
+            }
+            i++
+        }
+        return out
+    }
+
+    /**
+     * 144Hz Zero-Lag Live VIP Emoji renderer for typing boxes (etMsg & etEd):
+     * - 0.001ms instant return for plain English / Hinglish / Hindi typing!
+     * - O(len) first-char bucket scan when emojis are present!
+     * - Non-blocking async decode if an uncached emoji is typed (never stalls a keystroke!).
+     */
+    internal fun applyCustomEmojisToEditable(
+        ctx: Context,
+        editable: Editable,
+        emojiPx: Int,
+        liftPx: Int,
+        onAsyncDecoded: (() -> Unit)? = null
+    ) {
+        if (editable.isEmpty()) return
+        val hasCandidateChar = containsPossibleEmojiChar(editable)
+        if (!hasCandidateChar) {
+            val existing = editable.getSpans(0, editable.length, CenteredEmojiSpan::class.java)
+            for (sp in existing) editable.removeSpan(sp)
+            return
+        }
+        ensureCustomEmojisScanned(ctx)
+        if (emojiMatchersByFirstChar.isEmpty()) return
+
+        val raw = editable.toString()
+        val desired = scanEmojiMatchesFast(raw)
+
+        val existing = editable.getSpans(0, editable.length, CenteredEmojiSpan::class.java)
+        val keptKeys = HashSet<String>()
+        for (sp in existing) {
+            val s = editable.getSpanStart(sp)
+            val e = editable.getSpanEnd(sp)
+            val exactMatch = desired.any { it.first == s && it.second == e && it.third == sp.assetKey }
+            if (exactMatch) {
+                keptKeys.add("$s:$e:${sp.assetKey}")
+            } else {
+                editable.removeSpan(sp)
+            }
+        }
+
+        val missingPaths = ArrayList<String>()
+        for ((idx, endIdx, assetPath) in desired) {
+            if (keptKeys.contains("$idx:$endIdx:$assetPath")) continue
+            val bmp = customEmojiBitmapCache.get(assetPath)
+            if (bmp != null) {
+                val bd = BitmapDrawable(ctx.resources, bmp).apply {
+                    setBounds(0, 0, emojiPx, emojiPx)
+                }
+                editable.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else if (onAsyncDecoded != null) {
+                missingPaths.add(assetPath)
+            } else {
+                val loaded = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
+                val bd = BitmapDrawable(ctx.resources, loaded).apply { setBounds(0, 0, emojiPx, emojiPx) }
+                editable.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        if (missingPaths.isNotEmpty() && onAsyncDecoded != null) {
+            val app = ctx.applicationContext
+            ioExec.execute {
+                var loadedAny = false
+                for (p in missingPaths) {
+                    if (loadCustomEmojiBitmap(app, p) != null) loadedAny = true
+                }
+                if (loadedAny) mainHandler.post { onAsyncDecoded() }
+            }
+        }
+    }
+
+    internal val CHAT_URL_RX = Regex("""https?://\S+|www\.\S+""", RegexOption.IGNORE_CASE)
+
+    internal fun extractFirstUrlFromText(raw: String): String? {
+        val hit = CHAT_URL_RX.find(raw)?.value?.trimEnd('.', ',', ')', ']', '!', '?') ?: return null
+        return if (hit.startsWith("http", ignoreCase = true)) hit else "https://$hit"
+    }
+
+    internal val MD_BOLD2_RX = Regex("""\*\*([^\s*](?:.*?[^\s*])?)\*\*""")
+    internal val MD_BOLD1_RX = Regex("""(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)""")
+    internal val MD_ITALIC_RX = Regex("""(?<!\w)_([^\s_](?:[^_\n]*?[^\s_])?)_(?!\w)""")
+    internal val MD_STRIKE_RX = Regex("""~~?([^\s~](?:[^~\n]*?[^\s~])?)~~?""")
+    internal val MD_CODE_RX = Regex("""`([^`\n]+)`""")
+
+    internal fun hasRichBlockSyntaxFast(raw: String): Boolean {
+        if (raw.length < 4) return false
+        return raw.contains("```") ||
+            raw.contains("$$") ||
+            raw.contains("\\[") ||
+            raw.contains("\\boxed{") ||
+            (raw.contains("|") && raw.contains("---"))
+    }
+
+    internal class ChatRoundedPillSpan(
+        internal val bgColor: Int,
+        internal val borderColor: Int,
+        internal val textColor: Int,
+        internal val density: Float
+    ) : android.text.style.ReplacementSpan() {
+        private val padH = 8.5f * density
+        private val padV = 2.4f * density
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = bgColor }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.1f * density; color = borderColor }
+
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            val prevS = paint.textSize; val prevB = paint.isFakeBoldText
+            paint.textSize = prevS * 0.86f; paint.isFakeBoldText = true
+            val w = paint.measureText(text, start, end) + padH * 2f + 4f * density
+            if (fm != null) {
+                val extra = (padV + 1.5f * density).toInt()
+                val pfm = paint.fontMetricsInt
+                fm.ascent = minOf(fm.ascent, pfm.ascent - extra)
+                fm.top = minOf(fm.top, pfm.top - extra)
+                fm.descent = maxOf(fm.descent, pfm.descent + extra)
+                fm.bottom = maxOf(fm.bottom, pfm.bottom + extra)
+            }
+            paint.textSize = prevS; paint.isFakeBoldText = prevB
+            return w.toInt()
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            val prevC = paint.color; val prevS = paint.textSize; val prevB = paint.isFakeBoldText
+            paint.textSize = prevS * 0.86f; paint.isFakeBoldText = true
+            val tw = paint.measureText(text, start, end)
+            val fm = paint.fontMetrics
+            val rectTop = y + fm.ascent - padV
+            val rectBot = y + fm.descent + padV
+            val rect = RectF(x + 2f * density, rectTop, x + 2f * density + tw + padH * 2f, rectBot)
+            val pillRad = rect.height() / 2f
+            canvas.drawRoundRect(rect, pillRad, pillRad, bgPaint)
+            canvas.drawRoundRect(rect, pillRad, pillRad, rimPaint)
+            paint.color = textColor
+            val textY = rect.centerY() - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(text, start, end, rect.left + padH, textY, paint)
+            paint.color = prevC; paint.textSize = prevS; paint.isFakeBoldText = prevB
+        }
+    }
+
+    internal class ChatQuoteFlashSpan(
+        internal val bgColor: Int,
+        internal val borderColor: Int,
+        internal val textColor: Int,
+        internal val density: Float
+    ) : android.text.style.ReplacementSpan() {
+        private val padH = 4f * density
+        private val padV = 1.5f * density
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = bgColor }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * density; color = borderColor }
+
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            return (paint.measureText(text, start, end) + padH * 2f).toInt()
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            val prevC = paint.color
+            val tw = paint.measureText(text, start, end)
+            val fm = paint.fontMetrics
+            val rect = RectF(x, y + fm.ascent - padV, x + tw + padH * 2f, y + fm.descent + padV)
+            val r = 6f * density
+            canvas.drawRoundRect(rect, r, r, bgPaint)
+            canvas.drawRoundRect(rect, r, r, rimPaint)
+            paint.color = textColor
+            canvas.drawText(text, start, end, x + padH, y.toFloat(), paint)
+            paint.color = prevC
+        }
+    }
+
+    internal val MD_LINK_RX = Regex("""\[([^\]\n]+)\]\((https?://[^\s)]+|www\.[^\s)]+)\)""", RegexOption.IGNORE_CASE)
+
+    internal fun hasInlineRichMathOrPillFast(raw: String): Boolean {
+        if (raw.length < 3) return false
+        return raw.contains("$") || raw.contains("\\") || raw.contains("[[") ||
+            raw.contains("](") ||
+            raw.startsWith("#") || raw.contains("\n#") ||
+            raw.startsWith("> ") || raw.contains("\n> ") ||
+            raw.contains("\n---") || raw == "---"
+    }
+
+    internal fun convertFriendChatLatexSafe(raw: String): String {
+        if (!raw.contains("\\") && !raw.contains("$") && !raw.contains("^") && !raw.contains("_")) return raw
+        // Protect URLs and inline code spans so underscores/slashes inside links or code are NEVER altered!
+        val stash = ArrayList<String>()
+        var protectedStr = Regex("""`([^`\n]+)`|https?://\S+|www\.\S+""", RegexOption.IGNORE_CASE).replace(raw) { m ->
+            val key = "\uE010STASH${stash.size}\uE011"
+            stash.add(m.value)
+            key
+        }
+        protectedStr = NovaAiAssistant.convertLatexSymbolsToUnicode(protectedStr)
+        stash.forEachIndexed { idx, orig ->
+            protectedStr = protectedStr.replace("\uE010STASH${idx}\uE011", orig)
+        }
+        return protectedStr
+    }
+
+    internal fun buildRichChatTextWithCustomEmojis(
+        ctx: Context,
+        raw: String,
+        emojiPx: Int,
+        mentionColor: Int,
+        liftPx: Int = 0,
+        searchHighlightQuery: String = "",
+        onDarkBg: Boolean = true
+    ): CharSequence {
+        val hasMention = raw.contains('@')
+        val hasUrl = raw.contains("http", ignoreCase = true) || raw.contains("www.", ignoreCase = true)
+        val hasEmoji = containsPossibleEmojiChar(raw)
+        val hasMd = raw.contains('*') || raw.contains('_') || raw.contains('~') || raw.contains('`')
+        val hasRich = hasInlineRichMathOrPillFast(raw)
+        val hasSearch = searchHighlightQuery.isNotBlank()
+        if (!hasMention && !hasUrl && !hasEmoji && !hasMd && !hasRich && !hasSearch) return "$raw\u200A"
+
+        // Stash inline `code` spans FIRST so `[[green:Done]]`, `**bold**`, `# Heading`, `---` inside backticks stay literal!
+        val inlineCodeStash = ArrayList<String>()
+        val stashedInput = if (raw.contains('`')) {
+            MD_CODE_RX.replace(raw) { m ->
+                val tok = "\uE020C${inlineCodeStash.size}\uE021"
+                inlineCodeStash.add(m.groupValues[1])
+                tok
+            }
+        } else raw
+
+        val preText = if (hasRich) convertFriendChatLatexSafe(stashedInput) else stashedInput
+        val ssb = SpannableStringBuilder(preText)
+        val dNow = ctx.resources.displayMetrics.density
+
+        // Headings (#, ##, ###), blockquotes (> ), bullets (- ), dividers (---)
+        if (hasRich) {
+            val lineStartOffsets = ArrayList<Pair<Int, Int>>()
+            var pos = 0
+            val strNow = ssb.toString()
+            while (pos <= strNow.length) {
+                val nl = strNow.indexOf('\n', pos)
+                val end = if (nl < 0) strNow.length else nl
+                lineStartOffsets.add(pos to end)
+                if (nl < 0) break
+                pos = nl + 1
+            }
+            for ((ls, le) in lineStartOffsets.reversed()) {
+                val seg = ssb.substring(ls, le)
+                val tr = seg.trim()
+                when {
+                    tr.startsWith("# ") -> {
+                        val hTxt = tr.substring(2).trim()
+                        ssb.replace(ls, le, hTxt)
+                        ssb.setSpan(StyleSpan(Typeface.BOLD), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        ssb.setSpan(android.text.style.RelativeSizeSpan(1.42f), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    tr.startsWith("## ") -> {
+                        val hTxt = tr.substring(3).trim()
+                        ssb.replace(ls, le, hTxt)
+                        ssb.setSpan(StyleSpan(Typeface.BOLD), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        ssb.setSpan(android.text.style.RelativeSizeSpan(1.22f), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    tr.startsWith("### ") -> {
+                        val hTxt = tr.substring(4).trim()
+                        ssb.replace(ls, le, hTxt)
+                        ssb.setSpan(StyleSpan(Typeface.BOLD), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        ssb.setSpan(android.text.style.RelativeSizeSpan(1.08f), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    tr == "---" || tr == "***" -> {
+                        val div = "──────────────"
+                        ssb.replace(ls, le, div)
+                        ssb.setSpan(ForegroundColorSpan(Color.argb(120, 148, 163, 184)), ls, ls + div.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    tr.startsWith("> ") -> {
+                        val qTxt = "▎ " + tr.substring(2)
+                        ssb.replace(ls, le, qTxt)
+                        ssb.setSpan(StyleSpan(Typeface.ITALIC), ls, ls + qTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    tr.startsWith("- ") -> {
+                        val bTxt = "• " + tr.substring(2)
+                        ssb.replace(ls, le, bTxt)
+                    }
+                }
+            }
+
+            // Unescape markdown punctuation like 2\. -> 2.
+            val escHits = Regex("""\\([.#*_\-])""").findAll(ssb.toString()).toList().reversed()
+            for (em in escHits) {
+                ssb.replace(em.range.first, em.range.last + 1, em.groupValues[1])
+            }
+
+            // Telegram-style Markdown Links: [Label](https://...)
+            val linkHits = MD_LINK_RX.findAll(ssb.toString()).toList().reversed()
+            for (lm in linkHits) {
+                val s = lm.range.first; val e = lm.range.last + 1
+                val label = lm.groupValues[1].trim()
+                val rawUrl = lm.groupValues[2].trim()
+                val fullUrl = if (rawUrl.startsWith("http", ignoreCase = true)) rawUrl else "https://$rawUrl"
+                ssb.replace(s, e, label)
+                ssb.setSpan(object : android.text.style.ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        try {
+                            widget.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fullUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            })
+                        } catch (_: Throwable) {}
+                    }
+                    override fun updateDrawState(ds: android.text.TextPaint) {
+                        ds.color = mentionColor
+                        ds.isUnderlineText = true
+                        ds.isFakeBoldText = true
+                    }
+                }, s, s + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+
+            // Boxed formulas ⟪ ... ⟫ (rounded golden pill!)
+            val boxHits = Regex("""⟪([^⟫]+)⟫""").findAll(ssb.toString()).toList().reversed()
+            for (bm in boxHits) {
+                val s = bm.range.first; val e = bm.range.last + 1
+                val inner = bm.groupValues[1].trim()
+                ssb.replace(s, e, inner)
+                val (bBg, bRim, bFg) = if (onDarkBg) {
+                    Triple(Color.parseColor("#44FACC15"), Color.parseColor("#AAFEF08A"), Color.parseColor("#FEF9C3"))
+                } else {
+                    Triple(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), Color.parseColor("#92400E"))
+                }
+                ssb.setSpan(ChatRoundedPillSpan(bBg, bRim, bFg, dNow), s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+
+            // Inline rounded colored pills [[tone:Label]] (GOL / Capsule-shaped, crisp on BOTH dark/blue AND white bubbles!)
+            val pillHits = Regex("""\[\[([a-zA-Z]+):([^\]]+)\]\]""").findAll(ssb.toString()).toList().reversed()
+            for (pm in pillHits) {
+                val s = pm.range.first; val e = pm.range.last + 1
+                val tone = pm.groupValues[1].lowercase(Locale.ENGLISH)
+                val lbl = pm.groupValues[2].trim()
+                val (pBg, pRim, pFg) = if (onDarkBg) {
+                    when (tone) {
+                        "green", "success", "done" -> Triple(Color.parseColor("#4D10B981"), Color.parseColor("#CC34D399"), Color.parseColor("#ECFDF5"))
+                        "red", "danger", "error" -> Triple(Color.parseColor("#52EF4444"), Color.parseColor("#CCF87171"), Color.parseColor("#FEF2F2"))
+                        "gold", "amber", "warn", "pending" -> Triple(Color.parseColor("#52F59E0B"), Color.parseColor("#CCFBBF24"), Color.parseColor("#FFFBEB"))
+                        "purple", "violet" -> Triple(Color.parseColor("#52A855F7"), Color.parseColor("#CCC084FC"), Color.parseColor("#FAF5FF"))
+                        else -> Triple(Color.parseColor("#4D38BDF8"), Color.parseColor("#CC7DD3FC"), Color.parseColor("#F0F9FF"))
+                    }
+                } else {
+                    when (tone) {
+                        "green", "success", "done" -> Triple(Color.parseColor("#DCFCE7"), Color.parseColor("#4ADE80"), Color.parseColor("#15803D"))
+                        "red", "danger", "error" -> Triple(Color.parseColor("#FEE2E2"), Color.parseColor("#F87171"), Color.parseColor("#B91C1C"))
+                        "gold", "amber", "warn", "pending" -> Triple(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), Color.parseColor("#B45309"))
+                        "purple", "violet" -> Triple(Color.parseColor("#F3E8FF"), Color.parseColor("#C084FC"), Color.parseColor("#7E22CE"))
+                        else -> Triple(Color.parseColor("#E0F2FE"), Color.parseColor("#38BDF8"), Color.parseColor("#0369A1"))
+                    }
+                }
+                ssb.replace(s, e, lbl)
+                ssb.setSpan(ChatRoundedPillSpan(pBg, pRim, pFg, dNow), s, s + lbl.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+
+            // Inline math $...$ (currency-safe: skips $50 / $10.50!)
+            val mathHits = Regex("""(?<!\$)\$([^$\n]+)\$(?!\$)""").findAll(ssb.toString()).toList().reversed()
+            for (mm in mathHits) {
+                val cand = mm.groupValues[1]
+                val isCurr = cand.isEmpty() || cand.first().isWhitespace() || cand.last().isWhitespace() ||
+                    (!cand.any { it in "=+-*/^_\\→⇌αβγθλμπσΩΔ√" } && Regex("""^\d[\d,.]*$""").matches(cand))
+                if (!isCurr) {
+                    val s = mm.range.first; val e = mm.range.last + 1
+                    val inner = cand.trim()
+                    ssb.replace(s, e, inner)
+                    ssb.setSpan(StyleSpan(Typeface.BOLD), s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(TypefaceSpan("monospace"), s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+
+        if (hasMd) {
+            fun applyMd(rx: Regex, spanMaker: () -> Any) {
+                val hits = rx.findAll(ssb.toString()).toList().reversed()
+                for (m in hits) {
+                    val s = m.range.first; val e = m.range.last + 1
+                    val inner = m.groupValues[1]
+                    ssb.replace(s, e, inner)
+                    ssb.setSpan(spanMaker(), s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+            applyMd(MD_BOLD2_RX) { StyleSpan(Typeface.BOLD) }
+            applyMd(MD_BOLD1_RX) { StyleSpan(Typeface.BOLD) }
+            applyMd(MD_ITALIC_RX) { StyleSpan(Typeface.ITALIC) }
+            applyMd(MD_STRIKE_RX) { StrikethroughSpan() }
+        }
+
+        // Restore stashed inline `code` spans as clean monospace chips (untouched by markdown/pills/headings!)
+        if (inlineCodeStash.isNotEmpty()) {
+            val codeBg = if (onDarkBg) Color.parseColor("#30000000") else Color.parseColor("#E2E8F0")
+            for (ci in inlineCodeStash.indices.reversed()) {
+                val tok = "\uE020C${ci}\uE021"
+                val curStr = ssb.toString()
+                val idx = curStr.indexOf(tok)
+                if (idx >= 0) {
+                    val valTxt = " ${inlineCodeStash[ci]} "
+                    ssb.replace(idx, idx + tok.length, valTxt)
+                    ssb.setSpan(BackgroundColorSpan(codeBg), idx, idx + valTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(TypefaceSpan("monospace"), idx, idx + valTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+        val cleanText = ssb.toString()
+        if (hasMention) {
+            for (m in NOVA_AI_MENTION_RX.findAll(cleanText)) {
+                ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                ssb.setSpan(StyleSpan(Typeface.BOLD), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        if (hasUrl) {
+            for (m in CHAT_URL_RX.findAll(cleanText)) {
+                ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                ssb.setSpan(android.text.style.UnderlineSpan(), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        if (hasSearch) {
+            val lowClean = cleanText.lowercase(Locale.ENGLISH)
+            val lowQ = searchHighlightQuery.lowercase(Locale.ENGLISH)
+            var idx = lowClean.indexOf(lowQ)
+            while (idx >= 0) {
+                ssb.setSpan(BackgroundColorSpan(Color.parseColor("#CCFEF08A")), idx, idx + lowQ.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                ssb.setSpan(ForegroundColorSpan(Color.parseColor("#0F172A")), idx, idx + lowQ.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                idx = lowClean.indexOf(lowQ, idx + lowQ.length)
+            }
+        }
+        if (hasEmoji) {
+            ensureCustomEmojisScanned(ctx)
+            val matches = scanEmojiMatchesFast(cleanText)
+            for ((idx, endIdx, assetPath) in matches) {
+                val bmp = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
+                val bd = BitmapDrawable(ctx.resources, bmp).apply {
+                    setBounds(0, 0, emojiPx, emojiPx)
+                }
+                ssb.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        ssb.append("\u200A")
+        return ssb
+    }
+
+    /**
+     * Redesigned Dual-Theme Chat Canvas:
+     * - Aero Frost Light Mode: Clean ivory-sky mist with subtle ambient radial glow (zero noisy dots!)
+     * - Obsidian Midnight Dark Mode: Deep velvet obsidian with soft ambient sapphire glow
+     */
+    internal class ChatWallpaperView(ctx: Context, var lightMode: Boolean) : View(ctx) {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glowTopPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glowBotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var cachedW = 0
+        private var cachedH = 0
+        private var cachedLight = !lightMode
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            if (width != cachedW || height != cachedH || cachedLight != lightMode) {
+                cachedW = width; cachedH = height; cachedLight = lightMode
+                if (lightMode) {
+                    bgPaint.shader = LinearGradient(
+                        0f, 0f, w * 0.4f, h,
+                        intArrayOf(Color.parseColor("#F5F8FD"), Color.parseColor("#ECF2FA"), Color.parseColor("#F3F6FC")),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    glowTopPaint.shader = RadialGradient(
+                        w * 0.85f, h * 0.12f, w * 0.72f,
+                        intArrayOf(Color.parseColor("#283B82F6"), Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    glowBotPaint.shader = RadialGradient(
+                        w * 0.14f, h * 0.82f, w * 0.65f,
+                        intArrayOf(Color.parseColor("#206366F1"), Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                } else {
+                    bgPaint.shader = LinearGradient(
+                        0f, 0f, w * 0.35f, h,
+                        intArrayOf(Color.parseColor("#070A10"), Color.parseColor("#0C111C"), Color.parseColor("#080B12")),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    glowTopPaint.shader = RadialGradient(
+                        w * 0.82f, h * 0.14f, w * 0.72f,
+                        intArrayOf(Color.parseColor("#243B82F6"), Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    glowBotPaint.shader = RadialGradient(
+                        w * 0.16f, h * 0.86f, w * 0.62f,
+                        intArrayOf(Color.parseColor("#1D6366F1"), Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+            }
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+            canvas.drawRect(0f, 0f, w, h, glowTopPaint)
+            canvas.drawRect(0f, 0f, w, h, glowBotPaint)
+        }
+    }
+
+    // ================= PHASE 3: DRAFTS, PINNED MESSAGES (SYNCED) & FORWARDING =================
+
+    fun getChatDraftFor(ctx: Context, friendUid: String): String {
+        val key = scopedChatKey(ctx, friendUid)
+        return chatPrefs(ctx).getString("draft_$key", "").orEmpty()
+    }
+
+    fun setChatDraftFor(ctx: Context, friendUid: String, draft: String) {
+        val key = scopedChatKey(ctx, friendUid)
+        val clean = draft.trim()
+        val prefs = chatPrefs(ctx)
+        val prev = prefs.getString("draft_$key", "").orEmpty()
+        if (prev == clean) return
+        val ed = prefs.edit()
+        if (clean.isEmpty()) ed.remove("draft_$key") else ed.putString("draft_$key", clean)
+        ed.apply()
+        friendZonePendingRefresh = true
+    }
+
+    fun getPinnedMessageIdFor(ctx: Context, friendUid: String): String {
+        val myUid = resolveMyUid(ctx)
+        val ck = canonicalChatKey(myUid, friendUid)
+        return chatPrefs(ctx).getString("pin_$ck", "").orEmpty()
+    }
+
+    internal fun setPinnedMessageIdLocal(ctx: Context, myUid: String, friendUid: String, msgId: String) {
+        val ck = canonicalChatKey(myUid, friendUid)
+        val ed = chatPrefs(ctx).edit()
+        if (msgId.isBlank()) ed.remove("pin_$ck") else ed.putString("pin_$ck", msgId.trim())
+        ed.apply()
+    }
+
+    internal fun pinOrUnpinChatMessage(ctx: Context, friendUid: String, msgId: String, previewSnippet: String) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friendUid)
+        val cleanId = msgId.trim()
+        val cleanPrev = previewSnippet.replace('\n', ' ').trim().take(72)
+        setPinnedMessageIdLocal(app, myUid, friendUid, cleanId)
+
+        val now = System.currentTimeMillis()
+        val sysId = "sys_pin_${now}_${(10..99).random()}"
+        val sysText = if (cleanId.isNotBlank()) {
+            if (cleanPrev.isNotBlank()) "You pinned: \"${cleanPrev.take(42)}\"" else "You pinned a message"
+        } else {
+            "You unpinned the message"
+        }
+        val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        curList.add(
+            DirectChatMessage(
+                id = sysId,
+                senderUid = "__system__",
+                text = sysText,
+                tsMs = now,
+                sentToCloud = true,
+                isSystemMsg = true
+            )
+        )
+        saveLocalMessagesWith(app, fKey, curList)
+        notifyChatUpdated(fKey)
+        mainHandler.post {
+            for (pl in chatPinListeners) {
+                try { pl.invoke(fKey, cleanId) } catch (_: Throwable) {}
+            }
+        }
+        ioExec.execute {
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "pin_${now}_${(100..999).random()}",
+                payload = hashMapOf(
+                    "type" to "CHAT_PIN",
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "msgId" to cleanId,
+                    "preview" to cleanPrev,
+                    "tsMs" to now
+                )
+            )
+        }
+    }
+
+    internal fun forwardMessagesToFriends(
+        ctx: Context,
+        targetFriends: List<FriendProfile>,
+        msgs: List<DirectChatMessage>
+    ): Int {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val forwardable = msgs.filter { !it.isSystemMsg && !it.isViewOnce }
+        if (targetFriends.isEmpty() || forwardable.isEmpty()) return 0
+        var totalSent = 0
+
+        for (target in targetFriends) {
+            val tKey = safeKey(target.uid)
+            forwardable.forEachIndexed { idx, srcMsg ->
+                totalSent++
+                val now = System.currentTimeMillis() + idx * 12L
+                when {
+                    srcMsg.mediaType.isBlank() -> {
+                        val trk = if (srcMsg.songTitle.isNotBlank()) {
+                            NovaTrack(
+                                id = srcMsg.songId.ifBlank { "fwd_$now" },
+                                title = srcMsg.songTitle,
+                                artist = srcMsg.songArtist,
+                                streamUrl = srcMsg.songStreamUrl,
+                                artworkUrl = srcMsg.songArtUrl.takeIf { it.isNotBlank() },
+                                isLocal = false
+                            )
+                        } else null
+                        sendDirectMessageToFriend(
+                            ctx = app,
+                            friend = target,
+                            text = srcMsg.text,
+                            song = trk,
+                            roomInviteCode = srcMsg.roomInviteCode,
+                            roomInviteName = srcMsg.roomInviteName,
+                            isForwarded = true
+                        )
+                    }
+                    else -> {
+                        val newId = "fwd_${now}_${(100..999).random()}"
+                        val localF = srcMsg.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                        val cloned = srcMsg.copy(
+                            id = newId,
+                            senderUid = myUid,
+                            tsMs = now,
+                            editedAtMs = 0L,
+                            deliveredAtMs = 0L,
+                            readAtMs = 0L,
+                            sentToCloud = false,
+                            reactionsJson = "{}",
+                            replyToId = "",
+                            replyToSender = "",
+                            replyToPreview = "",
+                            replyIsQuote = false,
+                            isForwarded = true,
+                            isViewOnce = false,
+                            viewOnceOpenedAtMs = 0L
+                        )
+                        appendLocalMessageFast(app, tKey, cloned)
+                        notifyChatUpdated(tKey)
+
+                        mediaIoExec.execute {
+                            try {
+                                var finalUrl = cloned.mediaUrl
+                                var finalPubId = cloned.mediaPublicId
+                                var finalResType = cloned.mediaResourceType.ifBlank {
+                                    when (cloned.mediaType) {
+                                        "IMAGE" -> "image"
+                                        "VIDEO", "VOICE" -> "video"
+                                        else -> "raw"
+                                    }
+                                }
+                                // Re-upload local file if cloud URL is missing or empty
+                                if (cloned.mediaType != "ALBUM" && !finalUrl.startsWith("http") && localF != null) {
+                                    val uploaded = uploadFileToCloudinaryStreaming(localF, finalResType, cloned.mediaMime.ifBlank { "application/octet-stream" }) { pct ->
+                                        dispatchMediaProgressInPlace(newId, pct, formatMediaSizeShort(localF.length()))
+                                    }
+                                    mediaTransferProgress.remove(newId)
+                                    mediaTransferLabel.remove(newId)
+                                    if (uploaded != null) {
+                                        finalUrl = uploaded.first
+                                        finalPubId = uploaded.second
+                                        finalResType = uploaded.third
+                                    }
+                                }
+                                val curList = getLocalMessagesWith(app, tKey).toMutableList()
+                                val cIdx = curList.indexOfFirst { it.id == newId }
+                                if (cIdx >= 0) {
+                                    curList[cIdx] = curList[cIdx].copy(
+                                        mediaUrl = finalUrl,
+                                        mediaPublicId = finalPubId,
+                                        mediaResourceType = finalResType,
+                                        sentToCloud = true
+                                    )
+                                    saveLocalMessagesWith(app, tKey, curList)
+                                    notifyChatUpdated(tKey)
+                                }
+                                val payload = hashMapOf<String, Any>(
+                                    "type" to "MSG",
+                                    "msgId" to newId,
+                                    "fromUid" to myUid,
+                                    "fromName" to myName,
+                                    "text" to cloned.text,
+                                    "tsMs" to now,
+                                    "mediaType" to cloned.mediaType,
+                                    "mediaUrl" to finalUrl,
+                                    "mediaFileName" to cloned.mediaFileName,
+                                    "mediaSizeBytes" to cloned.mediaSizeBytes,
+                                    "mediaMime" to cloned.mediaMime,
+                                    "mediaPublicId" to finalPubId,
+                                    "mediaResourceType" to finalResType,
+                                    "albumItemsJson" to cloned.albumItemsJson,
+                                    "voiceDurationMs" to cloned.voiceDurationMs,
+                                    "voiceWaveform" to cloned.voiceWaveform,
+                                    "isForwarded" to true
+                                )
+                                pushEphemeralBridgePacket(target.uid, newId, payload) { ok, _ ->
+                                    if (ok) {
+                                        val pLbl = when (cloned.mediaType) {
+                                            "VOICE" -> "Forwarded a voice message"
+                                            "IMAGE" -> cloned.text.ifBlank { "Forwarded a photo" }
+                                            "VIDEO" -> cloned.text.ifBlank { "Forwarded a video" }
+                                            "ALBUM" -> cloned.text.ifBlank { "Forwarded an album" }
+                                            "PDF" -> "Forwarded PDF: ${cloned.mediaFileName.ifBlank { "Document" }}"
+                                            else -> cloned.text.ifBlank { "Forwarded a file" }
+                                        }
+                                        triggerVercelChatPushAsync(app, target, newId, pLbl, null, now, isAiReply = false)
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                                mediaTransferProgress.remove(newId)
+                                mediaTransferLabel.remove(newId)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return totalSent
+    }
+
+    // ================= PHASE 4A: VOICE MESSAGES + LIVE WAVEFORM RECORDER & PLAYER =================
+
+    internal fun formatVoiceDurationShort(ms: Long): String {
+        val totalSec = ((ms.coerceAtLeast(0L) + 500L) / 1000L).toInt()
+        val mins = totalSec / 60
+        val secs = totalSec % 60
+        return String.format(Locale.ENGLISH, "%d:%02d", mins, secs)
+    }
+
+    internal fun parseWaveformBars(csv: String, seed: String, barCount: Int = 32): IntArray {
+        val raw = csv.split(",").mapNotNull { it.trim().toIntOrNull()?.coerceIn(10, 100) }
+        if (raw.size >= 4) {
+            return IntArray(barCount) { idx ->
+                val srcPos = (idx.toFloat() / (barCount - 1).coerceAtLeast(1)) * (raw.size - 1)
+                raw[srcPos.toInt().coerceIn(0, raw.lastIndex)]
+            }
+        }
+        val rnd = Random(seed.hashCode().toLong())
+        return IntArray(barCount) { i ->
+            val env = kotlin.math.sin((i.toDouble() / barCount) * Math.PI).toFloat()
+            (18 + (env * 46f).toInt() + rnd.nextInt(32)).coerceIn(14, 96)
+        }
+    }
+
+    internal class ChatVoiceRecorder(private val ctx: Context) {
+        private var recorder: MediaRecorder? = null
+        private var outFile: java.io.File? = null
+        private var startMs: Long = 0L
+        private val rawSamples = ArrayList<Int>(160)
+        @Volatile var isRecording: Boolean = false
+            private set
+
+        @Suppress("DEPRECATION")
+        fun start(): Boolean {
+            if (isRecording) return true
+            return try {
+                val dir = getChatMediaDir(ctx)
+                val f = java.io.File(dir, "voice_${System.currentTimeMillis()}_${(100..999).random()}.m4a")
+                val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(ctx) else MediaRecorder()
+                mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+                mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                mr.setAudioEncodingBitRate(64_000)
+                mr.setAudioSamplingRate(32_000)
+                mr.setOutputFile(f.absolutePath)
+                mr.prepare()
+                mr.start()
+                recorder = mr
+                outFile = f
+                startMs = System.currentTimeMillis()
+                rawSamples.clear()
+                isRecording = true
+                true
+            } catch (_: Throwable) {
+                cancel()
+                false
+            }
+        }
+
+        fun sampleAmplitudeNormalized(): Int {
+            if (!isRecording) return 15
+            val amp = try { recorder?.maxAmplitude ?: 0 } catch (_: Throwable) { 0 }
+            val norm = ((kotlin.math.sqrt(amp.toDouble().coerceAtLeast(0.0) / 32767.0) * 100.0).toInt()).coerceIn(12, 100)
+            rawSamples.add(norm)
+            return norm
+        }
+
+        fun getElapsedMs(): Long = if (isRecording) (System.currentTimeMillis() - startMs).coerceAtLeast(0L) else 0L
+
+        fun getRecentSamples(limit: Int = 28): IntArray {
+            if (rawSamples.isEmpty()) return IntArray(limit) { 14 }
+            val slice = if (rawSamples.size > limit) rawSamples.takeLast(limit) else rawSamples
+            val out = IntArray(limit) { 14 }
+            val offset = limit - slice.size
+            for (i in slice.indices) out[offset + i] = slice[i]
+            return out
+        }
+
+        fun cancel() {
+            isRecording = false
+            try { recorder?.stop() } catch (_: Throwable) {}
+            try { recorder?.reset() } catch (_: Throwable) {}
+            try { recorder?.release() } catch (_: Throwable) {}
+            recorder = null
+            try { outFile?.delete() } catch (_: Throwable) {}
+            outFile = null
+            rawSamples.clear()
+        }
+
+        fun stopAndFinish(): Triple<java.io.File, Long, String>? {
+            if (!isRecording) return null
+            val dur = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+            isRecording = false
+            val f = outFile
+            try { recorder?.stop() } catch (_: Throwable) {}
+            try { recorder?.reset() } catch (_: Throwable) {}
+            try { recorder?.release() } catch (_: Throwable) {}
+            recorder = null
+            outFile = null
+            if (f == null || !f.exists() || f.length() < 600L || dur < 450L) {
+                try { f?.delete() } catch (_: Throwable) {}
+                rawSamples.clear()
+                return null
+            }
+            val barCount = 32
+            val waveCsv = if (rawSamples.isEmpty()) {
+                IntArray(barCount) { (25..75).random() }.joinToString(",")
+            } else {
+                IntArray(barCount) { idx ->
+                    val startI = (idx * rawSamples.size) / barCount
+                    val endI = (((idx + 1) * rawSamples.size) / barCount).coerceAtLeast(startI + 1).coerceAtMost(rawSamples.size)
+                    var sum = 0
+                    for (k in startI until endI) sum += rawSamples[k]
+                    (sum / (endI - startI).coerceAtLeast(1)).coerceIn(12, 100)
+                }.joinToString(",")
+            }
+            rawSamples.clear()
+            return Triple(f, dur, waveCsv)
+        }
+    }
+
+    internal fun uploadAndSendVoiceNoteToFriend(
+        activity: Activity,
+        friend: FriendProfile,
+        audioFile: java.io.File,
+        durationMs: Long,
+        waveformCsv: String,
+        replyToId: String = "",
+        replyToSender: String = "",
+        replyToPreview: String = "",
+        replyIsQuote: Boolean = false
+    ) {
+        val app = activity.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friend.uid)
+        val now = System.currentTimeMillis()
+        val msgId = "voc_${now}_${(100..999).random()}"
+        val fSize = audioFile.length().coerceAtLeast(0L)
+
+        val placeholder = DirectChatMessage(
+            id = msgId,
+            senderUid = myUid,
+            text = "",
+            tsMs = now,
+            sentToCloud = false,
+            replyToId = replyToId,
+            replyToSender = replyToSender,
+            replyToPreview = replyToPreview,
+            replyIsQuote = replyIsQuote,
+            mediaType = "VOICE",
+            mediaLocalPath = audioFile.absolutePath,
+            mediaFileName = audioFile.name,
+            mediaSizeBytes = fSize,
+            mediaMime = "audio/mp4",
+            mediaResourceType = "video",
+            voiceDurationMs = durationMs,
+            voiceWaveform = waveformCsv
+        )
+        mediaTransferProgress[msgId] = 1
+        mediaTransferLabel[msgId] = formatVoiceDurationShort(durationMs)
+        mediaTransferErrors.remove(msgId)
+        appendLocalMessageFast(app, fKey, placeholder)
+        notifyChatUpdated(fKey)
+
+        mediaIoExec.execute {
+            try {
+                touchMyPresenceNow(app)
+                val uploaded = uploadFileToCloudinaryStreaming(audioFile, "video", "audio/mp4") { pct ->
+                    dispatchMediaProgressInPlace(msgId, pct, formatVoiceDurationShort(durationMs))
+                } ?: throw RuntimeException("Voice upload failed")
+
+                val (secureUrl, pubId, finalResType) = uploaded
+                mediaTransferProgress.remove(msgId)
+                mediaTransferLabel.remove(msgId)
+
+                val curDone = getLocalMessagesWith(app, fKey).toMutableList()
+                val dIdx = curDone.indexOfFirst { it.id == msgId }
+                if (dIdx >= 0) {
+                    curDone[dIdx] = curDone[dIdx].copy(
+                        mediaUrl = secureUrl,
+                        mediaPublicId = pubId,
+                        mediaResourceType = finalResType,
+                        sentToCloud = true
+                    )
+                    saveLocalMessagesWith(app, fKey, curDone)
+                    notifyChatUpdated(fKey)
+                }
+
+                val payload = hashMapOf<String, Any>(
+                    "type" to "MSG",
+                    "msgId" to msgId,
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "text" to "",
+                    "tsMs" to now,
+                    "replyToId" to replyToId,
+                    "replyToSender" to replyToSender,
+                    "replyToPreview" to replyToPreview,
+                    "replyIsQuote" to replyIsQuote,
+                    "mediaType" to "VOICE",
+                    "mediaUrl" to secureUrl,
+                    "mediaFileName" to audioFile.name,
+                    "mediaSizeBytes" to fSize,
+                    "mediaMime" to "audio/mp4",
+                    "mediaPublicId" to pubId,
+                    "mediaResourceType" to finalResType,
+                    "voiceDurationMs" to durationMs,
+                    "voiceWaveform" to waveformCsv
+                )
+                pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                    if (ok) {
+                        triggerVercelChatPushAsync(app, friend, msgId, "Voice message (${formatVoiceDurationShort(durationMs)})", null, now, isAiReply = false)
+                    } else {
+                        mainHandler.post { Toast.makeText(app, "Voice send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            } catch (e: Throwable) {
+                mediaTransferProgress.remove(msgId)
+                mediaTransferLabel.remove(msgId)
+                mediaTransferErrors[msgId] = e.message ?: "Upload failed"
+                notifyChatUpdated(fKey)
+                mainHandler.post { Toast.makeText(app, "Voice upload failed: ${e.message ?: "Error"}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    @Volatile private var activeVoicePlayer: MediaPlayer? = null
+    @Volatile internal var activeVoiceMsgId: String = ""
+    @Volatile internal var activeVoicePlaying: Boolean = false
+    @Volatile internal var activeVoicePosMs: Int = 0
+    @Volatile internal var activeVoiceDurMs: Int = 0
+    @Volatile internal var activeVoiceSpeed: Float = 1.0f
+
+    private val voiceTickRunnable = object : Runnable {
+        override fun run() {
+            val mp = activeVoicePlayer ?: return
+            if (!activeVoicePlaying) return
+            try {
+                if (mp.isPlaying) {
+                    activeVoicePosMs = mp.currentPosition
+                    activeVoiceDurMs = mp.duration.coerceAtLeast(activeVoiceDurMs)
+                    broadcastVoicePlaybackState()
+                    mainHandler.postDelayed(this, 60L)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun broadcastVoicePlaybackState() {
+        val mid = activeVoiceMsgId
+        val playing = activeVoicePlaying
+        val pos = activeVoicePosMs
+        val dur = activeVoiceDurMs
+        val spd = activeVoiceSpeed
+        mainHandler.post {
+            for (l in voicePlaybackListeners) {
+                try { l.invoke(mid, playing, pos, dur, spd) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    internal fun stopVoicePlayback() {
+        mainHandler.removeCallbacks(voiceTickRunnable)
+        val prevId = activeVoiceMsgId
+        try { activeVoicePlayer?.stop() } catch (_: Throwable) {}
+        try { activeVoicePlayer?.release() } catch (_: Throwable) {}
+        activeVoicePlayer = null
+        activeVoiceMsgId = ""
+        activeVoicePlaying = false
+        activeVoicePosMs = 0
+        activeVoiceDurMs = 0
+        if (prevId.isNotBlank()) {
+            mainHandler.post {
+                for (l in voicePlaybackListeners) {
+                    try { l.invoke(prevId, false, 0, 0, activeVoiceSpeed) } catch (_: Throwable) {}
+                }
+            }
+        }
+    }
+
+    internal fun cycleVoicePlaybackSpeed(): Float {
+        activeVoiceSpeed = when {
+            activeVoiceSpeed < 1.25f -> 1.5f
+            activeVoiceSpeed < 1.75f -> 2.0f
+            else -> 1.0f
+        }
+        val mp = activeVoicePlayer
+        if (mp != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val wasPlaying = mp.isPlaying
+                mp.playbackParams = mp.playbackParams.setSpeed(activeVoiceSpeed)
+                if (!wasPlaying && mp.isPlaying) mp.pause()
+            } catch (_: Throwable) {}
+        }
+        broadcastVoicePlaybackState()
+        return activeVoiceSpeed
+    }
+
+    internal fun seekVoicePlayback(msgId: String, fraction: Float) {
+        if (activeVoiceMsgId != msgId) return
+        val mp = activeVoicePlayer ?: return
+        val dur = activeVoiceDurMs.coerceAtLeast(1)
+        val targetMs = (dur * fraction.coerceIn(0f, 1f)).toInt()
+        try {
+            mp.seekTo(targetMs)
+            activeVoicePosMs = targetMs
+            broadcastVoicePlaybackState()
+        } catch (_: Throwable) {}
+    }
+
+    internal fun toggleVoicePlayback(activity: Activity, friendUid: String, m: DirectChatMessage) {
+        if (activeVoiceMsgId == m.id && activeVoicePlayer != null) {
+            val mp = activeVoicePlayer!!
+            try {
+                if (mp.isPlaying) {
+                    mp.pause()
+                    activeVoicePlaying = false
+                    mainHandler.removeCallbacks(voiceTickRunnable)
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        try { mp.playbackParams = mp.playbackParams.setSpeed(activeVoiceSpeed) } catch (_: Throwable) {}
+                    }
+                    mp.start()
+                    activeVoicePlaying = true
+                    mainHandler.removeCallbacks(voiceTickRunnable)
+                    mainHandler.post(voiceTickRunnable)
+                }
+                broadcastVoicePlaybackState()
+            } catch (_: Throwable) {
+                stopVoicePlayback()
+            }
+            return
+        }
+
+        fun playLocalVoiceFile(file: java.io.File) {
+            stopVoicePlayback()
+            try {
+                val mp = MediaPlayer()
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                mp.setDataSource(file.absolutePath)
+                mp.prepare()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && activeVoiceSpeed != 1.0f) {
+                    try { mp.playbackParams = mp.playbackParams.setSpeed(activeVoiceSpeed) } catch (_: Throwable) {}
+                }
+                activeVoicePlayer = mp
+                activeVoiceMsgId = m.id
+                activeVoiceDurMs = mp.duration.coerceAtLeast(m.voiceDurationMs.toInt().coerceAtLeast(500))
+                activeVoicePosMs = 0
+                activeVoicePlaying = true
+                mp.setOnCompletionListener {
+                    activeVoicePlaying = false
+                    activeVoicePosMs = 0
+                    mainHandler.removeCallbacks(voiceTickRunnable)
+                    broadcastVoicePlaybackState()
+                }
+                mp.start()
+                broadcastVoicePlaybackState()
+                mainHandler.post(voiceTickRunnable)
+            } catch (_: Throwable) {
+                stopVoicePlayback()
+                Toast.makeText(activity, "Could not play voice message", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val existing = m.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+        if (existing != null && existing.exists() && existing.length() > 0L) {
+            playLocalVoiceFile(existing)
+        } else if (m.mediaUrl.startsWith("http")) {
+            Toast.makeText(activity, "Downloading voice note...", Toast.LENGTH_SHORT).show()
+            downloadMediaMessageLocallyAsync(activity, friendUid, m, silent = false) { f ->
+                if (f != null && f.exists()) playLocalVoiceFile(f)
+                else Toast.makeText(activity, "Voice message expired or unavailable", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(activity, "Voice note not ready yet", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    internal class VoiceWaveformView(ctx: Context) : View(ctx) {
+        var bars: IntArray = IntArray(32) { 30 }
+            set(value) { field = value; invalidate() }
+        var progress: Float = 0f
+            set(value) {
+                val c = value.coerceIn(0f, 1f)
+                if (field != c) { field = c; invalidate() }
+            }
+        var playedColor: Int = Color.WHITE
+        var unplayedColor: Int = Color.parseColor("#66FFFFFF")
+        var onSeekFraction: ((Float) -> Unit)? = null
+
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 4f || h <= 4f || bars.isEmpty()) return
+            val n = bars.size
+            val step = w / n.toFloat()
+            val barW = (step * 0.56f).coerceIn(2f, 6.5f)
+            val rad = barW * 0.5f
+            val playedX = w * progress
+            for (i in 0 until n) {
+                val cx = i * step + step * 0.5f
+                val ampFrac = (bars[i].coerceIn(10, 100) / 100f)
+                val barH = (h * (0.18f + 0.80f * ampFrac)).coerceAtLeast(barW)
+                val top = (h - barH) * 0.5f
+                barPaint.color = if (cx <= playedX && progress > 0.002f) playedColor else unplayedColor
+                canvas.drawRoundRect(cx - barW * 0.5f, top, cx + barW * 0.5f, top + barH, rad, rad, barPaint)
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val cb = onSeekFraction ?: return super.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val frac = (event.x / width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    progress = frac
+                    cb(frac)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+    }
+
+    // ================= PHASE 4B: VIEW-ONCE ONE-SHOT SECURE MEDIA ENGINE =================
+
+    internal fun markViewOnceOpenedAndSync(ctx: Context, friendUid: String, msgId: String) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val fKey = safeKey(friendUid)
+        val now = System.currentTimeMillis()
+        val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        val idx = curList.indexOfFirst { it.id == msgId }
+        if (idx >= 0) {
+            val target = curList[idx]
+            if (target.viewOnceOpenedAtMs > 0L) return
+            val oldPath = target.mediaLocalPath
+            val pubId = target.mediaPublicId
+            val resT = target.mediaResourceType
+            curList[idx] = target.copy(
+                viewOnceOpenedAtMs = now,
+                mediaLocalPath = "",
+                mediaUrl = ""
+            )
+            saveLocalMessagesWith(app, fKey, curList)
+            notifyChatUpdated(fKey)
+            ioExec.execute {
+                if (oldPath.isNotBlank()) try { java.io.File(oldPath).delete() } catch (_: Throwable) {}
+                if (pubId.isNotBlank()) {
+                    try { scheduleMediaAutoDeleteAfter10Min(app, pubId, resT.ifBlank { "image" }) } catch (_: Throwable) {}
+                }
+                pushEphemeralBridgePacket(
+                    targetUid = friendUid,
+                    pktId = "vo_${msgId}_$now",
+                    payload = hashMapOf(
+                        "type" to "VIEW_ONCE_OPENED",
+                        "fromUid" to myUid,
+                        "msgId" to msgId,
+                        "openedAtMs" to now
+                    )
+                )
+            }
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openViewOnceMediaViewer(activity: Activity, friendUid: String, m: DirectChatMessage) {
+        val myUid = resolveMyUid(activity)
+        if (m.viewOnceOpenedAtMs > 0L) {
+            Toast.makeText(activity, "This View Once media has already been opened.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (m.senderUid == myUid) {
+            Toast.makeText(activity, "You sent this as View Once", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        fun launchSecureOneShotDialog(localFile: java.io.File) {
+            val d = activity.resources.displayMetrics.density
+            fun dp(v: Int): Int = (v * d).toInt()
+            val vDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+            val root = FrameLayout(activity).apply {
+                setBackgroundColor(Color.BLACK)
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            if (m.mediaType == "VIDEO") {
+                val vv = VideoView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+                    setVideoPath(localFile.absolutePath)
+                    setOnPreparedListener { mp -> mp.isLooping = false; start() }
+                    setOnCompletionListener { try { vDlg.dismiss() } catch (_: Throwable) {} }
+                }
+                root.addView(vv)
+            } else {
+                val iv = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                Glide.with(activity).load(localFile).diskCacheStrategy(DiskCacheStrategy.NONE).skipMemoryCache(true).into(iv)
+                root.addView(iv)
+            }
+
+            val topBar = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(38), dp(14), dp(14))
+                background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#CC000000"), Color.TRANSPARENT))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+            }
+            val btnClose = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#33FFFFFF")) }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                    setImageDrawable(FzGlyph("close", Color.WHITE))
+                })
+                setOnClickListener { vDlg.dismiss() }
+            }
+            val badge = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#2E38BDF8"))
+                    setStroke(dp(1), Color.parseColor("#6638BDF8"))
+                }
+                setPadding(dp(10), dp(5), dp(12), dp(5))
+                addView(ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(6) }
+                    setImageDrawable(FzGlyph("view_once", Color.parseColor("#38BDF8")))
+                })
+                addView(TextView(activity).apply {
+                    text = "View Once • Screenshots Blocked"
+                    setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                })
+            }
+            topBar.addView(btnClose); topBar.addView(badge)
+            root.addView(topBar)
+
+            if (m.text.isNotBlank()) {
+                root.addView(TextView(activity).apply {
+                    text = m.text
+                    setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
+                    setPadding(dp(16), dp(12), dp(16), dp(22))
+                    background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(Color.parseColor("#CC000000"), Color.TRANSPARENT))
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+                })
+            }
+
+            vDlg.setOnDismissListener {
+                markViewOnceOpenedAndSync(activity, friendUid, m.id)
+            }
+            vDlg.setContentView(root)
+            vDlg.window?.apply {
+                addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            }
+            vDlg.show()
+        }
+
+        val existing = m.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+        if (existing != null && existing.exists() && existing.length() > 0L) {
+            launchSecureOneShotDialog(existing)
+        } else if (m.mediaUrl.startsWith("http")) {
+            Toast.makeText(activity, "Opening View Once media...", Toast.LENGTH_SHORT).show()
+            downloadMediaMessageLocallyAsync(activity, friendUid, m, silent = false) { f ->
+                if (f != null && f.exists()) launchSecureOneShotDialog(f)
+                else Toast.makeText(activity, "Media expired or unavailable", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(activity, "Media not ready yet", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    internal fun formatChatClockTime(tsMs: Long): String {
+        if (tsMs <= 0L) return ""
+        return try { SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(tsMs)) } catch (_: Throwable) { "" }
+    }
+
+    internal fun formatFriendLastSeen(f: FriendProfile): String {
+        if (f.isActivelyListening()) return "Listening: ${f.nowPlayingTitle}"
+        if (f.isRecentlyOnline()) return "Online"
+        if (f.lastSeenMs <= 0L) return "Offline"
+        val nowMs = System.currentTimeMillis()
+        val diffMs = (nowMs - f.lastSeenMs).coerceAtLeast(0L)
+        val diffMin = diffMs / 60_000L
+        if (diffMin < 1L) return "Last seen just now"
+        if (diffMin < 60L) return "Last seen ${diffMin}m ago"
+        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val seenCal = Calendar.getInstance().apply { timeInMillis = f.lastSeenMs }
+        val yestCal = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            add(Calendar.DAY_OF_YEAR, -1)
+        }
+        val sameToday = nowCal.get(Calendar.YEAR) == seenCal.get(Calendar.YEAR) &&
+            nowCal.get(Calendar.DAY_OF_YEAR) == seenCal.get(Calendar.DAY_OF_YEAR)
+        val isYesterday = yestCal.get(Calendar.YEAR) == seenCal.get(Calendar.YEAR) &&
+            yestCal.get(Calendar.DAY_OF_YEAR) == seenCal.get(Calendar.DAY_OF_YEAR)
+        return when {
+            sameToday -> "Last seen today at ${formatChatClockTime(f.lastSeenMs)}"
+            isYesterday -> "Last seen yesterday at ${formatChatClockTime(f.lastSeenMs)}"
+            else -> {
+                val dt = try { SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(f.lastSeenMs)) } catch (_: Throwable) { "recently" }
+                "Last seen $dt"
+            }
+        }
+    }
+}
+
+// ================= VVIP PRECISION VECTOR ICONS (ZERO EMOJIS!) =================
+
+internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint; style = Paint.Style.STROKE; strokeWidth = 2.0f
+        strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.FILL }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.width() <= 0 || b.height() <= 0) return
+        val s = minOf(b.width(), b.height()).toFloat()
+        canvas.save()
+        canvas.translate(b.left + (b.width() - s) / 2f, b.top + (b.height() - s) / 2f)
+        canvas.scale(s / 24f, s / 24f)
+        when (kind) {
+            "back" -> {
+                canvas.drawLine(18.5f, 12f, 6.2f, 12f, stroke)
+                canvas.drawPath(Path().apply { moveTo(11.4f, 6.8f); lineTo(6.0f, 12f); lineTo(11.4f, 17.2f) }, stroke)
+            }
+            "close" -> {
+                canvas.drawLine(6.5f, 6.5f, 17.5f, 17.5f, stroke)
+                canvas.drawLine(17.5f, 6.5f, 6.5f, 17.5f, stroke)
+            }
+            "plus" -> {
+                canvas.drawLine(12f, 5.2f, 12f, 18.8f, stroke)
+                canvas.drawLine(5.2f, 12f, 18.8f, 12f, stroke)
+            }
+            "check" -> {
+                canvas.drawPath(Path().apply { moveTo(5.2f, 12.6f); lineTo(9.8f, 17.2f); lineTo(18.8f, 7.6f) }, stroke)
+            }
+            "copy" -> {
+                canvas.drawRoundRect(RectF(8.5f, 8.5f, 19.2f, 19.2f), 2.2f, 2.2f, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(15.2f, 8.2f); lineTo(15.2f, 5.5f); lineTo(5.5f, 5.5f); lineTo(5.5f, 15.2f); lineTo(8.2f, 15.2f)
+                }, stroke)
+            }
+            "search" -> {
+                canvas.drawCircle(10.6f, 10.6f, 6.4f, stroke)
+                canvas.drawLine(15.4f, 15.4f, 20.2f, 20.2f, stroke)
+            }
+            "eye" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(2.4f, 12f)
+                    cubicTo(5.2f, 6.8f, 8.6f, 5.0f, 12f, 5.0f)
+                    cubicTo(15.4f, 5.0f, 18.8f, 6.8f, 21.6f, 12f)
+                    cubicTo(18.8f, 17.2f, 15.4f, 19.0f, 12f, 19.0f)
+                    cubicTo(8.6f, 19.0f, 5.2f, 17.2f, 2.4f, 12f)
+                    close()
+                }, stroke)
+                canvas.drawCircle(12f, 12f, 2.7f, fill)
+            }
+            "clock" -> {
+                canvas.drawCircle(12f, 12f, 8.4f, stroke)
+                canvas.drawLine(12f, 7.2f, 12f, 12.2f, stroke)
+                canvas.drawLine(12f, 12.2f, 15.5f, 14.3f, stroke)
+            }
+            "user_plus" -> {
+                canvas.drawCircle(9.2f, 8.0f, 3.3f, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(3.5f, 18.8f); cubicTo(3.5f, 15.4f, 6.1f, 13.8f, 9.2f, 13.8f); cubicTo(12.3f, 13.8f, 14.9f, 15.4f, 14.9f, 18.8f)
+                }, stroke)
+                canvas.drawLine(18.5f, 8.8f, 18.5f, 14.6f, stroke)
+                canvas.drawLine(15.6f, 11.7f, 21.4f, 11.7f, stroke)
+            }
+            "user_avatar" -> {
+                canvas.drawCircle(12f, 8.5f, 3.8f, fill)
+                canvas.drawPath(Path().apply {
+                    moveTo(5.2f, 19.8f); cubicTo(5.2f, 15.8f, 8.2f, 13.8f, 12f, 13.8f)
+                    cubicTo(15.8f, 13.8f, 18.8f, 15.8f, 18.8f, 19.8f); close()
+                }, fill)
+            }
+            "room_invite" -> {
+                canvas.drawCircle(12f, 12f, 2.4f, fill)
+                canvas.drawArc(RectF(7.2f, 7.2f, 16.8f, 16.8f), -46f, 92f, false, stroke)
+                canvas.drawArc(RectF(7.2f, 7.2f, 16.8f, 16.8f), 134f, 92f, false, stroke)
+                canvas.drawArc(RectF(3.6f, 3.6f, 20.4f, 20.4f), -46f, 92f, false, stroke)
+                canvas.drawArc(RectF(3.6f, 3.6f, 20.4f, 20.4f), 134f, 92f, false, stroke)
+            }
+            "eq_bars" -> {
+                canvas.drawRoundRect(RectF(3.6f, 11f, 7.2f, 20.4f), 1.5f, 1.5f, fill)
+                canvas.drawRoundRect(RectF(10.2f, 4.4f, 13.8f, 20.4f), 1.5f, 1.5f, fill)
+                canvas.drawRoundRect(RectF(16.8f, 8.6f, 20.4f, 20.4f), 1.5f, 1.5f, fill)
+            }
+            "headphones" -> {
+                canvas.drawArc(RectF(4.4f, 4.8f, 19.6f, 19.6f), 180f, 180f, false, stroke)
+                canvas.drawRoundRect(RectF(3.8f, 12.2f, 7.8f, 19.2f), 2.0f, 2.0f, fill)
+                canvas.drawRoundRect(RectF(16.2f, 12.2f, 20.2f, 19.2f), 2.0f, 2.0f, fill)
+            }
+            "trash" -> {
+                canvas.drawLine(5.4f, 6.6f, 18.6f, 6.6f, stroke)
+                canvas.drawLine(9.5f, 4.0f, 14.5f, 4.0f, stroke)
+                canvas.drawRoundRect(RectF(7.0f, 6.6f, 17.0f, 19.6f), 1.8f, 1.8f, stroke)
+            }
+            "more_dots" -> {
+                canvas.drawCircle(12f, 5.8f, 1.7f, fill)
+                canvas.drawCircle(12f, 12f, 1.7f, fill)
+                canvas.drawCircle(12f, 18.2f, 1.7f, fill)
+            }
+            "user_minus" -> {
+                canvas.drawCircle(9.2f, 8.0f, 3.3f, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(3.5f, 18.8f); cubicTo(3.5f, 15.4f, 6.1f, 13.8f, 9.2f, 13.8f); cubicTo(12.3f, 13.8f, 14.9f, 15.4f, 14.9f, 18.8f)
+                }, stroke)
+                canvas.drawLine(15.6f, 11.7f, 21.4f, 11.7f, stroke)
+            }
+            "send" -> {
+                val p = Path().apply {
+                    moveTo(4.2f, 12f); lineTo(20.2f, 4.6f); lineTo(16.2f, 19.6f); lineTo(11.4f, 14.0f); close()
+                }
+                canvas.drawPath(p, fill)
+            }
+            "chat" -> {
+                canvas.drawRoundRect(RectF(4.2f, 4.8f, 19.8f, 16.4f), 3.4f, 3.4f, stroke)
+                canvas.drawPath(Path().apply { moveTo(8.4f, 16.4f); lineTo(6.2f, 20.0f); lineTo(11.8f, 16.4f) }, stroke)
+            }
+            "block" -> {
+                canvas.drawCircle(12f, 12f, 8.2f, stroke)
+                canvas.drawLine(6.4f, 6.4f, 17.6f, 17.6f, stroke)
+            }
+            "play" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(7.8f, 5.2f); lineTo(19.2f, 12f); lineTo(7.8f, 18.8f); close()
+                }, fill)
+            }
+            "pause" -> {
+                canvas.drawRoundRect(RectF(6.8f, 5.2f, 10.5f, 18.8f), 1.4f, 1.4f, fill)
+                canvas.drawRoundRect(RectF(13.5f, 5.2f, 17.2f, 18.8f), 1.4f, 1.4f, fill)
+            }
+            "circle_ellipsis" -> {
+                canvas.drawCircle(12f, 12f, 8.8f, stroke)
+                canvas.drawCircle(8.4f, 12f, 1.25f, fill)
+                canvas.drawCircle(12f, 12f, 1.25f, fill)
+                canvas.drawCircle(15.6f, 12f, 1.25f, fill)
+            }
+            "circle_arrow_up" -> {
+                canvas.drawCircle(12f, 12f, 8.8f, stroke)
+                canvas.drawLine(12f, 15.8f, 12f, 8.4f, stroke)
+                canvas.drawPath(Path().apply { moveTo(8.8f, 11.4f); lineTo(12f, 8.2f); lineTo(15.2f, 11.4f) }, stroke)
+            }
+            "circle_check" -> {
+                canvas.drawCircle(12f, 12f, 8.8f, stroke)
+                canvas.drawPath(Path().apply { moveTo(8.5f, 12.2f); lineTo(11.0f, 14.7f); lineTo(15.8f, 9.6f) }, stroke)
+            }
+            "circle_check_big" -> {
+                // Lucide circle-check-big: open arc circle with crisp tick breaking out top-right!
+                canvas.drawArc(RectF(3.2f, 3.2f, 20.8f, 20.8f), 8f, 304f, false, stroke)
+                canvas.drawPath(Path().apply { moveTo(9.0f, 11.6f); lineTo(12.0f, 14.6f); lineTo(20.6f, 5.8f) }, stroke)
+            }
+            "moon" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(19.5f, 14.5f)
+                    cubicTo(17.6f, 15.3f, 15.4f, 15.1f, 13.6f, 13.9f)
+                    cubicTo(11.1f, 12.2f, 10.2f, 8.8f, 11.5f, 6.0f)
+                    cubicTo(11.8f, 5.3f, 12.2f, 4.7f, 12.7f, 4.2f)
+                    cubicTo(8.4f, 4.5f, 5.0f, 8.1f, 5.0f, 12.5f)
+                    cubicTo(5.0f, 17.1f, 8.7f, 20.8f, 13.3f, 20.8f)
+                    cubicTo(16.3f, 20.8f, 18.9f, 19.2f, 20.3f, 16.8f)
+                    close()
+                }, stroke)
+            }
+            "sun" -> {
+                canvas.drawCircle(12f, 12f, 4.0f, stroke)
+                canvas.drawLine(12f, 3.5f, 12f, 5.6f, stroke)
+                canvas.drawLine(12f, 18.4f, 12f, 20.5f, stroke)
+                canvas.drawLine(3.5f, 12f, 5.6f, 12f, stroke)
+                canvas.drawLine(18.4f, 12f, 20.5f, 12f, stroke)
+                canvas.drawLine(6.0f, 6.0f, 7.5f, 7.5f, stroke)
+                canvas.drawLine(16.5f, 16.5f, 18.0f, 18.0f, stroke)
+                canvas.drawLine(18.0f, 6.0f, 16.5f, 7.5f, stroke)
+                canvas.drawLine(7.5f, 16.5f, 6.0f, 18.0f, stroke)
+            }
+            "smiley" -> {
+                canvas.drawCircle(12f, 12f, 8.8f, stroke)
+                canvas.drawCircle(9.0f, 9.8f, 1.15f, fill)
+                canvas.drawCircle(15.0f, 9.8f, 1.15f, fill)
+                canvas.drawArc(RectF(7.6f, 9.0f, 16.4f, 16.8f), 20f, 140f, false, stroke)
+            }
+            "keyboard" -> {
+                canvas.drawRoundRect(RectF(3.2f, 6.2f, 20.8f, 17.8f), 2.4f, 2.4f, stroke)
+                canvas.drawCircle(7.2f, 10.0f, 0.9f, fill)
+                canvas.drawCircle(10.4f, 10.0f, 0.9f, fill)
+                canvas.drawCircle(13.6f, 10.0f, 0.9f, fill)
+                canvas.drawCircle(16.8f, 10.0f, 0.9f, fill)
+                canvas.drawLine(7.8f, 14.4f, 16.2f, 14.4f, stroke)
+            }
+            "bell" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(6.2f, 16.0f)
+                    lineTo(6.2f, 10.5f)
+                    cubicTo(6.2f, 7.0f, 8.8f, 4.6f, 12f, 4.6f)
+                    cubicTo(15.2f, 4.6f, 17.8f, 7.0f, 17.8f, 10.5f)
+                    lineTo(17.8f, 16.0f)
+                }, stroke)
+                canvas.drawLine(4.4f, 16.2f, 19.6f, 16.2f, stroke)
+                canvas.drawArc(RectF(9.8f, 17.2f, 14.2f, 20.6f), 0f, 180f, false, stroke)
+            }
+            "bell_off" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(6.2f, 16.0f)
+                    lineTo(6.2f, 10.5f)
+                    cubicTo(6.2f, 7.2f, 8.8f, 4.8f, 12f, 4.8f)
+                    cubicTo(15.2f, 4.8f, 17.8f, 7.2f, 17.8f, 10.5f)
+                    lineTo(17.8f, 16.0f)
+                }, stroke)
+                canvas.drawLine(4.4f, 16.2f, 19.6f, 16.2f, stroke)
+                canvas.drawLine(4.2f, 4.2f, 19.8f, 19.8f, stroke)
+            }
+            "lock" -> {
+                canvas.drawRoundRect(RectF(5.2f, 10.6f, 18.8f, 19.8f), 2.8f, 2.8f, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(8.2f, 10.6f)
+                    lineTo(8.2f, 7.8f)
+                    cubicTo(8.2f, 5.4f, 9.9f, 4.0f, 12f, 4.0f)
+                    cubicTo(14.1f, 4.0f, 15.8f, 5.4f, 15.8f, 7.8f)
+                    lineTo(15.8f, 10.6f)
+                }, stroke)
+                canvas.drawCircle(12f, 15.0f, 1.3f, fill)
+            }
+            "unlock" -> {
+                canvas.drawRoundRect(RectF(5.2f, 10.6f, 18.8f, 19.8f), 2.8f, 2.8f, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(8.2f, 10.6f)
+                    lineTo(8.2f, 7.6f)
+                    cubicTo(8.2f, 5.4f, 9.9f, 4.0f, 12f, 4.0f)
+                    cubicTo(13.8f, 4.0f, 15.2f, 5.0f, 15.6f, 6.6f)
+                }, stroke)
+                canvas.drawCircle(12f, 15.0f, 1.3f, fill)
+            }
+            "music_note" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(10f, 17.5f); lineTo(10f, 6.8f); lineTo(18.5f, 5.0f); lineTo(18.5f, 15.5f)
+                }, stroke)
+                canvas.drawCircle(7.8f, 17.6f, 2.3f, fill)
+                canvas.drawCircle(16.2f, 15.8f, 2.3f, fill)
+            }
+            "volume" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(4.2f, 9.6f); lineTo(8.2f, 9.6f); lineTo(13.0f, 5.6f)
+                    lineTo(13.0f, 18.4f); lineTo(8.2f, 14.4f); lineTo(4.2f, 14.4f); close()
+                }, stroke)
+                canvas.drawArc(RectF(12.2f, 8.2f, 17.6f, 15.8f), -52f, 104f, false, stroke)
+                canvas.drawArc(RectF(14.0f, 5.4f, 20.6f, 18.6f), -52f, 104f, false, stroke)
+            }
+            "volume_off" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(4.2f, 9.6f); lineTo(8.2f, 9.6f); lineTo(13.0f, 5.6f)
+                    lineTo(13.0f, 18.4f); lineTo(8.2f, 14.4f); lineTo(4.2f, 14.4f); close()
+                }, stroke)
+                canvas.drawLine(15.6f, 9.2f, 20.4f, 14.8f, stroke)
+                canvas.drawLine(20.4f, 9.2f, 15.6f, 14.8f, stroke)
+            }
+            "attach" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(18.5f, 10.5f)
+                    lineTo(10.8f, 18.2f)
+                    cubicTo(9.0f, 20.0f, 6.2f, 20.0f, 4.5f, 18.2f)
+                    cubicTo(2.8f, 16.5f, 2.8f, 13.7f, 4.5f, 12.0f)
+                    lineTo(13.2f, 3.3f)
+                    cubicTo(14.4f, 2.1f, 16.4f, 2.1f, 17.6f, 3.3f)
+                    cubicTo(18.8f, 4.5f, 18.8f, 6.5f, 17.6f, 7.7f)
+                    lineTo(9.2f, 16.1f)
+                    cubicTo(8.6f, 16.7f, 7.6f, 16.7f, 7.0f, 16.1f)
+                    cubicTo(6.4f, 15.5f, 6.4f, 14.5f, 7.0f, 13.9f)
+                    lineTo(14.2f, 6.7f)
+                }, stroke)
+            }
+            "font" -> {
+                canvas.drawLine(5.5f, 19.0f, 11.2f, 5.0f, stroke)
+                canvas.drawLine(11.2f, 5.0f, 16.9f, 19.0f, stroke)
+                canvas.drawLine(7.6f, 14.4f, 14.8f, 14.4f, stroke)
+                canvas.drawLine(18.5f, 12.0f, 18.5f, 19.0f, stroke)
+                canvas.drawCircle(18.5f, 9.2f, 1.1f, fill)
+            }
+            "file_doc" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(6.0f, 3.4f); lineTo(14.2f, 3.4f); lineTo(18.2f, 7.4f)
+                    lineTo(18.2f, 20.6f); lineTo(6.0f, 20.6f); close()
+                }, stroke)
+                canvas.drawLine(9.0f, 12.0f, 15.2f, 12.0f, stroke)
+                canvas.drawLine(9.0f, 15.8f, 13.8f, 15.8f, stroke)
+            }
+            "photo_img" -> {
+                canvas.drawRoundRect(RectF(3.6f, 4.4f, 20.4f, 19.6f), 2.8f, 2.8f, stroke)
+                canvas.drawCircle(8.6f, 9.2f, 1.6f, fill)
+                canvas.drawPath(Path().apply {
+                    moveTo(4.4f, 17.6f); lineTo(9.8f, 12.4f); lineTo(13.6f, 16.0f); lineTo(16.4f, 13.4f); lineTo(19.6f, 17.6f)
+                }, stroke)
+            }
+            "eye_off" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(3.2f, 12.0f); quadTo(12.0f, 4.2f, 20.8f, 12.0f)
+                    quadTo(12.0f, 19.8f, 3.2f, 12.0f)
+                }, stroke)
+                canvas.drawCircle(12.0f, 12.0f, 2.6f, stroke)
+                canvas.drawLine(4.2f, 4.2f, 19.8f, 19.8f, stroke)
+            }
+            "arrow_up" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(6.5f, 14.5f); lineTo(12.0f, 8.8f); lineTo(17.5f, 14.5f)
+                }, stroke)
+            }
+            "arrow_down" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(6.5f, 9.5f); lineTo(12.0f, 15.2f); lineTo(17.5f, 9.5f)
+                }, stroke)
+            }
+            "key_pin" -> {
+                canvas.drawCircle(8.6f, 12.0f, 3.8f, stroke)
+                canvas.drawLine(12.4f, 12.0f, 20.4f, 12.0f, stroke)
+                canvas.drawLine(17.2f, 12.0f, 17.2f, 15.4f, stroke)
+                canvas.drawLine(20.0f, 12.0f, 20.0f, 14.8f, stroke)
+            }
+            "download_arrow" -> {
+                canvas.drawLine(12.0f, 4.8f, 12.0f, 15.6f, stroke)
+                canvas.drawPath(Path().apply { moveTo(7.4f, 11.4f); lineTo(12.0f, 16.0f); lineTo(16.6f, 11.4f) }, stroke)
+                canvas.drawLine(5.6f, 19.4f, 18.4f, 19.4f, stroke)
+            }
+            "share_fwd" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(13.5f, 5.5f); lineTo(20.2f, 11.4f); lineTo(13.5f, 17.3f)
+                    lineTo(13.5f, 13.6f)
+                    cubicTo(8.5f, 13.6f, 5.4f, 15.4f, 3.8f, 19.2f)
+                    cubicTo(4.4f, 13.0f, 7.6f, 9.2f, 13.5f, 9.2f)
+                    close()
+                }, fill)
+            }
+            "fingerprint" -> {
+                canvas.drawArc(RectF(5.0f, 4.2f, 19.0f, 18.2f), 205f, 130f, false, stroke)
+                canvas.drawArc(RectF(7.4f, 6.8f, 16.6f, 16.4f), 195f, 155f, false, stroke)
+                canvas.drawArc(RectF(9.8f, 9.4f, 14.2f, 14.4f), 190f, 170f, false, stroke)
+                canvas.drawLine(12.0f, 11.8f, 12.0f, 19.8f, stroke)
+                canvas.drawLine(8.8f, 13.8f, 8.8f, 18.8f, stroke)
+                canvas.drawLine(15.2f, 13.8f, 15.2f, 18.4f, stroke)
+            }
+            "pin" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(9.2f, 4.4f); lineTo(14.8f, 4.4f)
+                    lineTo(14.2f, 10.2f); lineTo(17.6f, 13.2f)
+                    lineTo(6.4f, 13.2f); lineTo(9.8f, 10.2f); close()
+                }, stroke)
+                canvas.drawLine(12.0f, 13.2f, 12.0f, 20.2f, stroke)
+            }
+            "unpin" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(9.2f, 4.4f); lineTo(14.8f, 4.4f)
+                    lineTo(14.2f, 10.2f); lineTo(17.6f, 13.2f)
+                    lineTo(6.4f, 13.2f); lineTo(9.8f, 10.2f); close()
+                }, stroke)
+                canvas.drawLine(12.0f, 13.2f, 12.0f, 20.2f, stroke)
+                canvas.drawLine(4.6f, 4.6f, 19.4f, 19.4f, stroke)
+            }
+            "mic" -> {
+                canvas.drawRoundRect(RectF(9.0f, 3.6f, 15.0f, 13.2f), 3.0f, 3.0f, stroke)
+                canvas.drawArc(RectF(6.2f, 7.6f, 17.8f, 16.4f), 0f, 180f, false, stroke)
+                canvas.drawLine(12.0f, 16.4f, 12.0f, 20.2f, stroke)
+                canvas.drawLine(8.6f, 20.2f, 15.4f, 20.2f, stroke)
+            }
+            "stop_sq" -> {
+                canvas.drawRoundRect(RectF(6.4f, 6.4f, 17.6f, 17.6f), 2.4f, 2.4f, fill)
+            }
+            "view_once" -> {
+                canvas.drawArc(RectF(4.2f, 4.2f, 19.8f, 19.8f), -90f, 180f, false, stroke)
+                canvas.drawArc(RectF(4.2f, 4.2f, 19.8f, 19.8f), 108f, 34f, false, stroke)
+                canvas.drawArc(RectF(4.2f, 4.2f, 19.8f, 19.8f), 160f, 34f, false, stroke)
+                canvas.drawArc(RectF(4.2f, 4.2f, 19.8f, 19.8f), 212f, 36f, false, stroke)
+                canvas.drawLine(12.2f, 8.2f, 12.2f, 15.8f, stroke)
+                canvas.drawLine(10.0f, 9.8f, 12.2f, 8.2f, stroke)
+                canvas.drawLine(10.2f, 15.8f, 14.2f, 15.8f, stroke)
+            }
+        }
+        canvas.restore()
+    }
+
+    override fun setAlpha(a: Int) { stroke.alpha = a; fill.alpha = a }
+    override fun setColorFilter(cf: ColorFilter?) { stroke.colorFilter = cf; fill.colorFilter = cf }
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}

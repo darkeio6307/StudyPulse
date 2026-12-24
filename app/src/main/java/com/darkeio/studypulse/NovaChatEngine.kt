@@ -4870,7 +4870,7 @@ internal object NovaChatEngine {
         return if (out.size in 1..3) out else emptyList()
     }
 
-    internal fun isPureShortEmojiMessage(raw: String): Boolean = extractPureShortEmojiTokens(raw).size in 1..3
+    internal fun isPureShortEmojiMessage(raw: String): Boolean = extractPureShortEmojiTokens(raw).size == 1
 
     internal fun scanEmojiMatchesFast(raw: String): ArrayList<Triple<Int, Int, String>> {
         val out = ArrayList<Triple<Int, Int, String>>()
@@ -11057,10 +11057,39 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
             }
             "edit_pen" -> {
                 canvas.drawPath(Path().apply {
-                    moveTo(4.5f, 19.5f); lineTo(8.2f, 18.6f); lineTo(18.8f, 8.0f)
-                    lineTo(16.0f, 5.2f); lineTo(5.4f, 15.8f); close()
+                    moveTo(4.2f, 19.8f); lineTo(8.4f, 18.8f); lineTo(19.2f, 8.0f)
+                    cubicTo(19.9f, 7.3f, 19.9f, 6.2f, 19.2f, 5.5f)
+                    lineTo(18.5f, 4.8f)
+                    cubicTo(17.8f, 4.1f, 16.7f, 4.1f, 16.0f, 4.8f)
+                    lineTo(5.2f, 15.6f); close()
                 }, stroke)
-                canvas.drawLine(13.6f, 7.6f, 16.4f, 10.4f, stroke)
+                canvas.drawLine(13.8f, 7.0f, 17.0f, 10.2f, stroke)
+            }
+            "forward_arrow" -> {
+                canvas.drawPath(Path().apply { moveTo(14.6f, 6.2f); lineTo(19.8f, 11.2f); lineTo(14.6f, 16.2f) }, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(19.4f, 11.2f); lineTo(9.8f, 11.2f)
+                    cubicTo(6.2f, 11.2f, 4.2f, 13.4f, 4.2f, 17.2f)
+                }, stroke)
+            }
+            "pin_tilt" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(14.5f, 4.2f); lineTo(19.8f, 9.5f)
+                    lineTo(17.2f, 11.4f); lineTo(14.8f, 14.8f)
+                    lineTo(14.6f, 16.8f); lineTo(7.2f, 9.4f)
+                    lineTo(9.2f, 9.2f); lineTo(12.6f, 6.8f); close()
+                }, stroke)
+                canvas.drawLine(10.8f, 13.2f, 4.5f, 19.5f, stroke)
+            }
+            "quote_text" -> {
+                canvas.drawLine(4.6f, 6.2f, 4.6f, 17.8f, stroke)
+                canvas.drawLine(8.8f, 7.5f, 19.2f, 7.5f, stroke)
+                canvas.drawLine(8.8f, 12.0f, 19.2f, 12.0f, stroke)
+                canvas.drawLine(8.8f, 16.5f, 14.8f, 16.5f, stroke)
+            }
+            "select_circle" -> {
+                canvas.drawCircle(12f, 12f, 8.6f, stroke)
+                canvas.drawPath(Path().apply { moveTo(8.3f, 12.2f); lineTo(10.9f, 14.8f); lineTo(16.0f, 9.4f) }, stroke)
             }
             "settings_gear" -> {
                 canvas.drawCircle(12f, 12f, 3.2f, stroke)

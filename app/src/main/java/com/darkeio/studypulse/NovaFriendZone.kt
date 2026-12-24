@@ -110,7 +110,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 /**
- * NovaFriendZone v3.0 — Modular Social Hub (Friends, Directory, Live Presence, Requests, Room Invites)
+ * NovaFriendZone v3.4 — Modular Social Hub (Friends, Directory, Live Presence, Drafts, Pins, Voice & View-Once)
  * Chat Engine -> NovaChatEngine.kt | 144Hz Virtualized Chat UI -> NovaChatUi.kt
  */
 object NovaFriendZone {
@@ -226,6 +226,9 @@ object NovaFriendZone {
     fun hasAnyHiddenChats(ctx: Context): Boolean = NovaChatEngine.hasAnyHiddenChats(ctx)
     fun processPendingMediaDeletesAsync(ctx: Context) = NovaChatEngine.processPendingMediaDeletesAsync(ctx)
     fun openFriendChatDialog(activity: Activity, friend: FriendProfile, onPlaySong: (NovaTrack) -> Unit, onViewProfile: (() -> Unit)? = null, onJoinRoomCode: ((String) -> Unit)? = null) = NovaChatUi.openFriendChatDialog(activity, friend, onPlaySong, onViewProfile, onJoinRoomCode)
+    fun getChatDraftFor(ctx: Context, friendUid: String): String = NovaChatEngine.getChatDraftFor(ctx, friendUid)
+    fun setChatDraftFor(ctx: Context, friendUid: String, draft: String) = NovaChatEngine.setChatDraftFor(ctx, friendUid, draft)
+    fun getPinnedMessageIdFor(ctx: Context, friendUid: String): String = NovaChatEngine.getPinnedMessageIdFor(ctx, friendUid)
 
     fun resetForAccountSwitch() {
         NovaChatEngine.resetChatStateForAccountSwitch()
@@ -423,7 +426,12 @@ object NovaFriendZone {
         val mediaPublicId: String = "",
         val mediaResourceType: String = "",
         val albumItemsJson: String = "[]",
-        val isSystemMsg: Boolean = false
+        val isSystemMsg: Boolean = false,
+        val isForwarded: Boolean = false,
+        val voiceDurationMs: Long = 0L,
+        val voiceWaveform: String = "",
+        val isViewOnce: Boolean = false,
+        val viewOnceOpenedAtMs: Long = 0L
     )
 
     // ================= INSTANT 0ms LOCAL FRIEND & CHAT LIST CACHE =================
@@ -4119,6 +4127,29 @@ object NovaFriendZone {
                         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
+                } else if (!isFriendChatLocked(activity, f.uid) && getChatDraftFor(activity, f.uid).isNotBlank()) {
+                    val draftClean = getChatDraftFor(activity, f.uid).replace('\n', ' ').trim()
+                    val draftSsb = SpannableStringBuilder().apply {
+                        val pfx = "Draft: "
+                        append(pfx)
+                        setSpan(ForegroundColorSpan(Color.parseColor("#F87171")), 0, pfx.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        setSpan(StyleSpan(Typeface.BOLD), 0, pfx.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        append(draftClean)
+                    }
+                    stRow.addView(TextView(activity).apply {
+                        text = draftSsb
+                        setTextColor(Color.parseColor("#E2E8F0"))
+                        textSize = 11.4f
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+                    })
+                    if (lastChatMsg != null && lastChatMsg.tsMs > 0L) {
+                        stRow.addView(TextView(activity).apply {
+                            text = NovaChatEngine.formatChatClockTime(lastChatMsg.tsMs)
+                            setTextColor(Color.parseColor("#64748B"))
+                            textSize = 9.8f
+                        })
+                    }
                 } else if (lastChatMsg != null && !isFriendChatLocked(activity, f.uid)) {
                     val senderPrefix = when {
                         lastChatMsg.isAiReply || lastChatMsg.senderUid == "__nova_ai__" -> "Nova AI: "
@@ -4126,6 +4157,8 @@ object NovaFriendZone {
                         else -> ""
                     }
                     val previewBody = when {
+                        lastChatMsg.isViewOnce -> if (lastChatMsg.viewOnceOpenedAtMs > 0L) "View Once • Opened" else if (lastChatMsg.mediaType == "VIDEO") "View Once • Video" else "View Once • Photo"
+                        lastChatMsg.mediaType == "VOICE" -> "Voice message (${NovaChatEngine.formatVoiceDurationShort(lastChatMsg.voiceDurationMs)})"
                         lastChatMsg.mediaType == "ALBUM" -> "Album (${lastChatMsg.mediaFileName.ifBlank { "Photos" }})${if (lastChatMsg.text.isNotBlank()) " • ${lastChatMsg.text}" else ""}"
                         lastChatMsg.mediaType == "IMAGE" -> "Photo${if (lastChatMsg.text.isNotBlank()) " • ${lastChatMsg.text}" else ""}"
                         lastChatMsg.mediaType == "VIDEO" -> "Video${if (lastChatMsg.text.isNotBlank()) " • ${lastChatMsg.text}" else ""}"

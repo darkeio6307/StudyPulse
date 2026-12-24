@@ -700,6 +700,12 @@ internal object NovaChatEngine {
         unreadChatCounts.remove(fKey)
         chatPrefs(ctx).edit().remove("chat_$key").apply()
         try { getChatDbFile(ctx, key).delete() } catch (_: Throwable) {}
+        setPinnedMessageIdsLocal(ctx, resolveMyUid(ctx), friendUid, emptyList())
+        mainHandler.post {
+            for (pl in chatPinListeners) {
+                try { pl.invoke(fKey, "") } catch (_: Throwable) {}
+            }
+        }
         clearChatNotificationForFriend(ctx, friendUid)
         notifyChatUpdated(fKey)
     }
@@ -1287,6 +1293,14 @@ internal object NovaChatEngine {
                     if (idx >= 0) {
                         curList.removeAt(idx)
                         saveLocalMessagesWith(app, fKey, curList)
+                        if (isMessagePinnedFor(app, fromUid, msgId)) {
+                            removePinnedMessageIdLocal(app, myUid, fromUid, msgId)
+                            mainHandler.post {
+                                for (pl in chatPinListeners) {
+                                    try { pl.invoke(fKey, "") } catch (_: Throwable) {}
+                                }
+                            }
+                        }
                         notifyChatUpdated(fKey)
                     }
                 }
@@ -1357,14 +1371,27 @@ internal object NovaChatEngine {
             "CHAT_PIN" -> {
                 val pinMsgId = map["msgId"]?.toString()?.trim().orEmpty()
                 val pinPrev = map["preview"]?.toString()?.trim().orEmpty()
-                setPinnedMessageIdLocal(app, myUid, fromUid, pinMsgId)
+                val pinAction = map["action"]?.toString()?.trim()?.uppercase(Locale.ENGLISH).orEmpty()
                 val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
-                val sysId = "sys_pin_${now}_${(10..99).random()}"
-                val sysTxt = if (pinMsgId.isNotBlank()) {
-                    if (pinPrev.isNotBlank()) "$who pinned: \"${pinPrev.take(42)}\"" else "$who pinned a message"
-                } else {
-                    "$who unpinned the message"
+                val sysTxt = when {
+                    pinAction == "UNPIN_ALL" || (pinAction.isBlank() && pinMsgId.isBlank()) -> {
+                        setPinnedMessageIdsLocal(app, myUid, fromUid, emptyList())
+                        "$who unpinned all messages"
+                    }
+                    pinAction == "UNPIN" && pinMsgId.isNotBlank() -> {
+                        removePinnedMessageIdLocal(app, myUid, fromUid, pinMsgId)
+                        "$who unpinned a message"
+                    }
+                    pinMsgId.isNotBlank() -> {
+                        addPinnedMessageIdLocal(app, myUid, fromUid, pinMsgId)
+                        if (pinPrev.isNotBlank()) "$who pinned: \"${pinPrev.take(42)}\"" else "$who pinned a message"
+                    }
+                    else -> {
+                        setPinnedMessageIdsLocal(app, myUid, fromUid, emptyList())
+                        "$who unpinned the message"
+                    }
                 }
+                val sysId = "sys_pin_${now}_${(10..99).random()}"
                 curList.add(
                     DirectChatMessage(
                         id = sysId,
@@ -1760,6 +1787,15 @@ internal object NovaChatEngine {
 
         val remaining = existing.filterNot { it.id in idSet }
         saveLocalMessagesWith(app, fKey, remaining)
+        val curPins = getPinnedMessageIdsFor(app, friendUid)
+        if (curPins.any { it in idSet }) {
+            setPinnedMessageIdsLocal(app, myUid, friendUid, curPins.filterNot { it in idSet })
+            mainHandler.post {
+                for (pl in chatPinListeners) {
+                    try { pl.invoke(fKey, "") } catch (_: Throwable) {}
+                }
+            }
+        }
         notifyChatUpdated(fKey)
 
         for (mid in eligibleForBoth) {
@@ -6377,35 +6413,88 @@ internal object NovaChatEngine {
         friendZonePendingRefresh = true
     }
 
-    fun getPinnedMessageIdFor(ctx: Context, friendUid: String): String {
+    fun getPinnedMessageIdsFor(ctx: Context, friendUid: String): List<String> {
         val myUid = resolveMyUid(ctx)
         val ck = canonicalChatKey(myUid, friendUid)
-        return chatPrefs(ctx).getString("pin_$ck", "").orEmpty()
+        val sp = chatPrefs(ctx)
+        val rawArr = sp.getString("pins_v2_$ck", "").orEmpty().trim()
+        if (rawArr.startsWith("[")) {
+            val out = ArrayList<String>()
+            val seen = HashSet<String>()
+            try {
+                val arr = JSONArray(rawArr)
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i, "").trim()
+                    if (id.isNotBlank() && seen.add(id)) out.add(id)
+                }
+            } catch (_: Throwable) {}
+            return out
+        }
+        val legacy = sp.getString("pin_$ck", "").orEmpty().trim()
+        return if (legacy.isNotBlank()) listOf(legacy) else emptyList()
     }
 
-    internal fun setPinnedMessageIdLocal(ctx: Context, myUid: String, friendUid: String, msgId: String) {
+    fun getPinnedMessageIdFor(ctx: Context, friendUid: String): String =
+        getPinnedMessageIdsFor(ctx, friendUid).lastOrNull().orEmpty()
+
+    fun isMessagePinnedFor(ctx: Context, friendUid: String, msgId: String): Boolean =
+        msgId.isNotBlank() && getPinnedMessageIdsFor(ctx, friendUid).contains(msgId.trim())
+
+    internal fun setPinnedMessageIdsLocal(ctx: Context, myUid: String, friendUid: String, ids: List<String>) {
         val ck = canonicalChatKey(myUid, friendUid)
+        val clean = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (id in ids) {
+            val t = id.trim()
+            if (t.isNotBlank() && seen.add(t)) clean.add(t)
+        }
+        val capped = if (clean.size > 50) clean.takeLast(50) else clean
+        val arr = JSONArray()
+        for (id in capped) arr.put(id)
         val ed = chatPrefs(ctx).edit()
-        if (msgId.isBlank()) ed.remove("pin_$ck") else ed.putString("pin_$ck", msgId.trim())
+        if (capped.isEmpty()) {
+            ed.remove("pins_v2_$ck")
+            ed.remove("pin_$ck")
+        } else {
+            ed.putString("pins_v2_$ck", arr.toString())
+            ed.putString("pin_$ck", capped.last())
+        }
         ed.apply()
     }
 
-    internal fun pinOrUnpinChatMessage(ctx: Context, friendUid: String, msgId: String, previewSnippet: String) {
+    internal fun addPinnedMessageIdLocal(ctx: Context, myUid: String, friendUid: String, msgId: String) {
+        val clean = msgId.trim()
+        if (clean.isBlank()) return
+        val cur = getPinnedMessageIdsFor(ctx, friendUid).filterNot { it == clean }.toMutableList()
+        cur.add(clean)
+        setPinnedMessageIdsLocal(ctx, myUid, friendUid, cur)
+    }
+
+    internal fun removePinnedMessageIdLocal(ctx: Context, myUid: String, friendUid: String, msgId: String) {
+        val clean = msgId.trim()
+        if (clean.isBlank()) return
+        val cur = getPinnedMessageIdsFor(ctx, friendUid).filterNot { it == clean }
+        setPinnedMessageIdsLocal(ctx, myUid, friendUid, cur)
+    }
+
+    internal fun setPinnedMessageIdLocal(ctx: Context, myUid: String, friendUid: String, msgId: String) {
+        if (msgId.isBlank()) setPinnedMessageIdsLocal(ctx, myUid, friendUid, emptyList())
+        else addPinnedMessageIdLocal(ctx, myUid, friendUid, msgId)
+    }
+
+    internal fun pinChatMessage(ctx: Context, friendUid: String, msgId: String, previewSnippet: String) {
         val app = ctx.applicationContext
         val myUid = resolveMyUid(app)
         val myName = resolveMyName(app)
         val fKey = safeKey(friendUid)
         val cleanId = msgId.trim()
+        if (cleanId.isBlank()) return
         val cleanPrev = previewSnippet.replace('\n', ' ').trim().take(72)
-        setPinnedMessageIdLocal(app, myUid, friendUid, cleanId)
+        addPinnedMessageIdLocal(app, myUid, friendUid, cleanId)
 
         val now = System.currentTimeMillis()
         val sysId = "sys_pin_${now}_${(10..99).random()}"
-        val sysText = if (cleanId.isNotBlank()) {
-            if (cleanPrev.isNotBlank()) "You pinned: \"${cleanPrev.take(42)}\"" else "You pinned a message"
-        } else {
-            "You unpinned the message"
-        }
+        val sysText = if (cleanPrev.isNotBlank()) "You pinned: \"${cleanPrev.take(42)}\"" else "You pinned a message"
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
         curList.add(
             DirectChatMessage(
@@ -6430,6 +6519,7 @@ internal object NovaChatEngine {
                 pktId = "pin_${now}_${(100..999).random()}",
                 payload = hashMapOf<String, Any>(
                     "type" to "CHAT_PIN",
+                    "action" to "PIN",
                     "fromUid" to myUid,
                     "fromName" to myName,
                     "msgId" to cleanId,
@@ -6438,6 +6528,101 @@ internal object NovaChatEngine {
                 )
             )
         }
+    }
+
+    internal fun unpinChatMessage(ctx: Context, friendUid: String, msgId: String) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friendUid)
+        val cleanId = msgId.trim()
+        if (cleanId.isBlank()) return
+        removePinnedMessageIdLocal(app, myUid, friendUid, cleanId)
+
+        val now = System.currentTimeMillis()
+        val sysId = "sys_pin_${now}_${(10..99).random()}"
+        val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        curList.add(
+            DirectChatMessage(
+                id = sysId,
+                senderUid = "__system__",
+                text = "You unpinned a message",
+                tsMs = now,
+                sentToCloud = true,
+                isSystemMsg = true
+            )
+        )
+        saveLocalMessagesWith(app, fKey, curList)
+        notifyChatUpdated(fKey)
+        mainHandler.post {
+            for (pl in chatPinListeners) {
+                try { pl.invoke(fKey, cleanId) } catch (_: Throwable) {}
+            }
+        }
+        ioExec.execute {
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "unpin_${now}_${(100..999).random()}",
+                payload = hashMapOf<String, Any>(
+                    "type" to "CHAT_PIN",
+                    "action" to "UNPIN",
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "msgId" to cleanId,
+                    "preview" to "",
+                    "tsMs" to now
+                )
+            )
+        }
+    }
+
+    internal fun unpinAllChatMessages(ctx: Context, friendUid: String) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friendUid)
+        setPinnedMessageIdsLocal(app, myUid, friendUid, emptyList())
+
+        val now = System.currentTimeMillis()
+        val sysId = "sys_pin_${now}_${(10..99).random()}"
+        val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        curList.add(
+            DirectChatMessage(
+                id = sysId,
+                senderUid = "__system__",
+                text = "You unpinned all messages",
+                tsMs = now,
+                sentToCloud = true,
+                isSystemMsg = true
+            )
+        )
+        saveLocalMessagesWith(app, fKey, curList)
+        notifyChatUpdated(fKey)
+        mainHandler.post {
+            for (pl in chatPinListeners) {
+                try { pl.invoke(fKey, "") } catch (_: Throwable) {}
+            }
+        }
+        ioExec.execute {
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "unpinall_${now}_${(100..999).random()}",
+                payload = hashMapOf<String, Any>(
+                    "type" to "CHAT_PIN",
+                    "action" to "UNPIN_ALL",
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "msgId" to "",
+                    "preview" to "",
+                    "tsMs" to now
+                )
+            )
+        }
+    }
+
+    internal fun pinOrUnpinChatMessage(ctx: Context, friendUid: String, msgId: String, previewSnippet: String) {
+        if (msgId.isBlank()) unpinAllChatMessages(ctx, friendUid)
+        else pinChatMessage(ctx, friendUid, msgId, previewSnippet)
     }
 
     internal fun forwardMessagesToFriends(
@@ -11940,6 +12125,19 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                 canvas.drawPath(Path().apply {
                     moveTo(4.6f, 17.4f); lineTo(9.4f, 12.6f); lineTo(13.0f, 16.0f); lineTo(16.2f, 12.2f); lineTo(19.4f, 17.4f)
                 }, stroke)
+            }
+            "pin_list" -> {
+                // Exact Telegram multi-pin list icon: tilted pushpin on left + 3 crisp lines on right
+                canvas.drawPath(Path().apply {
+                    moveTo(8.8f, 4.8f); lineTo(13.2f, 9.2f)
+                    lineTo(11.3f, 10.6f); lineTo(9.6f, 13.1f)
+                    lineTo(9.4f, 14.5f); lineTo(4.0f, 9.1f)
+                    lineTo(5.4f, 8.9f); lineTo(7.9f, 7.2f); close()
+                }, stroke)
+                canvas.drawLine(6.6f, 11.9f, 2.8f, 15.7f, stroke)
+                canvas.drawLine(14.8f, 7.6f, 21.0f, 7.6f, stroke)
+                canvas.drawLine(14.8f, 12.2f, 21.0f, 12.2f, stroke)
+                canvas.drawLine(13.6f, 16.8f, 21.0f, 16.8f, stroke)
             }
         }
         canvas.restore()

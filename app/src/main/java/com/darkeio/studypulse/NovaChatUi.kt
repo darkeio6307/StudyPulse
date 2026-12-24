@@ -175,6 +175,8 @@ import com.darkeio.studypulse.NovaChatEngine.getHiddenChatSecretCode
 import com.darkeio.studypulse.NovaChatEngine.getLocalMessagesWith
 import com.darkeio.studypulse.NovaChatEngine.getPinnedMessageIdFor
 import com.darkeio.studypulse.NovaChatEngine.getTopVipReactionEmojis
+import com.darkeio.studypulse.NovaChatEngine.extractPureShortEmojiTokens
+import com.darkeio.studypulse.NovaChatEngine.hasMarkdownSyntaxForPrompt
 import com.darkeio.studypulse.NovaChatEngine.hasRichBlockSyntaxFast
 import com.darkeio.studypulse.NovaChatEngine.isChatHydratedInMem
 import com.darkeio.studypulse.NovaChatEngine.isChatLightTheme
@@ -790,6 +792,68 @@ internal object NovaChatUi {
         aiMentionSuggestPill.addView(ivAiSuggestIcon)
         aiMentionSuggestPill.addView(tvAiSuggestLbl)
         floatingBottomWrap.addView(aiMentionSuggestPill)
+
+        // On-Demand Smart Markdown Pill (slides up cleanly ONLY when Markdown syntax is typed — default OFF!)
+        var markdownEnabledForDraft = false
+        val markdownTogglePill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            elevation = dp(5).toFloat()
+            isFocusable = false
+            isFocusableInTouchMode = false
+            setPadding(dp(11), dp(7), dp(13), dp(7))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(7); marginStart = dp(4)
+            }
+        }
+        val tvMdChipTag = TextView(activity).apply {
+            text = "MD"
+            textSize = 9.4f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+        }
+        val tvMdChipLbl = TextView(activity).apply {
+            text = "Use Markdown"
+            textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+        }
+        markdownTogglePill.addView(tvMdChipTag)
+        markdownTogglePill.addView(tvMdChipLbl)
+        floatingBottomWrap.addView(markdownTogglePill)
+
+        fun styleMarkdownTogglePill() {
+            if (markdownEnabledForDraft) {
+                markdownTogglePill.background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(ACCENT_SKY, ACCENT_BLUE)
+                ).apply { cornerRadius = dp(16).toFloat() }
+                tvMdChipTag.setTextColor(ACCENT_BLUE)
+                tvMdChipTag.background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(Color.WHITE) }
+                tvMdChipLbl.text = "Markdown: ON ✓"
+                tvMdChipLbl.setTextColor(Color.WHITE)
+            } else {
+                markdownTogglePill.background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(if (isLight) Color.parseColor("#FAFFFFFF") else Color.parseColor("#F2151C2E"))
+                    setStroke(dp(1), Color.parseColor(if (isLight) "#552563EB" else "#6638BDF8"))
+                }
+                tvMdChipTag.setTextColor(Color.WHITE)
+                tvMdChipTag.background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(ACCENT_BLUE) }
+                tvMdChipLbl.text = "Use Markdown"
+                tvMdChipLbl.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
+            }
+        }
+        markdownTogglePill.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            markdownEnabledForDraft = !markdownEnabledForDraft
+            styleMarkdownTogglePill()
+            Toast.makeText(
+                activity,
+                if (markdownEnabledForDraft) "Markdown ON for this message" else "Plain text mode",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        springTap(markdownTogglePill, 0.92f)
 
         // TG-Style Floating Emoji-to-Sticker Suggestion Strip (Non-focus-stealing so keyboard stays smoothly open!)
         val stickerSuggestRow = LinearLayout(activity).apply {
@@ -3231,6 +3295,7 @@ internal object NovaChatUi {
                 setStroke(dp(1), colHeaderStroke())
             }
             tvAiSuggestLbl.setTextColor(if (isLight) ACCENT_BLUE else GOLD_BRIGHT)
+            styleMarkdownTogglePill()
             replyPreviewBar.background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
                 setColor(if (isLight) Color.parseColor("#FAFFFFFF") else Color.parseColor("#F0141B2B"))
@@ -4167,12 +4232,12 @@ internal object NovaChatUi {
                     val bmp = loadCustomEmojiBitmap(activity, ap) ?: continue
                     val activeR = uni == myCurReact
                     val rBtn = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(3) }
+                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(3) }
                         background = if (activeR) GradientDrawable().apply {
                             shape = GradientDrawable.OVAL; setColor(Color.argb(46, 37, 99, 235))
                         } else null
                         addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(25), dp(25), Gravity.CENTER)
+                            layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER)
                             setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
                         })
                         setOnClickListener {
@@ -4181,15 +4246,15 @@ internal object NovaChatUi {
                             applyVipReactionWithEffect(m.id, uni, anchorView)
                         }
                     }
-                    springTap(rBtn, 0.80f)
+                    springTap(rBtn, 0.82f)
                     vipReactionBar.addView(rBtn)
                 }
                 if (availableCustomEmojiAssets.size > topVip.size) {
                     val moreR = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
                         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
                         addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                            layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
                             setImageDrawable(FzGlyph("plus", colIconTint()))
                         })
                         setOnClickListener {
@@ -4202,8 +4267,9 @@ internal object NovaChatUi {
                 }
             }
 
-            // 2. Build Compact Action Card
+            // 2. Build Telegram-Style Balanced Easy-Tap Action Card (Crisp, spacious rows, NOT bulky!)
             msgPopupCard.removeAllViews()
+            msgPopupCard.setPadding(dp(7), dp(8), dp(7), dp(8))
             msgPopupCard.background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
                 setColor(colMenuBg())
@@ -4213,15 +4279,15 @@ internal object NovaChatUi {
             val statusRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(colIconPillBg()) }
-                setPadding(dp(9), dp(6), dp(9), dp(6))
+                setPadding(dp(10), dp(6), dp(10), dp(6))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) }
             }
             statusRow.addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(6) }
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(7) }
                 setImageDrawable(FzGlyph(statusIcon, statusCol))
             })
             statusRow.addView(TextView(activity).apply {
-                text = statusStr; setTextColor(statusCol); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                text = statusStr; setTextColor(statusCol); textSize = 11f; setTypeface(null, Typeface.BOLD)
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             })
             msgPopupCard.addView(statusRow)
@@ -4229,18 +4295,23 @@ internal object NovaChatUi {
             fun addCompactAction(iconKind: String, label: String, tint: Int, onTap: () -> Unit) {
                 val r = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(9), dp(8), dp(9), dp(8))
-                    setOnClickListener { closeMsgPopup(); onTap() }
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        closeMsgPopup()
+                        onTap()
+                    }
                 }
                 r.addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(9) }
+                    layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginEnd = dp(12) }
                     setImageDrawable(FzGlyph(iconKind, tint))
                 })
                 r.addView(TextView(activity).apply {
-                    text = label; setTextColor(tint); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                    text = label; setTextColor(tint); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 })
-                springTap(r, 0.94f)
+                springTap(r, 0.95f)
                 msgPopupCard.addView(r)
             }
 
@@ -4361,9 +4432,9 @@ internal object NovaChatUi {
             rootFrame.getLocationOnScreen(rootLoc)
             anchorView.getLocationOnScreen(ancLoc)
 
-            val popW = dp(200)
-            val estPopH = dp(40 + (msgPopupCard.childCount - 1) * 35 + 16)
-            val reactH = if (topVip.isNotEmpty()) dp(50) else 0
+            val popW = dp(216)
+            val estPopH = dp(38 + (msgPopupCard.childCount - 1) * 42 + 16)
+            val reactH = if (topVip.isNotEmpty()) dp(58) else 0
             val relLeft = ancLoc[0] - rootLoc[0]
             val relTop = ancLoc[1] - rootLoc[1]
             val relBottom = relTop + anchorView.height
@@ -4388,13 +4459,13 @@ internal object NovaChatUi {
             }
 
             if (topVip.isNotEmpty()) {
-                val estBarW = dp(16 + topVip.size * 37 + (if (availableCustomEmojiAssets.size > topVip.size) 30 else 0))
+                val estBarW = dp(16 + topVip.size * 41 + (if (availableCustomEmojiAssets.size > topVip.size) 34 else 0))
                 val barX = if (isMine) {
                     (rootW - estBarW - dp(14)).coerceIn(dp(12), (rootW - estBarW - dp(12)).coerceAtLeast(dp(12)))
                 } else {
                     targetX.coerceIn(dp(12), (rootW - estBarW - dp(12)).coerceAtLeast(dp(12)))
                 }
-                val barY = (targetY - dp(54)).coerceAtLeast(dp(68) + lastSysTop)
+                val barY = (targetY - dp(58)).coerceAtLeast(dp(68) + lastSysTop)
                 vipReactionBar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
                     leftMargin = barX; topMargin = barY
                 }
@@ -4415,18 +4486,51 @@ internal object NovaChatUi {
 
         // Single-message Row Builder (used ONLY for brand-new / edited messages — ZERO full rebuilds!)
         val songCardTargetW = (activity.resources.displayMetrics.widthPixels * 0.78f).toInt().coerceIn(dp(276), dp(334))
-        val bubbleTextMaxW = (activity.resources.displayMetrics.widthPixels * 0.72f).toInt().coerceIn(dp(220), dp(304))
+        val bubbleTextMaxW = (activity.resources.displayMetrics.widthPixels * 0.76f).toInt().coerceIn(dp(236), dp(326))
 
         fun applyZeroCutTextLayout(tv: TextView, maxW: Int) {
             tv.maxWidth = maxW
             tv.setHorizontallyScrolling(false)
             tv.maxLines = Int.MAX_VALUE
             tv.ellipsize = null
+            tv.includeFontPadding = true
+            tv.setPadding(dp(2), 0, dp(4), 0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 tv.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 tv.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
+            }
+        }
+
+        fun measureExactSpannedWidthAndLines(tv: TextView, cs: CharSequence, maxW: Int): Pair<Int, Int> {
+            val availW = maxW.coerceAtLeast(dp(60))
+            return try {
+                val sl = android.text.StaticLayout.Builder
+                    .obtain(cs, 0, cs.length, tv.paint, availW)
+                    .setAlignment(android.text.Layout.Alignment.ALIGN_NORMAL)
+                    .setIncludePad(true)
+                    .setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE)
+                    .build()
+                var maxLineW = 0f
+                val lc = sl.lineCount.coerceAtLeast(1)
+                for (i in 0 until lc) {
+                    val lw = maxOf(sl.getLineWidth(i), sl.getLineRight(i) - sl.getLineLeft(i))
+                    if (lw > maxLineW) maxLineW = lw
+                }
+                // Generous +16dp safety buffer so italic/custom fonts, emoji spans & pills NEVER clip a single pixel!
+                val safeW = (kotlin.math.ceil(maxLineW.toDouble()).toInt() + dp(16)).coerceIn(dp(28), availW)
+                safeW to lc
+            } catch (_: Throwable) {
+                var maxLineW = 0f
+                val str = cs.toString()
+                val lines = str.split('\n')
+                for (ln in lines) {
+                    val w = tv.paint.measureText(ln)
+                    if (w > maxLineW) maxLineW = w
+                }
+                val safeW = (kotlin.math.ceil(maxLineW.toDouble()).toInt() + dp(18)).coerceIn(dp(28), availW)
+                safeW to lines.size.coerceAtLeast(1)
             }
         }
 
@@ -5006,6 +5110,7 @@ internal object NovaChatUi {
             val rowWrap = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = if (isMine) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+                clipChildren = false; clipToPadding = false
                 setPadding(dp(2), if (sameSenderAsPrev) dp(1) else dp(2), dp(2), if (sameSenderAsNext) dp(1) else dp(8))
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
@@ -5013,6 +5118,7 @@ internal object NovaChatUi {
             val bubbleStack = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = if (isMine) Gravity.END else Gravity.START
+                clipChildren = false; clipToPadding = false
                 layoutParams = LinearLayout.LayoutParams(
                     if (isAi) 0 else ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -6462,42 +6568,72 @@ internal object NovaChatUi {
                 rCard.addView(rFoot)
                 bubbleStack.addView(rCard)
             } else {
-                val pureEmojiCount = if (m.replyToPreview.isBlank()) countPureShortEmojiMessage(m.text) else 0
+                val pureEmojiTokens = if (m.replyToPreview.isBlank()) extractPureShortEmojiTokens(m.text) else emptyList()
+                val pureEmojiCount = pureEmojiTokens.size
                 val isJumboEmoji = pureEmojiCount in 1..3
 
                 if (isJumboEmoji) {
                     val jumboWrap = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         gravity = if (isMine) Gravity.END else Gravity.START
+                        clipChildren = false; clipToPadding = false
                         setPadding(dp(4), dp(2), dp(4), dp(2))
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     }
                     wireBubbleTapAndLongPress(jumboWrap)
-                    val singleTgsFile = if (pureEmojiCount == 1) resolveTgsFileForEmoji(activity, m.text.trim()) else null
-                    if (singleTgsFile != null) {
-                        val lottieEmoji = LottieAnimationView(activity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(114), dp(114)).apply { bottomMargin = dp(2) }
-                        }
-                        loadTgsIntoLottieView(lottieEmoji, singleTgsFile, loop = false, autoPlay = true)
-                        wireBubbleTapAndLongPress(lottieEmoji) {
-                            lottieEmoji.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            lottieEmoji.progress = 0f
-                            lottieEmoji.playAnimation()
-                            lottieEmoji.animate().scaleX(1.12f).scaleY(1.12f).setDuration(90L).withEndAction {
-                                lottieEmoji.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.6f)).start()
-                            }.start()
-                        }
-                        jumboWrap.addView(lottieEmoji)
-                    } else {
-                        val jumboPx = if (pureEmojiCount == 1) dp(56) else dp(44)
-                        jumboWrap.addView(TextView(activity).apply {
-                            text = buildRichChatTextWithCustomEmojis(activity, m.text.trim(), jumboPx, ACCENT_BLUE, liftPx = dp(2))
-                            setTextColor(colTextPrimary())
-                            textSize = if (pureEmojiCount == 1) 44f else 34f
-                            includeFontPadding = false
-                            setPadding(dp(2), dp(2), dp(2), dp(4))
-                        })
+
+                    val emojiRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        clipChildren = false; clipToPadding = false
+                        setPadding(dp(2), dp(2), dp(2), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     }
+                    val tgsSizeDp = when (pureEmojiCount) { 1 -> 114; 2 -> 66; else -> 54 }
+                    val bmpSizeDp = when (pureEmojiCount) { 1 -> 66; 2 -> 50; else -> 44 }
+                    val txtSizeSp = when (pureEmojiCount) { 1 -> 46f; 2 -> 36f; else -> 30f }
+
+                    pureEmojiTokens.forEachIndexed { eIdx, eTok ->
+                        val tgsFile = resolveTgsFileForEmoji(activity, eTok)
+                        val gapEnd = if (eIdx < pureEmojiTokens.lastIndex) dp(4) else 0
+                        if (tgsFile != null) {
+                            val lottieEmoji = LottieAnimationView(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(tgsSizeDp), dp(tgsSizeDp)).apply { marginEnd = gapEnd }
+                            }
+                            loadTgsIntoLottieView(lottieEmoji, tgsFile, loop = false, autoPlay = true)
+                            wireBubbleTapAndLongPress(lottieEmoji) {
+                                lottieEmoji.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                lottieEmoji.progress = 0f
+                                lottieEmoji.playAnimation()
+                                lottieEmoji.animate().scaleX(1.12f).scaleY(1.12f).setDuration(90L).withEndAction {
+                                    lottieEmoji.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.6f)).start()
+                                }.start()
+                            }
+                            emojiRow.addView(lottieEmoji)
+                        } else {
+                            val assetPath = availableCustomEmojiAssets[eTok] ?: availableCustomEmojiAssets[eTok.replace("\uFE0F", "")]
+                            val bmp = assetPath?.let { loadCustomEmojiBitmap(activity, it) }
+                            if (bmp != null) {
+                                val ivE = ImageView(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(dp(bmpSizeDp), dp(bmpSizeDp)).apply { marginEnd = gapEnd }
+                                    scaleType = ImageView.ScaleType.FIT_CENTER
+                                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                                    setImageBitmap(bmp)
+                                }
+                                emojiRow.addView(ivE)
+                            } else {
+                                emojiRow.addView(TextView(activity).apply {
+                                    text = eTok
+                                    setTextColor(colTextPrimary())
+                                    textSize = txtSizeSp
+                                    includeFontPadding = true
+                                    setPadding(dp(3), dp(2), dp(3), dp(2))
+                                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = gapEnd }
+                                })
+                            }
+                        }
+                    }
+                    jumboWrap.addView(emojiRow)
                     val metaPill = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -6586,25 +6722,65 @@ internal object NovaChatUi {
                         return mr
                     }
 
+                    bubble.clipChildren = false
+                    bubble.clipToPadding = false
                     addForwardedBadgeIfAny(bubble, onBlueBg = isMine)
                     addQuotedReplyStripIfAny(bubble, onBlueBg = isMine)
-                    val hasRichBlocksNow = hasRichBlockSyntaxFast(m.text)
+                    val useMdNow = m.useMarkdown
+                    val hasRichBlocksNow = useMdNow && hasRichBlockSyntaxFast(m.text)
                     val hasUrlInBody = m.text.contains("http", ignoreCase = true) || m.text.contains("www.", ignoreCase = true)
-                    val isShortSingleLine = !hasRichBlocksNow && m.replyToPreview.isBlank() && !hasUrlInBody && m.text.isNotBlank() && m.text.length <= 16 && !m.text.contains('\n')
 
-                    if (isShortSingleLine) {
-                        val formattedBody = buildRichChatTextWithCustomEmojis(activity, m.text, dp(26), mentionCol, liftPx = dp(3), searchHighlightQuery = activeSearchQueryText, onDarkBg = isMine || !isLight)
+                    val preformattedNormalBody: CharSequence? = if (!hasRichBlocksNow && m.text.isNotBlank()) {
+                        buildRichChatTextWithCustomEmojis(
+                            ctx = activity,
+                            raw = m.text,
+                            emojiPx = dp(25),
+                            mentionColor = mentionCol,
+                            liftPx = dp(1),
+                            searchHighlightQuery = activeSearchQueryText,
+                            onDarkBg = isMine || !isLight,
+                            enableMarkdown = useMdNow
+                        )
+                    } else null
+
+                    val probeTvForWidth: TextView? = if (preformattedNormalBody != null) {
+                        TextView(activity).apply {
+                            typeface = activeChatTypeface
+                            textSize = 14.8f
+                        }
+                    } else null
+
+                    val metaReservePx = dp(if (m.editedAtMs > 0L) 108 else if (isMine) 78 else 64)
+                    val maxInlineTextW = (bubbleTextMaxW - metaReservePx - dp(10)).coerceAtLeast(dp(96))
+                    val measuredInlinePair = if (preformattedNormalBody != null && probeTvForWidth != null) {
+                        measureExactSpannedWidthAndLines(probeTvForWidth, preformattedNormalBody, maxInlineTextW)
+                    } else (0 to 1)
+                    val measuredNormalW = measuredInlinePair.first
+                    val measuredInlineLines = measuredInlinePair.second
+                    val isShortSingleLine = !useMdNow &&
+                        !hasRichBlocksNow &&
+                        m.replyToPreview.isBlank() &&
+                        !hasUrlInBody &&
+                        !m.isForwarded &&
+                        preformattedNormalBody != null &&
+                        !m.text.contains('\n') &&
+                        measuredInlineLines == 1 &&
+                        measuredNormalW <= maxInlineTextW
+
+                    if (isShortSingleLine && preformattedNormalBody != null) {
                         val inlineRow = LinearLayout(activity).apply {
                             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
+                            clipChildren = false; clipToPadding = false
                         }
                         val shortTv = TextView(activity).apply {
-                            text = formattedBody
+                            text = preformattedNormalBody
                             typeface = activeChatTypeface
                             setTextColor(bubbleTextCol); textSize = 14.8f
                             highlightColor = if (isMine) Color.parseColor("#88FDE047") else Color.parseColor("#553B82F6")
-                            applyZeroCutTextLayout(this, (bubbleTextMaxW - dp(64)).coerceAtLeast(dp(120)))
+                            applyZeroCutTextLayout(this, maxInlineTextW)
+                            minWidth = measuredNormalW.coerceAtMost(maxInlineTextW)
                             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                marginEnd = dp(8)
+                                marginEnd = dp(6)
                             }
                         }
                         renderedSelectableTvs[m.id] = shortTv to m
@@ -6625,7 +6801,7 @@ internal object NovaChatUi {
                             textAcc.setLength(0)
                             if (t.isBlank()) return
                             val tvPart = TextView(activity).apply {
-                                text = buildRichChatTextWithCustomEmojis(activity, t, dp(25), mentionCol, liftPx = dp(3), searchHighlightQuery = activeSearchQueryText, onDarkBg = isMine || !isLight)
+                                text = buildRichChatTextWithCustomEmojis(activity, t, dp(25), mentionCol, liftPx = dp(1), searchHighlightQuery = activeSearchQueryText, onDarkBg = isMine || !isLight, enableMarkdown = true)
                                 typeface = activeChatTypeface
                                 setTextColor(bubbleTextCol)
                                 textSize = 14.4f
@@ -6804,7 +6980,7 @@ internal object NovaChatUi {
                                     val hR = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, dp(5)) }
                                     for (c in 0 until cCnt) {
                                         hR.addView(TextView(activity).apply {
-                                            text = buildRichChatTextWithCustomEmojis(activity, headers[c].ifBlank { " " }, dp(16), mentionCol, onDarkBg = isMine || !isLight)
+                                            text = buildRichChatTextWithCustomEmojis(activity, headers[c].ifBlank { " " }, dp(16), mentionCol, onDarkBg = isMine || !isLight, enableMarkdown = true)
                                             gravity = colAligns[c]
                                             setTextColor(if (isMine) Color.parseColor("#FEF08A") else colTextSub())
                                             textSize = 11f; setTypeface(null, Typeface.BOLD)
@@ -6822,7 +6998,7 @@ internal object NovaChatUi {
                                         for (c in 0 until cCnt) {
                                             val cellRaw = rr.getOrNull(c).orEmpty()
                                             rV.addView(TextView(activity).apply {
-                                                text = if (cellRaw.isBlank()) " " else buildRichChatTextWithCustomEmojis(activity, cellRaw, dp(18), mentionCol, onDarkBg = isMine || !isLight)
+                                                text = if (cellRaw.isBlank()) " " else buildRichChatTextWithCustomEmojis(activity, cellRaw, dp(18), mentionCol, onDarkBg = isMine || !isLight, enableMarkdown = true)
                                                 gravity = colAligns[c]
                                                 setTextColor(bubbleTextCol); textSize = 12f
                                                 setLineSpacing(dp(3).toFloat(), 1.18f)
@@ -6862,7 +7038,16 @@ internal object NovaChatUi {
                             }
                         })
                     } else {
-                        val formattedBody = buildRichChatTextWithCustomEmojis(activity, m.text, dp(26), mentionCol, liftPx = dp(3), searchHighlightQuery = activeSearchQueryText, onDarkBg = isMine || !isLight)
+                        val formattedBody = preformattedNormalBody ?: buildRichChatTextWithCustomEmojis(
+                            ctx = activity,
+                            raw = m.text,
+                            emojiPx = dp(25),
+                            mentionColor = mentionCol,
+                            liftPx = dp(1),
+                            searchHighlightQuery = activeSearchQueryText,
+                            onDarkBg = isMine || !isLight,
+                            enableMarkdown = useMdNow
+                        )
                         if (m.text.isNotBlank()) {
                             val bodyTv = TextView(activity).apply {
                                 text = formattedBody
@@ -6870,24 +7055,19 @@ internal object NovaChatUi {
                                 setTextColor(bubbleTextCol)
                                 textSize = 14.8f
                                 setLineSpacing(dp(3).toFloat(), 1.16f)
-                                if (m.text.contains("](")) {
+                                if (useMdNow && m.text.contains("](")) {
                                     movementMethod = android.text.method.LinkMovementMethod.getInstance()
                                     linksClickable = true
                                 }
                                 applyZeroCutTextLayout(this, bubbleTextMaxW)
                             }
-                            // Measure longest line so custom fonts / multi-line spans NEVER squish down to timestamp width (45dp)!
-                            if (m.text.length > 22 || m.text.contains('\n')) {
-                                val plainStr = formattedBody.toString()
-                                var maxLinePx = 0f
-                                for (ln in plainStr.split('\n')) {
-                                    val w = bodyTv.paint.measureText(ln)
-                                    if (w > maxLinePx) maxLinePx = w
-                                    if (maxLinePx >= bubbleTextMaxW) break
-                                }
-                                val targetTvW = (maxLinePx + dp(14)).toInt().coerceIn(dp(72), bubbleTextMaxW)
-                                bodyTv.layoutParams = LinearLayout.LayoutParams(targetTvW, ViewGroup.LayoutParams.WRAP_CONTENT)
-                            }
+                            // StaticLayout exact width + minWidth + WRAP_CONTENT -> NEVER squishes & NEVER cuts a single character!
+                            val exactTvW = measureExactSpannedWidthAndLines(bodyTv, formattedBody, bubbleTextMaxW).first
+                            bodyTv.minWidth = exactTvW.coerceIn(dp(44), bubbleTextMaxW)
+                            bodyTv.layoutParams = LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT
+                            )
                             bodyTv.highlightColor = if (isMine) Color.parseColor("#88FDE047") else Color.parseColor("#553B82F6")
                             renderedSelectableTvs[m.id] = bodyTv to m
                             renderedMessageTextViews.getOrPut(m.id) { ArrayList() }.add(bodyTv)
@@ -6923,7 +7103,7 @@ internal object NovaChatUi {
         fun contentSig(m: DirectChatMessage): String {
             val uploading = mediaTransferProgress.containsKey(m.id)
             val err = mediaTransferErrors[m.id].orEmpty()
-            return "${m.text}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$activeChatFontKey|$activeSearchQueryText"
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$activeChatFontKey|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)
@@ -8681,6 +8861,23 @@ internal object NovaChatUi {
                     !lastWord.equals("@novaai", ignoreCase = true) &&
                     "@novaai".startsWith(lastWord.lowercase(Locale.ENGLISH))
                 aiMentionSuggestPill.visibility = if (showAiPill) View.VISIBLE else View.GONE
+                val showMdPill = !showAiPill && hasMarkdownSyntaxForPrompt(rawStr)
+                if (showMdPill) {
+                    styleMarkdownTogglePill()
+                    if (markdownTogglePill.visibility != View.VISIBLE) {
+                        markdownTogglePill.visibility = View.VISIBLE
+                        markdownTogglePill.alpha = 0f
+                        markdownTogglePill.translationY = dp(12).toFloat()
+                        markdownTogglePill.animate().alpha(1f).translationY(0f).setDuration(145L).setInterpolator(DecelerateInterpolator()).start()
+                        updateMsgListBottomPadding()
+                    }
+                } else {
+                    markdownEnabledForDraft = false
+                    if (markdownTogglePill.visibility != View.GONE) {
+                        markdownTogglePill.visibility = View.GONE
+                        updateMsgListBottomPadding()
+                    }
+                }
                 if (showAiPill) hideEmojiStickerSuggestions() else refreshEmojiStickerSuggestions(rawStr)
 
                 if (hasTxt) {
@@ -8868,6 +9065,11 @@ internal object NovaChatUi {
             if (replyRef != null || activeReplyCustomQuote != null) {
                 setReplyTarget(null, openKeyboard = false)
             }
+            val useMdForThisSend = markdownEnabledForDraft && hasMarkdownSyntaxForPrompt(txt)
+            markdownEnabledForDraft = false
+            if (markdownTogglePill.visibility == View.VISIBLE) {
+                markdownTogglePill.visibility = View.GONE
+            }
             if (aiMentionSuggestPill.visibility == View.VISIBLE) {
                 aiMentionSuggestPill.visibility = View.GONE
             }
@@ -8891,7 +9093,8 @@ internal object NovaChatUi {
                 replyToSender = replyRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
                 replyToPreview = replyQuoteOnly ?: replyRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
                 replyIsQuote = replyQuoteOnly != null,
-                skipOpenChatNotify = true
+                skipOpenChatNotify = true,
+                useMarkdown = useMdForThisSend
             )
             // True O(1) direct bubble append + 144Hz GPU RenderThread glide!
             appendSentRowDirectO1(sentMsg)

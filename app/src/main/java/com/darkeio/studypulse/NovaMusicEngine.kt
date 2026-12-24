@@ -6139,15 +6139,20 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
                     notifyState(appContext)
                     return@post
                 }
-                if (fresh != null && fresh.streamUrl != brokenTrack.streamUrl) {
+                if (fresh != null && fresh.streamUrl.startsWith("http") && consecutiveErrorSkips.get() <= 2) {
                     synchronized(queueLock) {
                         if (currentIndex in queue.indices && queue[currentIndex].id == brokenTrack.id) {
                             queue[currentIndex] = fresh
                         }
                     }
                     playTrackInternal(appContext, fresh, token)
+                } else if (PrefsManager(appContext).musicAutoNextSimilar && consecutiveAutoSkips.incrementAndGet() <= 2) {
+                    // Dead stream during continuous playback -> skip safely to next track instead of stopping dead!
+                    cancelPrepareTimeout()
+                    stopStateSyncWatchdog()
+                    handleTrackFinished(appContext, brokenTrack, forceAutoNext = true, bypassExternal = false)
                 } else {
-                    // Stop cleanly instead of racing/skipping down every song in the list!
+                    // Stop cleanly after retry cap instead of infinite cascade!
                     cancelPrepareTimeout()
                     stopStateSyncWatchdog()
                     isLoading = false
@@ -6158,7 +6163,23 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
         }
     }
 
-    private fun handleTrackFinished(appContext: Context, finishedTrack: NovaTrack, forceAutoNext: Boolean) {
+    /**
+     * Direct internal fallback invoked by NovaSpotifyTasteEngine when its own queues are empty.
+     * Bypasses externalAutoNextHandler & lastSkipTapMs debounce so auto-next NEVER silently drops!
+     */
+    fun advanceInternalFallback(context: Context, finishedTrack: NovaTrack) {
+        val appCtx = context.applicationContext
+        cancelPrepareTimeout()
+        stopStateSyncWatchdog()
+        handleTrackFinished(appCtx, finishedTrack, forceAutoNext = true, bypassExternal = true)
+    }
+
+    private fun handleTrackFinished(
+        appContext: Context,
+        finishedTrack: NovaTrack,
+        forceAutoNext: Boolean,
+        bypassExternal: Boolean = false
+    ) {
         if (!forceAutoNext && repeatOneEnabled) {
             val token = playbackToken.incrementAndGet()
             playTrackInternal(appContext, finishedTrack, token)
@@ -6168,8 +6189,8 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
         val prefs = PrefsManager(appContext)
         val autoNextOn = forceAutoNext || prefs.musicAutoNextSimilar
 
-        // Single-source-of-truth delegation to NovaSpotifyTasteEngine when enabled (ZERO competing players!)
-        if (autoNextOn) {
+        // Single-source-of-truth delegation to NovaSpotifyTasteEngine (ALWAYS check even if musicAutoNextSimilar is OFF, so Album/Playlist/Manual Queue still finishes cleanly!)
+        if (!bypassExternal) {
             val ext = externalAutoNextHandler
             if (ext != null && ext.invoke(appContext, finishedTrack)) {
                 return

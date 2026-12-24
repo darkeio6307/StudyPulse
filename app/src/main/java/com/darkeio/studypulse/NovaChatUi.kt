@@ -264,6 +264,8 @@ import com.darkeio.studypulse.NovaChatEngine.isFavoriteGif
 import com.darkeio.studypulse.NovaChatEngine.openGifApiConfigEditorDialog
 import com.darkeio.studypulse.NovaChatEngine.sendGifMessageToFriend
 import com.darkeio.studypulse.NovaChatEngine.toggleFavoriteGif
+import com.darkeio.studypulse.NovaChatEngine.loadStickerIntoImageView
+import com.darkeio.studypulse.NovaChatEngine.syncStickerPacksFromCloudAsync
 import com.darkeio.studypulse.NovaChatEngine.uploadAndSendStickerPackToFriend
 import com.darkeio.studypulse.NovaChatEngine.uploadAndSendVoiceNoteToFriend
 import com.darkeio.studypulse.NovaChatEngine.voicePlaybackListeners
@@ -339,6 +341,7 @@ internal object NovaChatUi {
         ensureCustomEmojisScanned(activity)
         ensureTgsPackExtractedAsync(activity)
         attachGifApiConfigSync(activity)
+        syncStickerPacksFromCloudAsync(activity)
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
         fun springTap(v: View, down: Float = 0.92f) {
@@ -1155,7 +1158,7 @@ internal object NovaChatUi {
                     layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                try { Glide.with(activity).load(sf).override(140, 140).fitCenter().into(ivS) } catch (_: Throwable) {}
+                loadStickerIntoImageView(activity, sf, ivS, 140)
                 cell.addView(ivS)
                 springTap(cell, 0.86f)
                 stickerSuggestRow.addView(cell)
@@ -1784,7 +1787,7 @@ internal object NovaChatUi {
                         }
                     }
                 }
-                trigger.invoke(arrayOf("image/*"))
+                trigger.invoke(arrayOf("image/*", "video/*"))
             }
 
             fun buildTgBottomSwitcherBar(rightBtn: View?): FrameLayout {
@@ -1959,7 +1962,7 @@ internal object NovaChatUi {
                         }
                         clipToOutline = true
                     }
-                    if (coverFile != null) try { Glide.with(activity).load(coverFile).override(84, 84).fitCenter().into(ivCov) } catch (_: Throwable) {}
+                    if (coverFile != null) loadStickerIntoImageView(activity, coverFile, ivCov, 84)
                     else ivCov.setImageDrawable(FzGlyph("sticker_add", colIconTint()))
                     box.addView(ivCov)
                     springTap(box, 0.86f)
@@ -2018,16 +2021,8 @@ internal object NovaChatUi {
                         layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                         scaleType = ImageView.ScaleType.FIT_CENTER
                     }
-                    try { Glide.with(activity).load(sf).override(144, 144).fitCenter().into(ivS) } catch (_: Throwable) {}
+                    loadStickerIntoImageView(activity, sf, ivS, 144)
                     cell.addView(ivS)
-                    if (item.emoji.isNotBlank()) {
-                        cell.addView(TextView(activity).apply {
-                            text = item.emoji.take(2); textSize = 9.2f
-                            background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.parseColor("#A8080D18")) }
-                            setPadding(dp(3), dp(1), dp(3), dp(1))
-                            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
-                        })
-                    }
                     springTap(cell, 0.88f)
                     return cell
                 }
@@ -2043,11 +2038,25 @@ internal object NovaChatUi {
                             setStroke(dp(1), Color.parseColor("#553B82F6"))
                         }
                         addView(ImageView(activity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { bottomMargin = dp(3) }
+                            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                                gravity = Gravity.CENTER_HORIZONTAL
+                                bottomMargin = dp(4)
+                            }
                             setImageDrawable(FzGlyph("plus", ACCENT_SKY))
                         })
                         addView(TextView(activity).apply {
-                            text = "Create"; setTextColor(ACCENT_SKY); textSize = 10f; setTypeface(null, Typeface.BOLD)
+                            text = "Create"
+                            setTextColor(ACCENT_SKY)
+                            textSize = 10.5f
+                            setTypeface(null, Typeface.BOLD)
+                            gravity = Gravity.CENTER
+                            textAlignment = View.TEXT_ALIGNMENT_CENTER
+                            maxLines = 1
+                            includeFontPadding = false
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
                         })
                         setOnClickListener { launchAddStickerPhotoPicker(targetPackId) }
                     }.also { springTap(it, 0.88f) }
@@ -2162,7 +2171,7 @@ internal object NovaChatUi {
                         setTextColor(colTextPrimary()); textSize = 14f; setTypeface(null, Typeface.BOLD)
                     })
                     emptyCol.addView(TextView(activity).apply {
-                        text = "Turn any photo or GIF into 512×512 stickers, tag emojis for TG popups & share packs!"
+                        text = "Turn any photo, GIF or video (max 6s silent) into lightweight stickers — synced to cloud!"
                         setTextColor(colTextSub()); textSize = 11.4f; gravity = Gravity.CENTER; setPadding(dp(10), dp(5), dp(10), dp(12))
                     })
                     val btnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -3377,49 +3386,102 @@ internal object NovaChatUi {
             syncMultiSelectBarUi()
         }
 
-        fun showFloatingReactionBurst(anchorView: View?, emojiUnicode: String) {
+        fun showFloatingReactionBurst(msgId: String, explicitAnchor: View?, emojiUnicode: String) {
             val rw = rootFrame.width.coerceAtLeast(dp(320))
             val rh = rootFrame.height.coerceAtLeast(dp(500))
+            val freshMsg = getFreshMessageById(msgId)
+            val isMineMsg = freshMsg?.let { !it.isAiReply && it.senderUid == myUid } ?: true
+
+            // Resolve the EXACT live on-screen reaction pill or bubbleStack (NEVER full-width rowWrap!)
+            var isReactPillAnchor = false
+            var targetView: View? = null
+
+            val liveReactBar = renderedReactionBars[msgId]
+            if (liveReactBar != null && liveReactBar.isAttachedToWindow && liveReactBar.visibility == View.VISIBLE && liveReactBar.width > 0 && liveReactBar.height > 0) {
+                targetView = liveReactBar
+                isReactPillAnchor = true
+            }
+            if (targetView == null && explicitAnchor != null && explicitAnchor.isAttachedToWindow && explicitAnchor.width > 0 && explicitAnchor.height > 0) {
+                val isFullWidthRow = explicitAnchor === renderedRowWraps[msgId] || explicitAnchor.width >= (rw * 0.90f).toInt()
+                targetView = if (isFullWidthRow) {
+                    (explicitAnchor as? ViewGroup)?.getChildAt(0)?.takeIf { it.width > 0 && it.height > 0 } ?: explicitAnchor
+                } else {
+                    explicitAnchor
+                }
+            }
+            if (targetView == null) {
+                var liveRow: View? = null
+                val firstVis = chatList.firstVisiblePosition
+                val lastVis = chatList.lastVisiblePosition
+                for (pos in firstVis..lastVis) {
+                    val item = displayRows.getOrNull(pos)
+                    if (item is ChatListRow.MsgRow && item.msg.id == msgId) {
+                        val slot = chatList.getChildAt(pos - firstVis) as? ViewGroup
+                        liveRow = if (slot != null && slot.childCount > 0) slot.getChildAt(0) else slot
+                        break
+                    }
+                }
+                val candidateRow = liveRow ?: renderedRowWraps[msgId] ?: rowViewCache.get(msgId)?.second
+                val unwrapped = (candidateRow as? ViewGroup)?.getChildAt(0)?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }
+                    ?: candidateRow?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }
+                targetView = unwrapped
+            }
+
             val centerX: Int
             val centerY: Int
-            if (anchorView != null && anchorView.width > 0 && anchorView.height > 0 && anchorView.isAttachedToWindow) {
+            val tv = targetView
+            if (tv != null && tv.width > 0 && tv.height > 0 && tv.isAttachedToWindow) {
                 val rootLoc = IntArray(2)
                 val ancLoc = IntArray(2)
                 rootFrame.getLocationOnScreen(rootLoc)
-                anchorView.getLocationOnScreen(ancLoc)
-                centerX = ((ancLoc[0] - rootLoc[0]) + anchorView.width / 2).coerceIn(dp(44), rw - dp(44))
-                centerY = ((ancLoc[1] - rootLoc[1]) + anchorView.height / 2).coerceIn(dp(96), rh - dp(128))
+                tv.getLocationOnScreen(ancLoc)
+                val relLeft = ancLoc[0] - rootLoc[0]
+                val relTop = ancLoc[1] - rootLoc[1]
+                val rawX = when {
+                    isReactPillAnchor -> relLeft + tv.width / 2
+                    tv.width >= (rw * 0.72f).toInt() -> if (isMineMsg) (relLeft + tv.width - dp(44)) else (relLeft + dp(44))
+                    else -> relLeft + tv.width / 2
+                }
+                val rawY = if (isReactPillAnchor) {
+                    relTop + tv.height / 2
+                } else {
+                    relTop + (tv.height * 0.65f).toInt()
+                }
+                centerX = rawX.coerceIn(dp(44), rw - dp(44))
+                centerY = rawY.coerceIn(dp(84), rh - dp(104))
             } else {
-                centerX = rw / 2
-                centerY = (rh * 0.56f).toInt()
+                centerX = if (isMineMsg) (rw - dp(72)).coerceAtLeast(dp(44)) else dp(72)
+                centerY = (rh * 0.64f).toInt()
             }
 
-            // 1. Telegram Lottie Sparkle / Particle Burst behind the reacting emoji
+            // 1. Telegram Lottie Sparkle / Particle Burst centered right over the bubble/reaction pill
             getRandomTgsReactionBurstFile(activity)?.let { burstTgs ->
-                val bSz = dp(148)
+                val bSz = dp(156)
                 val lBurst = LottieAnimationView(activity).apply {
                     isClickable = false; isFocusable = false
+                    elevation = dp(24).toFloat()
                     layoutParams = FrameLayout.LayoutParams(bSz, bSz, Gravity.TOP or Gravity.START).apply {
-                        leftMargin = (centerX - bSz / 2).coerceIn(0, (rw - bSz).coerceAtLeast(0))
-                        topMargin = (centerY - bSz / 2 - dp(10)).coerceIn(dp(32), (rh - bSz - dp(48)).coerceAtLeast(dp(32)))
+                        leftMargin = (centerX - bSz / 2).coerceIn(-dp(24), (rw - bSz + dp(24)).coerceAtLeast(0))
+                        topMargin = (centerY - bSz / 2 - dp(6)).coerceIn(dp(28), (rh - bSz - dp(44)).coerceAtLeast(dp(28)))
                     }
                 }
                 rootFrame.addView(lBurst)
                 loadTgsIntoLottieView(lBurst, burstTgs, loop = false, autoPlay = true) {
                     try { rootFrame.removeView(lBurst) } catch (_: Throwable) {}
                 }
-                mainHandler.postDelayed({ try { rootFrame.removeView(lBurst) } catch (_: Throwable) {} }, 1650L)
+                mainHandler.postDelayed({ try { rootFrame.removeView(lBurst) } catch (_: Throwable) {} }, 1700L)
             }
 
-            // 2. Real Animated Telegram .tgs Emoji for the exact chosen reaction (fallback to VIP bitmap)
+            // 2. Real Animated Telegram .tgs Emoji anchored directly on the bubble/reaction pill (fallback to VIP bitmap)
             val animTgs = resolveTgsFileForEmoji(activity, emojiUnicode)
             if (animTgs != null) {
-                val eSz = dp(76)
+                val eSz = dp(72)
                 val lEmoji = LottieAnimationView(activity).apply {
                     isClickable = false; isFocusable = false
+                    elevation = dp(25).toFloat()
                     layoutParams = FrameLayout.LayoutParams(eSz, eSz, Gravity.TOP or Gravity.START).apply {
                         leftMargin = (centerX - eSz / 2).coerceIn(dp(8), (rw - eSz - dp(8)).coerceAtLeast(dp(8)))
-                        topMargin = (centerY - eSz / 2).coerceIn(dp(56), (rh - eSz - dp(92)).coerceAtLeast(dp(56)))
+                        topMargin = (centerY - eSz / 2).coerceIn(dp(56), (rh - eSz - dp(88)).coerceAtLeast(dp(56)))
                     }
                     scaleX = 0.25f; scaleY = 0.25f; alpha = 0f
                 }
@@ -3430,8 +3492,8 @@ internal object NovaChatUi {
                     removedEmoji = true
                     lEmoji.animate().cancel()
                     lEmoji.animate()
-                        .scaleX(0.68f).scaleY(0.68f).alpha(0f).translationY(-dp(44).toFloat())
-                        .setDuration(210L)
+                        .scaleX(0.32f).scaleY(0.32f).alpha(0f).translationY(dp(10).toFloat())
+                        .setDuration(200L)
                         .withEndAction { try { rootFrame.removeView(lEmoji) } catch (_: Throwable) {} }
                         .start()
                 }
@@ -3439,14 +3501,14 @@ internal object NovaChatUi {
                     fadeAndRemoveEmoji()
                 }
                 lEmoji.animate()
-                    .scaleX(1.14f).scaleY(1.14f).alpha(1f).translationY(-dp(22).toFloat())
-                    .setDuration(240L)
+                    .scaleX(1.16f).scaleY(1.16f).alpha(1f).translationY(-dp(18).toFloat())
+                    .setDuration(230L)
                     .setInterpolator(OvershootInterpolator(1.9f))
                     .withEndAction {
                         lEmoji.animate().scaleX(1.0f).scaleY(1.0f).setDuration(140L).start()
                     }
                     .start()
-                mainHandler.postDelayed({ fadeAndRemoveEmoji() }, 1350L)
+                mainHandler.postDelayed({ fadeAndRemoveEmoji() }, 1450L)
                 return
             }
 
@@ -3458,18 +3520,18 @@ internal object NovaChatUi {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 layoutParams = FrameLayout.LayoutParams(pSz, pSz, Gravity.TOP or Gravity.START).apply {
                     leftMargin = (centerX - pSz / 2).coerceIn(dp(12), (rw - pSz - dp(12)).coerceAtLeast(dp(12)))
-                    topMargin = (centerY - pSz / 2).coerceIn(dp(64), (rh - pSz - dp(100)).coerceAtLeast(dp(64)))
+                    topMargin = (centerY - pSz / 2).coerceIn(dp(64), (rh - pSz - dp(96)).coerceAtLeast(dp(64)))
                 }
                 scaleX = 0.25f; scaleY = 0.25f; alpha = 0f
             }
             rootFrame.addView(burst)
             burst.animate()
-                .scaleX(1.22f).scaleY(1.22f).alpha(1f).translationY(-dp(26).toFloat())
+                .scaleX(1.22f).scaleY(1.22f).alpha(1f).translationY(-dp(18).toFloat())
                 .setDuration(220L)
                 .setInterpolator(OvershootInterpolator(2.0f))
                 .withEndAction {
                     burst.animate()
-                        .scaleX(0.7f).scaleY(0.7f).alpha(0f).translationY(-dp(52).toFloat())
+                        .scaleX(0.35f).scaleY(0.35f).alpha(0f).translationY(dp(8).toFloat())
                         .setDuration(200L)
                         .withEndAction { try { rootFrame.removeView(burst) } catch (_: Throwable) {} }
                         .start()
@@ -3482,8 +3544,9 @@ internal object NovaChatUi {
             val prevMine = fresh?.let { getMyReactionInMap(parseReactionsMap(it.reactionsJson)) }
             toggleVipReactionOnMessage(activity, friend.uid, msgId, emojiUnicode)
             if (prevMine != emojiUnicode) {
-                val anchor = explicitAnchor ?: renderedRowWraps[msgId] ?: rowViewCache.get(msgId)?.second
-                showFloatingReactionBurst(anchor, emojiUnicode)
+                rootFrame.post {
+                    if (dlg.isShowing) showFloatingReactionBurst(msgId, explicitAnchor, emojiUnicode)
+                }
             }
         }
 
@@ -5401,7 +5464,11 @@ internal object NovaChatUi {
                 addQuotedReplyStripIfAny(stkWrap, onBlueBg = false)
 
                 val stkBox = FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(156), dp(156)).apply { bottomMargin = dp(4) }
+                    layoutParams = LinearLayout.LayoutParams(dp(152), dp(152)).apply { bottomMargin = dp(4) }
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+                    }
+                    clipToOutline = true
                 }
                 val ivStk = ImageView(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -5413,7 +5480,7 @@ internal object NovaChatUi {
                     else -> null
                 }
                 if (srcAny != null) {
-                    try { Glide.with(activity).load(srcAny).fitCenter().into(ivStk) } catch (_: Throwable) {}
+                    loadStickerIntoImageView(activity, srcAny, ivStk, 0)
                 }
                 stkBox.addView(ivStk)
                 if (progPct != null) {
@@ -5542,7 +5609,7 @@ internal object NovaChatUi {
                         layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                         scaleType = ImageView.ScaleType.FIT_CENTER
                     }
-                    if (srcAny != null) try { Glide.with(activity).load(srcAny).override(128, 128).fitCenter().into(ivP) } catch (_: Throwable) {}
+                    if (srcAny != null) loadStickerIntoImageView(activity, srcAny, ivP, 128)
                     box.addView(ivP)
                     prevStrip.addView(box)
                 }

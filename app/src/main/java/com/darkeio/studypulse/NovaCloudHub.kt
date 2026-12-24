@@ -6255,6 +6255,50 @@ object NovaCloudHub {
         apiBox.addView(tvCurrentShareDomain)
         apiBox.addView(shareSwitchRow)
 
+        // --- CHAT GIF API (LIVE REMOTE EDITABLE FOR ALL USERS) ---
+        apiBox.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1)
+            ).apply { topMargin = dp(16); bottomMargin = dp(12) }
+            setBackgroundColor(Color.parseColor("#3338BDF8"))
+        })
+        apiBox.addView(TextView(activity).apply {
+            text = "Chat GIF API (Live Remote Sync)"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        val tvCurrentGifApi = TextView(activity).apply {
+            text = "Active GIF Engine: ${NovaChatEngine.formatGifApiStatusLabel(activity)}"
+            setTextColor(Color.parseColor("#4ADE80"))
+            textSize = 11f
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        val btnEditGifApi = TextView(activity).apply {
+            text = "Configure / Edit GIF API (All Users)"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#6366F1"), Color.parseColor("#2563EB"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                NovaChatEngine.openGifApiConfigEditorDialog(activity, lightMode = false) {
+                    tvCurrentGifApi.text = "Active GIF Engine: ${NovaChatEngine.formatGifApiStatusLabel(activity)}"
+                }
+            }
+        }
+        apiBox.addView(tvCurrentGifApi)
+        apiBox.addView(btnEditGifApi)
+
         tabContainers.add(apiBox)
         inner.addView(apiBox)
 

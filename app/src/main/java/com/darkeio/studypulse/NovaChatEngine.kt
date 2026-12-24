@@ -1523,6 +1523,7 @@ internal object NovaChatEngine {
         ensureChatNotificationChannel(app)
         hydrateFriendsFromLocalCache(app)
         prewarmTopVipEmojisAsync(app)
+        ensureIosEmojiFontReadyAsync(app)
         ensureTgsPackExtractedAsync(app)
         attachGifApiConfigSync(app)
         syncStickerPacksFromCloudAsync(app)
@@ -2722,10 +2723,36 @@ internal object NovaChatEngine {
         }
     }
 
+    internal fun inferMimeFromFileName(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ENGLISH)
+        return when (ext) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "mp4" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "mov" -> "video/quicktime"
+            "webm" -> "video/webm"
+            "pdf" -> "application/pdf"
+            "m4a", "mp3" -> "audio/mp4"
+            else -> ""
+        }
+    }
+
     internal fun queryUriMeta(ctx: Context, uri: Uri): Triple<String, Long, String> {
         var name = "file_${System.currentTimeMillis()}"
         var size = -1L
-        val mime = ctx.contentResolver.getType(uri).orEmpty()
+        var mime = ctx.contentResolver.getType(uri).orEmpty()
+        // Handle local file:// URIs (e.g. Crop & Draw edited JPEGs!) so they NEVER become generic FILEs!
+        if (uri.scheme.equals("file", ignoreCase = true) || (!uri.path.isNullOrBlank() && java.io.File(uri.path!!).exists())) {
+            val lf = uri.path?.let { java.io.File(it) }
+            if (lf != null && lf.exists()) {
+                val fn = lf.name.ifBlank { name }
+                val finalMime = mime.ifBlank { inferMimeFromFileName(fn) }
+                return Triple(fn, lf.length(), finalMime)
+            }
+        }
         try {
             ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
@@ -2735,6 +2762,11 @@ internal object NovaChatEngine {
                 }
             }
         } catch (_: Throwable) {}
+        if (name.startsWith("file_") && !uri.lastPathSegment.isNullOrBlank()) {
+            val seg = uri.lastPathSegment!!.substringAfterLast('/')
+            if (seg.contains('.')) name = seg
+        }
+        if (mime.isBlank()) mime = inferMimeFromFileName(name)
         return Triple(name, size, mime)
     }
 
@@ -2772,7 +2804,12 @@ internal object NovaChatEngine {
                 "PDF", "FILE" -> CHAT_RAW_FILE_MAX_BYTES
                 else -> CHAT_MEDIA_MAX_BYTES
             }
-            ctx.contentResolver.openInputStream(uri)?.use { ins ->
+            val openedIn = if (uri.scheme.equals("file", ignoreCase = true) && !uri.path.isNullOrBlank()) {
+                java.io.FileInputStream(java.io.File(uri.path!!))
+            } else {
+                ctx.contentResolver.openInputStream(uri)
+            }
+            openedIn?.use { ins ->
                 java.io.BufferedOutputStream(java.io.FileOutputStream(targetFile), 64 * 1024).use { bos ->
                     val buf = ByteArray(64 * 1024)
                     var total = 0L
@@ -4293,28 +4330,54 @@ internal object NovaChatEngine {
     internal class CircularProgressRingView(ctx: Context) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#AA0B1220")
+            color = Color.parseColor("#E0090F1E")
             style = Paint.Style.FILL
         }
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#44FFFFFF")
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#33FFFFFF")
             style = Paint.Style.STROKE
-            strokeWidth = 3.2f * d
+            strokeWidth = 1.0f * d
+        }
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2BFFFFFF")
+            style = Paint.Style.STROKE
+            strokeWidth = 2.8f * d
+        }
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4D38BDF8")
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 5.4f * d
         }
         private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#38BDF8")
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
-            strokeWidth = 3.6f * d
+            strokeWidth = 3.0f * d
+        }
+        private val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 1.9f * d
         }
         private val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
-            textSize = 9.8f * d
+            textSize = 9.4f * d
             typeface = Typeface.DEFAULT_BOLD
         }
         var compactMode: Boolean = false
+        var showCancelCross: Boolean = true
         private val rect = RectF()
+        private var shaderW = -1
+        private var shaderH = -1
+        private var sweepShader: android.graphics.SweepGradient? = null
+        private val shaderMatrix = android.graphics.Matrix()
+        private var displayProgress: Float = 4f
+        private var spinDeg: Float = 0f
+        private var lastFrameMs: Long = 0L
+
         var progress: Int = 0
             set(value) {
                 val c = value.coerceIn(0, 100)
@@ -4326,20 +4389,78 @@ internal object NovaChatEngine {
 
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 2f || h <= 2f) return
             val cx = w / 2f; val cy = h / 2f
-            val sw = if (compactMode || minOf(w, h) < 42f * d) 2.5f * d else 3.4f * d
+            val minSide = minOf(w, h)
+            val isCompact = compactMode || minSide < 42f * d
+            val sw = if (isCompact) 2.5f * d else 3.2f * d
+            val r = (minSide / 2f) - (sw + 1.8f * d)
+            if (r <= 2f) return
+
+            val nowMs = android.os.SystemClock.uptimeMillis()
+            val dtSec = if (lastFrameMs > 0L) ((nowMs - lastFrameMs).coerceIn(1L, 64L) / 1000f) else 0.016f
+            lastFrameMs = nowMs
+
+            val target = progress.coerceIn(0, 100).toFloat()
+            displayProgress += (target - displayProgress) * (dtSec * 9.5f).coerceIn(0.12f, 0.55f)
+            if (kotlin.math.abs(target - displayProgress) < 0.35f) displayProgress = target
+            if (progress < 100) {
+                spinDeg = (spinDeg + dtSec * 165f) % 360f
+            }
+
+            if (shaderW != width || shaderH != height) {
+                shaderW = width; shaderH = height
+                sweepShader = android.graphics.SweepGradient(
+                    cx, cy,
+                    intArrayOf(
+                        Color.parseColor("#38BDF8"),
+                        Color.parseColor("#7DD3FC"),
+                        Color.parseColor("#6366F1"),
+                        Color.parseColor("#38BDF8")
+                    ),
+                    floatArrayOf(0f, 0.35f, 0.72f, 1f)
+                )
+            }
+            val startAngle = -90f + spinDeg
+            sweepShader?.let { sg ->
+                shaderMatrix.reset()
+                shaderMatrix.setRotate(startAngle, cx, cy)
+                sg.setLocalMatrix(shaderMatrix)
+                arcPaint.shader = sg
+            }
+
             trackPaint.strokeWidth = sw
-            arcPaint.strokeWidth = sw + 0.3f * d
-            txtPaint.textSize = if (compactMode || minOf(w, h) < 42f * d) 8.6f * d else 11f * d
-            val r = (minOf(w, h) / 2f) - (sw + 1.5f * d)
-            canvas.drawCircle(cx, cy, r + sw * 0.7f, bgPaint)
+            glowPaint.strokeWidth = sw * 2.0f
+            arcPaint.strokeWidth = sw + 0.35f * d
+
+            // Frosted Obsidian Circle + Subtle Glass Rim
+            val outerR = (minSide / 2f) - 0.8f * d
+            canvas.drawCircle(cx, cy, outerR, bgPaint)
+            canvas.drawCircle(cx, cy, outerR, rimPaint)
+
+            // Track + Luminous Soft Glow + Gradient Progress Arc
             rect.set(cx - r, cy - r, cx + r, cy + r)
             canvas.drawArc(rect, 0f, 360f, false, trackPaint)
-            val sweep = (progress.coerceAtLeast(4) / 100f) * 360f
-            canvas.drawArc(rect, -90f, sweep, false, arcPaint)
-            val fm = txtPaint.fontMetrics
-            val ty = cy - (fm.ascent + fm.descent) / 2f
-            canvas.drawText("$progress%", cx, ty, txtPaint)
+            val effPct = displayProgress.coerceIn(7f, 100f)
+            val sweep = (effPct / 100f) * 360f
+            canvas.drawArc(rect, startAngle, sweep, false, glowPaint)
+            canvas.drawArc(rect, startAngle, sweep, false, arcPaint)
+
+            if (showCancelCross) {
+                val halfX = (r * 0.38f).coerceIn(3.4f * d, 6.2f * d)
+                crossPaint.strokeWidth = if (isCompact) 1.75f * d else 2.1f * d
+                canvas.drawLine(cx - halfX, cy - halfX, cx + halfX, cy + halfX, crossPaint)
+                canvas.drawLine(cx + halfX, cy - halfX, cx - halfX, cy + halfX, crossPaint)
+            } else {
+                txtPaint.textSize = if (isCompact) 8.4f * d else 10.6f * d
+                val fm = txtPaint.fontMetrics
+                val ty = cy - (fm.ascent + fm.descent) / 2f
+                canvas.drawText("${progress}%", cx, ty, txtPaint)
+            }
+
+            if (isAttachedToWindow && visibility == View.VISIBLE && (progress < 100 || kotlin.math.abs(target - displayProgress) >= 0.4f)) {
+                postInvalidateOnAnimation()
+            }
         }
     }
 
@@ -4949,6 +5070,418 @@ internal object NovaChatEngine {
      * - O(len) first-char bucket scan when emojis are present!
      * - Non-blocking async decode if an uncached emoji is typed (never stalls a keystroke!).
      */
+    // ================= iOS 26.4 EMOJI AUTO-DOWNLOADER & SEAMLESS FALLBACK FONT ENGINE =================
+
+    internal const val IOS_EMOJI_ZIP_URL =
+        "https://github.com/Keinta15/Magisk-iOS-Emoji/releases/download/v26.4/Magisk_iOS_Emoji_26.4.zip"
+    @Volatile internal var iosEmojiTypeface: Typeface? = null
+    @Volatile internal var iosEmojiDownloadInProgress = false
+    @Volatile internal var iosEmojiDownloadPct = 0
+    @Volatile internal var iosEmojiLastAttemptMs = 0L
+    internal val iosEmojiReadyListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    internal fun getIosEmojiDir(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.filesDir, "nova_ios_emoji_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        return dir
+    }
+
+    internal fun getIosEmojiFontFile(ctx: Context): java.io.File =
+        java.io.File(getIosEmojiDir(ctx), "ios_emoji_26_4.ttf")
+
+    internal fun isIosEmojiFontReady(ctx: Context): Boolean {
+        if (iosEmojiTypeface != null) return true
+        val f = getIosEmojiFontFile(ctx)
+        return f.exists() && f.length() > 8_000_000L
+    }
+
+    internal fun getIosEmojiTypeface(ctx: Context? = null): Typeface? {
+        iosEmojiTypeface?.let { return it }
+        val app = ctx?.applicationContext ?: appCtx ?: return null
+        val f = getIosEmojiFontFile(app)
+        if (f.exists() && f.length() > 8_000_000L) {
+            return try {
+                val tf = Typeface.createFromFile(f)
+                iosEmojiTypeface = tf
+                tf
+            } catch (_: Throwable) { null }
+        }
+        ensureIosEmojiFontReadyAsync(app)
+        return null
+    }
+
+    private fun openUrlFollowingRedirects(rawUrl: String, maxRedirects: Int = 6): HttpURLConnection {
+        var curUrl = rawUrl
+        var redirects = 0
+        while (true) {
+            val conn = (URL(curUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 45_000
+                setRequestProperty("User-Agent", "NovaPulse-Android/17")
+            }
+            val code = conn.responseCode
+            if (code in 300..399 && redirects < maxRedirects) {
+                val loc = conn.getHeaderField("Location").orEmpty().trim()
+                try { conn.disconnect() } catch (_: Throwable) {}
+                if (loc.isBlank()) throw RuntimeException("Empty redirect")
+                curUrl = URL(URL(curUrl), loc).toString()
+                redirects++
+            } else {
+                return conn
+            }
+        }
+    }
+
+    internal fun ensureIosEmojiFontReadyAsync(ctx: Context, forceRetry: Boolean = false) {
+        if (iosEmojiTypeface != null) return
+        val app = ctx.applicationContext
+        val ttfFile = getIosEmojiFontFile(app)
+        if (ttfFile.exists() && ttfFile.length() > 8_000_000L) {
+            mediaIoExec.execute {
+                try {
+                    val tf = Typeface.createFromFile(ttfFile)
+                    iosEmojiTypeface = tf
+                    mainHandler.post {
+                        for (cb in iosEmojiReadyListeners) {
+                            try { cb.invoke() } catch (_: Throwable) {}
+                        }
+                    }
+                } catch (_: Throwable) {
+                    try { ttfFile.delete() } catch (_: Throwable) {}
+                }
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (iosEmojiDownloadInProgress) return
+        if (!forceRetry && (now - iosEmojiLastAttemptMs) < 60_000L) return
+        iosEmojiDownloadInProgress = true
+        iosEmojiLastAttemptMs = now
+        iosEmojiDownloadPct = 1
+
+        mediaIoExec.execute {
+            val dir = getIosEmojiDir(app)
+            val tmpZip = java.io.File(dir, "tmp_ios_emoji.zip")
+            val tmpTtf = java.io.File(dir, "ios_emoji_26_4.ttf.tmp")
+            var conn: HttpURLConnection? = null
+            try {
+                conn = openUrlFollowingRedirects(IOS_EMOJI_ZIP_URL)
+                if (conn.responseCode in 200..299) {
+                    val total = conn.contentLengthLong.takeIf { it > 0L } ?: 34_500_000L
+                    conn.inputStream.use { ins ->
+                        java.io.BufferedOutputStream(java.io.FileOutputStream(tmpZip), 64 * 1024).use { bos ->
+                            val buf = ByteArray(64 * 1024)
+                            var got = 0L
+                            while (true) {
+                                val r = ins.read(buf)
+                                if (r <= 0) break
+                                bos.write(buf, 0, r)
+                                got += r
+                                iosEmojiDownloadPct = ((got * 88L) / total).toInt().coerceIn(1, 88)
+                            }
+                        }
+                    }
+                    if (tmpZip.exists() && tmpZip.length() > 8_000_000L) {
+                        var extracted = false
+                        ZipInputStream(java.io.BufferedInputStream(java.io.FileInputStream(tmpZip), 64 * 1024)).use { zis ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val entry = zis.nextEntry ?: break
+                                if (!entry.isDirectory && entry.name.endsWith(".ttf", ignoreCase = true)) {
+                                    java.io.BufferedOutputStream(java.io.FileOutputStream(tmpTtf), 64 * 1024).use { fos ->
+                                        while (true) {
+                                            val r = zis.read(buf)
+                                            if (r <= 0) break
+                                            fos.write(buf, 0, r)
+                                        }
+                                    }
+                                    extracted = tmpTtf.exists() && tmpTtf.length() > 8_000_000L
+                                    zis.closeEntry()
+                                    if (extracted) break
+                                } else {
+                                    zis.closeEntry()
+                                }
+                            }
+                        }
+                        if (extracted) {
+                            if (ttfFile.exists()) ttfFile.delete()
+                            tmpTtf.renameTo(ttfFile)
+                            iosEmojiDownloadPct = 100
+                            val loaded = Typeface.createFromFile(ttfFile)
+                            iosEmojiTypeface = loaded
+                            mainHandler.post {
+                                for (cb in iosEmojiReadyListeners) {
+                                    try { cb.invoke() } catch (_: Throwable) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+                try { if (tmpZip.exists()) tmpZip.delete() } catch (_: Throwable) {}
+                try { if (tmpTtf.exists()) tmpTtf.delete() } catch (_: Throwable) {}
+                iosEmojiDownloadInProgress = false
+            }
+        }
+    }
+
+    internal class IosEmojiTypefaceSpan(private val emojiTf: Typeface) : android.text.style.MetricAffectingSpan() {
+        override fun updateDrawState(ds: android.text.TextPaint) {
+            ds.typeface = emojiTf
+        }
+        override fun updateMeasureState(paint: android.text.TextPaint) {
+            paint.typeface = emojiTf
+        }
+    }
+
+    private fun isBaseEmojiCodePoint(cp: Int): Boolean {
+        return (cp in 0x1F000..0x1FAFF) ||
+            (cp in 0x2600..0x27BF) ||
+            (cp in 0x231A..0x23FF) ||
+            (cp in 0x2B05..0x2B55) ||
+            (cp in 0x2194..0x21AA) ||
+            (cp in 0x25AA..0x25FE) ||
+            cp == 0x203C || cp == 0x2049 || cp == 0x2122 || cp == 0x2139 ||
+            cp == 0x3030 || cp == 0x303D || cp == 0x3297 || cp == 0x3299 ||
+            cp == 0x00A9 || cp == 0x00AE
+    }
+
+    internal fun findEmojiRangesFast(s: CharSequence): ArrayList<Pair<Int, Int>> {
+        val out = ArrayList<Pair<Int, Int>>()
+        val n = s.length
+        if (n == 0 || !containsPossibleEmojiChar(s)) return out
+        var i = 0
+        while (i < n) {
+            val cp = Character.codePointAt(s, i)
+            val charLen = Character.charCount(cp)
+            val isKeycap = (cp in '0'.code..'9'.code || cp == '#'.code || cp == '*'.code) &&
+                ((i + 1 < n && s[i + 1] == '⃣') || (i + 2 < n && s[i + 1] == '️' && s[i + 2] == '⃣'))
+            if (isKeycap || isBaseEmojiCodePoint(cp)) {
+                val start = i
+                var end = i + charLen
+                if (isKeycap) {
+                    if (end < n && s[end] == '️') end++
+                    if (end < n && s[end] == '⃣') end++
+                } else {
+                    if (cp in 0x1F1E6..0x1F1FF && end < n) {
+                        val nextCp = Character.codePointAt(s, end)
+                        if (nextCp in 0x1F1E6..0x1F1FF) end += Character.charCount(nextCp)
+                    }
+                    while (end < n) {
+                        val nxt = Character.codePointAt(s, end)
+                        val nxtLen = Character.charCount(nxt)
+                        when {
+                            nxt == 0xFE0F || nxt == 0x20E3 || (nxt in 0x1F3FB..0x1F3FF) || (nxt in 0xE0020..0xE007F) -> {
+                                end += nxtLen
+                            }
+                            nxt == 0x200D && end + nxtLen < n -> {
+                                val afterZwj = Character.codePointAt(s, end + nxtLen)
+                                end += nxtLen + Character.charCount(afterZwj)
+                            }
+                            else -> break
+                        }
+                    }
+                }
+                if (out.isNotEmpty() && out[out.lastIndex].second == start) {
+                    out[out.lastIndex] = out[out.lastIndex].first to end
+                } else {
+                    out.add(start to end)
+                }
+                i = end
+            } else {
+                i += charLen
+            }
+        }
+        return out
+    }
+
+    // ================= 144Hz REAL TELEGRAM REACTION PARTICLE & MINI-EMOJI BURST VIEW =================
+
+    internal class TelegramReactionBurstView(
+        ctx: Context,
+        private val originX: Float,
+        private val originY: Float,
+        private val emojiStr: String,
+        emojiTf: Typeface?
+    ) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val rnd = Random()
+        private var frac = 0f
+
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f * d
+        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            if (emojiTf != null) typeface = emojiTf
+        }
+        private val starPath = Path()
+
+        private val accentPalette: IntArray = when {
+            emojiStr.contains("❤") || emojiStr.contains("😍") || emojiStr.contains("🥰") || emojiStr.contains("😘") || emojiStr.contains("💘") || emojiStr.contains("💖") || emojiStr.contains("🩷") ->
+                intArrayOf(Color.parseColor("#FF2D55"), Color.parseColor("#FF6B8B"), Color.parseColor("#FFB3C6"), Color.parseColor("#FF3B30"))
+            emojiStr.contains("🔥") || emojiStr.contains("💥") || emojiStr.contains("⚡") || emojiStr.contains("🧡") ->
+                intArrayOf(Color.parseColor("#FF9500"), Color.parseColor("#FF5E3A"), Color.parseColor("#FFD60A"), Color.parseColor("#FFCC00"))
+            emojiStr.contains("😂") || emojiStr.contains("🤣") || emojiStr.contains("😊") || emojiStr.contains("✨") || emojiStr.contains("🎉") || emojiStr.contains("⭐") || emojiStr.contains("🥳") ->
+                intArrayOf(Color.parseColor("#FFD60A"), Color.parseColor("#38BDF8"), Color.parseColor("#F472B6"), Color.parseColor("#34D399"))
+            emojiStr.contains("👍") || emojiStr.contains("😢") || emojiStr.contains("😭") || emojiStr.contains("🥺") || emojiStr.contains("💙") ->
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#60A5FA"), Color.parseColor("#93C5FD"), Color.parseColor("#818CF8"))
+            emojiStr.contains("💜") || emojiStr.contains("😈") || emojiStr.contains("🤩") || emojiStr.contains("🤯") ->
+                intArrayOf(Color.parseColor("#A855F7"), Color.parseColor("#EC4899"), Color.parseColor("#C084FC"), Color.parseColor("#38BDF8"))
+            else ->
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FACC15"), Color.parseColor("#FB7185"), Color.parseColor("#34D399"))
+        }
+
+        private class MiniEmojiParticle(
+            val angle: Float,
+            val dist: Float,
+            val lift: Float,
+            val sizePx: Float,
+            val rotStart: Float,
+            val rotDelta: Float,
+            val delay: Float
+        )
+        private class SparkParticle(
+            val angle: Float,
+            val dist: Float,
+            val radius: Float,
+            val color: Int,
+            val isStar: Boolean,
+            val delay: Float
+        )
+
+        private val miniEmojis: List<MiniEmojiParticle>
+        private val sparks: List<SparkParticle>
+
+        init {
+            isClickable = false
+            isFocusable = false
+            ringPaint.color = accentPalette[0]
+            val eList = ArrayList<MiniEmojiParticle>(6)
+            for (k in 0 until 6) {
+                val baseAng = (k * (360f / 6f)) + (rnd.nextFloat() * 28f - 14f)
+                eList.add(
+                    MiniEmojiParticle(
+                        angle = Math.toRadians(baseAng.toDouble()).toFloat(),
+                        dist = (24f + rnd.nextFloat() * 24f) * d,
+                        lift = (8f + rnd.nextFloat() * 14f) * d,
+                        sizePx = (10.5f + rnd.nextFloat() * 4.5f) * d,
+                        rotStart = (rnd.nextFloat() * 34f - 17f),
+                        rotDelta = (rnd.nextFloat() * 44f - 22f),
+                        delay = rnd.nextFloat() * 0.08f
+                    )
+                )
+            }
+            miniEmojis = eList
+
+            val sList = ArrayList<SparkParticle>(12)
+            for (k in 0 until 12) {
+                val baseAng = (k * (360f / 12f)) + (rnd.nextFloat() * 18f - 9f)
+                sList.add(
+                    SparkParticle(
+                        angle = Math.toRadians(baseAng.toDouble()).toFloat(),
+                        dist = (18f + rnd.nextFloat() * 26f) * d,
+                        radius = (2.0f + rnd.nextFloat() * 2.2f) * d,
+                        color = accentPalette[k % accentPalette.size],
+                        isStar = k % 3 == 0,
+                        delay = rnd.nextFloat() * 0.06f
+                    )
+                )
+            }
+            sparks = sList
+        }
+
+        fun startAndCleanup(parent: ViewGroup) {
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 560L
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener { a ->
+                    frac = a.animatedValue as Float
+                    postInvalidateOnAnimation()
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        try { parent.removeView(this@TelegramReactionBurstView) } catch (_: Throwable) {}
+                    }
+                })
+                start()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (frac < 0.48f) {
+                val rt = (frac / 0.48f).coerceIn(0f, 1f)
+                val ease = 1f - (1f - rt) * (1f - rt) * (1f - rt)
+                val rad = (10f + 26f * ease) * d
+                ringPaint.alpha = ((1f - rt) * 175f).toInt().coerceIn(0, 255)
+                ringPaint.strokeWidth = (2.6f * (1f - rt * 0.65f)) * d
+                canvas.drawCircle(originX, originY, rad, ringPaint)
+            }
+
+            for (sp in sparks) {
+                val t = ((frac - sp.delay) / (0.82f - sp.delay)).coerceIn(0f, 1f)
+                if (t <= 0f || t >= 1f) continue
+                val easeOut = 1f - (1f - t) * (1f - t) * (1f - t)
+                val px = originX + kotlin.math.cos(sp.angle) * sp.dist * easeOut
+                val py = originY + kotlin.math.sin(sp.angle) * sp.dist * easeOut - (4f * d * easeOut)
+                val scale = if (t < 0.22f) (t / 0.22f) else (1f - ((t - 0.22f) / 0.78f))
+                val rr = sp.radius * scale.coerceAtLeast(0f)
+                if (rr <= 0.3f) continue
+                dotPaint.color = sp.color
+                dotPaint.alpha = ((1f - t * t) * 235f).toInt().coerceIn(0, 255)
+                if (sp.isStar) {
+                    val arm = rr * 1.65f
+                    val mid = rr * 0.48f
+                    starPath.reset()
+                    starPath.moveTo(px, py - arm)
+                    starPath.lineTo(px + mid, py - mid)
+                    starPath.lineTo(px + arm, py)
+                    starPath.lineTo(px + mid, py + mid)
+                    starPath.lineTo(px, py + arm)
+                    starPath.lineTo(px - mid, py + mid)
+                    starPath.lineTo(px - arm, py)
+                    starPath.lineTo(px - mid, py - mid)
+                    starPath.close()
+                    canvas.drawPath(starPath, dotPaint)
+                } else {
+                    canvas.drawCircle(px, py, rr, dotPaint)
+                }
+            }
+
+            for (me in miniEmojis) {
+                val t = ((frac - me.delay) / (1f - me.delay)).coerceIn(0f, 1f)
+                if (t <= 0f || t >= 1f) continue
+                val easeOut = 1f - (1f - t) * (1f - t) * (1f - t)
+                val px = originX + kotlin.math.cos(me.angle) * me.dist * easeOut
+                val py = originY + kotlin.math.sin(me.angle) * me.dist * easeOut - me.lift * easeOut + (10f * d * t * t)
+                val sc = when {
+                    t < 0.18f -> (t / 0.18f) * 1.12f
+                    t < 0.55f -> 1.12f - ((t - 0.18f) / 0.37f) * 0.16f
+                    else -> (0.96f * (1f - (t - 0.55f) / 0.45f)).coerceAtLeast(0f)
+                }
+                if (sc <= 0.05f) continue
+                val alpha = if (t < 0.62f) 255 else (((1f - t) / 0.38f) * 255f).toInt().coerceIn(0, 255)
+                emojiPaint.textSize = me.sizePx
+                emojiPaint.alpha = alpha
+                val fm = emojiPaint.fontMetrics
+                val baseY = -(fm.ascent + fm.descent) * 0.5f
+                canvas.save()
+                canvas.translate(px, py)
+                canvas.rotate(me.rotStart + me.rotDelta * easeOut)
+                canvas.scale(sc, sc)
+                canvas.drawText(emojiStr, 0f, baseY, emojiPaint)
+                canvas.restore()
+            }
+        }
+    }
+
     internal fun applyCustomEmojisToEditable(
         ctx: Context,
         editable: Editable,
@@ -4956,7 +5489,30 @@ internal object NovaChatEngine {
         liftPx: Int,
         onAsyncDecoded: (() -> Unit)? = null
     ) {
-        // Native system emojis render directly in EditText with 0ms lag!
+        if (editable.isEmpty()) return
+        val existing = editable.getSpans(0, editable.length, IosEmojiTypefaceSpan::class.java)
+        if (!containsPossibleEmojiChar(editable)) {
+            for (sp in existing) editable.removeSpan(sp)
+            return
+        }
+        val iosTf = getIosEmojiTypeface(ctx) ?: return
+        val desired = findEmojiRangesFast(editable)
+        val kept = HashSet<Long>()
+        for (sp in existing) {
+            val s = editable.getSpanStart(sp)
+            val e = editable.getSpanEnd(sp)
+            if (desired.any { it.first == s && it.second == e }) {
+                kept.add((s.toLong() shl 32) or (e.toLong() and 0xFFFFFFFFL))
+            } else {
+                editable.removeSpan(sp)
+            }
+        }
+        for ((s, e) in desired) {
+            val k = (s.toLong() shl 32) or (e.toLong() and 0xFFFFFFFFL)
+            if (!kept.contains(k) && s < e && e <= editable.length) {
+                editable.setSpan(IosEmojiTypefaceSpan(iosTf), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
     }
 
     internal val CHAT_URL_RX = Regex("""https?://\S+|www\.\S+""", RegexOption.IGNORE_CASE)
@@ -5469,6 +6025,16 @@ internal object NovaChatEngine {
                 ssb.setSpan(BackgroundColorSpan(Color.parseColor("#CCFEF08A")), idx, idx + lowQ.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 ssb.setSpan(ForegroundColorSpan(Color.parseColor("#0F172A")), idx, idx + lowQ.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 idx = lowClean.indexOf(lowQ, idx + lowQ.length)
+            }
+        }
+        if (hasEmoji) {
+            val iosTf = getIosEmojiTypeface(ctx)
+            if (iosTf != null) {
+                for ((es, ee) in findEmojiRangesFast(cleanText)) {
+                    if (es < ee && ee <= ssb.length) {
+                        ssb.setSpan(IosEmojiTypefaceSpan(iosTf), es, ee, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
             }
         }
         ssb.append("\u200A")
@@ -12138,6 +12704,24 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                 canvas.drawLine(14.8f, 7.6f, 21.0f, 7.6f, stroke)
                 canvas.drawLine(14.8f, 12.2f, 21.0f, 12.2f, stroke)
                 canvas.drawLine(13.6f, 16.8f, 21.0f, 16.8f, stroke)
+            }
+            "calendar_search" -> {
+                // Exact Telegram Calendar + Search Magnifier icon for In-Chat Date Filter!
+                canvas.drawPath(Path().apply {
+                    moveTo(11.2f, 19.6f)
+                    lineTo(6.2f, 19.6f)
+                    quadTo(3.6f, 19.6f, 3.6f, 17.0f)
+                    lineTo(3.6f, 7.4f)
+                    quadTo(3.6f, 4.8f, 6.2f, 4.8f)
+                    lineTo(16.6f, 4.8f)
+                    quadTo(19.2f, 4.8f, 19.2f, 7.4f)
+                    lineTo(19.2f, 11.2f)
+                }, stroke)
+                canvas.drawLine(7.6f, 2.6f, 7.6f, 6.2f, stroke)
+                canvas.drawLine(15.2f, 2.6f, 15.2f, 6.2f, stroke)
+                canvas.drawLine(3.8f, 9.2f, 19.0f, 9.2f, stroke)
+                canvas.drawCircle(16.2f, 16.4f, 3.2f, stroke)
+                canvas.drawLine(18.6f, 18.8f, 21.2f, 21.4f, stroke)
             }
         }
         canvas.restore()

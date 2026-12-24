@@ -4208,22 +4208,28 @@ internal object NovaChatUi {
             val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
             val isMine = !isAi && m.senderUid == myUid
             val (statusIcon, statusCol) = if (isMine) resolveCircleStatus(m, onBlueBubble = false) else ("circle_check" to colTextSub())
-            val statusStr = when {
-                isAi -> "Nova AI • ${formatChatClockTime(m.tsMs)}"
-                !isMine -> "Received • ${formatChatClockTime(m.tsMs)}"
-                m.readAtMs > 0L -> "Read • ${formatChatClockTime(m.readAtMs)}"
-                m.deliveredAtMs > 0L -> "Delivered • ${formatChatClockTime(m.deliveredAtMs)}"
-                m.sentToCloud -> "Sent • ${formatChatClockTime(m.tsMs)}"
-                else -> "Sending • ${formatChatClockTime(m.tsMs)}"
+            val statusLabel = when {
+                isAi -> "Nova AI"
+                !isMine -> "Received"
+                m.readAtMs > 0L -> "Read"
+                m.deliveredAtMs > 0L -> "Delivered"
+                m.sentToCloud -> "Sent"
+                else -> "Sending..."
+            }
+            val statusTime = when {
+                m.readAtMs > 0L && isMine -> formatChatClockTime(m.readAtMs)
+                m.deliveredAtMs > 0L && isMine -> formatChatClockTime(m.deliveredAtMs)
+                else -> formatChatClockTime(m.tsMs)
             }
 
-            // 1. Build Most-Used VIP-Emoji-Only Floating Reaction Bar right above popup!
+            // 1. Build Telegram-Style Floating VIP Reaction Pill Bar
             val topVip = getTopVipReactionEmojis(activity, 6)
             val myCurReact = getMyReactionInMap(parseReactionsMap(m.reactionsJson))
             vipReactionBar.removeAllViews()
+            vipReactionBar.setPadding(dp(10), dp(6), dp(10), dp(6))
             if (topVip.isNotEmpty()) {
                 vipReactionBar.background = GradientDrawable().apply {
-                    cornerRadius = dp(24).toFloat()
+                    cornerRadius = dp(28).toFloat()
                     setColor(colMenuBg())
                     setStroke(dp(1), colHeaderStroke())
                 }
@@ -4232,12 +4238,12 @@ internal object NovaChatUi {
                     val bmp = loadCustomEmojiBitmap(activity, ap) ?: continue
                     val activeR = uni == myCurReact
                     val rBtn = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(3) }
+                        layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(3) }
                         background = if (activeR) GradientDrawable().apply {
                             shape = GradientDrawable.OVAL; setColor(Color.argb(46, 37, 99, 235))
                         } else null
                         addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER)
+                            layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER)
                             setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER
                         })
                         setOnClickListener {
@@ -4251,10 +4257,10 @@ internal object NovaChatUi {
                 }
                 if (availableCustomEmojiAssets.size > topVip.size) {
                     val moreR = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(2) }
                         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
                         addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
                             setImageDrawable(FzGlyph("plus", colIconTint()))
                         })
                         setOnClickListener {
@@ -4267,36 +4273,66 @@ internal object NovaChatUi {
                 }
             }
 
-            // 2. Build Telegram-Style Balanced Easy-Tap Action Card (Crisp, spacious rows, NOT bulky!)
+            // 2. Build Telegram-Grade Left-Center Action Menu (Crisp 22dp icons, 15.6sp text, full-width balance!)
             msgPopupCard.removeAllViews()
-            msgPopupCard.setPadding(dp(7), dp(8), dp(7), dp(8))
+            msgPopupCard.setPadding(dp(8), dp(8), dp(8), dp(8))
             msgPopupCard.background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
+                cornerRadius = dp(20).toFloat()
                 setColor(colMenuBg())
                 setStroke(dp(1), colHeaderStroke())
             }
 
+            // Full-width Status Strip: [icon + Sent/Read]  <--->  [3:25 PM]
             val statusRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(colIconPillBg()) }
-                setPadding(dp(10), dp(6), dp(10), dp(6))
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(colIconPillBg()) }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) }
             }
             statusRow.addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(7) }
+                layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(8) }
                 setImageDrawable(FzGlyph(statusIcon, statusCol))
             })
             statusRow.addView(TextView(activity).apply {
-                text = statusStr; setTextColor(statusCol); textSize = 11f; setTypeface(null, Typeface.BOLD)
+                text = statusLabel; setTextColor(statusCol); textSize = 12f; setTypeface(null, Typeface.BOLD)
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
+            if (statusTime.isNotBlank()) {
+                statusRow.addView(TextView(activity).apply {
+                    text = statusTime; setTextColor(colTextSub()); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                })
+            }
             msgPopupCard.addView(statusRow)
 
-            fun addCompactAction(iconKind: String, label: String, tint: Int, onTap: () -> Unit) {
+            val menuInk = colTextPrimary()
+            val menuIconInk = if (isLight) Color.parseColor("#334155") else Color.parseColor("#E2E8F0")
+            val menuDelCol = Color.parseColor("#EF4444")
+            var actionRowCount = 0
+
+            fun addTgDivider() {
+                msgPopupCard.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                        topMargin = dp(4); bottomMargin = dp(4); marginStart = dp(12); marginEnd = dp(12)
+                    }
+                    setBackgroundColor(if (isLight) Color.parseColor("#140F172A") else Color.parseColor("#1FFFFFFF"))
+                })
+            }
+
+            fun addCompactAction(
+                iconKind: String,
+                label: String,
+                iconTint: Int = menuIconInk,
+                textTint: Int = menuInk,
+                rightBadge: String = "",
+                rightBadgeTint: Int = colTextSub(),
+                onTap: () -> Unit
+            ) {
+                actionRowCount++
                 val r = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setPadding(dp(14), dp(11), dp(14), dp(11))
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         closeMsgPopup()
@@ -4304,23 +4340,67 @@ internal object NovaChatUi {
                     }
                 }
                 r.addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginEnd = dp(12) }
-                    setImageDrawable(FzGlyph(iconKind, tint))
+                    layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(15) }
+                    setImageDrawable(FzGlyph(iconKind, iconTint))
                 })
                 r.addView(TextView(activity).apply {
-                    text = label; setTextColor(tint); textSize = 14.2f; setTypeface(null, Typeface.BOLD)
+                    text = label; setTextColor(textTint); textSize = 15.6f
+                    setTypeface(null, if (textTint == menuDelCol) Typeface.BOLD else Typeface.NORMAL)
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
-                springTap(r, 0.95f)
+                if (rightBadge.isNotBlank()) {
+                    r.addView(TextView(activity).apply {
+                        text = rightBadge
+                        setTextColor(rightBadgeTint)
+                        textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(8).toFloat()
+                            setColor(Color.argb(24, Color.red(rightBadgeTint), Color.green(rightBadgeTint), Color.blue(rightBadgeTint)))
+                        }
+                        setPadding(dp(7), dp(3), dp(7), dp(3))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
+                    })
+                }
+                springTap(r, 0.96f)
                 msgPopupCard.addView(r)
             }
 
-            addCompactAction("chat", "Reply", ACCENT_SKY) {
+            // Clean Telegram Muscle-Memory Order!
+            addCompactAction("reply_arrow", "Reply", iconTint = ACCENT_SKY) {
                 setReplyTarget(m, openKeyboard = true)
+            }
+            if (m.text.isNotBlank()) {
+                addCompactAction("copy", "Copy") {
+                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Chat Message", m.text))
+                    Toast.makeText(activity, "Copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+            if (!m.isSystemMsg && !m.isViewOnce) {
+                addCompactAction("forward_arrow", "Forward", iconTint = GREEN) {
+                    openForwardFriendsPickerSheet(listOf(m))
+                }
+            }
+            if (!m.isSystemMsg) {
+                val isPinnedNow = activePinnedMsgId == m.id
+                addCompactAction(
+                    iconKind = if (isPinnedNow) "unpin" else "pin_tilt",
+                    label = if (isPinnedNow) "Unpin" else "Pin",
+                    iconTint = Color.parseColor("#F59E0B"),
+                    rightBadge = if (isPinnedNow) "Pinned" else "",
+                    rightBadgeTint = Color.parseColor("#F59E0B")
+                ) {
+                    if (isPinnedNow) {
+                        pinOrUnpinChatMessage(activity, friend.uid, "", "")
+                    } else {
+                        pinOrUnpinChatMessage(activity, friend.uid, m.id, resolveReplyPreviewLine(m))
+                    }
+                }
             }
             val detectedLink = extractFirstUrlFromText(m.text)
             if (detectedLink != null) {
-                addCompactAction("room_invite", "Open Link", GREEN) {
+                addCompactAction("room_invite", "Open Link", iconTint = GREEN, rightBadge = "Web", rightBadgeTint = GREEN) {
                     try {
                         activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(detectedLink)).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -4330,24 +4410,9 @@ internal object NovaChatUi {
                     }
                 }
             }
-            if (!m.isSystemMsg) {
-                val isPinnedNow = activePinnedMsgId == m.id
-                addCompactAction(if (isPinnedNow) "unpin" else "pin", if (isPinnedNow) "Unpin" else "Pin", Color.parseColor("#F59E0B")) {
-                    if (isPinnedNow) {
-                        pinOrUnpinChatMessage(activity, friend.uid, "", "")
-                    } else {
-                        pinOrUnpinChatMessage(activity, friend.uid, m.id, resolveReplyPreviewLine(m))
-                    }
-                }
-                if (!m.isViewOnce) {
-                    addCompactAction("share_fwd", "Forward", GREEN) {
-                        openForwardFriendsPickerSheet(listOf(m))
-                    }
-                }
-            }
             if (m.mediaType == "GIF" && m.mediaUrl.startsWith("http")) {
                 val isFavG = isFavoriteGif(activity, m.mediaUrl)
-                addCompactAction(if (isFavG) "star_filled" else "star", if (isFavG) "Remove Favorite GIF" else "Save to Favorite GIFs", Color.parseColor("#F59E0B")) {
+                addCompactAction(if (isFavG) "star_filled" else "star", if (isFavG) "Remove Favorite" else "Save GIF", iconTint = Color.parseColor("#F59E0B")) {
                     val dims = m.mediaFileName.split("x")
                     val gw = dims.getOrNull(0)?.toIntOrNull() ?: 320
                     val gh = dims.getOrNull(1)?.toIntOrNull() ?: 240
@@ -4356,7 +4421,7 @@ internal object NovaChatUi {
                 }
             }
             if (m.mediaType == "STICKER" && (m.mediaLocalPath.isNotBlank() || m.mediaUrl.startsWith("http"))) {
-                addCompactAction("sticker_add", "Add to Sticker Pack", GREEN) {
+                addCompactAction("sticker_add", "Add to Pack", iconTint = GREEN) {
                     val f = m.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() }
                     if (f != null) {
                         openPickPackForStickerDialog(activity, f, lightMode = isLight) { pack, _ ->
@@ -4376,7 +4441,7 @@ internal object NovaChatUi {
                 }
             }
             if (!m.isViewOnce && (m.mediaType == "IMAGE" || m.mediaType == "VIDEO") && (m.mediaLocalPath.isNotBlank() || m.mediaUrl.startsWith("http"))) {
-                addCompactAction("circle_arrow_up", "Save to Gallery", GREEN) {
+                addCompactAction("download_arrow", "Save to Gallery", iconTint = GREEN) {
                     val f = m.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() }
                     if (f != null) {
                         saveMediaFileToGallery(activity, f, m.mediaType, m.mediaFileName)
@@ -4389,7 +4454,7 @@ internal object NovaChatUi {
                 }
             }
             if (m.text.isNotBlank() && !isPureShortEmojiMessage(m.text)) {
-                addCompactAction("chat", "Select & Quote", Color.parseColor("#8B5CF6")) {
+                addCompactAction("quote_text", "Select & Quote", iconTint = Color.parseColor("#8B5CF6")) {
                     selectedMsgIds.clear()
                     multiSelectActive = true
                     selectedMsgIds.add(m.id)
@@ -4397,18 +4462,17 @@ internal object NovaChatUi {
                     Toast.makeText(activity, "Long-press any word in the bubble to Quote!", Toast.LENGTH_SHORT).show()
                 }
             }
-            if (m.text.isNotBlank()) {
-                addCompactAction("copy", "Copy", colTextPrimary()) {
-                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Chat Message", m.text))
-                    Toast.makeText(activity, "Copied", Toast.LENGTH_SHORT).show()
-                }
-            }
             if (isMine && m.text.isNotBlank()) {
-                addCompactAction("chat", "Edit", ACCENT_SKY) { showGlassEditMessageSheet(m) }
+                addCompactAction(
+                    iconKind = "edit_pen",
+                    label = "Edit",
+                    iconTint = ACCENT_SKY,
+                    rightBadge = if (m.editedAtMs > 0L) "Edited" else "",
+                    rightBadgeTint = ACCENT_SKY
+                ) { showGlassEditMessageSheet(m) }
             }
             if (m.songTitle.isNotBlank()) {
-                addCompactAction("play", "Play Song", GREEN) {
+                addCompactAction("play", "Play Song", iconTint = GREEN) {
                     val trk = NovaTrack(
                         id = m.songId.ifBlank { "chat_${m.id}" },
                         title = m.songTitle,
@@ -4420,10 +4484,19 @@ internal object NovaChatUi {
                     handleChatSongToggle(trk)
                 }
             }
-            addCompactAction("check", "Select", colTextPrimary()) {
+            addCompactAction("select_circle", "Select") {
                 toggleMessageSelection(m.id)
             }
-            addCompactAction("trash", if (canDeleteMessageForEveryone(m, myUid)) "Delete..." else "Delete", Color.parseColor("#EF4444")) {
+            addTgDivider()
+            val canDelBoth = canDeleteMessageForEveryone(m, myUid)
+            addCompactAction(
+                iconKind = "trash",
+                label = "Delete",
+                iconTint = menuDelCol,
+                textTint = menuDelCol,
+                rightBadge = if (canDelBoth) "Both" else "",
+                rightBadgeTint = menuDelCol
+            ) {
                 showSmartDeleteMessagesSheet(listOf(m))
             }
 
@@ -4432,26 +4505,23 @@ internal object NovaChatUi {
             rootFrame.getLocationOnScreen(rootLoc)
             anchorView.getLocationOnScreen(ancLoc)
 
-            val popW = dp(216)
-            val estPopH = dp(38 + (msgPopupCard.childCount - 1) * 42 + 16)
-            val reactH = if (topVip.isNotEmpty()) dp(58) else 0
-            val relLeft = ancLoc[0] - rootLoc[0]
+            val rootW = rootFrame.width.coerceAtLeast(dp(340))
+            val rootH = rootFrame.height.coerceAtLeast(dp(540))
+            val popW = (rootW * 0.62f).toInt().coerceIn(dp(236), dp(268))
+            val estPopH = dp(44 + actionRowCount * 46 + 22)
+            val reactH = if (topVip.isNotEmpty()) dp(64) else 0
             val relTop = ancLoc[1] - rootLoc[1]
             val relBottom = relTop + anchorView.height
-            val rootW = rootFrame.width.coerceAtLeast(dp(320))
-            val rootH = rootFrame.height.coerceAtLeast(dp(500))
 
-            val targetX = if (isMine) {
-                (relLeft + anchorView.width - popW).coerceIn(dp(12), rootW - popW - dp(12))
-            } else {
-                relLeft.coerceIn(dp(12), rootW - popW - dp(12))
-            }
-            val spaceBelow = rootH - relBottom - dp(96)
-            val minPopTop = dp(76) + reactH
+            // Telegram-style balanced left-of-center placement (comfortable reach, NEVER glued to extreme right edge!)
+            val targetX = ((rootW - popW) * 0.34f).toInt().coerceIn(dp(18), (rootW - popW - dp(18)).coerceAtLeast(dp(18)))
+            val spaceBelow = rootH - relBottom - dp(92)
+            val minPopTop = dp(76) + lastSysTop + reactH
+            val maxPopTop = (rootH - estPopH - dp(84)).coerceAtLeast(minPopTop)
             val targetY = if (spaceBelow >= estPopH) {
-                (relBottom + dp(6)).coerceAtLeast(minPopTop)
+                (relBottom + dp(8)).coerceIn(minPopTop, maxPopTop)
             } else {
-                (relTop - estPopH - dp(6)).coerceIn(minPopTop, (rootH - estPopH - dp(96)).coerceAtLeast(minPopTop))
+                (relTop - estPopH - dp(8)).coerceIn(minPopTop, maxPopTop)
             }
 
             msgPopupCard.layoutParams = FrameLayout.LayoutParams(popW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
@@ -4459,29 +4529,25 @@ internal object NovaChatUi {
             }
 
             if (topVip.isNotEmpty()) {
-                val estBarW = dp(16 + topVip.size * 41 + (if (availableCustomEmojiAssets.size > topVip.size) 34 else 0))
-                val barX = if (isMine) {
-                    (rootW - estBarW - dp(14)).coerceIn(dp(12), (rootW - estBarW - dp(12)).coerceAtLeast(dp(12)))
-                } else {
-                    targetX.coerceIn(dp(12), (rootW - estBarW - dp(12)).coerceAtLeast(dp(12)))
-                }
-                val barY = (targetY - dp(58)).coerceAtLeast(dp(68) + lastSysTop)
+                val estBarW = dp(20 + topVip.size * 45 + (if (availableCustomEmojiAssets.size > topVip.size) 38 else 0))
+                val barX = (targetX - dp(10)).coerceIn(dp(14), (rootW - estBarW - dp(14)).coerceAtLeast(dp(14)))
+                val barY = (targetY - dp(64)).coerceAtLeast(dp(64) + lastSysTop)
                 vipReactionBar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
                     leftMargin = barX; topMargin = barY
                 }
                 vipReactionBar.visibility = View.VISIBLE
-                vipReactionBar.alpha = 0f; vipReactionBar.scaleX = 0.82f; vipReactionBar.scaleY = 0.82f
-                vipReactionBar.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(OvershootInterpolator(1.22f)).start()
+                vipReactionBar.alpha = 0f; vipReactionBar.scaleX = 0.84f; vipReactionBar.scaleY = 0.84f
+                vipReactionBar.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(OvershootInterpolator(1.20f)).start()
             } else {
                 vipReactionBar.visibility = View.GONE
             }
 
             msgPopupBackdrop.visibility = View.VISIBLE
             msgPopupBackdrop.isClickable = true; msgPopupBackdrop.isFocusable = true
-            msgPopupCard.pivotX = if (isMine) popW.toFloat() else 0f
+            msgPopupCard.pivotX = popW * 0.35f
             msgPopupCard.pivotY = if (spaceBelow >= estPopH) 0f else estPopH.toFloat()
-            msgPopupCard.alpha = 0f; msgPopupCard.scaleX = 0.86f; msgPopupCard.scaleY = 0.86f
-            msgPopupCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(OvershootInterpolator(1.14f)).start()
+            msgPopupCard.alpha = 0f; msgPopupCard.scaleX = 0.88f; msgPopupCard.scaleY = 0.88f
+            msgPopupCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(OvershootInterpolator(1.12f)).start()
         }
 
         // Single-message Row Builder (used ONLY for brand-new / edited messages — ZERO full rebuilds!)
@@ -6570,7 +6636,8 @@ internal object NovaChatUi {
             } else {
                 val pureEmojiTokens = if (m.replyToPreview.isBlank()) extractPureShortEmojiTokens(m.text) else emptyList()
                 val pureEmojiCount = pureEmojiTokens.size
-                val isJumboEmoji = pureEmojiCount in 1..3
+                // ONLY single emoji (1) animates jumbo; double/triple+ emojis render crisp & static inside normal chat bubble!
+                val isJumboEmoji = pureEmojiCount == 1
 
                 if (isJumboEmoji) {
                     val jumboWrap = LinearLayout(activity).apply {

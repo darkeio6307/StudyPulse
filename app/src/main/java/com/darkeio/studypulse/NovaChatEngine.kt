@@ -914,6 +914,8 @@ internal object NovaChatEngine {
         val isVo = data.optBoolean("isViewOnce", false)
         val vDurMs = data.optLong("voiceDurationMs", 0L)
         val vWave = data.optString("voiceWaveform", "").trim()
+        val albJson = data.optString("albumItemsJson", "[]").trim().ifBlank { "[]" }
+        val cachedIncomingSticker = if (mType == "STICKER") findCachedStickerForIncoming(app, mFileName, mUrl) else null
 
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
         if (curList.none { it.id == msgId }) {
@@ -939,11 +941,13 @@ internal object NovaChatEngine {
                 roomInviteName = rInvName,
                 mediaType = mType,
                 mediaUrl = mUrl,
+                mediaLocalPath = cachedIncomingSticker?.absolutePath.orEmpty(),
                 mediaFileName = mFileName,
                 mediaSizeBytes = mSize,
                 mediaMime = mMime,
                 mediaPublicId = mPubId,
                 mediaResourceType = mResType,
+                albumItemsJson = albJson,
                 isForwarded = data.optBoolean("isForwarded", false),
                 voiceDurationMs = vDurMs,
                 voiceWaveform = vWave,
@@ -952,7 +956,7 @@ internal object NovaChatEngine {
             curList.add(newMsg)
             // Synchronous disk write so killed-app push NEVER loses message before Android suspends process!
             saveLocalMessagesImmediatelySync(app, fKey, curList)
-            if (!isVo && (mType == "IMAGE" || mType == "STICKER") && mUrl.startsWith("http")) {
+            if (!isVo && (mType == "IMAGE" || (mType == "STICKER" && cachedIncomingSticker == null)) && mUrl.startsWith("http")) {
                 downloadMediaMessageLocallyAsync(app, fromUid, newMsg, silent = true)
             }
             if (!isOpenNow) {
@@ -977,6 +981,7 @@ internal object NovaChatEngine {
         } else text.ifBlank {
             when {
                 mType == "STICKER" -> "Sticker"
+                mType == "STICKER_PACK" -> "Sticker Pack • ${mFileName.ifBlank { "Pack" }}"
                 mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
                 mType == "ALBUM" -> "Album"
                 mType == "IMAGE" -> "Photo"
@@ -1192,6 +1197,7 @@ internal object NovaChatEngine {
                         roomInviteName = rInvName,
                         mediaType = mType,
                         mediaUrl = mUrl,
+                        mediaLocalPath = if (mType == "STICKER") findCachedStickerForIncoming(app, mFileName, mUrl)?.absolutePath.orEmpty() else "",
                         mediaFileName = mFileName,
                         mediaSizeBytes = mSize,
                         mediaMime = mMime,
@@ -1207,7 +1213,7 @@ internal object NovaChatEngine {
                     )
                     curList.add(msg)
                     saveLocalMessagesWith(app, fKey, curList)
-                    if (!isVo && (mType == "IMAGE" || mType == "STICKER") && mUrl.startsWith("http") && mSize in 0L..(3L * 1024L * 1024L)) {
+                    if (!isVo && (mType == "IMAGE" || (mType == "STICKER" && msg.mediaLocalPath.isBlank())) && mUrl.startsWith("http") && mSize in 0L..(3L * 1024L * 1024L)) {
                         downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
                     } else if (mType == "VOICE" && mUrl.startsWith("http")) {
                         downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
@@ -1219,6 +1225,7 @@ internal object NovaChatEngine {
                         } else txt.ifBlank {
                             when {
                                 mType == "STICKER" -> "Sticker"
+                                mType == "STICKER_PACK" -> "Sticker Pack • ${mFileName.ifBlank { "Pack" }}"
                                 mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
                                 mType == "ALBUM" -> "Album (${try { JSONArray(albJson).length() } catch (_: Throwable) { 2 }} items)"
                                 mType == "IMAGE" -> "Photo"
@@ -3011,6 +3018,20 @@ internal object NovaChatEngine {
                 return
             }
         }
+        if (msg.mediaType == "STICKER") {
+            val cached = findCachedStickerForIncoming(app, msg.mediaFileName, msg.mediaUrl)
+            if (cached != null && cached.exists() && cached.length() > 100L) {
+                val cur = getLocalMessagesWith(app, fKey).toMutableList()
+                val idx = cur.indexOfFirst { it.id == msg.id }
+                if (idx >= 0 && cur[idx].mediaLocalPath != cached.absolutePath) {
+                    cur[idx] = cur[idx].copy(mediaLocalPath = cached.absolutePath)
+                    saveLocalMessagesWith(app, fKey, cur)
+                    notifyChatUpdated(fKey)
+                }
+                mainHandler.post { onReady?.invoke(cached) }
+                return
+            }
+        }
         if (!msg.mediaUrl.startsWith("http")) {
             mainHandler.post { onReady?.invoke(null) }
             return
@@ -3037,8 +3058,22 @@ internal object NovaChatEngine {
                         else -> "file.bin"
                     }
                 }
-                val dst = java.io.File(getChatMediaDir(app), "dl_${msg.id}_$safeName")
-                val tmp = java.io.File(getChatMediaDir(app), "tmp_${msg.id}_$safeName")
+                val stickerHashKey = if (msg.mediaType == "STICKER") {
+                    extractStickerHashFromFileName(msg.mediaFileName).ifBlank { computeStringHash16(msg.mediaUrl) }
+                } else ""
+                val stickerExt = if (msg.mediaType == "STICKER") {
+                    when {
+                        msg.mediaMime.contains("gif", true) || safeName.endsWith(".gif", true) -> "gif"
+                        msg.mediaMime.contains("png", true) || safeName.endsWith(".png", true) -> "png"
+                        else -> "webp"
+                    }
+                } else ""
+                val dst = if (msg.mediaType == "STICKER" && stickerHashKey.isNotBlank()) {
+                    java.io.File(getStickerCacheDir(app), "stkh_${stickerHashKey}.$stickerExt")
+                } else {
+                    java.io.File(getChatMediaDir(app), "dl_${msg.id}_$safeName")
+                }
+                val tmp = java.io.File(dst.parentFile ?: getChatMediaDir(app), "tmp_${msg.id}_$safeName")
                 conn = (URL(msg.mediaUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 90_000
@@ -3074,6 +3109,15 @@ internal object NovaChatEngine {
                         if (dst.exists()) dst.delete()
                         tmp.renameTo(dst)
                         savedFile = dst
+                        if (msg.mediaType == "STICKER" && dst.exists() && dst.length() > 100L) {
+                            val realHash = computeFileHash16(dst)
+                            if (realHash.isNotBlank() && realHash != stickerHashKey) {
+                                val realDst = java.io.File(getStickerCacheDir(app), "stkh_${realHash}.${dst.extension.ifBlank { "webp" }}")
+                                if (!realDst.exists() || realDst.length() <= 100L) {
+                                    try { dst.copyTo(realDst, overwrite = true) } catch (_: Throwable) {}
+                                }
+                            }
+                        }
                     }
                 }
             } catch (_: Throwable) {
@@ -6463,7 +6507,45 @@ internal object NovaChatEngine {
         } catch (_: Throwable) {}
     }
 
-    // ================= UNIFORM-SIZE CUSTOM STICKER ENGINE (512x512 WebP + GIF + TG STICKER CREATOR) =================
+    // ================= FULL STICKER PACK ENGINE + ZERO RE-DOWNLOAD HASH CACHE + EMOJI MATCHER =================
+
+    internal data class StickerPackItem(
+        val id: String,
+        val filePath: String,
+        val hash: String,
+        val emoji: String = "",
+        val cloudUrl: String = "",
+        val addedAtMs: Long = 0L
+    )
+
+    internal data class StickerPack(
+        val id: String,
+        val name: String,
+        val authorName: String = "",
+        val createdAtMs: Long = 0L,
+        val items: MutableList<StickerPackItem> = mutableListOf()
+    )
+
+    private val stickerPacksLock = Any()
+    private var cachedStickerPacks: MutableList<StickerPack>? = null
+    private val stickerPackChangeListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val STICKER_EMOJI_QUICK_PICKS = listOf("😂", "❤️", "🔥", "😍", "🥺", "👍", "😭", "😎", "✨", "🎉", "🙏", "💀", "😡", "🤔", "🥳", "🤗")
+
+    internal fun addStickerPackChangeListener(cb: () -> Unit) {
+        if (!stickerPackChangeListeners.contains(cb)) stickerPackChangeListeners.add(cb)
+    }
+
+    internal fun removeStickerPackChangeListener(cb: () -> Unit) {
+        stickerPackChangeListeners.remove(cb)
+    }
+
+    private fun notifyStickerPacksChanged() {
+        mainHandler.post {
+            for (cb in stickerPackChangeListeners) {
+                try { cb() } catch (_: Throwable) {}
+            }
+        }
+    }
 
     internal fun getSavedStickersDir(ctx: Context): java.io.File {
         val dir = java.io.File(ctx.applicationContext.filesDir, "nova_stickers_v1")
@@ -6471,26 +6553,515 @@ internal object NovaChatEngine {
         return dir
     }
 
-    internal fun getSavedCustomStickers(ctx: Context): List<java.io.File> {
-        val dir = getSavedStickersDir(ctx)
-        return dir.listFiles()
+    internal fun getStickerCacheDir(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.filesDir, "nova_sticker_cache_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        return dir
+    }
+
+    internal fun computeFileHash16(file: java.io.File): String {
+        if (!file.exists() || file.length() <= 0L) return ""
+        return try {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            java.io.FileInputStream(file).use { fis ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val r = fis.read(buf)
+                    if (r <= 0) break
+                    md.update(buf, 0, r)
+                }
+            }
+            md.digest().take(8).joinToString("") { "%02x".format(it) }
+        } catch (_: Throwable) { "" }
+    }
+
+    internal fun computeStringHash16(raw: String): String {
+        if (raw.isBlank()) return ""
+        return try {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            md.update(raw.toByteArray(Charsets.UTF_8))
+            md.digest().take(8).joinToString("") { "%02x".format(it) }
+        } catch (_: Throwable) { "" }
+    }
+
+    internal fun extractStickerHashFromFileName(fileName: String): String {
+        val m = Regex("""stkh_([0-9a-fA-F]{12,32})""").find(fileName)
+        return m?.groupValues?.getOrNull(1)?.lowercase(Locale.ENGLISH).orEmpty()
+    }
+
+    internal fun findCachedStickerByHash(ctx: Context, hash: String): java.io.File? {
+        val clean = hash.trim().lowercase(Locale.ENGLISH)
+        if (clean.length < 8) return null
+        val cacheDir = getStickerCacheDir(ctx)
+        for (ext in arrayOf("webp", "gif", "png")) {
+            val f = java.io.File(cacheDir, "stkh_${clean}.$ext")
+            if (f.exists() && f.length() > 100L) return f
+        }
+        val legacyDir = getSavedStickersDir(ctx)
+        for (ext in arrayOf("webp", "gif", "png")) {
+            val f = java.io.File(legacyDir, "stkh_${clean}.$ext")
+            if (f.exists() && f.length() > 100L) return f
+        }
+        return null
+    }
+
+    internal fun findCachedStickerForIncoming(ctx: Context, mediaFileName: String, mediaUrl: String): java.io.File? {
+        val h1 = extractStickerHashFromFileName(mediaFileName)
+        if (h1.isNotBlank()) {
+            findCachedStickerByHash(ctx, h1)?.let { return it }
+        }
+        if (mediaUrl.startsWith("http")) {
+            val h2 = computeStringHash16(mediaUrl)
+            if (h2.isNotBlank()) {
+                findCachedStickerByHash(ctx, h2)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    internal fun cacheStickerFileByHash(ctx: Context, srcFile: java.io.File, forcedHash: String = ""): Pair<java.io.File, String> {
+        val app = ctx.applicationContext
+        val ext = srcFile.extension.lowercase(Locale.ENGLISH).takeIf { it in setOf("webp", "gif", "png") } ?: "webp"
+        val hash = forcedHash.trim().lowercase(Locale.ENGLISH).ifBlank { computeFileHash16(srcFile) }
+            .ifBlank { computeStringHash16("${srcFile.name}_${srcFile.length()}") }
+        val dst = java.io.File(getStickerCacheDir(app), "stkh_${hash}.$ext")
+        if (srcFile.absolutePath != dst.absolutePath && (!dst.exists() || dst.length() <= 100L)) {
+            try { srcFile.copyTo(dst, overwrite = true) } catch (_: Throwable) {}
+        }
+        return (if (dst.exists() && dst.length() > 100L) dst else srcFile) to hash
+    }
+
+    private fun getStickerPacksMetaFile(ctx: Context): java.io.File =
+        java.io.File(getSavedStickersDir(ctx), "sticker_packs_v1.json")
+
+    private fun getRecentStickersPref(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences("nova_sticker_meta_v1", Context.MODE_PRIVATE)
+
+    internal fun recordRecentStickerUsed(ctx: Context, hash: String) {
+        val clean = hash.trim().lowercase(Locale.ENGLISH)
+        if (clean.isBlank()) return
+        ioExec.execute {
+            try {
+                val sp = getRecentStickersPref(ctx)
+                val cur = sp.getString("recent_hashes", "").orEmpty()
+                    .split(",").map { it.trim() }.filter { it.isNotBlank() && it != clean }.toMutableList()
+                cur.add(0, clean)
+                sp.edit().putString("recent_hashes", cur.take(36).joinToString(",")).apply()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun getRecentStickerHashes(ctx: Context): List<String> {
+        return try {
+            getRecentStickersPref(ctx).getString("recent_hashes", "").orEmpty()
+                .split(",").map { it.trim() }.filter { it.isNotBlank() }
+        } catch (_: Throwable) { emptyList() }
+    }
+
+    internal fun getFavoriteStickerHashes(ctx: Context): LinkedHashSet<String> {
+        val out = LinkedHashSet<String>()
+        try {
+            getRecentStickersPref(ctx).getString("fav_hashes", "").orEmpty()
+                .split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { out.add(it) }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    internal fun isFavoriteSticker(ctx: Context, hash: String): Boolean =
+        hash.isNotBlank() && getFavoriteStickerHashes(ctx).contains(hash.trim().lowercase(Locale.ENGLISH))
+
+    internal fun toggleFavoriteSticker(ctx: Context, hash: String): Boolean {
+        val clean = hash.trim().lowercase(Locale.ENGLISH)
+        if (clean.isBlank()) return false
+        val favs = getFavoriteStickerHashes(ctx)
+        val nowFav = if (favs.contains(clean)) { favs.remove(clean); false } else { favs.add(clean); true }
+        getRecentStickersPref(ctx).edit().putString("fav_hashes", favs.joinToString(",")).apply()
+        notifyStickerPacksChanged()
+        return nowFav
+    }
+
+    private fun saveStickerPacksLocked(ctx: Context, packs: List<StickerPack>) {
+        try {
+            val arr = JSONArray()
+            for (p in packs) {
+                val pObj = JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("authorName", p.authorName)
+                    put("createdAtMs", p.createdAtMs)
+                }
+                val iArr = JSONArray()
+                for (it in p.items) {
+                    iArr.put(JSONObject().apply {
+                        put("id", it.id)
+                        put("filePath", it.filePath)
+                        put("hash", it.hash)
+                        put("emoji", it.emoji)
+                        put("cloudUrl", it.cloudUrl)
+                        put("addedAtMs", it.addedAtMs)
+                    })
+                }
+                pObj.put("items", iArr)
+                arr.put(pObj)
+            }
+            val metaFile = getStickerPacksMetaFile(ctx)
+            val tmp = java.io.File(metaFile.parentFile, "sticker_packs_v1.tmp")
+            tmp.writeText(arr.toString(), Charsets.UTF_8)
+            if (metaFile.exists()) metaFile.delete()
+            tmp.renameTo(metaFile)
+        } catch (_: Throwable) {}
+    }
+
+    private fun loadStickerPacksLocked(ctx: Context): MutableList<StickerPack> {
+        cachedStickerPacks?.let { return it }
+        val app = ctx.applicationContext
+        val list = ArrayList<StickerPack>()
+        val metaFile = getStickerPacksMetaFile(app)
+        var dirty = false
+        if (metaFile.exists() && metaFile.length() > 2L) {
+            try {
+                val arr = JSONArray(metaFile.readText(Charsets.UTF_8))
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val pid = o.optString("id", "").trim().ifBlank { "pack_${System.currentTimeMillis()}_$i" }
+                    val pName = o.optString("name", "My Stickers").trim().ifBlank { "My Stickers" }
+                    val author = o.optString("authorName", "").trim()
+                    val created = o.optLong("createdAtMs", System.currentTimeMillis())
+                    val itemsArr = o.optJSONArray("items") ?: JSONArray()
+                    val items = ArrayList<StickerPackItem>()
+                    for (j in 0 until itemsArr.length()) {
+                        val io = itemsArr.optJSONObject(j) ?: continue
+                        val fp = io.optString("filePath", "").trim()
+                        val h = io.optString("hash", "").trim()
+                        val resolvedFile = fp.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() && it.length() > 100L }
+                            ?: if (h.isNotBlank()) findCachedStickerByHash(app, h) else null
+                        if (resolvedFile == null) {
+                            dirty = true
+                            continue
+                        }
+                        val finalHash = h.ifBlank { computeFileHash16(resolvedFile) }
+                        if (resolvedFile.absolutePath != fp || finalHash != h) dirty = true
+                        items.add(
+                            StickerPackItem(
+                                id = io.optString("id", "").ifBlank { "si_${created}_$j" },
+                                filePath = resolvedFile.absolutePath,
+                                hash = finalHash,
+                                emoji = io.optString("emoji", "").trim(),
+                                cloudUrl = io.optString("cloudUrl", "").trim(),
+                                addedAtMs = io.optLong("addedAtMs", created)
+                            )
+                        )
+                    }
+                    list.add(StickerPack(pid, pName, author, created, items))
+                }
+            } catch (_: Throwable) {}
+        }
+
+        // Auto-migrate any loose legacy stickers from nova_stickers_v1/ into "My Stickers" so ZERO stickers are lost!
+        val knownPaths = HashSet<String>()
+        val knownHashes = HashSet<String>()
+        for (p in list) {
+            for (it in p.items) {
+                knownPaths.add(it.filePath)
+                if (it.hash.isNotBlank()) knownHashes.add(it.hash)
+            }
+        }
+        val legacyFiles = getSavedStickersDir(app).listFiles()
             ?.filter { it.isFile && it.length() > 200L && (it.name.endsWith(".webp", true) || it.name.endsWith(".gif", true) || it.name.endsWith(".png", true)) }
             ?.sortedByDescending { it.lastModified() }
             .orEmpty()
+        for (lf in legacyFiles) {
+            if (knownPaths.contains(lf.absolutePath)) continue
+            val (cachedF, h) = cacheStickerFileByHash(app, lf)
+            if (knownHashes.contains(h)) continue
+            var defPack = list.firstOrNull { it.id == "pack_default" }
+            if (defPack == null) {
+                defPack = StickerPack("pack_default", "My Stickers", resolveMyName(app), System.currentTimeMillis(), mutableListOf())
+                list.add(0, defPack)
+            }
+            defPack.items.add(
+                StickerPackItem(
+                    id = "si_mig_${System.currentTimeMillis()}_${defPack.items.size}",
+                    filePath = cachedF.absolutePath,
+                    hash = h,
+                    emoji = "",
+                    addedAtMs = lf.lastModified()
+                )
+            )
+            knownPaths.add(cachedF.absolutePath)
+            knownHashes.add(h)
+            dirty = true
+        }
+        if (list.isEmpty()) {
+            list.add(StickerPack("pack_default", "My Stickers", resolveMyName(app), System.currentTimeMillis(), mutableListOf()))
+            dirty = true
+        }
+        if (dirty) saveStickerPacksLocked(app, list)
+        cachedStickerPacks = list
+        return list
+    }
+
+    internal fun getAllStickerPacks(ctx: Context): List<StickerPack> = synchronized(stickerPacksLock) {
+        loadStickerPacksLocked(ctx).map { p -> p.copy(items = p.items.toMutableList()) }
+    }
+
+    internal fun getStickerPackById(ctx: Context, packId: String): StickerPack? = synchronized(stickerPacksLock) {
+        loadStickerPacksLocked(ctx).firstOrNull { it.id == packId }?.let { it.copy(items = it.items.toMutableList()) }
+    }
+
+    internal fun isStickerPackInstalled(ctx: Context, packId: String): Boolean = synchronized(stickerPacksLock) {
+        packId.isNotBlank() && loadStickerPacksLocked(ctx).any { it.id == packId && it.items.isNotEmpty() }
+    }
+
+    internal fun createStickerPack(ctx: Context, name: String, authorName: String = resolveMyName(ctx), explicitId: String = ""): StickerPack {
+        val cleanName = name.trim().take(32).ifBlank { "My Pack" }
+        val created = synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(ctx)
+            if (explicitId.isNotBlank()) {
+                val ex = packs.firstOrNull { it.id == explicitId }
+                if (ex != null) return@synchronized ex.copy(items = ex.items.toMutableList())
+            }
+            val pid = explicitId.ifBlank { "pack_${System.currentTimeMillis()}_${(100..999).random()}" }
+            val np = StickerPack(pid, cleanName, authorName.trim().ifBlank { resolveMyName(ctx) }, System.currentTimeMillis(), mutableListOf())
+            packs.add(np)
+            saveStickerPacksLocked(ctx, packs)
+            np.copy(items = np.items.toMutableList())
+        }
+        notifyStickerPacksChanged()
+        return created
+    }
+
+    internal fun renameStickerPack(ctx: Context, packId: String, newName: String): Boolean {
+        val clean = newName.trim().take(32)
+        if (clean.isBlank()) return false
+        val ok = synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(ctx)
+            val idx = packs.indexOfFirst { it.id == packId }
+            if (idx < 0) return@synchronized false
+            packs[idx] = packs[idx].copy(name = clean)
+            saveStickerPacksLocked(ctx, packs)
+            true
+        }
+        if (ok) notifyStickerPacksChanged()
+        return ok
+    }
+
+    internal fun deleteStickerPack(ctx: Context, packId: String): Boolean {
+        val ok = synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(ctx)
+            val removed = packs.removeAll { it.id == packId }
+            if (removed) {
+                if (packs.isEmpty()) {
+                    packs.add(StickerPack("pack_default", "My Stickers", resolveMyName(ctx), System.currentTimeMillis(), mutableListOf()))
+                }
+                saveStickerPacksLocked(ctx, packs)
+            }
+            removed
+        }
+        if (ok) notifyStickerPacksChanged()
+        return ok
+    }
+
+    internal fun addStickerFileToPack(
+        ctx: Context,
+        packId: String,
+        srcFile: java.io.File,
+        emojiTag: String = "",
+        cloudUrl: String = ""
+    ): StickerPackItem? {
+        if (!srcFile.exists() || srcFile.length() <= 100L) return null
+        val app = ctx.applicationContext
+        val (cachedF, hash) = cacheStickerFileByHash(app, srcFile)
+        val cleanEmoji = emojiTag.trim().take(16)
+        val item = synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(app)
+            val targetPack = packs.firstOrNull { it.id == packId }
+                ?: packs.firstOrNull { it.id == "pack_default" }
+                ?: packs.firstOrNull()
+                ?: StickerPack("pack_default", "My Stickers", resolveMyName(app), System.currentTimeMillis(), mutableListOf()).also { packs.add(it) }
+            val existingIdx = targetPack.items.indexOfFirst { it.hash == hash }
+            if (existingIdx >= 0) {
+                val ex = targetPack.items[existingIdx]
+                val updated = ex.copy(
+                    filePath = cachedF.absolutePath,
+                    emoji = cleanEmoji.ifBlank { ex.emoji },
+                    cloudUrl = cloudUrl.ifBlank { ex.cloudUrl }
+                )
+                targetPack.items[existingIdx] = updated
+                saveStickerPacksLocked(app, packs)
+                updated
+            } else {
+                val created = StickerPackItem(
+                    id = "si_${System.currentTimeMillis()}_${(100..999).random()}",
+                    filePath = cachedF.absolutePath,
+                    hash = hash,
+                    emoji = cleanEmoji,
+                    cloudUrl = cloudUrl,
+                    addedAtMs = System.currentTimeMillis()
+                )
+                targetPack.items.add(0, created)
+                saveStickerPacksLocked(app, packs)
+                created
+            }
+        }
+        notifyStickerPacksChanged()
+        return item
+    }
+
+    internal fun updateStickerItemEmoji(ctx: Context, packId: String, itemId: String, newEmoji: String): Boolean {
+        val ok = synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(ctx)
+            val pack = packs.firstOrNull { it.id == packId } ?: return@synchronized false
+            val idx = pack.items.indexOfFirst { it.id == itemId }
+            if (idx < 0) return@synchronized false
+            pack.items[idx] = pack.items[idx].copy(emoji = newEmoji.trim().take(16))
+            saveStickerPacksLocked(ctx, packs)
+            true
+        }
+        if (ok) notifyStickerPacksChanged()
+        return ok
+    }
+
+    internal fun removeStickerItemFromPack(ctx: Context, packId: String, itemId: String): Boolean {
+        val ok = synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(ctx)
+            val pack = packs.firstOrNull { it.id == packId } ?: return@synchronized false
+            val removed = pack.items.removeAll { it.id == itemId }
+            if (removed) saveStickerPacksLocked(ctx, packs)
+            removed
+        }
+        if (ok) notifyStickerPacksChanged()
+        return ok
+    }
+
+    internal fun getRecentStickerItems(ctx: Context, limit: Int = 24): List<StickerPackItem> {
+        val recHashes = getRecentStickerHashes(ctx)
+        if (recHashes.isEmpty()) return emptyList()
+        val byHash = LinkedHashMap<String, StickerPackItem>()
+        for (p in getAllStickerPacks(ctx)) {
+            for (it in p.items) {
+                if (!byHash.containsKey(it.hash)) byHash[it.hash] = it
+            }
+        }
+        val out = ArrayList<StickerPackItem>()
+        for (h in recHashes) {
+            val found = byHash[h] ?: findCachedStickerByHash(ctx, h)?.let { f ->
+                StickerPackItem("rec_$h", f.absolutePath, h, "", "", f.lastModified())
+            }
+            if (found != null) {
+                out.add(found)
+                if (out.size >= limit) break
+            }
+        }
+        return out
+    }
+
+    internal fun getFavoriteStickerItems(ctx: Context): List<StickerPackItem> {
+        val favHashes = getFavoriteStickerHashes(ctx)
+        if (favHashes.isEmpty()) return emptyList()
+        val byHash = LinkedHashMap<String, StickerPackItem>()
+        for (p in getAllStickerPacks(ctx)) {
+            for (it in p.items) {
+                if (!byHash.containsKey(it.hash)) byHash[it.hash] = it
+            }
+        }
+        val out = ArrayList<StickerPackItem>()
+        for (h in favHashes) {
+            val found = byHash[h] ?: findCachedStickerByHash(ctx, h)?.let { f ->
+                StickerPackItem("fav_$h", f.absolutePath, h, "", "", f.lastModified())
+            }
+            if (found != null) out.add(found)
+        }
+        return out
+    }
+
+    // Legacy helpers preserved 100% for backwards compatibility
+    internal fun getSavedCustomStickers(ctx: Context): List<java.io.File> {
+        val seen = LinkedHashSet<String>()
+        val out = ArrayList<java.io.File>()
+        for (p in getAllStickerPacks(ctx)) {
+            for (it in p.items) {
+                val f = java.io.File(it.filePath)
+                if (f.exists() && f.length() > 100L && seen.add(it.hash.ifBlank { f.absolutePath })) {
+                    out.add(f)
+                }
+            }
+        }
+        return out
     }
 
     internal fun saveStickerFileToMyLibrary(ctx: Context, srcFile: java.io.File): java.io.File? {
-        if (!srcFile.exists() || srcFile.length() <= 100L) return null
-        return try {
-            val ext = srcFile.extension.lowercase(Locale.ENGLISH).takeIf { it in setOf("webp", "gif", "png") } ?: "webp"
-            val dst = java.io.File(getSavedStickersDir(ctx), "stk_${System.currentTimeMillis()}_${(100..999).random()}.$ext")
-            srcFile.copyTo(dst, overwrite = true)
-            dst
-        } catch (_: Throwable) { null }
+        val item = addStickerFileToPack(ctx, "pack_default", srcFile) ?: return null
+        return java.io.File(item.filePath)
     }
 
-    internal fun deleteSavedCustomSticker(file: java.io.File): Boolean =
-        try { file.delete() } catch (_: Throwable) { false }
+    internal fun deleteSavedCustomSticker(file: java.io.File): Boolean {
+        return try { file.delete() } catch (_: Throwable) { false }
+    }
+
+    // ================= TG EMOJI-TO-STICKER MATCHING ENGINE =================
+
+    internal fun extractIndividualEmojiKeys(raw: String): LinkedHashSet<String> {
+        val keys = LinkedHashSet<String>()
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return keys
+        val fullKey = emojiToNormalizedHexKey(trimmed)
+        if (fullKey.isNotBlank() && !fullKey.contains("_")) {
+            keys.add(fullKey)
+            return keys
+        }
+        var i = 0
+        while (i < trimmed.length) {
+            val cp = trimmed.codePointAt(i)
+            val charCnt = Character.charCount(cp)
+            i += charCnt
+            if (cp == 0xFE0F || cp == 0x200D || cp == 0x200B || cp <= 0x7F) continue
+            val isEmojiCp = (cp in 0x1F000..0x1FAFF) || (cp in 0x2600..0x27BF) || (cp in 0x2300..0x23FF) || cp == 0x2B50
+            if (isEmojiCp) {
+                keys.add(cp.toString(16).lowercase(Locale.ENGLISH))
+            }
+        }
+        if (fullKey.isNotBlank() && trimmed.length <= 8) keys.add(fullKey)
+        return keys
+    }
+
+    internal fun findStickersMatchingEmojiInput(
+        ctx: Context,
+        rawInput: String,
+        maxResults: Int = 18
+    ): List<Pair<StickerPack, StickerPackItem>> {
+        val queryKeys = extractIndividualEmojiKeys(rawInput)
+        if (queryKeys.isEmpty()) return emptyList()
+        val favs = getFavoriteStickerHashes(ctx)
+        val recents = getRecentStickerHashes(ctx)
+        val recentRank = HashMap<String, Int>()
+        recents.forEachIndexed { idx, h -> recentRank[h] = idx }
+
+        val matches = ArrayList<Pair<StickerPack, StickerPackItem>>()
+        val seenHashes = HashSet<String>()
+        for (pack in getAllStickerPacks(ctx)) {
+            for (item in pack.items) {
+                if (item.emoji.isBlank()) continue
+                val f = java.io.File(item.filePath)
+                if (!f.exists() || f.length() <= 100L) continue
+                val itemKeys = extractIndividualEmojiKeys(item.emoji)
+                if (itemKeys.any { it in queryKeys }) {
+                    val dedupKey = item.hash.ifBlank { item.filePath }
+                    if (seenHashes.add(dedupKey)) {
+                        matches.add(pack to item)
+                    }
+                }
+            }
+        }
+        matches.sortWith(compareBy<Pair<StickerPack, StickerPackItem>>(
+            { if (favs.contains(it.second.hash)) 0 else 1 },
+            { recentRank[it.second.hash] ?: 9999 },
+            { -it.second.addedAtMs }
+        ))
+        return if (matches.size > maxResults) matches.take(maxResults) else matches
+    }
+
+    // ================= SEND STICKER (ZERO RE-DOWNLOAD HASH PROTOCOL) =================
 
     internal fun uploadAndSendStickerFileToFriend(
         activity: Activity,
@@ -6509,11 +7080,13 @@ internal object NovaChatEngine {
         val now = System.currentTimeMillis()
         val msgId = "stk_${now}_${(100..999).random()}"
         val isGif = stickerFile.name.endsWith(".gif", true)
-        val mime = if (isGif) "image/gif" else if (stickerFile.name.endsWith(".png", true)) "image/png" else "image/webp"
-        val chatCopy = java.io.File(getChatMediaDir(app), "${msgId}.${stickerFile.extension.ifBlank { "webp" }}")
-        try { stickerFile.copyTo(chatCopy, overwrite = true) } catch (_: Throwable) {}
-        val sendFile = if (chatCopy.exists() && chatCopy.length() > 100L) chatCopy else stickerFile
-        val fSize = sendFile.length().coerceAtLeast(0L)
+        val ext = if (isGif) "gif" else if (stickerFile.name.endsWith(".png", true)) "png" else "webp"
+        val mime = if (isGif) "image/gif" else if (ext == "png") "image/png" else "image/webp"
+
+        val (cachedFile, hash) = cacheStickerFileByHash(app, stickerFile)
+        recordRecentStickerUsed(app, hash)
+        val wireFileName = "stkh_${hash}.$ext"
+        val fSize = cachedFile.length().coerceAtLeast(0L)
 
         val placeholder = DirectChatMessage(
             id = msgId,
@@ -6526,8 +7099,8 @@ internal object NovaChatEngine {
             replyToPreview = replyToPreview,
             replyIsQuote = replyIsQuote,
             mediaType = "STICKER",
-            mediaLocalPath = sendFile.absolutePath,
-            mediaFileName = sendFile.name,
+            mediaLocalPath = cachedFile.absolutePath,
+            mediaFileName = wireFileName,
             mediaSizeBytes = fSize,
             mediaMime = mime,
             mediaResourceType = "image"
@@ -6541,7 +7114,7 @@ internal object NovaChatEngine {
         mediaUploadExec.execute {
             try {
                 ioExec.execute { try { touchMyPresenceNow(app) } catch (_: Throwable) {} }
-                val uploaded = uploadFileToCloudinaryStreaming(sendFile, "image", mime) { pct ->
+                val uploaded = uploadFileToCloudinaryStreaming(cachedFile, "image", mime) { pct ->
                     dispatchMediaProgressInPlace(msgId, pct, "Sticker")
                 } ?: throw RuntimeException("Sticker upload failed")
                 val (secureUrl, pubId, finalResType) = uploaded
@@ -6573,7 +7146,7 @@ internal object NovaChatEngine {
                     "replyIsQuote" to replyIsQuote,
                     "mediaType" to "STICKER",
                     "mediaUrl" to secureUrl,
-                    "mediaFileName" to sendFile.name,
+                    "mediaFileName" to wireFileName,
                     "mediaSizeBytes" to fSize,
                     "mediaMime" to mime,
                     "mediaPublicId" to pubId,
@@ -6595,10 +7168,1060 @@ internal object NovaChatEngine {
         }
     }
 
+    // ================= SHARE & INSTALL STICKER PACK IN CHAT =================
+
+    internal fun uploadAndSendStickerPackToFriend(
+        activity: Activity,
+        friend: FriendProfile,
+        pack: StickerPack
+    ) {
+        val validItems = pack.items.filter { java.io.File(it.filePath).let { f -> f.exists() && f.length() > 100L } }.take(20)
+        if (validItems.isEmpty()) {
+            Toast.makeText(activity, "Add at least 1 sticker to '${pack.name}' before sharing", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val app = activity.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friend.uid)
+        val now = System.currentTimeMillis()
+        val msgId = "spack_${now}_${(100..999).random()}"
+        val authorLabel = pack.authorName.ifBlank { myName }
+
+        val initArr = JSONArray()
+        for (it in validItems) {
+            val f = java.io.File(it.filePath)
+            initArr.put(JSONObject().apply {
+                put("id", it.id)
+                put("hash", it.hash)
+                put("emoji", it.emoji)
+                put("ext", f.extension.lowercase(Locale.ENGLISH).ifBlank { "webp" })
+                put("localPath", f.absolutePath)
+                put("url", it.cloudUrl)
+            })
+        }
+
+        val placeholder = DirectChatMessage(
+            id = msgId,
+            senderUid = myUid,
+            text = authorLabel,
+            tsMs = now,
+            sentToCloud = false,
+            mediaType = "STICKER_PACK",
+            mediaFileName = pack.name,
+            mediaPublicId = pack.id,
+            mediaSizeBytes = validItems.size.toLong(),
+            albumItemsJson = initArr.toString()
+        )
+        mediaTransferProgress[msgId] = 4
+        mediaTransferLabel[msgId] = "0/${validItems.size}"
+        mediaTransferErrors.remove(msgId)
+        appendLocalMessageFast(app, fKey, placeholder)
+        notifyChatUpdated(fKey)
+
+        mediaUploadExec.execute {
+            try {
+                ioExec.execute { try { touchMyPresenceNow(app) } catch (_: Throwable) {} }
+                val finalLocalArr = JSONArray()
+                val wireArr = JSONArray()
+                val total = validItems.size
+                validItems.forEachIndexed { idx, it ->
+                    if (cancelledMediaTransfers.contains(msgId)) throw RuntimeException("Cancelled")
+                    val f = java.io.File(it.filePath)
+                    val ext = f.extension.lowercase(Locale.ENGLISH).ifBlank { "webp" }
+                    val mime = if (ext == "gif") "image/gif" else if (ext == "png") "image/png" else "image/webp"
+                    val basePct = ((idx * 100f) / total).toInt().coerceIn(5, 95)
+                    dispatchMediaProgressInPlace(msgId, basePct, "${idx + 1}/$total")
+                    val uploaded = uploadFileToCloudinaryStreaming(f, "image", mime) { sub ->
+                        val p = (basePct + (sub / total)).coerceIn(5, 98)
+                        dispatchMediaProgressInPlace(msgId, p, "${idx + 1}/$total")
+                    } ?: throw RuntimeException("Failed on sticker ${idx + 1}")
+                    val secureUrl = uploaded.first
+                    finalLocalArr.put(JSONObject().apply {
+                        put("id", it.id); put("hash", it.hash); put("emoji", it.emoji)
+                        put("ext", ext); put("localPath", f.absolutePath); put("url", secureUrl)
+                    })
+                    wireArr.put(JSONObject().apply {
+                        put("id", it.id); put("hash", it.hash); put("emoji", it.emoji)
+                        put("ext", ext); put("url", secureUrl)
+                    })
+                }
+                mediaTransferProgress.remove(msgId)
+                mediaTransferLabel.remove(msgId)
+                cancelledMediaTransfers.remove(msgId)
+
+                val curDone = getLocalMessagesWith(app, fKey).toMutableList()
+                val dIdx = curDone.indexOfFirst { it.id == msgId }
+                if (dIdx >= 0) {
+                    curDone[dIdx] = curDone[dIdx].copy(
+                        albumItemsJson = finalLocalArr.toString(),
+                        sentToCloud = true
+                    )
+                    saveLocalMessagesWith(app, fKey, curDone)
+                    notifyChatUpdated(fKey)
+                }
+                val payload = hashMapOf<String, Any>(
+                    "type" to "MSG",
+                    "msgId" to msgId,
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "text" to authorLabel,
+                    "tsMs" to now,
+                    "mediaType" to "STICKER_PACK",
+                    "mediaFileName" to pack.name,
+                    "mediaPublicId" to pack.id,
+                    "mediaSizeBytes" to total.toLong(),
+                    "albumItemsJson" to wireArr.toString()
+                )
+                triggerVercelChatPushAsync(app, friend, msgId, "Shared sticker pack: ${pack.name} ($total stickers)", null, now, isAiReply = false, mediaType = "STICKER_PACK")
+                pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                    if (!ok) mainHandler.post { Toast.makeText(app, "Pack share failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
+                }
+            } catch (e: Throwable) {
+                mediaTransferProgress.remove(msgId)
+                mediaTransferLabel.remove(msgId)
+                cancelledMediaTransfers.remove(msgId)
+                mediaTransferErrors[msgId] = e.message ?: "Share failed"
+                notifyChatUpdated(fKey)
+                mainHandler.post { Toast.makeText(app, "Pack share failed: ${e.message ?: "Error"}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    internal fun installSharedStickerPackAsync(
+        activity: Activity,
+        friendUid: String,
+        msg: DirectChatMessage,
+        onDone: (StickerPack?) -> Unit
+    ) {
+        val app = activity.applicationContext
+        val fKey = safeKey(friendUid)
+        val arr = try { JSONArray(msg.albumItemsJson.ifBlank { "[]" }) } catch (_: Throwable) { JSONArray() }
+        if (arr.length() == 0) {
+            onDone(null)
+            return
+        }
+        if (mediaTransferProgress.containsKey(msg.id)) return
+        val total = arr.length()
+        mediaTransferProgress[msg.id] = 5
+        mediaTransferLabel[msg.id] = "0/$total"
+        notifyChatUpdated(fKey)
+
+        mediaIoExec.execute {
+            var installedPack: StickerPack? = null
+            try {
+                val packId = msg.mediaPublicId.trim().ifBlank { "shared_${msg.id}" }
+                val packName = msg.mediaFileName.trim().ifBlank { "Shared Pack" }
+                val author = msg.text.trim().ifBlank { "Friend" }
+                val targetPack = createStickerPack(app, packName, author, explicitId = packId)
+                val updatedArr = JSONArray()
+                var savedCnt = 0
+
+                for (i in 0 until total) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val hash = o.optString("hash", "").trim().lowercase(Locale.ENGLISH)
+                    val emoji = o.optString("emoji", "").trim()
+                    val url = o.optString("url", "").trim()
+                    val ext = o.optString("ext", "webp").lowercase(Locale.ENGLISH).takeIf { it in setOf("webp", "gif", "png") } ?: "webp"
+                    val lp = o.optString("localPath", "").trim()
+
+                    val pct = (((i + 1) * 100f) / total).toInt().coerceIn(8, 98)
+                    dispatchMediaProgressInPlace(msg.id, pct, "${i + 1}/$total")
+
+                    // ZERO RE-DOWNLOAD: Check local file / permanent hash cache FIRST!
+                    var readyFile: java.io.File? = lp.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() && it.length() > 100L }
+                        ?: if (hash.isNotBlank()) findCachedStickerByHash(app, hash) else null
+                        ?: if (url.startsWith("http")) findCachedStickerByHash(app, computeStringHash16(url)) else null
+
+                    if (readyFile == null && url.startsWith("http")) {
+                        val cacheKey = hash.ifBlank { computeStringHash16(url) }
+                        val dst = java.io.File(getStickerCacheDir(app), "stkh_${cacheKey}.$ext")
+                        val tmp = java.io.File(getStickerCacheDir(app), "tmp_pk_${msg.id}_$i.$ext")
+                        var conn: HttpURLConnection? = null
+                        try {
+                            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 12_000; readTimeout = 30_000; instanceFollowRedirects = true
+                            }
+                            if (conn.responseCode in 200..299) {
+                                conn.inputStream.use { ins ->
+                                    java.io.FileOutputStream(tmp).use { fos -> ins.copyTo(fos) }
+                                }
+                                if (tmp.exists() && tmp.length() > 100L) {
+                                    if (dst.exists()) dst.delete()
+                                    tmp.renameTo(dst)
+                                    readyFile = dst
+                                }
+                            }
+                        } catch (_: Throwable) {
+                            try { tmp.delete() } catch (_: Throwable) {}
+                        } finally {
+                            try { conn?.disconnect() } catch (_: Throwable) {}
+                        }
+                    }
+
+                    val copyObj = JSONObject(o.toString())
+                    if (readyFile != null && readyFile.exists() && readyFile.length() > 100L) {
+                        val added = addStickerFileToPack(app, targetPack.id, readyFile, emojiTag = emoji, cloudUrl = url)
+                        if (added != null) {
+                            savedCnt++
+                            copyObj.put("localPath", added.filePath)
+                            copyObj.put("hash", added.hash)
+                        }
+                    }
+                    updatedArr.put(copyObj)
+                }
+
+                // Update message with local paths so previews work offline forever!
+                val cur = getLocalMessagesWith(app, fKey).toMutableList()
+                val idx = cur.indexOfFirst { it.id == msg.id }
+                if (idx >= 0) {
+                    cur[idx] = cur[idx].copy(albumItemsJson = updatedArr.toString())
+                    saveLocalMessagesWith(app, fKey, cur)
+                }
+                if (savedCnt > 0) installedPack = getStickerPackById(app, targetPack.id)
+            } catch (_: Throwable) {
+            } finally {
+                mediaTransferProgress.remove(msg.id)
+                mediaTransferLabel.remove(msg.id)
+                notifyChatUpdated(fKey)
+            }
+            mainHandler.post { onDone(installedPack) }
+        }
+    }
+
+    // ================= STICKER PACK MANAGEMENT UI SHEETS =================
+
+    @SuppressLint("SetTextI18n")
+    internal fun openCreateStickerPackDialog(
+        activity: Activity,
+        lightMode: Boolean = isChatLightTheme(activity),
+        onCreated: (StickerPack) -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val textP = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val textS = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1C2436")
+        val strokeCol = if (lightMode) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF")
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+            ).apply { cornerRadius = dp(22).toFloat(); setStroke(dp(1), strokeCol) }
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+        }
+        card.addView(TextView(activity).apply {
+            text = "Create Sticker Pack"
+            setTextColor(textP); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+        })
+        card.addView(TextView(activity).apply {
+            text = "Give your pack a name (e.g. Cat Memes, Funny Bro, Anime)"
+            setTextColor(textS); textSize = 11.6f; setPadding(0, dp(4), 0, dp(12))
+        })
+        val etName = EditText(activity).apply {
+            hint = "Pack name..."
+            setHintTextColor(textS); setTextColor(textP); textSize = 14.5f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(pillBg); setStroke(dp(1), Color.parseColor("#553B82F6")) }
+            setPadding(dp(13), dp(11), dp(13), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+        }
+        card.addView(etName)
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnCancel = TextView(activity).apply {
+            text = "Cancel"; gravity = Gravity.CENTER; setTextColor(textP); textSize = 13f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(pillBg) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            setOnClickListener { dlg.dismiss() }
+        }
+        val btnCreate = TextView(activity).apply {
+            text = "Create Pack"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))).apply {
+                cornerRadius = dp(14).toFloat()
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                val nm = etName.text.toString().trim()
+                if (nm.isBlank()) {
+                    Toast.makeText(activity, "Enter a pack name first", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val created = createStickerPack(activity, nm)
+                dlg.dismiss()
+                onCreated(created)
+            }
+        }
+        row.addView(btnCancel); row.addView(btnCreate)
+        card.addView(row)
+        dlg.setContentView(card)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setLayout((activity.resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        }
+        dlg.show()
+        etName.requestFocus()
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openPickPackForStickerDialog(
+        activity: Activity,
+        stickerFile: java.io.File,
+        initialEmoji: String = "",
+        lightMode: Boolean = isChatLightTheme(activity),
+        onSaved: (StickerPack, StickerPackItem) -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val textP = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val textS = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1C2436")
+        val strokeCol = if (lightMode) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF")
+        val accent = Color.parseColor("#2563EB")
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val sheet = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+            ).apply {
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), strokeCol)
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(textS) }
+        })
+
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        val ivPrev = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(12) }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(pillBg) }
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        try { Glide.with(activity).load(stickerFile).override(140, 140).fitCenter().into(ivPrev) } catch (_: Throwable) {}
+        val tCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        tCol.addView(TextView(activity).apply { text = "Save Sticker to Pack"; setTextColor(textP); textSize = 16f; setTypeface(null, Typeface.BOLD) })
+        tCol.addView(TextView(activity).apply { text = "Assign an emoji for instant TG suggestions"; setTextColor(textS); textSize = 11.2f })
+        topRow.addView(ivPrev); topRow.addView(tCol)
+        sheet.addView(topRow)
+
+        val etEmoji = EditText(activity).apply {
+            setText(initialEmoji)
+            hint = "Emoji tag (e.g. 😂 🔥 ❤️)"
+            setHintTextColor(textS); setTextColor(textP); textSize = 14f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        }
+        sheet.addView(etEmoji)
+
+        val quickRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        for (em in STICKER_EMOJI_QUICK_PICKS) {
+            quickRow.addView(TextView(activity).apply {
+                text = em; textSize = 18f; gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(pillBg) }
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5) }
+                setOnClickListener {
+                    val cur = etEmoji.text.toString()
+                    if (!cur.contains(em)) etEmoji.setText((cur + em).take(12))
+                    etEmoji.setSelection(etEmoji.text.length)
+                }
+            })
+        }
+        sheet.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            addView(quickRow)
+        })
+
+        val packListCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val packScroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
+            addView(packListCol)
+        }
+        sheet.addView(packScroll)
+
+        fun renderPacks() {
+            packListCol.removeAllViews()
+            // + Create New Pack button at top
+            val newPackRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(15).toFloat()
+                    setColor(Color.argb(26, 16, 185, 129))
+                    setStroke(dp(1), Color.parseColor("#6610B981"))
+                }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                setOnClickListener {
+                    openCreateStickerPackDialog(activity, lightMode) { createdPack ->
+                        val added = addStickerFileToPack(activity, createdPack.id, stickerFile, emojiTag = etEmoji.text.toString().trim())
+                        if (added != null) {
+                            dlg.dismiss()
+                            onSaved(createdPack, added)
+                        }
+                    }
+                }
+            }
+            newPackRow.addView(FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#10B981")) }
+                addView(ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER); setImageDrawable(FzGlyph("plus", Color.WHITE)) })
+            })
+            newPackRow.addView(TextView(activity).apply {
+                text = "Create New Pack & Add Sticker"
+                setTextColor(Color.parseColor("#10B981")); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+            })
+            packListCol.addView(newPackRow)
+
+            for (p in getAllStickerPacks(activity)) {
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+                    setPadding(dp(10), dp(9), dp(12), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                    setOnClickListener {
+                        val added = addStickerFileToPack(activity, p.id, stickerFile, emojiTag = etEmoji.text.toString().trim())
+                        if (added != null) {
+                            dlg.dismiss()
+                            onSaved(p, added)
+                        }
+                    }
+                }
+                val thumb = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(11) }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(if (lightMode) Color.WHITE else Color.parseColor("#111726")) }
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                }
+                val firstFile = p.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
+                if (firstFile != null) try { Glide.with(activity).load(firstFile).override(96, 96).fitCenter().into(thumb) } catch (_: Throwable) {}
+                else thumb.setImageDrawable(FzGlyph("sticker_add", accent))
+
+                val cCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                cCol.addView(TextView(activity).apply { text = p.name; setTextColor(textP); textSize = 14f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                cCol.addView(TextView(activity).apply { text = "${p.items.size} sticker${if (p.items.size == 1) "" else "s"}"; setTextColor(textS); textSize = 11f })
+                row.addView(thumb); row.addView(cCol)
+                row.addView(TextView(activity).apply {
+                    text = "Add"
+                    setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(accent) }
+                    setPadding(dp(11), dp(5), dp(11), dp(5))
+                })
+                packListCol.addView(row)
+            }
+        }
+
+        renderPacks()
+        dlg.setContentView(sheet)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+        }
+        dlg.show()
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openEditStickerPackDialog(
+        activity: Activity,
+        packId: String,
+        lightMode: Boolean = isChatLightTheme(activity),
+        onSharePack: ((StickerPack) -> Unit)? = null,
+        onAddStickerToPack: ((StickerPack) -> Unit)? = null,
+        onChanged: (() -> Unit)? = null
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val textP = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val textS = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1C2436")
+        val strokeCol = if (lightMode) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF")
+        val accent = Color.parseColor("#2563EB")
+        val green = Color.parseColor("#10B981")
+
+        val eDlg = Dialog(activity)
+        eDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val sheet = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+            ).apply {
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), strokeCol)
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(accent) }
+        })
+
+        val headerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        val tvTitle = TextView(activity).apply {
+            setTextColor(textP); textSize = 17f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnRename = TextView(activity).apply {
+            text = "Rename"; setTextColor(accent); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.argb(26, 37, 99, 235)) }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+        }
+        val btnClose = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pillBg) }
+            addView(ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER); setImageDrawable(FzGlyph("close", textP)) })
+            setOnClickListener { eDlg.dismiss() }
+        }
+        headerRow.addView(tvTitle); headerRow.addView(btnRename); headerRow.addView(btnClose)
+        sheet.addView(headerRow)
+
+        val actionBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        val btnAddStk = TextView(activity).apply {
+            text = "+ Add Sticker"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(green) }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(7) }
+        }
+        val btnShare = TextView(activity).apply {
+            text = "Share Pack"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(accent) }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(7) }
+        }
+        val btnDelPack = TextView(activity).apply {
+            text = "Delete"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#EF4444")); textSize = 12f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#1FEF4444")) }
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        if (onAddStickerToPack != null) actionBar.addView(btnAddStk)
+        if (onSharePack != null) actionBar.addView(btnShare)
+        actionBar.addView(btnDelPack)
+        sheet.addView(actionBar)
+
+        sheet.addView(TextView(activity).apply {
+            text = "Tap any sticker to edit its Emoji Tag, Favorite, or Remove"
+            setTextColor(textS); textSize = 11f; setPadding(0, 0, 0, dp(8))
+        })
+
+        val gridCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val gridScroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(270))
+            addView(gridCol)
+        }
+        sheet.addView(gridScroll)
+
+        fun refreshPackEditor() {
+            val pack = getStickerPackById(activity, packId) ?: run { eDlg.dismiss(); return }
+            tvTitle.text = "${pack.name} (${pack.items.size})"
+            btnDelPack.visibility = if (pack.id == "pack_default") View.GONE else View.VISIBLE
+
+            btnRename.setOnClickListener {
+                val rDlg = Dialog(activity)
+                rDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                val rCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(if (lightMode) Color.WHITE else Color.parseColor("#141B2B")); setStroke(dp(1), strokeCol) }
+                    setPadding(dp(16), dp(16), dp(16), dp(16))
+                }
+                rCard.addView(TextView(activity).apply { text = "Rename Pack"; setTextColor(textP); textSize = 15.5f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(10)) })
+                val etRn = EditText(activity).apply {
+                    setText(pack.name); setSelection(pack.name.length)
+                    setTextColor(textP); setHintTextColor(textS); textSize = 14f; setSingleLine(true)
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(pillBg); setStroke(dp(1), accent) }
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+                }
+                rCard.addView(etRn)
+                val rr = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                rr.addView(TextView(activity).apply {
+                    text = "Cancel"; gravity = Gravity.CENTER; setTextColor(textP); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(pillBg) }
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                    setOnClickListener { rDlg.dismiss() }
+                })
+                rr.addView(TextView(activity).apply {
+                    text = "Save"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(accent) }
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        if (renameStickerPack(activity, pack.id, etRn.text.toString())) {
+                            rDlg.dismiss(); refreshPackEditor(); onChanged?.invoke()
+                        }
+                    }
+                })
+                rCard.addView(rr)
+                rDlg.setContentView(rCard)
+                rDlg.window?.apply {
+                    setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); setGravity(Gravity.CENTER)
+                    setLayout((activity.resources.displayMetrics.widthPixels * 0.84f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setDimAmount(0.55f)
+                }
+                rDlg.show()
+            }
+
+            btnAddStk.setOnClickListener {
+                eDlg.dismiss()
+                onAddStickerToPack?.invoke(pack)
+            }
+            btnShare.setOnClickListener {
+                eDlg.dismiss()
+                onSharePack?.invoke(pack)
+            }
+            btnDelPack.setOnClickListener {
+                deleteStickerPack(activity, pack.id)
+                Toast.makeText(activity, "Deleted pack '${pack.name}'", Toast.LENGTH_SHORT).show()
+                eDlg.dismiss()
+                onChanged?.invoke()
+            }
+
+            gridCol.removeAllViews()
+            if (pack.items.isEmpty()) {
+                gridCol.addView(TextView(activity).apply {
+                    text = "This pack is empty. Tap '+ Add Sticker' to add photos or GIFs!"
+                    setTextColor(textS); textSize = 12.5f; gravity = Gravity.CENTER; setPadding(dp(16), dp(42), dp(16), dp(42))
+                })
+                return
+            }
+            val cols = 4
+            var r = 0
+            while (r < pack.items.size) {
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                }
+                for (c in 0 until cols) {
+                    val idx = r + c
+                    if (idx < pack.items.size) {
+                        val itm = pack.items[idx]
+                        val cell = FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(0, dp(78), 1f).apply { marginEnd = dp(4); marginStart = dp(4) }
+                            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+                            setPadding(dp(5), dp(5), dp(5), dp(5))
+                            setOnClickListener {
+                                val iDlg = Dialog(activity)
+                                iDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+                                val iCard = LinearLayout(activity).apply {
+                                    orientation = LinearLayout.VERTICAL
+                                    background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(if (lightMode) Color.WHITE else Color.parseColor("#141B2B")); setStroke(dp(1), strokeCol) }
+                                    setPadding(dp(16), dp(16), dp(16), dp(16))
+                                }
+                                iCard.addView(TextView(activity).apply { text = "Edit Sticker Emoji Tag"; setTextColor(textP); textSize = 15.5f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(8)) })
+                                val etEm = EditText(activity).apply {
+                                    setText(itm.emoji); setSelection(itm.emoji.length)
+                                    hint = "e.g. 😂 🔥 ❤️"
+                                    setHintTextColor(textS); setTextColor(textP); textSize = 15f; setSingleLine(true)
+                                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(pillBg); setStroke(dp(1), accent) }
+                                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                                }
+                                iCard.addView(etEm)
+                                val qR = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                                for (em in STICKER_EMOJI_QUICK_PICKS) {
+                                    qR.addView(TextView(activity).apply {
+                                        text = em; textSize = 17f
+                                        background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(pillBg) }
+                                        setPadding(dp(7), dp(3), dp(7), dp(3))
+                                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
+                                        setOnClickListener {
+                                            val cur = etEm.text.toString()
+                                            if (!cur.contains(em)) etEm.setText((cur + em).take(12))
+                                            etEm.setSelection(etEm.text.length)
+                                        }
+                                    })
+                                }
+                                iCard.addView(HorizontalScrollView(activity).apply {
+                                    isHorizontalScrollBarEnabled = false
+                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+                                    addView(qR)
+                                })
+                                val isFavNow = isFavoriteSticker(activity, itm.hash)
+                                iCard.addView(TextView(activity).apply {
+                                    text = if (isFavNow) "★ Remove from Favorites" else "☆ Add to Favorites"
+                                    gravity = Gravity.CENTER; setTextColor(Color.parseColor("#F59E0B")); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#1FF59E0B")) }
+                                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                                    setOnClickListener {
+                                        toggleFavoriteSticker(activity, itm.hash)
+                                        iDlg.dismiss(); refreshPackEditor(); onChanged?.invoke()
+                                    }
+                                })
+                                val actR = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                                actR.addView(TextView(activity).apply {
+                                    text = "Remove"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#EF4444")) }
+                                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                                    setOnClickListener {
+                                        removeStickerItemFromPack(activity, pack.id, itm.id)
+                                        iDlg.dismiss(); refreshPackEditor(); onChanged?.invoke()
+                                    }
+                                })
+                                actR.addView(TextView(activity).apply {
+                                    text = "Save Tag"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(accent) }
+                                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                                    setOnClickListener {
+                                        updateStickerItemEmoji(activity, pack.id, itm.id, etEm.text.toString())
+                                        iDlg.dismiss(); refreshPackEditor(); onChanged?.invoke()
+                                    }
+                                })
+                                iCard.addView(actR)
+                                iDlg.setContentView(iCard)
+                                iDlg.window?.apply {
+                                    setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); setGravity(Gravity.CENTER)
+                                    setLayout((activity.resources.displayMetrics.widthPixels * 0.84f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                                    setDimAmount(0.55f)
+                                }
+                                iDlg.show()
+                            }
+                        }
+                        val iv = ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                        }
+                        try { Glide.with(activity).load(java.io.File(itm.filePath)).override(150, 150).fitCenter().into(iv) } catch (_: Throwable) {}
+                        cell.addView(iv)
+                        if (itm.emoji.isNotBlank()) {
+                            cell.addView(TextView(activity).apply {
+                                text = itm.emoji.take(4); textSize = 11f
+                                background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#B8080D18")) }
+                                setPadding(dp(4), dp(1), dp(4), dp(1))
+                                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
+                            })
+                        }
+                        row.addView(cell)
+                    } else {
+                        row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(78), 1f) })
+                    }
+                }
+                gridCol.addView(row)
+                r += cols
+            }
+        }
+
+        refreshPackEditor()
+        eDlg.setContentView(sheet)
+        eDlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+        }
+        eDlg.show()
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openStickerPacksManagerSheet(
+        activity: Activity,
+        lightMode: Boolean = isChatLightTheme(activity),
+        onSharePack: ((StickerPack) -> Unit)? = null,
+        onAddStickerToPack: ((StickerPack) -> Unit)? = null,
+        onChanged: (() -> Unit)? = null
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val textP = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val textS = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1C2436")
+        val strokeCol = if (lightMode) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF")
+        val accent = Color.parseColor("#2563EB")
+        val green = Color.parseColor("#10B981")
+
+        val mDlg = Dialog(activity)
+        mDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val sheet = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+            ).apply {
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), strokeCol)
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(textS) }
+        })
+
+        val headR = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        headR.addView(TextView(activity).apply {
+            text = "My Sticker Packs"
+            setTextColor(textP); textSize = 17f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val btnNew = TextView(activity).apply {
+            text = "+ New Pack"
+            setTextColor(Color.WHITE); textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(green) }
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+        }
+        headR.addView(btnNew)
+        sheet.addView(headR)
+
+        val listCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val scrollV = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(310))
+            addView(listCol)
+        }
+        sheet.addView(scrollV)
+
+        fun renderList() {
+            listCol.removeAllViews()
+            for (p in getAllStickerPacks(activity)) {
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                    setOnClickListener {
+                        openEditStickerPackDialog(activity, p.id, lightMode,
+                            onSharePack = onSharePack?.let { cb -> { pk -> mDlg.dismiss(); cb(pk) } },
+                            onAddStickerToPack = onAddStickerToPack?.let { cb -> { pk -> mDlg.dismiss(); cb(pk) } },
+                            onChanged = { renderList(); onChanged?.invoke() }
+                        )
+                    }
+                }
+                val ivCov = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(11) }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(if (lightMode) Color.WHITE else Color.parseColor("#111726")) }
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                }
+                val covF = p.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
+                if (covF != null) try { Glide.with(activity).load(covF).override(110, 110).fitCenter().into(ivCov) } catch (_: Throwable) {}
+                else ivCov.setImageDrawable(FzGlyph("sticker_add", accent))
+
+                val cCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) } }
+                cCol.addView(TextView(activity).apply { text = p.name; setTextColor(textP); textSize = 14.5f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                cCol.addView(TextView(activity).apply { text = "${p.items.size} sticker${if (p.items.size == 1) "" else "s"} • Tap to edit"; setTextColor(textS); textSize = 11f })
+                row.addView(ivCov); row.addView(cCol)
+
+                if (onSharePack != null && p.items.isNotEmpty()) {
+                    row.addView(TextView(activity).apply {
+                        text = "Share"
+                        setTextColor(Color.WHITE); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(accent) }
+                        setPadding(dp(11), dp(6), dp(11), dp(6))
+                        setOnClickListener {
+                            mDlg.dismiss()
+                            onSharePack(p)
+                        }
+                    })
+                }
+                listCol.addView(row)
+            }
+        }
+
+        btnNew.setOnClickListener {
+            openCreateStickerPackDialog(activity, lightMode) {
+                renderList()
+                onChanged?.invoke()
+            }
+        }
+        renderList()
+        mDlg.setContentView(sheet)
+        mDlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+        }
+        mDlg.show()
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openSharedStickerPackPreviewDialog(
+        activity: Activity,
+        friendUid: String,
+        msg: DirectChatMessage,
+        lightMode: Boolean = isChatLightTheme(activity),
+        onSendSingleSticker: ((java.io.File) -> Unit)? = null,
+        onPackInstalled: ((StickerPack) -> Unit)? = null
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val textP = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val textS = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1C2436")
+        val strokeCol = if (lightMode) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF")
+        val accent = Color.parseColor("#2563EB")
+        val green = Color.parseColor("#10B981")
+
+        val arr = try { JSONArray(msg.albumItemsJson.ifBlank { "[]" }) } catch (_: Throwable) { JSONArray() }
+        val packId = msg.mediaPublicId.trim().ifBlank { "shared_${msg.id}" }
+        val packName = msg.mediaFileName.trim().ifBlank { "Sticker Pack" }
+        val author = msg.text.trim().ifBlank { "Friend" }
+        val alreadyAdded = isStickerPackInstalled(activity, packId)
+
+        val pDlg = Dialog(activity)
+        pDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val sheet = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+            ).apply {
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), strokeCol)
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(accent) }
+        })
+        sheet.addView(TextView(activity).apply { text = packName; setTextColor(textP); textSize = 18f; setTypeface(null, Typeface.BOLD) })
+        sheet.addView(TextView(activity).apply {
+            text = "${arr.length()} stickers • by $author"
+            setTextColor(textS); textSize = 11.8f; setPadding(0, dp(3), 0, dp(12))
+        })
+
+        val gCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val sc = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)).apply { bottomMargin = dp(12) }
+            addView(gCol)
+        }
+        val cols = 4
+        var r = 0
+        while (r < arr.length()) {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            }
+            for (c in 0 until cols) {
+                val idx = r + c
+                if (idx < arr.length()) {
+                    val o = arr.optJSONObject(idx)
+                    val lp = o?.optString("localPath", "").orEmpty()
+                    val h = o?.optString("hash", "").orEmpty()
+                    val u = o?.optString("url", "").orEmpty()
+                    val em = o?.optString("emoji", "").orEmpty()
+                    val localF = lp.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() }
+                        ?: if (h.isNotBlank()) findCachedStickerByHash(activity, h) else null
+                    val cell = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, dp(76), 1f).apply { marginEnd = dp(4); marginStart = dp(4) }
+                        background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(pillBg) }
+                        setPadding(dp(5), dp(5), dp(5), dp(5))
+                        if (localF != null && onSendSingleSticker != null) {
+                            setOnClickListener { pDlg.dismiss(); onSendSingleSticker(localF) }
+                        }
+                    }
+                    val iv = ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                    }
+                    val srcAny: Any? = localF ?: u.takeIf { it.startsWith("http") }
+                    if (srcAny != null) try { Glide.with(activity).load(srcAny).override(150, 150).fitCenter().into(iv) } catch (_: Throwable) {}
+                    cell.addView(iv)
+                    if (em.isNotBlank()) {
+                        cell.addView(TextView(activity).apply {
+                            text = em.take(4); textSize = 10.5f
+                            background = GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setColor(Color.parseColor("#B8080D18")) }
+                            setPadding(dp(4), dp(1), dp(4), dp(1))
+                            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END)
+                        })
+                    }
+                    row.addView(cell)
+                } else {
+                    row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(76), 1f) })
+                }
+            }
+            gCol.addView(row)
+            r += cols
+        }
+        sheet.addView(sc)
+
+        val btnAddAll = TextView(activity).apply {
+            text = if (alreadyAdded) "Pack Added ✓ (Update / Re-Sync)" else "Add ${arr.length()} Stickers to My Packs"
+            gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, if (alreadyAdded) intArrayOf(green, Color.parseColor("#059669")) else intArrayOf(Color.parseColor("#3B82F6"), accent)).apply {
+                cornerRadius = dp(16).toFloat()
+            }
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        btnAddAll.setOnClickListener {
+            btnAddAll.isEnabled = false
+            btnAddAll.text = "Adding Pack..."
+            installSharedStickerPackAsync(activity, friendUid, msg) { installed ->
+                if (installed != null) {
+                    Toast.makeText(activity, "Added '${installed.name}' (${installed.items.size} stickers)!", Toast.LENGTH_SHORT).show()
+                    pDlg.dismiss()
+                    onPackInstalled?.invoke(installed)
+                } else {
+                    btnAddAll.isEnabled = true
+                    btnAddAll.text = "Retry Add Pack"
+                    Toast.makeText(activity, "Could not download pack stickers", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        sheet.addView(btnAddAll)
+        pDlg.setContentView(sheet)
+        pDlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.58f)
+        }
+        pDlg.show()
+    }
+
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     internal fun openStickerCreatorDialog(
         activity: Activity,
         sourceFileOrUri: Any,
+        defaultPackId: String = "",
         onSavedAndMaybeSend: (java.io.File, Boolean) -> Unit
     ) {
         val app = activity.applicationContext
@@ -6613,26 +8236,35 @@ internal object NovaChatEngine {
         }
         if (isGifInput) {
             ioExec.execute {
-                val outGif = java.io.File(getSavedStickersDir(app), "stk_${System.currentTimeMillis()}_${(100..999).random()}.gif")
+                val tmpGif = java.io.File(getStickerCacheDir(app), "tmp_gif_${System.currentTimeMillis()}.gif")
                 var ok = false
                 try {
                     when (sourceFileOrUri) {
-                        is java.io.File -> { sourceFileOrUri.copyTo(outGif, overwrite = true); ok = outGif.length() in 100L..(3L * 1024L * 1024L) }
+                        is java.io.File -> { sourceFileOrUri.copyTo(tmpGif, overwrite = true); ok = tmpGif.length() in 100L..(3L * 1024L * 1024L) }
                         is Uri -> {
                             app.contentResolver.openInputStream(sourceFileOrUri)?.use { ins ->
-                                java.io.FileOutputStream(outGif).use { ins.copyTo(it) }
+                                java.io.FileOutputStream(tmpGif).use { ins.copyTo(it) }
                             }
-                            ok = outGif.exists() && outGif.length() in 100L..(3L * 1024L * 1024L)
+                            ok = tmpGif.exists() && tmpGif.length() in 100L..(3L * 1024L * 1024L)
                         }
                     }
                 } catch (_: Throwable) {}
-                if (!ok) try { outGif.delete() } catch (_: Throwable) {}
+                if (!ok) {
+                    try { tmpGif.delete() } catch (_: Throwable) {}
+                    mainHandler.post { Toast.makeText(activity, "GIF sticker must be under 3 MB", Toast.LENGTH_SHORT).show() }
+                    return@execute
+                }
+                val (cachedGif, _) = cacheStickerFileByHash(app, tmpGif)
+                try { if (tmpGif.absolutePath != cachedGif.absolutePath) tmpGif.delete() } catch (_: Throwable) {}
                 mainHandler.post {
-                    if (ok) {
-                        Toast.makeText(activity, "Animated GIF sticker saved!", Toast.LENGTH_SHORT).show()
-                        onSavedAndMaybeSend(outGif, true)
+                    if (defaultPackId.isNotBlank()) {
+                        addStickerFileToPack(app, defaultPackId, cachedGif)
+                        Toast.makeText(activity, "Animated GIF sticker added to pack!", Toast.LENGTH_SHORT).show()
+                        onSavedAndMaybeSend(cachedGif, true)
                     } else {
-                        Toast.makeText(activity, "GIF sticker must be under 3 MB", Toast.LENGTH_SHORT).show()
+                        openPickPackForStickerDialog(activity, cachedGif, initialEmoji = "", lightMode = isChatLightTheme(activity)) { _, _ ->
+                            onSavedAndMaybeSend(cachedGif, true)
+                        }
                     }
                 }
             }
@@ -6666,18 +8298,20 @@ internal object NovaChatEngine {
         var userScale = 1f
         var userPanX = 0f
         var userPanY = 0f
+        val allPacksInit = getAllStickerPacks(app)
+        var selectedPackId = defaultPackId.ifBlank { allPacksInit.firstOrNull()?.id ?: "pack_default" }
 
         val sDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#FF080A10"))
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setPadding(dp(14), dp(38), dp(14), dp(18))
+            setPadding(dp(14), dp(34), dp(14), dp(16))
         }
 
         val topR = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         }
         val btnClose = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
@@ -6690,13 +8324,13 @@ internal object NovaChatEngine {
         }
         topR.addView(btnClose)
         topR.addView(TextView(activity).apply {
-            text = "Create Sticker (512×512)"
+            text = "Create Sticker"
             setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         topR.addView(TextView(activity).apply {
             text = "Pinch & Drag"
-            setTextColor(Color.parseColor("#93C5FD")); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#93C5FD")); textSize = 11f; setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#243B82F6")) }
             setPadding(dp(9), dp(4), dp(9), dp(4))
         })
@@ -6752,13 +8386,13 @@ internal object NovaChatEngine {
             return out
         }
 
-        val previewSize = (activity.resources.displayMetrics.widthPixels * 0.78f).toInt().coerceIn(dp(240), dp(330))
+        val previewSize = (activity.resources.displayMetrics.widthPixels * 0.68f).toInt().coerceIn(dp(210), dp(290))
         val previewBox = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(previewSize, previewSize).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8); bottomMargin = dp(14)
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4); bottomMargin = dp(10)
             }
             background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
+                cornerRadius = dp(22).toFloat()
                 setColor(Color.parseColor("#141926"))
                 setStroke(dp(2), Color.parseColor("#66FFFFFF"), dp(8).toFloat(), dp(6).toFloat())
             }
@@ -6807,7 +8441,7 @@ internal object NovaChatEngine {
 
         val ctrlRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         }
         val shapeBtns = LinkedHashMap<String, TextView>()
         fun styleShapeBtns() {
@@ -6815,24 +8449,24 @@ internal object NovaChatEngine {
                 val sel = k == cropShape
                 tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
                 tv.background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
+                    cornerRadius = dp(13).toFloat()
                     setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1E2638"))
                 }
             }
         }
         for ((k, lbl) in listOf("SQUIRCLE" to "Squircle", "CIRCLE" to "Circle", "SQUARE" to "Square")) {
             val tv = TextView(activity).apply {
-                text = lbl; textSize = 12f; setTypeface(null, Typeface.BOLD)
-                setPadding(dp(13), dp(8), dp(13), dp(8))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                text = lbl; textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                 setOnClickListener { cropShape = k; styleShapeBtns(); refreshPreview() }
             }
             shapeBtns[k] = tv; ctrlRow.addView(tv)
         }
         val btnBorderToggle = TextView(activity).apply {
-            text = "Border: ON"; setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#10B981")) }
-            setPadding(dp(13), dp(8), dp(13), dp(8))
+            text = "Border: ON"; setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#10B981")) }
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             setOnClickListener {
                 whiteBorder = !whiteBorder
                 text = if (whiteBorder) "Border: ON" else "Border: OFF"
@@ -6844,31 +8478,105 @@ internal object NovaChatEngine {
         styleShapeBtns()
         root.addView(ctrlRow)
 
+        // Caption + Emoji Tag Row
+        val inputRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        }
         val etStickCap = EditText(activity).apply {
-            hint = "Optional sticker text (e.g. LOL, Bro 😂)"
-            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 13.8f; setSingleLine(true)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#161D2E")); setStroke(dp(1), Color.parseColor("#33FFFFFF"))
-            }
-            setPadding(dp(14), dp(11), dp(14), dp(11))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+            hint = "Text on sticker..."
+            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 13.4f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#161D2E")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { marginEnd = dp(7) }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
-                    stickerText = s?.toString().orEmpty()
-                    refreshPreview()
-                }
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { stickerText = s?.toString().orEmpty(); refreshPreview() }
                 override fun afterTextChanged(s: Editable?) {}
             })
         }
-        root.addView(etStickCap)
+        val etEmojiTag = EditText(activity).apply {
+            hint = "Emoji 😂"
+            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 14f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#161D2E")); setStroke(dp(1), Color.parseColor("#5538BDF8")) }
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
+        }
+        inputRow.addView(etStickCap); inputRow.addView(etEmojiTag)
+        root.addView(inputRow)
+
+        // Quick Emoji Tag Chips
+        val emStrip = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        for (em in STICKER_EMOJI_QUICK_PICKS) {
+            emStrip.addView(TextView(activity).apply {
+                text = em; textSize = 17.5f
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#1B2336")) }
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5) }
+                setOnClickListener {
+                    val cur = etEmojiTag.text.toString()
+                    if (!cur.contains(em)) etEmojiTag.setText((cur + em).take(12))
+                    etEmojiTag.setSelection(etEmojiTag.text.length)
+                }
+            })
+        }
+        root.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            addView(emStrip)
+        })
+
+        // Target Pack Selector Strip (Existing Packs + Create New Pack!)
+        val packStripRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun rebuildPackSelectorPills() {
+            packStripRow.removeAllViews()
+            packStripRow.addView(TextView(activity).apply {
+                text = "+ New Pack"
+                setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#10B981")) }
+                setPadding(dp(11), dp(7), dp(11), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    openCreateStickerPackDialog(activity, lightMode = false) { created ->
+                        selectedPackId = created.id
+                        rebuildPackSelectorPills()
+                    }
+                }
+            })
+            for (p in getAllStickerPacks(app)) {
+                val sel = p.id == selectedPackId
+                packStripRow.addView(TextView(activity).apply {
+                    text = "${p.name} (${p.items.size})"
+                    setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                    textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1B2336"))
+                        if (sel) setStroke(dp(1), Color.parseColor("#93C5FD"))
+                    }
+                    setPadding(dp(11), dp(7), dp(11), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        selectedPackId = p.id
+                        rebuildPackSelectorPills()
+                    }
+                })
+            }
+        }
+        rebuildPackSelectorPills()
+        root.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            addView(packStripRow)
+        })
+
         root.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
 
         fun exportAndClose(sendNow: Boolean) {
             val finalBmp = renderStickerBitmap512(512)
-            val outFile = java.io.File(getSavedStickersDir(app), "stk_${System.currentTimeMillis()}_${(100..999).random()}.webp")
+            val tmpFile = java.io.File(getStickerCacheDir(app), "tmp_stk_${System.currentTimeMillis()}_${(100..999).random()}.webp")
             try {
-                java.io.FileOutputStream(outFile).use { fos ->
+                java.io.FileOutputStream(tmpFile).use { fos ->
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         finalBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 84, fos)
                     } else {
@@ -6877,8 +8585,11 @@ internal object NovaChatEngine {
                     }
                 }
                 finalBmp.recycle()
+                val addedItem = addStickerFileToPack(app, selectedPackId, tmpFile, emojiTag = etEmojiTag.text.toString().trim())
+                try { if (addedItem != null && tmpFile.absolutePath != addedItem.filePath) tmpFile.delete() } catch (_: Throwable) {}
+                val finalFile = addedItem?.filePath?.let { java.io.File(it) } ?: tmpFile
                 sDlg.dismiss()
-                onSavedAndMaybeSend(outFile, sendNow)
+                onSavedAndMaybeSend(finalFile, sendNow)
             } catch (_: Throwable) {
                 try { finalBmp.recycle() } catch (_: Throwable) {}
                 Toast.makeText(activity, "Could not save sticker", Toast.LENGTH_SHORT).show()
@@ -6914,7 +8625,6 @@ internal object NovaChatEngine {
         sDlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         sDlg.show()
     }
-
 }
 
 // ================= VVIP PRECISION VECTOR ICONS (ZERO EMOJIS!) =================
@@ -7313,6 +9023,39 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                     moveTo(4.6f, 11.2f); lineTo(14.2f, 11.2f)
                     cubicTo(17.8f, 11.2f, 19.8f, 13.4f, 19.8f, 17.2f)
                 }, stroke)
+            }
+            "star" -> {
+                val p = Path().apply {
+                    moveTo(12f, 3.8f); lineTo(14.5f, 8.9f); lineTo(20.1f, 9.7f)
+                    lineTo(16.0f, 13.7f); lineTo(17.0f, 19.3f); lineTo(12f, 16.6f)
+                    lineTo(7.0f, 19.3f); lineTo(8.0f, 13.7f); lineTo(3.9f, 9.7f)
+                    lineTo(9.5f, 8.9f); close()
+                }
+                canvas.drawPath(p, stroke)
+            }
+            "star_filled" -> {
+                val p = Path().apply {
+                    moveTo(12f, 3.8f); lineTo(14.5f, 8.9f); lineTo(20.1f, 9.7f)
+                    lineTo(16.0f, 13.7f); lineTo(17.0f, 19.3f); lineTo(12f, 16.6f)
+                    lineTo(7.0f, 19.3f); lineTo(8.0f, 13.7f); lineTo(3.9f, 9.7f)
+                    lineTo(9.5f, 8.9f); close()
+                }
+                canvas.drawPath(p, fill)
+            }
+            "edit_pen" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(4.5f, 19.5f); lineTo(8.2f, 18.6f); lineTo(18.8f, 8.0f)
+                    lineTo(16.0f, 5.2f); lineTo(5.4f, 15.8f); close()
+                }, stroke)
+                canvas.drawLine(13.6f, 7.6f, 16.4f, 10.4f, stroke)
+            }
+            "settings_gear" -> {
+                canvas.drawCircle(12f, 12f, 3.2f, stroke)
+                canvas.drawCircle(12f, 12f, 7.2f, stroke)
+                canvas.drawLine(12f, 2.8f, 12f, 5.0f, stroke)
+                canvas.drawLine(12f, 19.0f, 12f, 21.2f, stroke)
+                canvas.drawLine(2.8f, 12f, 5.0f, 12f, stroke)
+                canvas.drawLine(19.0f, 12f, 21.2f, 12f, stroke)
             }
         }
         canvas.restore()

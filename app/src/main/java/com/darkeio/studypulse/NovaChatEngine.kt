@@ -352,6 +352,7 @@ internal object NovaChatEngine {
     internal const val LOCAL_CHAT_PREFS = "novapulse_local_chats_v1"
     internal val localChatsMem = ConcurrentHashMap<String, MutableList<DirectChatMessage>>()
     internal val unreadChatCounts = ConcurrentHashMap<String, Int>()
+    internal val pushNotifiedMsgIds = ConcurrentHashMap.newKeySet<String>()
     internal val activeChatRefreshListeners = CopyOnWriteArrayList<(String) -> Unit>()
     internal val activeChatStatusListeners = CopyOnWriteArrayList<(String, String, Long, Long, Boolean) -> Unit>()
     @Volatile internal var activeOpenChatFriendUid: String = ""
@@ -932,12 +933,36 @@ internal object NovaChatEngine {
         val albJson = data.optString("albumItemsJson", "[]").trim().ifBlank { "[]" }
         val cachedIncomingSticker = if (mType == "STICKER") findCachedStickerForIncoming(app, mFileName, mUrl) else null
 
+        // Guard: OneSignal push payloads often carry only notification preview (no mediaUrl / albumItemsJson).
+        // Never save a hollow media stub that would cause Firebase RTDB to drop the real mediaUrl packet!
+        val isHollowMediaPush = mType.isNotBlank() &&
+            !mUrl.startsWith("http") &&
+            cachedIncomingSticker == null &&
+            (albJson == "[]" || albJson.length <= 2)
+
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
-        if (curList.none { it.id == msgId }) {
+        if (isHollowMediaPush) {
+            if (curList.none { it.id == msgId }) {
+                if (pushNotifiedMsgIds.add(msgId) && !isOpenNow) {
+                    unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+                }
+                pushEphemeralBridgePacket(
+                    targetUid = fromUid,
+                    pktId = "ack_${msgId}_${now}",
+                    payload = hashMapOf<String, Any>(
+                        "type" to (if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"),
+                        "fromUid" to myUid,
+                        "msgId" to msgId,
+                        "ackAtMs" to now
+                    )
+                )
+            }
+        } else if (curList.none { it.id == msgId }) {
+            val cleanPushText = if (mType == "STICKER" || mType == "GIF" || mType == "VOICE") "" else text
             val newMsg = DirectChatMessage(
                 id = msgId,
                 senderUid = if (isAi) "__nova_ai__" else fromUid,
-                text = text,
+                text = cleanPushText,
                 tsMs = tsMs,
                 deliveredAtMs = now,
                 readAtMs = if (isOpenNow) now else 0L,
@@ -1025,7 +1050,9 @@ internal object NovaChatEngine {
         roomInviteName: String = "",
         mediaType: String = "",
         isViewOnce: Boolean = false,
-        voiceDurationMs: Long = 0L
+        voiceDurationMs: Long = 0L,
+        mediaUrl: String = "",
+        mediaFileName: String = ""
     ) {
         val myUid = resolveMyUid(app)
         val myName = resolveMyName(app)
@@ -1056,6 +1083,8 @@ internal object NovaChatEngine {
                 put("roomInviteCode", roomInviteCode)
                 put("roomInviteName", roomInviteName)
                 put("mediaType", mediaType)
+                if (mediaUrl.isNotBlank()) put("mediaUrl", mediaUrl)
+                if (mediaFileName.isNotBlank()) put("mediaFileName", mediaFileName)
                 put("isViewOnce", isViewOnce)
                 put("voiceDurationMs", voiceDurationMs)
                 put("tsMs", tsMs)
@@ -1168,28 +1197,31 @@ internal object NovaChatEngine {
         when (type) {
             "MSG" -> {
                 val msgId = map["msgId"]?.toString().orEmpty().ifBlank { pktKey }
-                if (curList.none { it.id == msgId }) {
-                    val isOpenNow = isChatActivelyVisible(fKey)
-                    val isAiMsg = (map["isAiReply"] as? Boolean) == true
-                    val txt = map["text"]?.toString().orEmpty()
-                    val sTitle = map["songTitle"]?.toString().orEmpty()
-                    val rInvCode = map["roomInviteCode"]?.toString().orEmpty().trim()
-                    val rInvName = map["roomInviteName"]?.toString().orEmpty().trim()
-                    val mType = map["mediaType"]?.toString().orEmpty().trim().uppercase(Locale.ENGLISH)
-                    val mUrl = map["mediaUrl"]?.toString().orEmpty().trim()
-                    val mFileName = map["mediaFileName"]?.toString().orEmpty().trim()
-                    val mSize = (map["mediaSizeBytes"] as? Number)?.toLong() ?: 0L
-                    val mMime = map["mediaMime"]?.toString().orEmpty().trim()
-                    val mPubId = map["mediaPublicId"]?.toString().orEmpty().trim()
-                    val mResType = map["mediaResourceType"]?.toString().orEmpty().trim()
-                    val albJson = map["albumItemsJson"]?.toString().orEmpty().ifBlank { "[]" }
-                    val isSys = (map["isSystemMsg"] as? Boolean) == true
-                    val isFwd = (map["isForwarded"] as? Boolean) == true
-                    val vDurMs = (map["voiceDurationMs"] as? Number)?.toLong() ?: 0L
-                    val vWave = map["voiceWaveform"]?.toString().orEmpty()
-                    val isVo = (map["isViewOnce"] as? Boolean) == true
-                    val voOpened = (map["viewOnceOpenedAtMs"] as? Number)?.toLong() ?: 0L
-                    val ts = (map["tsMs"] as? Number)?.toLong() ?: now
+                val isOpenNow = isChatActivelyVisible(fKey)
+                val isAiMsg = (map["isAiReply"] as? Boolean) == true
+                val txt = map["text"]?.toString().orEmpty()
+                val sTitle = map["songTitle"]?.toString().orEmpty()
+                val rInvCode = map["roomInviteCode"]?.toString().orEmpty().trim()
+                val rInvName = map["roomInviteName"]?.toString().orEmpty().trim()
+                val mType = map["mediaType"]?.toString().orEmpty().trim().uppercase(Locale.ENGLISH)
+                val mUrl = map["mediaUrl"]?.toString().orEmpty().trim()
+                val mFileName = map["mediaFileName"]?.toString().orEmpty().trim()
+                val mSize = (map["mediaSizeBytes"] as? Number)?.toLong() ?: 0L
+                val mMime = map["mediaMime"]?.toString().orEmpty().trim()
+                val mPubId = map["mediaPublicId"]?.toString().orEmpty().trim()
+                val mResType = map["mediaResourceType"]?.toString().orEmpty().trim()
+                val albJson = map["albumItemsJson"]?.toString().orEmpty().ifBlank { "[]" }
+                val isSys = (map["isSystemMsg"] as? Boolean) == true
+                val isFwd = (map["isForwarded"] as? Boolean) == true
+                val vDurMs = (map["voiceDurationMs"] as? Number)?.toLong() ?: 0L
+                val vWave = map["voiceWaveform"]?.toString().orEmpty()
+                val isVo = (map["isViewOnce"] as? Boolean) == true
+                val voOpened = (map["viewOnceOpenedAtMs"] as? Number)?.toLong() ?: 0L
+                val ts = (map["tsMs"] as? Number)?.toLong() ?: now
+                val existingIdx = curList.indexOfFirst { it.id == msgId }
+
+                if (existingIdx < 0) {
+                    val alreadyNotifiedViaPush = pushNotifiedMsgIds.remove(msgId)
                     val msg = DirectChatMessage(
                         id = msgId,
                         senderUid = if (isAiMsg) "__nova_ai__" else fromUid,
@@ -1231,32 +1263,37 @@ internal object NovaChatEngine {
                     )
                     curList.add(msg)
                     saveLocalMessagesWith(app, fKey, curList)
-                    if (!isVo && (mType == "IMAGE" || (mType == "STICKER" && msg.mediaLocalPath.isBlank())) && mUrl.startsWith("http") && mSize in 0L..(3L * 1024L * 1024L)) {
-                        downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
-                    } else if (mType == "VOICE" && mUrl.startsWith("http")) {
-                        downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
+                    if (!isVo && mUrl.startsWith("http")) {
+                        val shouldAutoDl = (mType == "STICKER" && msg.mediaLocalPath.isBlank()) ||
+                            (mType == "IMAGE" && mSize in 0L..(3L * 1024L * 1024L)) ||
+                            mType == "VOICE"
+                        if (shouldAutoDl) {
+                            downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
+                        }
                     }
                     if (!isOpenNow) {
-                        unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
-                        val preview = if (isVo) {
-                            if (mType == "VIDEO") "View Once Video" else "View Once Photo"
-                        } else txt.ifBlank {
-                            when {
-                                mType == "GIF" -> "GIF"
-                                mType == "STICKER" -> "Sticker"
-                                mType == "STICKER_PACK" -> "Sticker Pack • ${mFileName.ifBlank { "Pack" }}"
-                                mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
-                                mType == "ALBUM" -> "Album (${try { JSONArray(albJson).length() } catch (_: Throwable) { 2 }} items)"
-                                mType == "IMAGE" -> "Photo"
-                                mType == "VIDEO" -> "Video${if (mFileName.isNotBlank()) " • $mFileName" else ""}"
-                                mType == "PDF" -> "PDF • ${mFileName.ifBlank { "Document.pdf" }}"
-                                mType == "FILE" -> "File • ${mFileName.ifBlank { "Attachment" }}"
-                                rInvCode.isNotBlank() -> "Live Room Invite: ${rInvName.ifBlank { rInvCode }}"
-                                sTitle.isNotBlank() -> "Song: $sTitle"
-                                else -> "New message"
+                        if (!alreadyNotifiedViaPush) {
+                            unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+                            val preview = if (isVo) {
+                                if (mType == "VIDEO") "View Once Video" else "View Once Photo"
+                            } else txt.ifBlank {
+                                when {
+                                    mType == "GIF" -> "GIF"
+                                    mType == "STICKER" -> "Sticker"
+                                    mType == "STICKER_PACK" -> "Sticker Pack • ${mFileName.ifBlank { "Pack" }}"
+                                    mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
+                                    mType == "ALBUM" -> "Album (${try { JSONArray(albJson).length() } catch (_: Throwable) { 2 }} items)"
+                                    mType == "IMAGE" -> "Photo"
+                                    mType == "VIDEO" -> "Video${if (mFileName.isNotBlank()) " • $mFileName" else ""}"
+                                    mType == "PDF" -> "PDF • ${mFileName.ifBlank { "Document.pdf" }}"
+                                    mType == "FILE" -> "File • ${mFileName.ifBlank { "Attachment" }}"
+                                    rInvCode.isNotBlank() -> "Live Room Invite: ${rInvName.ifBlank { rInvCode }}"
+                                    sTitle.isNotBlank() -> "Song: $sTitle"
+                                    else -> "New message"
+                                }
                             }
+                            postStackedChatNotification(app, fromUid, fromName, msgId, preview, ts, isAiMsg)
                         }
-                        postStackedChatNotification(app, fromUid, fromName, msgId, preview, ts, isAiMsg)
                     } else if (!isFriendChatMuted(app, fromUid)) {
                         playChatSoundFx(app, isSend = false)
                     }
@@ -1273,6 +1310,56 @@ internal object NovaChatEngine {
                         )
                     )
                     notifyChatUpdated(fKey)
+                } else {
+                    // Hydrate / upgrade an existing stub (e.g. from background OneSignal push) with full Firebase media/reply/AI fields!
+                    val old = curList[existingIdx]
+                    val hydratedLocal = old.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }
+                        ?: if (mType == "STICKER") findCachedStickerForIncoming(app, mFileName, mUrl)?.absolutePath.orEmpty() else ""
+                    val mergedUrl = old.mediaUrl.ifBlank { mUrl }
+                    val mergedType = old.mediaType.ifBlank { mType }
+                    val mergedFileName = old.mediaFileName.ifBlank { mFileName }
+                    val mergedAlb = if (old.albumItemsJson.length > 2) old.albumItemsJson else albJson
+                    val mergedWave = old.voiceWaveform.ifBlank { vWave }
+                    val mergedAiBlocks = if (old.aiBlocksJson.length > 2) old.aiBlocksJson else map["aiBlocksJson"]?.toString().orEmpty().ifBlank { "[]" }
+                    val mergedAiSongs = if (old.aiSongsJson.length > 2) old.aiSongsJson else map["aiSongsJson"]?.toString().orEmpty().ifBlank { "[]" }
+                    val mergedReplyId = old.replyToId.ifBlank { map["replyToId"]?.toString().orEmpty() }
+                    val mergedReplySender = old.replyToSender.ifBlank { map["replyToSender"]?.toString().orEmpty() }
+                    val mergedReplyPrev = old.replyToPreview.ifBlank { map["replyToPreview"]?.toString().orEmpty() }
+                    val mergedText = if (mergedType == "STICKER" || mergedType == "GIF" || mergedType == "VOICE") txt else old.text.ifBlank { txt }
+                    val patched = old.copy(
+                        text = mergedText,
+                        mediaType = mergedType,
+                        mediaUrl = mergedUrl,
+                        mediaLocalPath = hydratedLocal,
+                        mediaFileName = mergedFileName,
+                        mediaSizeBytes = if (old.mediaSizeBytes > 0L) old.mediaSizeBytes else mSize,
+                        mediaMime = old.mediaMime.ifBlank { mMime },
+                        mediaPublicId = old.mediaPublicId.ifBlank { mPubId },
+                        mediaResourceType = old.mediaResourceType.ifBlank { mResType },
+                        albumItemsJson = mergedAlb,
+                        voiceDurationMs = if (old.voiceDurationMs > 0L) old.voiceDurationMs else vDurMs,
+                        voiceWaveform = mergedWave,
+                        aiBlocksJson = mergedAiBlocks,
+                        aiSongsJson = mergedAiSongs,
+                        replyToId = mergedReplyId,
+                        replyToSender = mergedReplySender,
+                        replyToPreview = mergedReplyPrev,
+                        replyIsQuote = old.replyIsQuote || ((map["replyIsQuote"] as? Boolean) == true),
+                        useMarkdown = old.useMarkdown || ((map["useMarkdown"] as? Boolean) == true)
+                    )
+                    if (patched != old) {
+                        curList[existingIdx] = patched
+                        saveLocalMessagesWith(app, fKey, curList)
+                        if (!patched.isViewOnce && patched.mediaUrl.startsWith("http") && patched.mediaLocalPath.isBlank()) {
+                            val shouldAutoDl = patched.mediaType == "STICKER" ||
+                                patched.mediaType == "VOICE" ||
+                                (patched.mediaType == "IMAGE" && patched.mediaSizeBytes in 0L..(3L * 1024L * 1024L))
+                            if (shouldAutoDl) {
+                                downloadMediaMessageLocallyAsync(app, fromUid, patched, silent = true)
+                            }
+                        }
+                        notifyChatUpdated(fKey)
+                    }
                 }
             }
             "EDIT" -> {
@@ -8174,7 +8261,7 @@ internal object NovaChatEngine {
     internal fun isAnimatedWebpFile(file: java.io.File): Boolean {
         if (!file.exists() || file.length() < 32L) return false
         return try {
-            val head = ByteArray(64)
+            val head = ByteArray(512)
             val n = java.io.FileInputStream(file).use { it.read(head) }
             if (n < 20) return false
             if (head[0] != 'R'.code.toByte() || head[1] != 'I'.code.toByte() || head[8] != 'W'.code.toByte() || head[9] != 'E'.code.toByte()) return false
@@ -8190,7 +8277,9 @@ internal object NovaChatEngine {
     internal fun loadStickerIntoImageView(ctx: Context, src: Any, iv: ImageView, thumbPx: Int = 0) {
         val tagKey = "stk_${src.hashCode()}_$thumbPx"
         iv.tag = tagKey
-        if (src is java.io.File && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && src.name.endsWith(".webp", true) && isAnimatedWebpFile(src)) {
+        if (src is java.io.File && src.exists() && src.length() > 32L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            (src.name.endsWith(".webp", true) || src.name.endsWith(".gif", true))
+        ) {
             ioExec.execute {
                 try {
                     val decSrc = android.graphics.ImageDecoder.createSource(src)
@@ -8211,28 +8300,58 @@ internal object NovaChatEngine {
                             if (dr is android.graphics.drawable.AnimatedImageDrawable) {
                                 dr.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
                                 dr.start()
+                                iv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                                    override fun onViewAttachedToWindow(v: View) {
+                                        if (iv.drawable === dr) {
+                                            try { dr.start() } catch (_: Throwable) {}
+                                        } else {
+                                            v.removeOnAttachStateChangeListener(this)
+                                        }
+                                    }
+                                    override fun onViewDetachedFromWindow(v: View) {
+                                        if (iv.drawable === dr) {
+                                            try { dr.stop() } catch (_: Throwable) {}
+                                        } else {
+                                            v.removeOnAttachStateChangeListener(this)
+                                        }
+                                    }
+                                })
                             }
                         }
                     }
                     return@execute
                 } catch (_: Throwable) {}
+                val bmpFallback = try { BitmapFactory.decodeFile(src.absolutePath) } catch (_: Throwable) { null }
                 mainHandler.post {
                     if (iv.tag == tagKey) {
-                        try {
-                            val req = Glide.with(ctx).load(src)
-                            if (thumbPx > 0) req.override(thumbPx, thumbPx).fitCenter().into(iv)
-                            else req.fitCenter().into(iv)
-                        } catch (_: Throwable) {}
+                        if (bmpFallback != null) {
+                            iv.setImageBitmap(bmpFallback)
+                        } else {
+                            try {
+                                val req = Glide.with(ctx).load(src).diskCacheStrategy(DiskCacheStrategy.ALL)
+                                if (thumbPx > 0) req.override(thumbPx, thumbPx).fitCenter().into(iv)
+                                else req.fitCenter().into(iv)
+                            } catch (_: Throwable) {}
+                        }
                     }
                 }
             }
             return
         }
         try {
-            val req = Glide.with(ctx).load(src)
+            val req = Glide.with(ctx).load(src).diskCacheStrategy(DiskCacheStrategy.ALL)
             if (thumbPx > 0) req.override(thumbPx, thumbPx).fitCenter().into(iv)
             else req.fitCenter().into(iv)
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+            if (src is java.io.File && src.exists()) {
+                ioExec.execute {
+                    val bmp = try { BitmapFactory.decodeFile(src.absolutePath) } catch (_: Throwable) { null }
+                    if (bmp != null) {
+                        mainHandler.post { if (iv.tag == tagKey) iv.setImageBitmap(bmp) }
+                    }
+                }
+            }
+        }
     }
     private val STICKER_EMOJI_QUICK_PICKS = listOf("😂", "❤️", "🔥", "😍", "🥺", "👍", "😭", "😎", "✨", "🎉", "🙏", "💀", "😡", "🤔", "🥳", "🤗")
 
@@ -9075,7 +9194,7 @@ internal object NovaChatEngine {
                 "mediaPublicId" to "",
                 "mediaResourceType" to "image"
             )
-            triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER")
+            triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER", mediaUrl = cachedUrl, mediaFileName = wireFileName)
             ioExec.execute {
                 try { touchMyPresenceNow(app) } catch (_: Throwable) {}
                 pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
@@ -9164,7 +9283,7 @@ internal object NovaChatEngine {
                     "mediaPublicId" to "",
                     "mediaResourceType" to finalResType
                 )
-                triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER")
+                triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER", mediaUrl = secureUrl, mediaFileName = wireFileName)
                 pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
                     if (!ok) {
                         mainHandler.post { Toast.makeText(app, "Sticker send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
@@ -11974,7 +12093,7 @@ internal object NovaChatEngine {
             "mediaMime" to "image/gif",
             "mediaResourceType" to "image"
         )
-        triggerVercelChatPushAsync(app, friend, msgId, "Sent a GIF", null, now, isAiReply = false, mediaType = "GIF")
+        triggerVercelChatPushAsync(app, friend, msgId, "Sent a GIF", null, now, isAiReply = false, mediaType = "GIF", mediaUrl = gif.fullUrl, mediaFileName = dimTag)
         ioExec.execute {
             try { touchMyPresenceNow(app) } catch (_: Throwable) {}
             pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->

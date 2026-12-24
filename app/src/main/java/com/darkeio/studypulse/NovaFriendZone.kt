@@ -138,7 +138,8 @@ object NovaFriendZone {
         val planTier: String = "free",
         val specialTag: String = "",
         val authUid: String = "",
-        val isOnline: Boolean = true
+        val isOnline: Boolean = true,
+        val oneSignalSubId: String = ""
     ) {
         fun isRecentlyOnline(): Boolean = isOnline && lastSeenMs > 0L && (System.currentTimeMillis() - lastSeenMs) < 3L * 60_000L
         fun isActivelyListening(): Boolean = isOnline && isPlaying && nowPlayingTitle.isNotBlank() && isRecentlyOnline()
@@ -474,7 +475,8 @@ object NovaFriendZone {
                         lastSeenMs = o.optLong("lastSeenMs", 0L),
                         planTier = NovaPremiumSystem.normalizeTier(o.optString("planTier", "free")),
                         specialTag = o.optString("specialTag", ""),
-                        authUid = o.optString("authUid", "")
+                        authUid = o.optString("authUid", ""),
+                        oneSignalSubId = o.optString("oneSignalSubId", "")
                     )
                 }
             }
@@ -523,6 +525,7 @@ object NovaFriendZone {
                         put("planTier", p.planTier)
                         put("specialTag", p.specialTag)
                         put("authUid", p.authUid)
+                        put("oneSignalSubId", p.oneSignalSubId)
                     })
                 }
                 val uObj = JSONObject()
@@ -760,9 +763,10 @@ object NovaFriendZone {
 
             val planTier = try { NovaPremiumSystem.getMusicPlan(app) } catch (_: Throwable) { "free" }
             val specialTag = try { NovaPremiumSystem.getUserSpecialTag(app) } catch (_: Throwable) { "" }
+            val osSubId = try { com.onesignal.OneSignal.User.pushSubscription.id.trim() } catch (_: Throwable) { "" }
 
             val now = System.currentTimeMillis()
-            val dedupKey = "$uid|$code|$name|$photo|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood|$planTier|$specialTag"
+            val dedupKey = "$uid|$code|$name|$photo|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood|$planTier|$specialTag|$osSubId"
             if (!force && dedupKey == lastPushedPresenceKey && (now - lastPushedPresenceAtMs) < 35_000L) return@execute
             lastPushedPresenceKey = dedupKey
             lastPushedPresenceAtMs = now
@@ -785,6 +789,7 @@ object NovaFriendZone {
                 put("planTier", planTier)
                 put("specialTag", specialTag)
                 put("authUid", try { NovaCloudHub.getCurrentUser()?.uid.orEmpty() } catch (_: Throwable) { "" })
+                if (osSubId.isNotBlank()) put("oneSignalSubId", osSubId)
                 put("lastSeenMs", System.currentTimeMillis())
                 put("isOnline", true)
             }
@@ -827,7 +832,8 @@ object NovaFriendZone {
             planTier = NovaPremiumSystem.normalizeTier(map["planTier"]?.toString()),
             specialTag = map["specialTag"]?.toString().orEmpty(),
             authUid = map["authUid"]?.toString().orEmpty(),
-            isOnline = map["isOnline"] as? Boolean ?: true
+            isOnline = map["isOnline"] as? Boolean ?: true,
+            oneSignalSubId = map["oneSignalSubId"]?.toString().orEmpty()
         )
     }
 

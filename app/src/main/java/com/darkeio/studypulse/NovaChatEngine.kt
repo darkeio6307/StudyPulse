@@ -427,6 +427,11 @@ internal object NovaChatEngine {
         localChatsMem.clear()
         unreadChatCounts.clear()
         activeOpenChatFriendUid = ""
+        synchronized(stickerPacksLock) {
+            cachedStickerPacks = null
+            cachedStickerPacksUid = ""
+        }
+        stickerCloudSyncedUid = ""
         detachEphemeralChatBridgeListener()
     }
 
@@ -1429,6 +1434,7 @@ internal object NovaChatEngine {
         prewarmTopVipEmojisAsync(app)
         ensureTgsPackExtractedAsync(app)
         attachGifApiConfigSync(app)
+        syncStickerPacksFromCloudAsync(app)
         attachEphemeralChatBridgeListener(app)
     }
 
@@ -3114,6 +3120,8 @@ internal object NovaChatEngine {
                         savedFile = dst
                         if (msg.mediaType == "STICKER" && dst.exists() && dst.length() > 100L) {
                             val realHash = computeFileHash16(dst)
+                            if (stickerHashKey.isNotBlank()) saveCachedStickerCloudUrl(app, stickerHashKey, msg.mediaUrl)
+                            if (realHash.isNotBlank()) saveCachedStickerCloudUrl(app, realHash, msg.mediaUrl)
                             if (realHash.isNotBlank() && realHash != stickerHashKey) {
                                 val realDst = java.io.File(getStickerCacheDir(app), "stkh_${realHash}.${dst.extension.ifBlank { "webp" }}")
                                 if (!realDst.exists() || realDst.length() <= 100L) {
@@ -3140,7 +3148,7 @@ internal object NovaChatEngine {
                     cur[idx] = cur[idx].copy(mediaLocalPath = finalF.absolutePath)
                     saveLocalMessagesWith(app, fKey, cur)
                 }
-                if (msg.mediaPublicId.isNotBlank()) {
+                if (msg.mediaPublicId.isNotBlank() && msg.mediaType != "STICKER") {
                     scheduleMediaAutoDeleteAfter10Min(app, msg.mediaPublicId, msg.mediaResourceType.ifBlank { "image" })
                 }
                 notifyChatUpdated(fKey)
@@ -6533,7 +6541,74 @@ internal object NovaChatEngine {
 
     private val stickerPacksLock = Any()
     private var cachedStickerPacks: MutableList<StickerPack>? = null
+    private var cachedStickerPacksUid: String = ""
+    @Volatile private var stickerCloudSyncedUid: String = ""
+    private val stickerBgUploadingHashes = ConcurrentHashMap.newKeySet<String>()
     private val stickerPackChangeListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    internal fun isAnimatedWebpFile(file: java.io.File): Boolean {
+        if (!file.exists() || file.length() < 32L) return false
+        return try {
+            val head = ByteArray(64)
+            val n = java.io.FileInputStream(file).use { it.read(head) }
+            if (n < 20) return false
+            if (head[0] != 'R'.code.toByte() || head[1] != 'I'.code.toByte() || head[8] != 'W'.code.toByte() || head[9] != 'E'.code.toByte()) return false
+            for (i in 12 until (n - 3)) {
+                if (head[i] == 'A'.code.toByte() && head[i + 1] == 'N'.code.toByte() && head[i + 2] == 'I'.code.toByte() && head[i + 3] == 'M'.code.toByte()) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Throwable) { false }
+    }
+
+    internal fun loadStickerIntoImageView(ctx: Context, src: Any, iv: ImageView, thumbPx: Int = 0) {
+        val tagKey = "stk_${src.hashCode()}_$thumbPx"
+        iv.tag = tagKey
+        if (src is java.io.File && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && src.name.endsWith(".webp", true) && isAnimatedWebpFile(src)) {
+            ioExec.execute {
+                try {
+                    val decSrc = android.graphics.ImageDecoder.createSource(src)
+                    val dr = android.graphics.ImageDecoder.decodeDrawable(decSrc) { decoder, info, _ ->
+                        if (thumbPx > 0) {
+                            val w = info.size.width.coerceAtLeast(1)
+                            val h = info.size.height.coerceAtLeast(1)
+                            val maxSide = maxOf(w, h)
+                            if (maxSide > thumbPx) {
+                                val sc = thumbPx.toFloat() / maxSide.toFloat()
+                                decoder.setTargetSize((w * sc).toInt().coerceAtLeast(32), (h * sc).toInt().coerceAtLeast(32))
+                            }
+                        }
+                    }
+                    mainHandler.post {
+                        if (iv.tag == tagKey) {
+                            iv.setImageDrawable(dr)
+                            if (dr is android.graphics.drawable.AnimatedImageDrawable) {
+                                dr.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                                dr.start()
+                            }
+                        }
+                    }
+                    return@execute
+                } catch (_: Throwable) {}
+                mainHandler.post {
+                    if (iv.tag == tagKey) {
+                        try {
+                            val req = Glide.with(ctx).load(src)
+                            if (thumbPx > 0) req.override(thumbPx, thumbPx).fitCenter().into(iv)
+                            else req.fitCenter().into(iv)
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }
+            return
+        }
+        try {
+            val req = Glide.with(ctx).load(src)
+            if (thumbPx > 0) req.override(thumbPx, thumbPx).fitCenter().into(iv)
+            else req.fitCenter().into(iv)
+        } catch (_: Throwable) {}
+    }
     private val STICKER_EMOJI_QUICK_PICKS = listOf("😂", "❤️", "🔥", "😍", "🥺", "👍", "😭", "😎", "✨", "🎉", "🙏", "💀", "😡", "🤔", "🥳", "🤗")
 
     internal fun addStickerPackChangeListener(cb: () -> Unit) {
@@ -6636,11 +6711,224 @@ internal object NovaChatEngine {
         return (if (dst.exists() && dst.length() > 100L) dst else srcFile) to hash
     }
 
-    private fun getStickerPacksMetaFile(ctx: Context): java.io.File =
-        java.io.File(getSavedStickersDir(ctx), "sticker_packs_v1.json")
+    private fun getStickerPacksMetaFile(ctx: Context): java.io.File {
+        val myUid = safeKey(resolveMyUid(ctx).ifBlank { "guest" })
+        val scoped = java.io.File(getSavedStickersDir(ctx), "sticker_packs_v2_${myUid}.json")
+        if (!scoped.exists()) {
+            val legacy = java.io.File(getSavedStickersDir(ctx), "sticker_packs_v1.json")
+            if (legacy.exists() && legacy.length() > 2L) {
+                try { legacy.copyTo(scoped, overwrite = false) } catch (_: Throwable) {}
+            }
+        }
+        return scoped
+    }
+
+    internal fun pushStickerPacksToCloudAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        if (myUid.isBlank()) return
+        val packsSnap = getAllStickerPacks(app)
+        val favsSnap = getFavoriteStickerHashes(app).toList()
+        ioExec.execute {
+            try {
+                val root = getRootRef() ?: return@execute
+                val packsMap = LinkedHashMap<String, Any>()
+                var missingCloudUrlAny = false
+                for (p in packsSnap) {
+                    val itemsList = ArrayList<Map<String, Any>>()
+                    for (it in p.items) {
+                        val cUrl = it.cloudUrl.takeIf { u -> u.startsWith("http") } ?: getCachedStickerCloudUrl(app, it.hash)
+                        val f = java.io.File(it.filePath)
+                        val ext = f.extension.lowercase(Locale.ENGLISH).takeIf { e -> e in setOf("webp", "gif", "png") } ?: "webp"
+                        if (cUrl.startsWith("http")) {
+                            itemsList.add(
+                                hashMapOf(
+                                    "id" to it.id,
+                                    "hash" to it.hash,
+                                    "emoji" to it.emoji,
+                                    "ext" to ext,
+                                    "cloudUrl" to cUrl,
+                                    "addedAtMs" to it.addedAtMs
+                                )
+                            )
+                        } else if (f.exists() && f.length() > 100L) {
+                            missingCloudUrlAny = true
+                            ensureStickerUploadedToCloudInBackground(app, f, it.hash)
+                        }
+                    }
+                    packsMap[safeKey(p.id)] = hashMapOf(
+                        "id" to p.id,
+                        "name" to p.name,
+                        "authorName" to p.authorName,
+                        "createdAtMs" to p.createdAtMs,
+                        "items" to itemsList
+                    )
+                }
+                val payload = hashMapOf<String, Any>(
+                    "updatedAtMs" to System.currentTimeMillis(),
+                    "favHashes" to favsSnap,
+                    "packs" to packsMap
+                )
+                root.child("users").child(safeKey(myUid)).child("stickerPacks").setValue(payload)
+                if (missingCloudUrlAny) {
+                    // Background uploads will trigger pushStickerPacksToCloudAsync once their cloudUrls are ready!
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun ensureStickerUploadedToCloudInBackground(app: Context, file: java.io.File, hash: String) {
+        val cleanH = hash.trim().lowercase(Locale.ENGLISH)
+        if (cleanH.length < 8 || !file.exists() || file.length() <= 100L) return
+        if (getCachedStickerCloudUrl(app, cleanH).startsWith("http")) return
+        if (!stickerBgUploadingHashes.add(cleanH)) return
+        mediaUploadExec.execute {
+            try {
+                val ext = file.extension.lowercase(Locale.ENGLISH)
+                val mime = if (ext == "gif") "image/gif" else if (ext == "png") "image/png" else "image/webp"
+                val uploaded = uploadFileToCloudinaryStreaming(file, "image", mime) {}
+                if (uploaded != null && uploaded.first.startsWith("http")) {
+                    saveCachedStickerCloudUrl(app, cleanH, uploaded.first)
+                    pushStickerPacksToCloudAsync(app)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                stickerBgUploadingHashes.remove(cleanH)
+            }
+        }
+    }
+
+    internal fun syncStickerPacksFromCloudAsync(ctx: Context, force: Boolean = false) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        if (myUid.isBlank()) return
+        if (!force && stickerCloudSyncedUid == myUid) return
+        stickerCloudSyncedUid = myUid
+        val node = getRootRef()?.child("users")?.child(safeKey(myUid))?.child("stickerPacks") ?: return
+        node.addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                if (!snapshot.exists()) {
+                    // First time on this account: back up any existing local stickers straight to cloud!
+                    val localPacks = getAllStickerPacks(app)
+                    if (localPacks.any { it.items.isNotEmpty() }) {
+                        pushStickerPacksToCloudAsync(app)
+                    }
+                    return
+                }
+                mediaIoExec.execute {
+                    try {
+                        // 1. Merge cloud favorites
+                        val cloudFavs = snapshot.child("favHashes").children.mapNotNull { it.getValue(String::class.java)?.trim()?.lowercase(Locale.ENGLISH) }.filter { it.isNotBlank() }
+                        if (cloudFavs.isNotEmpty()) {
+                            val mergedFavs = getFavoriteStickerHashes(app)
+                            if (mergedFavs.addAll(cloudFavs)) {
+                                getRecentStickersPref(app).edit().putString("fav_hashes", mergedFavs.joinToString(",")).apply()
+                            }
+                        }
+
+                        // 2. Merge cloud packs & auto-download any missing stickers by hash
+                        var restoredAny = false
+                        val packsSnap = snapshot.child("packs")
+                        for (pSnap in packsSnap.children) {
+                            val pid = pSnap.child("id").getValue(String::class.java)?.trim().orEmpty().ifBlank { pSnap.key.orEmpty() }
+                            val pName = pSnap.child("name").getValue(String::class.java)?.trim().orEmpty().ifBlank { "My Stickers" }
+                            val pAuthor = pSnap.child("authorName").getValue(String::class.java)?.trim().orEmpty()
+                            if (pid.isBlank()) continue
+
+                            val localPack = createStickerPack(app, pName, pAuthor, explicitId = pid)
+                            val localByHash = localPack.items.associateBy { it.hash }
+
+                            for (itSnap in pSnap.child("items").children) {
+                                val h = itSnap.child("hash").getValue(String::class.java)?.trim()?.lowercase(Locale.ENGLISH).orEmpty()
+                                val url = itSnap.child("cloudUrl").getValue(String::class.java)?.trim().orEmpty()
+                                val emoji = itSnap.child("emoji").getValue(String::class.java)?.trim().orEmpty()
+                                val ext = itSnap.child("ext").getValue(String::class.java)?.trim()?.lowercase(Locale.ENGLISH)
+                                    ?.takeIf { e -> e in setOf("webp", "gif", "png") } ?: "webp"
+                                if (h.length < 8 || !url.startsWith("http")) continue
+                                saveCachedStickerCloudUrl(app, h, url)
+                                if (localByHash.containsKey(h)) continue
+
+                                var readyFile = findCachedStickerByHash(app, h)
+                                if (readyFile == null) {
+                                    val dst = java.io.File(getStickerCacheDir(app), "stkh_${h}.$ext")
+                                    val tmp = java.io.File(getStickerCacheDir(app), "tmp_cld_${h}.$ext")
+                                    var conn: HttpURLConnection? = null
+                                    try {
+                                        conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                                            connectTimeout = 10_000; readTimeout = 25_000; instanceFollowRedirects = true
+                                        }
+                                        if (conn.responseCode in 200..299) {
+                                            conn.inputStream.use { ins -> java.io.FileOutputStream(tmp).use { fos -> ins.copyTo(fos) } }
+                                            if (tmp.exists() && tmp.length() > 100L) {
+                                                if (dst.exists()) dst.delete()
+                                                tmp.renameTo(dst)
+                                                readyFile = dst
+                                            }
+                                        }
+                                    } catch (_: Throwable) {
+                                        try { tmp.delete() } catch (_: Throwable) {}
+                                    } finally {
+                                        try { conn?.disconnect() } catch (_: Throwable) {}
+                                    }
+                                }
+                                if (readyFile != null && readyFile.exists() && readyFile.length() > 100L) {
+                                    addStickerFileToPack(app, localPack.id, readyFile, emojiTag = emoji, cloudUrl = url, syncCloud = false)
+                                    restoredAny = true
+                                }
+                            }
+                        }
+                        if (restoredAny) notifyStickerPacksChanged()
+                    } catch (_: Throwable) {}
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {
+                stickerCloudSyncedUid = ""
+            }
+        })
+    }
 
     private fun getRecentStickersPref(ctx: Context) =
         ctx.applicationContext.getSharedPreferences("nova_sticker_meta_v1", Context.MODE_PRIVATE)
+
+    internal fun getCachedStickerCloudUrl(ctx: Context, hash: String): String {
+        val clean = hash.trim().lowercase(Locale.ENGLISH)
+        if (clean.length < 8) return ""
+        val cached = try { getRecentStickersPref(ctx).getString("stk_url_$clean", "").orEmpty().trim() } catch (_: Throwable) { "" }
+        if (cached.startsWith("http")) return cached
+        val fromPack = synchronized(stickerPacksLock) {
+            loadStickerPacksLocked(ctx)
+                .asSequence()
+                .flatMap { it.items.asSequence() }
+                .firstOrNull { it.hash == clean && it.cloudUrl.startsWith("http") }
+                ?.cloudUrl.orEmpty()
+        }
+        if (fromPack.startsWith("http")) {
+            saveCachedStickerCloudUrl(ctx, clean, fromPack)
+        }
+        return fromPack
+    }
+
+    internal fun saveCachedStickerCloudUrl(ctx: Context, hash: String, cloudUrl: String) {
+        val clean = hash.trim().lowercase(Locale.ENGLISH)
+        val url = cloudUrl.trim()
+        if (clean.length < 8 || !url.startsWith("http")) return
+        try {
+            getRecentStickersPref(ctx).edit().putString("stk_url_$clean", url).apply()
+        } catch (_: Throwable) {}
+        synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(ctx)
+            var dirty = false
+            for (p in packs) {
+                for (i in p.items.indices) {
+                    if (p.items[i].hash == clean && p.items[i].cloudUrl != url) {
+                        p.items[i] = p.items[i].copy(cloudUrl = url)
+                        dirty = true
+                    }
+                }
+            }
+            if (dirty) saveStickerPacksLocked(ctx, packs)
+        }
+    }
 
     internal fun recordRecentStickerUsed(ctx: Context, hash: String) {
         val clean = hash.trim().lowercase(Locale.ENGLISH)
@@ -6682,6 +6970,7 @@ internal object NovaChatEngine {
         val nowFav = if (favs.contains(clean)) { favs.remove(clean); false } else { favs.add(clean); true }
         getRecentStickersPref(ctx).edit().putString("fav_hashes", favs.joinToString(",")).apply()
         notifyStickerPacksChanged()
+        pushStickerPacksToCloudAsync(ctx)
         return nowFav
     }
 
@@ -6718,8 +7007,11 @@ internal object NovaChatEngine {
     }
 
     private fun loadStickerPacksLocked(ctx: Context): MutableList<StickerPack> {
-        cachedStickerPacks?.let { return it }
         val app = ctx.applicationContext
+        val curUidKey = safeKey(resolveMyUid(app).ifBlank { "guest" })
+        if (cachedStickerPacks != null && cachedStickerPacksUid == curUidKey) {
+            return cachedStickerPacks!!
+        }
         val list = ArrayList<StickerPack>()
         val metaFile = getStickerPacksMetaFile(app)
         var dirty = false
@@ -6803,6 +7095,7 @@ internal object NovaChatEngine {
         }
         if (dirty) saveStickerPacksLocked(app, list)
         cachedStickerPacks = list
+        cachedStickerPacksUid = curUidKey
         return list
     }
 
@@ -6847,7 +7140,10 @@ internal object NovaChatEngine {
             saveStickerPacksLocked(ctx, packs)
             true
         }
-        if (ok) notifyStickerPacksChanged()
+        if (ok) {
+            notifyStickerPacksChanged()
+            pushStickerPacksToCloudAsync(ctx)
+        }
         return ok
     }
 
@@ -6863,7 +7159,10 @@ internal object NovaChatEngine {
             }
             removed
         }
-        if (ok) notifyStickerPacksChanged()
+        if (ok) {
+            notifyStickerPacksChanged()
+            pushStickerPacksToCloudAsync(ctx)
+        }
         return ok
     }
 
@@ -6872,11 +7171,14 @@ internal object NovaChatEngine {
         packId: String,
         srcFile: java.io.File,
         emojiTag: String = "",
-        cloudUrl: String = ""
+        cloudUrl: String = "",
+        syncCloud: Boolean = true
     ): StickerPackItem? {
         if (!srcFile.exists() || srcFile.length() <= 100L) return null
         val app = ctx.applicationContext
         val (cachedF, hash) = cacheStickerFileByHash(app, srcFile)
+        if (cloudUrl.startsWith("http")) saveCachedStickerCloudUrl(app, hash, cloudUrl)
+        val effCloudUrl = cloudUrl.ifBlank { getCachedStickerCloudUrl(app, hash) }
         val cleanEmoji = emojiTag.trim().take(16)
         val item = synchronized(stickerPacksLock) {
             val packs = loadStickerPacksLocked(app)
@@ -6890,7 +7192,7 @@ internal object NovaChatEngine {
                 val updated = ex.copy(
                     filePath = cachedF.absolutePath,
                     emoji = cleanEmoji.ifBlank { ex.emoji },
-                    cloudUrl = cloudUrl.ifBlank { ex.cloudUrl }
+                    cloudUrl = effCloudUrl.ifBlank { ex.cloudUrl }
                 )
                 targetPack.items[existingIdx] = updated
                 saveStickerPacksLocked(app, packs)
@@ -6901,7 +7203,7 @@ internal object NovaChatEngine {
                     filePath = cachedF.absolutePath,
                     hash = hash,
                     emoji = cleanEmoji,
-                    cloudUrl = cloudUrl,
+                    cloudUrl = effCloudUrl,
                     addedAtMs = System.currentTimeMillis()
                 )
                 targetPack.items.add(0, created)
@@ -6910,6 +7212,13 @@ internal object NovaChatEngine {
             }
         }
         notifyStickerPacksChanged()
+        if (syncCloud) {
+            if (effCloudUrl.startsWith("http")) {
+                pushStickerPacksToCloudAsync(app)
+            } else {
+                ensureStickerUploadedToCloudInBackground(app, cachedF, hash)
+            }
+        }
         return item
     }
 
@@ -6923,7 +7232,10 @@ internal object NovaChatEngine {
             saveStickerPacksLocked(ctx, packs)
             true
         }
-        if (ok) notifyStickerPacksChanged()
+        if (ok) {
+            notifyStickerPacksChanged()
+            pushStickerPacksToCloudAsync(ctx)
+        }
         return ok
     }
 
@@ -6935,7 +7247,10 @@ internal object NovaChatEngine {
             if (removed) saveStickerPacksLocked(ctx, packs)
             removed
         }
-        if (ok) notifyStickerPacksChanged()
+        if (ok) {
+            notifyStickerPacksChanged()
+            pushStickerPacksToCloudAsync(ctx)
+        }
         return ok
     }
 
@@ -7092,6 +7407,72 @@ internal object NovaChatEngine {
         recordRecentStickerUsed(app, hash)
         val wireFileName = "stkh_${hash}.$ext"
         val fSize = cachedFile.length().coerceAtLeast(0L)
+        val cachedUrl = getCachedStickerCloudUrl(app, hash)
+
+        // 0ms INSTANT SEND if this sticker was already uploaded once before — ZERO loading ring, ZERO re-upload!
+        if (cachedUrl.startsWith("http")) {
+            val instantMsg = DirectChatMessage(
+                id = msgId,
+                senderUid = myUid,
+                text = "",
+                tsMs = now,
+                sentToCloud = false,
+                replyToId = replyToId,
+                replyToSender = replyToSender,
+                replyToPreview = replyToPreview,
+                replyIsQuote = replyIsQuote,
+                mediaType = "STICKER",
+                mediaUrl = cachedUrl,
+                mediaLocalPath = cachedFile.absolutePath,
+                mediaFileName = wireFileName,
+                mediaSizeBytes = fSize,
+                mediaMime = mime,
+                mediaResourceType = "image"
+            )
+            appendLocalMessageFast(app, fKey, instantMsg)
+            notifyChatUpdated(fKey)
+            val payload = hashMapOf<String, Any>(
+                "type" to "MSG",
+                "msgId" to msgId,
+                "fromUid" to myUid,
+                "fromName" to myName,
+                "text" to "",
+                "tsMs" to now,
+                "replyToId" to replyToId,
+                "replyToSender" to replyToSender,
+                "replyToPreview" to replyToPreview,
+                "replyIsQuote" to replyIsQuote,
+                "mediaType" to "STICKER",
+                "mediaUrl" to cachedUrl,
+                "mediaFileName" to wireFileName,
+                "mediaSizeBytes" to fSize,
+                "mediaMime" to mime,
+                "mediaPublicId" to "",
+                "mediaResourceType" to "image"
+            )
+            triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER")
+            ioExec.execute {
+                try { touchMyPresenceNow(app) } catch (_: Throwable) {}
+                pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                    if (ok) {
+                        val key = scopedChatKey(app, fKey)
+                        val mem = localChatsMem[key]
+                        if (mem != null) {
+                            val idx = mem.indexOfLast { it.id == msgId }
+                            if (idx >= 0 && !mem[idx].sentToCloud) {
+                                val patched = mem[idx].copy(sentToCloud = true)
+                                mem[idx] = patched
+                                scheduleChatFileWrite(app, key)
+                                dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
+                            }
+                        }
+                    } else {
+                        mainHandler.post { Toast.makeText(app, "Sticker send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            }
+            return
+        }
 
         val placeholder = DirectChatMessage(
             id = msgId,
@@ -7122,7 +7503,8 @@ internal object NovaChatEngine {
                 val uploaded = uploadFileToCloudinaryStreaming(cachedFile, "image", mime) { pct ->
                     dispatchMediaProgressInPlace(msgId, pct, "Sticker")
                 } ?: throw RuntimeException("Sticker upload failed")
-                val (secureUrl, pubId, finalResType) = uploaded
+                val (secureUrl, _, finalResType) = uploaded
+                saveCachedStickerCloudUrl(app, hash, secureUrl)
                 mediaTransferProgress.remove(msgId)
                 mediaTransferLabel.remove(msgId)
 
@@ -7131,7 +7513,7 @@ internal object NovaChatEngine {
                 if (dIdx >= 0) {
                     curDone[dIdx] = curDone[dIdx].copy(
                         mediaUrl = secureUrl,
-                        mediaPublicId = pubId,
+                        mediaPublicId = "",
                         mediaResourceType = finalResType,
                         sentToCloud = true
                     )
@@ -7154,7 +7536,7 @@ internal object NovaChatEngine {
                     "mediaFileName" to wireFileName,
                     "mediaSizeBytes" to fSize,
                     "mediaMime" to mime,
-                    "mediaPublicId" to pubId,
+                    "mediaPublicId" to "",
                     "mediaResourceType" to finalResType
                 )
                 triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER")
@@ -7237,11 +7619,17 @@ internal object NovaChatEngine {
                     val mime = if (ext == "gif") "image/gif" else if (ext == "png") "image/png" else "image/webp"
                     val basePct = ((idx * 100f) / total).toInt().coerceIn(5, 95)
                     dispatchMediaProgressInPlace(msgId, basePct, "${idx + 1}/$total")
-                    val uploaded = uploadFileToCloudinaryStreaming(f, "image", mime) { sub ->
-                        val p = (basePct + (sub / total)).coerceIn(5, 98)
-                        dispatchMediaProgressInPlace(msgId, p, "${idx + 1}/$total")
-                    } ?: throw RuntimeException("Failed on sticker ${idx + 1}")
-                    val secureUrl = uploaded.first
+                    val existingUrl = it.cloudUrl.takeIf { u -> u.startsWith("http") } ?: getCachedStickerCloudUrl(app, it.hash)
+                    val secureUrl = if (existingUrl.startsWith("http")) {
+                        existingUrl
+                    } else {
+                        val uploaded = uploadFileToCloudinaryStreaming(f, "image", mime) { sub ->
+                            val p = (basePct + (sub / total)).coerceIn(5, 98)
+                            dispatchMediaProgressInPlace(msgId, p, "${idx + 1}/$total")
+                        } ?: throw RuntimeException("Failed on sticker ${idx + 1}")
+                        saveCachedStickerCloudUrl(app, it.hash, uploaded.first)
+                        uploaded.first
+                    }
                     finalLocalArr.put(JSONObject().apply {
                         put("id", it.id); put("hash", it.hash); put("emoji", it.emoji)
                         put("ext", ext); put("localPath", f.absolutePath); put("url", secureUrl)
@@ -7924,7 +8312,7 @@ internal object NovaChatEngine {
                             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                             scaleType = ImageView.ScaleType.FIT_CENTER
                         }
-                        try { Glide.with(activity).load(java.io.File(itm.filePath)).override(150, 150).fitCenter().into(iv) } catch (_: Throwable) {}
+                        loadStickerIntoImageView(activity, java.io.File(itm.filePath), iv, 150)
                         cell.addView(iv)
                         if (itm.emoji.isNotBlank()) {
                             cell.addView(TextView(activity).apply {
@@ -8222,6 +8610,696 @@ internal object NovaChatEngine {
         pDlg.show()
     }
 
+    // ================= SMART AUTO-CROP + SOLID-BG REMOVAL + VIDEO-TO-ANIMATED-STICKER ENGINE =================
+
+    internal fun hasUniformSolidBorder(src: Bitmap): Boolean {
+        val w = src.width
+        val h = src.height
+        if (w < 24 || h < 24) return false
+        val pts = arrayOf(
+            src.getPixel(1, 1),
+            src.getPixel(w - 2, 1),
+            src.getPixel(1, h - 2),
+            src.getPixel(w - 2, h - 2),
+            src.getPixel(w / 2, 1),
+            src.getPixel(w / 2, h - 2),
+            src.getPixel(1, h / 2),
+            src.getPixel(w - 2, h / 2)
+        )
+        val ref = pts[0]
+        val ra = (ref ushr 24) and 0xFF
+        if (ra < 40) return false
+        val rr = (ref ushr 16) and 0xFF
+        val rg = (ref ushr 8) and 0xFF
+        val rb = ref and 0xFF
+        var matches = 0
+        for (c in pts) {
+            val a = (c ushr 24) and 0xFF
+            val r = (c ushr 16) and 0xFF
+            val g = (c ushr 8) and 0xFF
+            val b = c and 0xFF
+            if (a >= 210 && kotlin.math.abs(r - rr) <= 28 && kotlin.math.abs(g - rg) <= 28 && kotlin.math.abs(b - rb) <= 28) {
+                matches++
+            }
+        }
+        return matches >= 7
+    }
+
+    /**
+     * Auto-crops empty/solid margins (like white sticker sheets) and optionally removes the solid
+     * outer background via edge-BFS flood fill + 1px anti-alias feathering, centering the subject
+     * cleanly into a strict 1:1 512x512 square so EVERY sticker is the EXACT SAME visual size!
+     */
+    internal fun autoCropAndCleanStickerBitmap(src: Bitmap, removeSolidBg: Boolean, autoTrim: Boolean): Bitmap {
+        if (!removeSolidBg && !autoTrim) return src
+        val w = src.width
+        val h = src.height
+        if (w < 24 || h < 24) return src
+        return try {
+            val n = w * h
+            val pixels = IntArray(n)
+            src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            val ref = pixels[0]
+            val refA = (ref ushr 24) and 0xFF
+            val hasAlphaBg = refA < 30
+            val solidBorder = !hasAlphaBg && hasUniformSolidBorder(src)
+            val refR = (ref ushr 16) and 0xFF
+            val refG = (ref ushr 8) and 0xFF
+            val refB = ref and 0xFF
+
+            val bg = BooleanArray(n)
+            if (hasAlphaBg || solidBorder) {
+                val queue = IntArray(n)
+                var head = 0
+                var tail = 0
+                fun isBgPix(c: Int): Boolean {
+                    val a = (c ushr 24) and 0xFF
+                    if (a < 28) return true
+                    if (!solidBorder) return false
+                    val r = (c ushr 16) and 0xFF
+                    val g = (c ushr 8) and 0xFF
+                    val b = c and 0xFF
+                    return kotlin.math.abs(r - refR) <= 34 && kotlin.math.abs(g - refG) <= 34 && kotlin.math.abs(b - refB) <= 34
+                }
+                for (x in 0 until w) {
+                    if (!bg[x] && isBgPix(pixels[x])) { bg[x] = true; queue[tail++] = x }
+                    val bot = (h - 1) * w + x
+                    if (!bg[bot] && isBgPix(pixels[bot])) { bg[bot] = true; queue[tail++] = bot }
+                }
+                for (y in 0 until h) {
+                    val l = y * w
+                    if (!bg[l] && isBgPix(pixels[l])) { bg[l] = true; queue[tail++] = l }
+                    val r = y * w + (w - 1)
+                    if (!bg[r] && isBgPix(pixels[r])) { bg[r] = true; queue[tail++] = r }
+                }
+                while (head < tail) {
+                    val idx = queue[head++]
+                    val cx = idx % w
+                    val cy = idx / w
+                    if (cx > 0) { val ni = idx - 1; if (!bg[ni] && isBgPix(pixels[ni])) { bg[ni] = true; queue[tail++] = ni } }
+                    if (cx + 1 < w) { val ni = idx + 1; if (!bg[ni] && isBgPix(pixels[ni])) { bg[ni] = true; queue[tail++] = ni } }
+                    if (cy > 0) { val ni = idx - w; if (!bg[ni] && isBgPix(pixels[ni])) { bg[ni] = true; queue[tail++] = ni } }
+                    if (cy + 1 < h) { val ni = idx + w; if (!bg[ni] && isBgPix(pixels[ni])) { bg[ni] = true; queue[tail++] = ni } }
+                }
+                if (removeSolidBg && solidBorder) {
+                    for (i in 0 until n) if (bg[i]) pixels[i] = 0
+                    // Smooth 1px anti-alias feather on outer silhouette edge
+                    for (y in 1 until h - 1) {
+                        val rowOff = y * w
+                        for (x in 1 until w - 1) {
+                            val i = rowOff + x
+                            if (!bg[i] && (bg[i - 1] || bg[i + 1] || bg[i - w] || bg[i + w])) {
+                                val c = pixels[i]
+                                val a = (c ushr 24) and 0xFF
+                                val r = (c ushr 16) and 0xFF
+                                val g = (c ushr 8) and 0xFF
+                                val b = c and 0xFF
+                                val dist = maxOf(kotlin.math.abs(r - refR), maxOf(kotlin.math.abs(g - refG), kotlin.math.abs(b - refB)))
+                                if (dist < 64) {
+                                    val na = ((a * dist) / 64).coerceIn(0, 255)
+                                    pixels[i] = (na shl 24) or (c and 0x00FFFFFF)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compute tight subject bounding box
+            var minX = w; var minY = h; var maxX = -1; var maxY = -1
+            if (autoTrim && (hasAlphaBg || solidBorder)) {
+                for (y in 0 until h) {
+                    val rowOff = y * w
+                    for (x in 0 until w) {
+                        val i = rowOff + x
+                        if (!bg[i] && ((pixels[i] ushr 24) and 0xFF) > 20) {
+                            if (x < minX) minX = x
+                            if (x > maxX) maxX = x
+                            if (y < minY) minY = y
+                            if (y > maxY) maxY = y
+                        }
+                    }
+                }
+            }
+            if (maxX <= minX || maxY <= minY) {
+                minX = 0; minY = 0; maxX = w - 1; maxY = h - 1
+            }
+
+            val cleaned = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            cleaned.setPixels(pixels, 0, w, 0, 0, w, h)
+
+            val cw = (maxX - minX + 1).coerceAtLeast(1)
+            val ch = (maxY - minY + 1).coerceAtLeast(1)
+            val outSide = 512
+            val outBmp = Bitmap.createBitmap(outSide, outSide, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(outBmp)
+            if (!removeSolidBg && solidBorder) {
+                canvas.drawColor(Color.rgb(refR, refG, refB))
+            }
+            val innerMax = outSide * 0.92f
+            val scale = minOf(innerMax / cw.toFloat(), innerMax / ch.toFloat())
+            val drawW = cw * scale
+            val drawH = ch * scale
+            val dstL = (outSide - drawW) / 2f
+            val dstT = (outSide - drawH) / 2f
+            canvas.drawBitmap(
+                cleaned,
+                android.graphics.Rect(minX, minY, maxX + 1, maxY + 1),
+                RectF(dstL, dstT, dstL + drawW, dstT + drawH),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            )
+            cleaned.recycle()
+            outBmp
+        } catch (_: Throwable) {
+            src
+        }
+    }
+
+    /**
+     * Locally trims a video to [startMs .. startMs + durMs] AND strips audio completely (100% silent!)
+     * using Android's native MediaExtractor + MediaMuxer (zero external binaries, <0.4s execution!).
+     */
+    internal fun trimVideoSilentToMp4(
+        ctx: Context,
+        srcFile: java.io.File,
+        startMs: Long,
+        durMs: Long,
+        outFile: java.io.File
+    ): Boolean {
+        val extractor = android.media.MediaExtractor()
+        var muxer: android.media.MediaMuxer? = null
+        return try {
+            extractor.setDataSource(srcFile.absolutePath)
+            var videoTrackIndex = -1
+            var videoFormat: android.media.MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/")) {
+                    videoTrackIndex = i
+                    videoFormat = fmt
+                    break
+                }
+            }
+            if (videoTrackIndex < 0 || videoFormat == null) return false
+            extractor.selectTrack(videoTrackIndex)
+
+            val startUs = (startMs.coerceAtLeast(0L)) * 1000L
+            val endUs = startUs + (durMs.coerceIn(1000L, 6500L)) * 1000L
+            extractor.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+
+            if (outFile.exists()) outFile.delete()
+            muxer = android.media.MediaMuxer(outFile.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            try {
+                val mmr = android.media.MediaMetadataRetriever()
+                mmr.setDataSource(srcFile.absolutePath)
+                val rot = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                mmr.release()
+                if (rot in setOf(0, 90, 180, 270)) muxer.setOrientationHint(rot)
+            } catch (_: Throwable) {}
+
+            val dstTrack = muxer.addTrack(videoFormat)
+            muxer.start()
+
+            val maxBuf = try { videoFormat.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE) } catch (_: Throwable) { 512 * 1024 }
+            val buf = java.nio.ByteBuffer.allocate(maxBuf.coerceIn(128 * 1024, 2 * 1024 * 1024))
+            val info = android.media.MediaCodec.BufferInfo()
+            var baseUs = -1L
+            var framesWritten = 0
+            while (true) {
+                info.offset = 0
+                info.size = extractor.readSampleData(buf, 0)
+                if (info.size < 0) break
+                val st = extractor.sampleTime
+                if (baseUs < 0L) baseUs = st
+                if (st > endUs && framesWritten >= 10) break
+                info.presentationTimeUs = (st - baseUs).coerceAtLeast(0L)
+                info.flags = if ((extractor.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else 0
+                muxer.writeSampleData(dstTrack, buf, info)
+                framesWritten++
+                extractor.advance()
+            }
+            muxer.stop()
+            muxer.release()
+            muxer = null
+            outFile.exists() && outFile.length() > 1024L && framesWritten >= 5
+        } catch (_: Throwable) {
+            try { muxer?.release() } catch (_: Throwable) {}
+            try { outFile.delete() } catch (_: Throwable) {}
+            false
+        } finally {
+            try { extractor.release() } catch (_: Throwable) {}
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openVideoStickerCreatorDialog(
+        activity: Activity,
+        sourceFileOrUri: Any,
+        defaultPackId: String = "",
+        onSavedAndMaybeSend: (java.io.File, Boolean) -> Unit
+    ) {
+        val app = activity.applicationContext
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+
+        // Step 1: Copy source video to temp cache file so VideoView + MediaExtractor work cleanly on all URIs
+        val progressDlg = Dialog(activity)
+        progressDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val loadCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(Color.parseColor("#FA121826")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
+            setPadding(dp(18), dp(16), dp(20), dp(16))
+            addView(ProgressBar(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(12) } })
+            addView(TextView(activity).apply { text = "Loading video..."; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD) })
+        }
+        progressDlg.setContentView(loadCard)
+        progressDlg.setCancelable(false)
+        progressDlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        progressDlg.show()
+
+        ioExec.execute {
+            val localSrc = java.io.File(getStickerCacheDir(app), "tmp_vsrc_${System.currentTimeMillis()}.mp4")
+            var totalDurMs = 5000L
+            var copiedOk = false
+            try {
+                when (sourceFileOrUri) {
+                    is java.io.File -> {
+                        if (sourceFileOrUri.length() <= CHAT_MEDIA_MAX_BYTES) {
+                            sourceFileOrUri.copyTo(localSrc, overwrite = true)
+                            copiedOk = localSrc.exists() && localSrc.length() > 1024L
+                        }
+                    }
+                    is Uri -> {
+                        app.contentResolver.openInputStream(sourceFileOrUri)?.use { ins ->
+                            java.io.BufferedOutputStream(java.io.FileOutputStream(localSrc), 64 * 1024).use { bos ->
+                                val buf = ByteArray(64 * 1024)
+                                var tot = 0L
+                                while (true) {
+                                    val r = ins.read(buf)
+                                    if (r <= 0) break
+                                    tot += r
+                                    if (tot > CHAT_MEDIA_MAX_BYTES) break
+                                    bos.write(buf, 0, r)
+                                }
+                                copiedOk = tot in 1024L..CHAT_MEDIA_MAX_BYTES
+                            }
+                        }
+                    }
+                }
+                if (copiedOk) {
+                    val mmr = android.media.MediaMetadataRetriever()
+                    mmr.setDataSource(localSrc.absolutePath)
+                    totalDurMs = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(1000L) ?: 5000L
+                    mmr.release()
+                }
+            } catch (_: Throwable) {}
+
+            mainHandler.post {
+                try { progressDlg.dismiss() } catch (_: Throwable) {}
+                if (!copiedOk || activity.isFinishing || activity.isDestroyed) {
+                    try { localSrc.delete() } catch (_: Throwable) {}
+                    Toast.makeText(activity, "Video must be under 50 MB and valid MP4/video", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+
+                var clipDurSec = minOf(5, ((totalDurMs / 1000L).toInt()).coerceIn(1, 6))
+                var clipStartMs = 0L
+                var sizeTier = "BALANCED" // ULTRA (~35KB) | BALANCED (~55KB) | CRISP (~85KB)
+                val allPacksInit = getAllStickerPacks(app)
+                var selectedPackId = defaultPackId.ifBlank { allPacksInit.firstOrNull()?.id ?: "pack_default" }
+                var isExporting = false
+
+                val vDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                val root = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(Color.parseColor("#FF080A10"))
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    setPadding(dp(14), dp(34), dp(14), dp(16))
+                }
+
+                // Top Header
+                val topR = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                }
+                topR.addView(FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#24FFFFFF")) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("close", Color.WHITE))
+                    })
+                    setOnClickListener { if (!isExporting) vDlg.dismiss() }
+                })
+                topR.addView(TextView(activity).apply {
+                    text = "Video → Animated Sticker"
+                    setTextColor(Color.WHITE); textSize = 16f; setTypeface(null, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                topR.addView(TextView(activity).apply {
+                    text = "Silent • Max 6s"
+                    setTextColor(Color.parseColor("#34D399")); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#2210B981")) }
+                    setPadding(dp(9), dp(4), dp(9), dp(4))
+                })
+                root.addView(topR)
+
+                // Square 1:1 Muted Looping Video Preview
+                val previewSize = (activity.resources.displayMetrics.widthPixels * 0.62f).toInt().coerceIn(dp(196), dp(264))
+                val previewBox = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(previewSize, previewSize).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4); bottomMargin = dp(10)
+                    }
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(20).toFloat(); setColor(Color.parseColor("#111622"))
+                        setStroke(dp(2), Color.parseColor("#5538BDF8"))
+                    }
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat()) }
+                    }
+                    clipToOutline = true
+                }
+                val videoPreview = VideoView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+                    setVideoPath(localSrc.absolutePath)
+                    setOnPreparedListener { mp ->
+                        try { mp.setVolume(0f, 0f); mp.isLooping = true } catch (_: Throwable) {}
+                        seekTo(clipStartMs.toInt())
+                        start()
+                    }
+                }
+                previewBox.addView(videoPreview)
+
+                val busyOverlay = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    visibility = View.GONE
+                    setBackgroundColor(Color.parseColor("#D8080B14"))
+                    setPadding(dp(16), dp(16), dp(16), dp(16))
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                }
+                busyOverlay.addView(ProgressBar(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { bottomMargin = dp(10) } })
+                val tvBusyMsg = TextView(activity).apply {
+                    text = "Trimming silent clip..."
+                    setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                }
+                busyOverlay.addView(tvBusyMsg)
+                previewBox.addView(busyOverlay)
+                root.addView(previewBox)
+
+                // Loop watcher so preview strictly loops [clipStartMs .. clipStartMs + clipDurSec*1000]
+                val loopTask = object : Runnable {
+                    override fun run() {
+                        if (!vDlg.isShowing) return
+                        try {
+                            val endMs = (clipStartMs + clipDurSec * 1000L).coerceAtMost(totalDurMs)
+                            if (videoPreview.isPlaying && videoPreview.currentPosition >= endMs - 80) {
+                                videoPreview.seekTo(clipStartMs.toInt())
+                            }
+                        } catch (_: Throwable) {}
+                        mainHandler.postDelayed(this, 120L)
+                    }
+                }
+                mainHandler.postDelayed(loopTask, 200L)
+
+                val tvClipWindow = TextView(activity).apply {
+                    setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    setPadding(0, 0, 0, dp(4))
+                }
+                fun updateClipLabel() {
+                    val maxStart = (totalDurMs - clipDurSec * 1000L).coerceAtLeast(0L)
+                    clipStartMs = clipStartMs.coerceIn(0L, maxStart)
+                    val sSec = clipStartMs / 1000.0
+                    val eSec = minOf(totalDurMs, clipStartMs + clipDurSec * 1000L) / 1000.0
+                    tvClipWindow.text = String.format(Locale.ENGLISH, "Clip: %.1fs – %.1fs  (%ds • Audio Removed)", sSec, eSec, clipDurSec)
+                }
+                root.addView(tvClipWindow)
+
+                val seekStart = android.widget.SeekBar(activity).apply {
+                    max = 1000
+                    progress = 0
+                    visibility = if (totalDurMs > 3200L) View.VISIBLE else View.GONE
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                    setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                            val maxStart = (totalDurMs - clipDurSec * 1000L).coerceAtLeast(0L)
+                            clipStartMs = (maxStart * p) / 1000L
+                            updateClipLabel()
+                            if (fromUser) try { videoPreview.seekTo(clipStartMs.toInt()) } catch (_: Throwable) {}
+                        }
+                        override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+                    })
+                }
+                updateClipLabel()
+                root.addView(seekStart)
+
+                // Duration Chips (3s / 4s / 5s / 6s) + Target Size Chips (~35KB / ~55KB / ~85KB)
+                val durRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                }
+                val durBtns = LinkedHashMap<Int, TextView>()
+                fun styleDurBtns() {
+                    for ((sec, tv) in durBtns) {
+                        val sel = sec == clipDurSec
+                        tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                        tv.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1E2638")) }
+                    }
+                }
+                for (sec in listOf(3, 4, 5, 6)) {
+                    val tv = TextView(activity).apply {
+                        text = "${sec}s"; textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(12), dp(6), dp(12), dp(6))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                        setOnClickListener {
+                            clipDurSec = sec
+                            styleDurBtns()
+                            updateClipLabel()
+                            try { videoPreview.seekTo(clipStartMs.toInt()) } catch (_: Throwable) {}
+                        }
+                    }
+                    durBtns[sec] = tv; durRow.addView(tv)
+                }
+                styleDurBtns()
+                root.addView(durRow)
+
+                val szRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) }
+                }
+                val szBtns = LinkedHashMap<String, TextView>()
+                fun styleSzBtns() {
+                    for ((k, tv) in szBtns) {
+                        val sel = k == sizeTier
+                        tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                        tv.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(if (sel) Color.parseColor("#10B981") else Color.parseColor("#1E2638")) }
+                    }
+                }
+                for ((k, lbl) in listOf("ULTRA" to "Lite ~35 KB", "BALANCED" to "Smart ~55 KB", "CRISP" to "HD ~85 KB")) {
+                    val tv = TextView(activity).apply {
+                        text = lbl; textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(11), dp(6), dp(11), dp(6))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                        setOnClickListener { sizeTier = k; styleSzBtns() }
+                    }
+                    szBtns[k] = tv; szRow.addView(tv)
+                }
+                styleSzBtns()
+                root.addView(szRow)
+
+                // Emoji Tag + Quick Emojis
+                val etEmojiTag = EditText(activity).apply {
+                    hint = "Optional emoji tag (😂 🔥 ❤️)"
+                    setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 13.5f; setSingleLine(true)
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#161D2E")); setStroke(dp(1), Color.parseColor("#4438BDF8")) }
+                    setPadding(dp(12), dp(9), dp(12), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                }
+                root.addView(etEmojiTag)
+
+                val packStripRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                fun rebuildPackPills() {
+                    packStripRow.removeAllViews()
+                    packStripRow.addView(TextView(activity).apply {
+                        text = "+ New Pack"; setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#10B981")) }
+                        setPadding(dp(11), dp(7), dp(11), dp(7))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                        setOnClickListener {
+                            openCreateStickerPackDialog(activity, lightMode = false) { created ->
+                                selectedPackId = created.id
+                                rebuildPackPills()
+                            }
+                        }
+                    })
+                    for (p in getAllStickerPacks(app)) {
+                        val sel = p.id == selectedPackId
+                        packStripRow.addView(TextView(activity).apply {
+                            text = "${p.name} (${p.items.size})"; setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                            textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(12).toFloat()
+                                setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1B2336"))
+                                if (sel) setStroke(dp(1), Color.parseColor("#93C5FD"))
+                            }
+                            setPadding(dp(11), dp(7), dp(11), dp(7))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                            setOnClickListener { selectedPackId = p.id; rebuildPackPills() }
+                        })
+                    }
+                }
+                rebuildPackPills()
+                root.addView(HorizontalScrollView(activity).apply {
+                    isHorizontalScrollBarEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                    addView(packStripRow)
+                })
+
+                root.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
+
+                fun exportAnimatedVideoSticker(sendNow: Boolean) {
+                    if (isExporting) return
+                    isExporting = true
+                    busyOverlay.visibility = View.VISIBLE
+                    tvBusyMsg.text = "1/3 Trimming silent ${clipDurSec}s clip..."
+                    val chosenEmoji = etEmojiTag.text.toString().trim()
+                    val useWebp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    val outExt = if (useWebp) "webp" else "gif"
+
+                    mediaUploadExec.execute {
+                        val trimmedMp4 = java.io.File(getStickerCacheDir(app), "tmp_vtrim_${System.currentTimeMillis()}.mp4")
+                        val outAnimFile = java.io.File(getStickerCacheDir(app), "tmp_astk_${System.currentTimeMillis()}.$outExt")
+                        var tempVideoPubId = ""
+                        try {
+                            // 1. Locally trim silent clip (strips audio 100%)
+                            val trimmedOk = trimVideoSilentToMp4(app, localSrc, clipStartMs, clipDurSec * 1000L, trimmedMp4)
+                            val uploadClip = if (trimmedOk) trimmedMp4 else localSrc
+                            val startOffsetSec = if (trimmedOk) 0.0 else (clipStartMs / 1000.0)
+
+                            mainHandler.post { tvBusyMsg.text = "2/3 Converting to lightweight animated sticker..." }
+                            val upVid = uploadFileToCloudinaryStreaming(uploadClip, "video", "video/mp4") { pct ->
+                                mainHandler.post { tvBusyMsg.text = "2/3 Encoding animated sticker ($pct%)..." }
+                            } ?: throw RuntimeException("Video upload failed")
+                            tempVideoPubId = upVid.second
+
+                            // 2. Fetch ultra-lightweight 1:1 silent Animated WebP (or lossy GIF on Android 8) with auto size cap!
+                            data class AnimPreset(val w: Int, val fps: Int, val q: Int, val maxBytes: Long)
+                            val ladder = when (sizeTier) {
+                                "ULTRA" -> listOf(
+                                    AnimPreset(152, 7, 32, 46L * 1024L),
+                                    AnimPreset(128, 6, 24, 52L * 1024L)
+                                )
+                                "CRISP" -> listOf(
+                                    AnimPreset(224, 10, 54, 105L * 1024L),
+                                    AnimPreset(184, 9, 40, 110L * 1024L)
+                                )
+                                else -> listOf(
+                                    AnimPreset(180, 9, 40, 64L * 1024L),
+                                    AnimPreset(148, 7, 28, 66L * 1024L),
+                                    AnimPreset(128, 6, 22, 68L * 1024L)
+                                )
+                            }
+
+                            var downloadedOk = false
+                            for ((idxP, preset) in ladder.withIndex()) {
+                                val soStr = String.format(Locale.ENGLISH, "%.1f", startOffsetSec)
+                                val transform = if (useWebp) {
+                                    "so_$soStr,du_$clipDurSec,c_fill,g_auto,w_${preset.w},h_${preset.w},fps_${preset.fps},q_${preset.q},ac_none,e_loop,fl_awebp"
+                                } else {
+                                    "so_$soStr,du_$clipDurSec,c_fill,g_auto,w_${preset.w},h_${preset.w},fps_${preset.fps},q_${preset.q},ac_none,fl_lossy"
+                                }
+                                val animUrl = "https://res.cloudinary.com/$CLOUDINARY_CLOUD_NAME/video/upload/$transform/$tempVideoPubId.$outExt"
+                                var conn: HttpURLConnection? = null
+                                try {
+                                    conn = (URL(animUrl).openConnection() as HttpURLConnection).apply {
+                                        connectTimeout = 20_000; readTimeout = 45_000; instanceFollowRedirects = true
+                                    }
+                                    if (conn.responseCode in 200..299) {
+                                        conn.inputStream.use { ins -> java.io.FileOutputStream(outAnimFile).use { ins.copyTo(it) } }
+                                        if (outAnimFile.exists() && outAnimFile.length() > 800L) {
+                                            downloadedOk = true
+                                            if (outAnimFile.length() <= preset.maxBytes || idxP == ladder.lastIndex) {
+                                                break
+                                            }
+                                            mainHandler.post { tvBusyMsg.text = "2/3 Compressing under 60 KB..." }
+                                        }
+                                    }
+                                } finally {
+                                    try { conn?.disconnect() } catch (_: Throwable) {}
+                                }
+                            }
+                            if (!downloadedOk || !outAnimFile.exists() || outAnimFile.length() <= 800L) {
+                                throw RuntimeException("Animated conversion failed")
+                            }
+
+                            // 3. Upload tiny final ~45-60KB animated sticker to /image/upload for permanent 0ms cloud URL & auto-delete raw video!
+                            mainHandler.post { tvBusyMsg.text = "3/3 Saving (${formatMediaSizeShort(outAnimFile.length())}) to pack & cloud..." }
+                            if (tempVideoPubId.isNotBlank()) {
+                                scheduleMediaAutoDeleteAfter10Min(app, tempVideoPubId, "video")
+                            }
+                            val finalMime = if (useWebp) "image/webp" else "image/gif"
+                            val finalCloudUrl = try {
+                                uploadFileToCloudinaryStreaming(outAnimFile, "image", finalMime) {}?.first.orEmpty()
+                            } catch (_: Throwable) { "" }
+
+                            val added = addStickerFileToPack(app, selectedPackId, outAnimFile, emojiTag = chosenEmoji, cloudUrl = finalCloudUrl)
+                            val finalFile = added?.filePath?.let { java.io.File(it) } ?: outAnimFile
+                            val finalKb = formatMediaSizeShort(finalFile.length())
+                            try { if (outAnimFile.absolutePath != finalFile.absolutePath) outAnimFile.delete() } catch (_: Throwable) {}
+
+                            mainHandler.post {
+                                isExporting = false
+                                try { vDlg.dismiss() } catch (_: Throwable) {}
+                                Toast.makeText(activity, "Animated sticker ready ($finalKb • Silent)!", Toast.LENGTH_SHORT).show()
+                                onSavedAndMaybeSend(finalFile, sendNow)
+                            }
+                        } catch (e: Throwable) {
+                            mainHandler.post {
+                                isExporting = false
+                                busyOverlay.visibility = View.GONE
+                                Toast.makeText(activity, "Video sticker failed: ${e.message ?: "Check internet"}", Toast.LENGTH_LONG).show()
+                            }
+                        } finally {
+                            try { trimmedMp4.delete() } catch (_: Throwable) {}
+                        }
+                    }
+                }
+
+                val actRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                actRow.addView(TextView(activity).apply {
+                    text = "Save to Pack"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#1E293B")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
+                    setPadding(dp(12), dp(13), dp(12), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(9) }
+                    setOnClickListener { exportAnimatedVideoSticker(false) }
+                })
+                actRow.addView(TextView(activity).apply {
+                    text = "Save & Send"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))).apply {
+                        cornerRadius = dp(16).toFloat()
+                    }
+                    setPadding(dp(12), dp(13), dp(12), dp(13))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f)
+                    setOnClickListener { exportAnimatedVideoSticker(true) }
+                })
+                root.addView(actRow)
+
+                vDlg.setOnDismissListener {
+                    mainHandler.removeCallbacks(loopTask)
+                    try { videoPreview.stopPlayback() } catch (_: Throwable) {}
+                    ioExec.execute { try { localSrc.delete() } catch (_: Throwable) {} }
+                }
+                vDlg.setContentView(root)
+                vDlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+                vDlg.show()
+            }
+        }
+    }
+
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     internal fun openStickerCreatorDialog(
         activity: Activity,
@@ -8233,6 +9311,16 @@ internal object NovaChatEngine {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
 
+        val isVideoInput = when (sourceFileOrUri) {
+            is java.io.File -> sourceFileOrUri.name.lowercase(Locale.ENGLISH).let { it.endsWith(".mp4") || it.endsWith(".mkv") || it.endsWith(".mov") || it.endsWith(".webm") || it.endsWith(".3gp") }
+            is Uri -> (app.contentResolver.getType(sourceFileOrUri)?.startsWith("video/", true) == true) ||
+                queryUriMeta(app, sourceFileOrUri).first.lowercase(Locale.ENGLISH).let { it.endsWith(".mp4") || it.endsWith(".mkv") || it.endsWith(".mov") || it.endsWith(".webm") || it.endsWith(".3gp") }
+            else -> false
+        }
+        if (isVideoInput) {
+            openVideoStickerCreatorDialog(activity, sourceFileOrUri, defaultPackId, onSavedAndMaybeSend)
+            return
+        }
         val isGifInput = when (sourceFileOrUri) {
             is java.io.File -> sourceFileOrUri.name.endsWith(".gif", true)
             is Uri -> (app.contentResolver.getType(sourceFileOrUri)?.contains("gif", true) == true) ||
@@ -8297,12 +9385,30 @@ internal object NovaChatEngine {
             return
         }
 
-        var cropShape = "SQUIRCLE"
-        var whiteBorder = true
+        val detectedSolidBg = hasUniformSolidBorder(srcBmp)
+        var autoTrimBg = detectedSolidBg
+        var removeSolidBg = detectedSolidBg
+        var workingSrcBmp: Bitmap = if (detectedSolidBg) autoCropAndCleanStickerBitmap(srcBmp, removeSolidBg = true, autoTrim = true) else srcBmp
+        fun rebuildWorkingSrc() {
+            val prev = workingSrcBmp
+            workingSrcBmp = if (autoTrimBg || removeSolidBg) {
+                autoCropAndCleanStickerBitmap(srcBmp, removeSolidBg = removeSolidBg, autoTrim = autoTrimBg)
+            } else srcBmp
+            if (prev !== srcBmp && prev !== workingSrcBmp) {
+                try { prev.recycle() } catch (_: Throwable) {}
+            }
+        }
+        var cropShape = "SQUARE"
+        var whiteBorder = false
         var stickerText = ""
         var userScale = 1f
         var userPanX = 0f
         var userPanY = 0f
+        var textX = 256f
+        var textY = 442f
+        var textScale = 1.0f
+        var isDraggingText = false
+        val textBounds512 = RectF()
         val allPacksInit = getAllStickerPacks(app)
         var selectedPackId = defaultPackId.ifBlank { allPacksInit.firstOrNull()?.id ?: "pack_default" }
 
@@ -8333,18 +9439,20 @@ internal object NovaChatEngine {
             setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        topR.addView(TextView(activity).apply {
+        val tvEditorHintPill = TextView(activity).apply {
             text = "Pinch & Drag"
             setTextColor(Color.parseColor("#93C5FD")); textSize = 11f; setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#243B82F6")) }
             setPadding(dp(9), dp(4), dp(9), dp(4))
-        })
+        }
+        topR.addView(tvEditorHintPill)
         root.addView(topR)
 
-        fun renderStickerBitmap512(previewW: Int = 512): Bitmap {
+        fun renderStickerBitmap512(previewW: Int = 512, showDragGuide: Boolean = false): Bitmap {
             val out = Bitmap.createBitmap(previewW, previewW, Bitmap.Config.ARGB_8888)
             val c = Canvas(out)
-            val pad = if (whiteBorder) previewW * 0.045f else previewW * 0.015f
+            // Uniform 2% pad whether border is ON or OFF -> EVERY sticker stays the EXACT SAME visual size!
+            val pad = previewW * 0.02f
             val rect = RectF(pad, pad, previewW - pad, previewW - pad)
             val clipPath = Path().apply {
                 when (cropShape) {
@@ -8355,15 +9463,20 @@ internal object NovaChatEngine {
             }
             c.save()
             c.clipPath(clipPath)
-            val baseScale = maxOf(rect.width() / srcBmp.width.toFloat(), rect.height() / srcBmp.height.toFloat())
+            val activeBmp = workingSrcBmp
+            val baseScale = if (autoTrimBg || removeSolidBg) {
+                minOf(rect.width() / activeBmp.width.toFloat(), rect.height() / activeBmp.height.toFloat())
+            } else {
+                maxOf(rect.width() / activeBmp.width.toFloat(), rect.height() / activeBmp.height.toFloat())
+            }
             val effScale = baseScale * userScale
-            val drawW = srcBmp.width * effScale
-            val drawH = srcBmp.height * effScale
+            val drawW = activeBmp.width * effScale
+            val drawH = activeBmp.height * effScale
             val panScaleFactor = previewW / 512f
             val cx = previewW / 2f + userPanX * panScaleFactor
             val cy = previewW / 2f + userPanY * panScaleFactor
             val dstR = RectF(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f)
-            c.drawBitmap(srcBmp, null, dstR, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            c.drawBitmap(activeBmp, null, dstR, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
             c.restore()
 
             if (whiteBorder) {
@@ -8375,18 +9488,47 @@ internal object NovaChatEngine {
                 }
                 c.drawPath(clipPath, rimP)
             }
-            if (stickerText.isNotBlank()) {
-                val tSize = previewW * 0.115f
+            val cleanTxt = stickerText.trim().take(28)
+            if (cleanTxt.isNotEmpty()) {
+                var tSize = previewW * 0.115f * textScale
                 val tFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.WHITE; textSize = tSize; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
                 }
+                val measured = tFill.measureText(cleanTxt)
+                val maxAllowedW = previewW * 0.90f
+                if (measured > maxAllowedW && measured > 1f) {
+                    tSize *= (maxAllowedW / measured)
+                    tFill.textSize = tSize
+                }
                 val tStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE; strokeWidth = previewW * 0.024f; strokeJoin = Paint.Join.ROUND
+                    style = Paint.Style.STROKE; strokeWidth = (tSize * 0.21f).coerceAtLeast(4f); strokeJoin = Paint.Join.ROUND
                     color = Color.parseColor("#EE0B0E17"); textSize = tSize; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
                 }
-                val ty = previewW - pad - previewW * 0.07f
-                c.drawText(stickerText.take(18), previewW / 2f, ty, tStroke)
-                c.drawText(stickerText.take(18), previewW / 2f, ty, tFill)
+                val tx = textX * panScaleFactor
+                val ty = textY * panScaleFactor
+                val tw = tFill.measureText(cleanTxt)
+                val fm = tFill.fontMetrics
+                if (previewW == 512) {
+                    val touchPad = 36f
+                    textBounds512.set(
+                        tx - tw / 2f - touchPad,
+                        ty + fm.ascent - touchPad,
+                        tx + tw / 2f + touchPad,
+                        ty + fm.descent + touchPad
+                    )
+                }
+                if (showDragGuide) {
+                    val guideRect = RectF(tx - tw / 2f - 16f, ty + fm.ascent - 10f, tx + tw / 2f + 16f, ty + fm.descent + 10f)
+                    val guideP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.parseColor("#CC38BDF8")
+                        pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f, 8f), 0f)
+                    }
+                    c.drawRoundRect(guideRect, 14f, 14f, guideP)
+                }
+                c.drawText(cleanTxt, tx, ty, tStroke)
+                c.drawText(cleanTxt, tx, ty, tFill)
+            } else if (previewW == 512) {
+                textBounds512.setEmpty()
             }
             return out
         }
@@ -8411,7 +9553,7 @@ internal object NovaChatEngine {
 
         var lastPreviewBmp: Bitmap? = null
         fun refreshPreview() {
-            val next = renderStickerBitmap512(512)
+            val next = renderStickerBitmap512(512, showDragGuide = isDraggingText)
             ivPreview.setImageBitmap(next)
             if (lastPreviewBmp != null && lastPreviewBmp !== next) {
                 try { lastPreviewBmp?.recycle() } catch (_: Throwable) {}
@@ -8421,22 +9563,48 @@ internal object NovaChatEngine {
 
         val scaleDet = android.view.ScaleGestureDetector(activity, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
-                userScale = (userScale * detector.scaleFactor).coerceIn(0.6f, 4.0f)
+                if (isDraggingText) {
+                    textScale = (textScale * detector.scaleFactor).coerceIn(0.55f, 2.2f)
+                } else {
+                    userScale = (userScale * detector.scaleFactor).coerceIn(0.6f, 4.0f)
+                }
                 refreshPreview()
                 return true
             }
         })
         var pLastX = 0f; var pLastY = 0f
-        previewBox.setOnTouchListener { _, ev ->
+        previewBox.setOnTouchListener { v, ev ->
             scaleDet.onTouchEvent(ev)
+            val factor = 512f / previewSize.toFloat().coerceAtLeast(1f)
             when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { pLastX = ev.rawX; pLastY = ev.rawY }
+                MotionEvent.ACTION_DOWN -> {
+                    pLastX = ev.rawX; pLastY = ev.rawY
+                    val ptX = ev.x * factor
+                    val ptY = ev.y * factor
+                    isDraggingText = stickerText.isNotBlank() && !textBounds512.isEmpty && textBounds512.contains(ptX, ptY)
+                    if (isDraggingText) {
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        refreshPreview()
+                    }
+                }
                 MotionEvent.ACTION_MOVE -> {
                     if (!scaleDet.isInProgress) {
-                        val factor = 512f / previewSize.toFloat().coerceAtLeast(1f)
-                        userPanX = (userPanX + (ev.rawX - pLastX) * factor).coerceIn(-380f, 380f)
-                        userPanY = (userPanY + (ev.rawY - pLastY) * factor).coerceIn(-380f, 380f)
+                        val dx = (ev.rawX - pLastX) * factor
+                        val dy = (ev.rawY - pLastY) * factor
                         pLastX = ev.rawX; pLastY = ev.rawY
+                        if (isDraggingText) {
+                            textX = (textX + dx).coerceIn(48f, 464f)
+                            textY = (textY + dy).coerceIn(64f, 488f)
+                        } else {
+                            userPanX = (userPanX + dx).coerceIn(-380f, 380f)
+                            userPanY = (userPanY + dy).coerceIn(-380f, 380f)
+                        }
+                        refreshPreview()
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (isDraggingText) {
+                        isDraggingText = false
                         refreshPreview()
                     }
                 }
@@ -8459,7 +9627,7 @@ internal object NovaChatEngine {
                 }
             }
         }
-        for ((k, lbl) in listOf("SQUIRCLE" to "Squircle", "CIRCLE" to "Circle", "SQUARE" to "Square")) {
+        for ((k, lbl) in listOf("SQUARE" to "Square", "SQUIRCLE" to "Squircle", "CIRCLE" to "Circle")) {
             val tv = TextView(activity).apply {
                 text = lbl; textSize = 11.6f; setTypeface(null, Typeface.BOLD)
                 setPadding(dp(12), dp(7), dp(12), dp(7))
@@ -8469,8 +9637,8 @@ internal object NovaChatEngine {
             shapeBtns[k] = tv; ctrlRow.addView(tv)
         }
         val btnBorderToggle = TextView(activity).apply {
-            text = "Border: ON"; setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#10B981")) }
+            text = "Border: OFF"; setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#1E2638")) }
             setPadding(dp(12), dp(7), dp(12), dp(7))
             setOnClickListener {
                 whiteBorder = !whiteBorder
@@ -8479,9 +9647,32 @@ internal object NovaChatEngine {
                 refreshPreview()
             }
         }
+        val btnBgToggle = TextView(activity).apply {
+            text = if (removeSolidBg) "BG: Clear" else "BG: Keep"
+            setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(13).toFloat()
+                setColor(Color.parseColor(if (removeSolidBg) "#10B981" else "#1E2638"))
+            }
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                removeSolidBg = !removeSolidBg
+                autoTrimBg = removeSolidBg || detectedSolidBg
+                text = if (removeSolidBg) "BG: Clear" else "BG: Keep"
+                (background as GradientDrawable).setColor(Color.parseColor(if (removeSolidBg) "#10B981" else "#1E2638"))
+                rebuildWorkingSrc()
+                refreshPreview()
+            }
+        }
+        ctrlRow.addView(btnBgToggle)
         ctrlRow.addView(btnBorderToggle)
         styleShapeBtns()
-        root.addView(ctrlRow)
+        root.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            addView(ctrlRow.apply { layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) })
+        })
 
         // Caption + Emoji Tag Row
         val inputRow = LinearLayout(activity).apply {
@@ -8496,7 +9687,11 @@ internal object NovaChatEngine {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { marginEnd = dp(7) }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) { stickerText = s?.toString().orEmpty(); refreshPreview() }
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                    stickerText = s?.toString().orEmpty()
+                    tvEditorHintPill.text = if (stickerText.isNotBlank()) "Drag Text / Photo" else "Pinch & Drag"
+                    refreshPreview()
+                }
                 override fun afterTextChanged(s: Editable?) {}
             })
         }
@@ -8578,16 +9773,26 @@ internal object NovaChatEngine {
         root.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
 
         fun exportAndClose(sendNow: Boolean) {
-            val finalBmp = renderStickerBitmap512(512)
+            var finalBmp = renderStickerBitmap512(512)
             val tmpFile = java.io.File(getStickerCacheDir(app), "tmp_stk_${System.currentTimeMillis()}_${(100..999).random()}.webp")
             try {
-                java.io.FileOutputStream(tmpFile).use { fos ->
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        finalBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 84, fos)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        finalBmp.compress(Bitmap.CompressFormat.WEBP, 84, fos)
+                fun writeWebp(bmp: Bitmap, quality: Int) {
+                    java.io.FileOutputStream(tmpFile).use { fos ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            bmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality, fos)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            bmp.compress(Bitmap.CompressFormat.WEBP, quality, fos)
+                        }
                     }
+                }
+                writeWebp(finalBmp, 82)
+                if (tmpFile.length() > 60L * 1024L) writeWebp(finalBmp, 68)
+                if (tmpFile.length() > 60L * 1024L) {
+                    val bmp384 = renderStickerBitmap512(384)
+                    finalBmp.recycle()
+                    finalBmp = bmp384
+                    writeWebp(finalBmp, 64)
                 }
                 finalBmp.recycle()
                 val addedItem = addStickerFileToPack(app, selectedPackId, tmpFile, emojiTag = etEmojiTag.text.toString().trim())
@@ -8623,6 +9828,7 @@ internal object NovaChatEngine {
 
         refreshPreview()
         sDlg.setOnDismissListener {
+            try { if (workingSrcBmp !== srcBmp) workingSrcBmp.recycle() } catch (_: Throwable) {}
             try { srcBmp.recycle() } catch (_: Throwable) {}
             try { lastPreviewBmp?.recycle() } catch (_: Throwable) {}
         }

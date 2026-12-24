@@ -215,7 +215,7 @@ object NovaFriendZone {
     fun handleIncomingPushFromBackground(ctx: Context, data: JSONObject): Boolean = NovaChatEngine.handleIncomingPushFromBackground(ctx, data)
     fun openChatByUidWhenReady(activity: Activity, friendUid: String, fallbackName: String = "", onPlaySong: (NovaTrack) -> Unit = { NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, it) }) = NovaChatEngine.openChatByUidWhenReady(activity, friendUid, fallbackName, onPlaySong)
     fun attachIncomingChatBridgeOnly(ctx: Context) = NovaChatEngine.attachIncomingChatBridgeOnly(ctx)
-    fun sendDirectMessageToFriend(ctx: Context, friend: FriendProfile, text: String, song: NovaTrack? = null, replyToId: String = "", replyToSender: String = "", replyToPreview: String = "", replyIsQuote: Boolean = false, roomInviteCode: String = "", roomInviteName: String = "", skipOpenChatNotify: Boolean = false): DirectChatMessage = NovaChatEngine.sendDirectMessageToFriend(ctx, friend, text, song, replyToId, replyToSender, replyToPreview, replyIsQuote, roomInviteCode, roomInviteName, skipOpenChatNotify)
+    fun sendDirectMessageToFriend(ctx: Context, friend: FriendProfile, text: String, song: NovaTrack? = null, replyToId: String = "", replyToSender: String = "", replyToPreview: String = "", replyIsQuote: Boolean = false, roomInviteCode: String = "", roomInviteName: String = "", skipOpenChatNotify: Boolean = false, useMarkdown: Boolean = false): DirectChatMessage = NovaChatEngine.sendDirectMessageToFriend(ctx, friend, text, song, replyToId, replyToSender, replyToPreview, replyIsQuote, roomInviteCode, roomInviteName, skipOpenChatNotify, false, useMarkdown)
     fun isChatSoundEnabled(ctx: Context): Boolean = NovaChatEngine.isChatSoundEnabled(ctx)
     fun setChatSoundEnabled(ctx: Context, enabled: Boolean) = NovaChatEngine.setChatSoundEnabled(ctx, enabled)
     fun isFriendChatMuted(ctx: Context, friendUid: String): Boolean = NovaChatEngine.isFriendChatMuted(ctx, friendUid)
@@ -432,7 +432,8 @@ object NovaFriendZone {
         val voiceDurationMs: Long = 0L,
         val voiceWaveform: String = "",
         val isViewOnce: Boolean = false,
-        val viewOnceOpenedAtMs: Long = 0L
+        val viewOnceOpenedAtMs: Long = 0L,
+        val useMarkdown: Boolean = false
     )
 
     // ================= INSTANT 0ms LOCAL FRIEND & CHAT LIST CACHE =================

@@ -980,6 +980,7 @@ internal object NovaChatEngine {
             if (mType == "VIDEO") "View Once Video" else "View Once Photo"
         } else text.ifBlank {
             when {
+                mType == "GIF" -> "GIF"
                 mType == "STICKER" -> "Sticker"
                 mType == "STICKER_PACK" -> "Sticker Pack • ${mFileName.ifBlank { "Pack" }}"
                 mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
@@ -1224,6 +1225,7 @@ internal object NovaChatEngine {
                             if (mType == "VIDEO") "View Once Video" else "View Once Photo"
                         } else txt.ifBlank {
                             when {
+                                mType == "GIF" -> "GIF"
                                 mType == "STICKER" -> "Sticker"
                                 mType == "STICKER_PACK" -> "Sticker Pack • ${mFileName.ifBlank { "Pack" }}"
                                 mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
@@ -1426,6 +1428,7 @@ internal object NovaChatEngine {
         hydrateFriendsFromLocalCache(app)
         prewarmTopVipEmojisAsync(app)
         ensureTgsPackExtractedAsync(app)
+        attachGifApiConfigSync(app)
         attachEphemeralChatBridgeListener(app)
     }
 
@@ -5676,6 +5679,8 @@ internal object NovaChatEngine {
                                 pushEphemeralBridgePacket(target.uid, newId, payload) { ok, _ ->
                                     if (ok) {
                                         val pLbl = when (cloned.mediaType) {
+                                            "GIF" -> "Forwarded a GIF"
+                                            "STICKER" -> "Forwarded a sticker"
                                             "VOICE" -> "Forwarded a voice message"
                                             "IMAGE" -> cloned.text.ifBlank { "Forwarded a photo" }
                                             "VIDEO" -> cloned.text.ifBlank { "Forwarded a video" }
@@ -8624,6 +8629,741 @@ internal object NovaChatEngine {
         sDlg.setContentView(root)
         sDlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         sDlg.show()
+    }
+
+    // ================= PART 4: UNIVERSAL FREE + REMOTE-EDITABLE GIF ENGINE (GIPHY / TENOR / KLIPY / CUSTOM) =================
+
+    internal data class GifItem(
+        val id: String,
+        val previewUrl: String,
+        val fullUrl: String,
+        val width: Int = 320,
+        val height: Int = 240,
+        val title: String = ""
+    )
+
+    internal data class GifApiConfig(
+        val provider: String = "AUTO", // AUTO | GIPHY | TENOR_V2 | TENOR_V1 | KLIPY | CUSTOM
+        val apiKey: String = "",
+        val trendingUrl: String = "",
+        val searchUrl: String = "",
+        val enabled: Boolean = true
+    )
+
+    private const val DEFAULT_TENOR_V1_KEY = "LIVDSRZULELA"
+    private const val DEFAULT_GIPHY_FALLBACK_KEY = "Gc7131jiJuvI7IdN0HZ1D7nh0ow5BU6g"
+    @Volatile private var cachedGifConfig: GifApiConfig? = null
+    @Volatile private var gifConfigSyncAttached = false
+    private val gifQueryCache = ConcurrentHashMap<String, Pair<Long, List<GifItem>>>()
+    private val gifExec = Executors.newFixedThreadPool(2)
+
+    private fun gifPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences("nova_gif_engine_v1", Context.MODE_PRIVATE)
+
+    internal fun getActiveGifApiConfig(ctx: Context): GifApiConfig {
+        cachedGifConfig?.let { return it }
+        val sp = gifPrefs(ctx)
+        val cfg = GifApiConfig(
+            provider = sp.getString("provider", "AUTO").orEmpty().trim().uppercase(Locale.ENGLISH).ifBlank { "AUTO" },
+            apiKey = sp.getString("apiKey", "").orEmpty().trim(),
+            trendingUrl = sp.getString("trendingUrl", "").orEmpty().trim(),
+            searchUrl = sp.getString("searchUrl", "").orEmpty().trim(),
+            enabled = sp.getBoolean("enabled", true)
+        )
+        cachedGifConfig = cfg
+        return cfg
+    }
+
+    private fun saveGifApiConfigLocal(ctx: Context, cfg: GifApiConfig) {
+        cachedGifConfig = cfg
+        gifQueryCache.clear()
+        try {
+            gifPrefs(ctx).edit()
+                .putString("provider", cfg.provider.uppercase(Locale.ENGLISH).ifBlank { "AUTO" })
+                .putString("apiKey", cfg.apiKey.trim())
+                .putString("trendingUrl", cfg.trendingUrl.trim())
+                .putString("searchUrl", cfg.searchUrl.trim())
+                .putBoolean("enabled", cfg.enabled)
+                .apply()
+        } catch (_: Throwable) {}
+    }
+
+    internal fun attachGifApiConfigSync(ctx: Context) {
+        if (gifConfigSyncAttached) return
+        gifConfigSyncAttached = true
+        val app = ctx.applicationContext
+        try {
+            FirebaseDatabase.getInstance()
+                .getReference("app_config")
+                .child("gif_api_config")
+                .addValueEventListener(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        if (!snapshot.exists()) return
+                        val prov = snapshot.child("provider").getValue(String::class.java)?.trim()?.uppercase(Locale.ENGLISH).orEmpty().ifBlank { "AUTO" }
+                        val key = snapshot.child("apiKey").getValue(String::class.java)?.trim().orEmpty()
+                        val tUrl = snapshot.child("trendingUrl").getValue(String::class.java)?.trim().orEmpty()
+                        val sUrl = snapshot.child("searchUrl").getValue(String::class.java)?.trim().orEmpty()
+                        val en = snapshot.child("enabled").getValue(Boolean::class.java) ?: true
+                        saveGifApiConfigLocal(app, GifApiConfig(prov, key, tUrl, sUrl, en))
+                    }
+                    override fun onCancelled(error: DatabaseError) {}
+                })
+        } catch (_: Throwable) {
+            gifConfigSyncAttached = false
+        }
+    }
+
+    internal fun saveGlobalGifApiConfig(
+        ctx: Context,
+        cfg: GifApiConfig,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val app = ctx.applicationContext
+        saveGifApiConfigLocal(app, cfg)
+        if (!NovaCloudHub.isCurrentUserAdmin()) {
+            onResult(true, "Saved locally on this device")
+            return
+        }
+        try {
+            val payload = hashMapOf<String, Any>(
+                "provider" to cfg.provider.uppercase(Locale.ENGLISH).ifBlank { "AUTO" },
+                "apiKey" to cfg.apiKey.trim(),
+                "trendingUrl" to cfg.trendingUrl.trim(),
+                "searchUrl" to cfg.searchUrl.trim(),
+                "enabled" to cfg.enabled,
+                "updatedAtMs" to System.currentTimeMillis()
+            )
+            FirebaseDatabase.getInstance()
+                .getReference("app_config")
+                .child("gif_api_config")
+                .setValue(payload)
+                .addOnSuccessListener {
+                    mainHandler.post { onResult(true, "GIF API synced to all users!") }
+                }
+                .addOnFailureListener { e ->
+                    mainHandler.post { onResult(false, e.message ?: "Firebase sync failed") }
+                }
+        } catch (e: Throwable) {
+            mainHandler.post { onResult(false, e.message ?: "Sync error") }
+        }
+    }
+
+    internal fun formatGifApiStatusLabel(ctx: Context): String {
+        val cfg = getActiveGifApiConfig(ctx)
+        if (!cfg.enabled) return "Disabled"
+        return when (cfg.provider) {
+            "GIPHY" -> if (cfg.apiKey.isNotBlank()) "GIPHY (Custom Key)" else "GIPHY (Fallback Key)"
+            "TENOR_V2" -> "Tenor v2 (Google Key)"
+            "TENOR_V1" -> "Tenor v1 (Free)"
+            "KLIPY" -> "KLIPY (Free Key)"
+            "CUSTOM" -> "Custom URL"
+            else -> if (cfg.apiKey.isNotBlank()) "AUTO (${cfg.apiKey.take(6)}...)" else "AUTO (Free Mirrors)"
+        }
+    }
+
+    // Persistent Recent & Favorite GIFs (0ms offline-friendly access!)
+    private fun loadGifListFromPref(ctx: Context, key: String): MutableList<GifItem> {
+        val out = ArrayList<GifItem>()
+        try {
+            val arr = JSONArray(gifPrefs(ctx).getString(key, "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val full = o.optString("fullUrl", "").trim()
+                val prev = o.optString("previewUrl", "").trim().ifBlank { full }
+                if (full.startsWith("http")) {
+                    out.add(
+                        GifItem(
+                            id = o.optString("id", "").ifBlank { computeStringHash16(full) },
+                            previewUrl = prev,
+                            fullUrl = full,
+                            width = o.optInt("width", 320).coerceIn(80, 1200),
+                            height = o.optInt("height", 240).coerceIn(80, 1200),
+                            title = o.optString("title", "")
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun saveGifListToPref(ctx: Context, key: String, items: List<GifItem>) {
+        try {
+            val arr = JSONArray()
+            for (g in items) {
+                arr.put(JSONObject().apply {
+                    put("id", g.id)
+                    put("previewUrl", g.previewUrl)
+                    put("fullUrl", g.fullUrl)
+                    put("width", g.width)
+                    put("height", g.height)
+                    put("title", g.title)
+                })
+            }
+            gifPrefs(ctx).edit().putString(key, arr.toString()).apply()
+        } catch (_: Throwable) {}
+    }
+
+    internal fun getRecentGifItems(ctx: Context): List<GifItem> = loadGifListFromPref(ctx, "recent_gifs_v1")
+    internal fun getFavoriteGifItems(ctx: Context): List<GifItem> = loadGifListFromPref(ctx, "fav_gifs_v1")
+
+    internal fun isFavoriteGif(ctx: Context, fullUrl: String): Boolean =
+        fullUrl.isNotBlank() && getFavoriteGifItems(ctx).any { it.fullUrl == fullUrl }
+
+    internal fun recordRecentGif(ctx: Context, gif: GifItem) {
+        if (!gif.fullUrl.startsWith("http")) return
+        ioExec.execute {
+            val cur = loadGifListFromPref(ctx, "recent_gifs_v1")
+            cur.removeAll { it.fullUrl == gif.fullUrl || it.id == gif.id }
+            cur.add(0, gif)
+            saveGifListToPref(ctx, "recent_gifs_v1", cur.take(36))
+        }
+    }
+
+    internal fun toggleFavoriteGif(ctx: Context, gif: GifItem): Boolean {
+        if (!gif.fullUrl.startsWith("http")) return false
+        val cur = loadGifListFromPref(ctx, "fav_gifs_v1")
+        val existed = cur.removeAll { it.fullUrl == gif.fullUrl || it.id == gif.id }
+        val nowFav = if (existed) {
+            false
+        } else {
+            cur.add(0, gif)
+            true
+        }
+        saveGifListToPref(ctx, "fav_gifs_v1", cur.take(60))
+        return nowFav
+    }
+
+    private fun parseUniversalGifResponse(rawJson: String): List<GifItem> {
+        val out = ArrayList<GifItem>()
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return out
+        try {
+            val rootObj = if (trimmed.startsWith("[")) JSONObject().put("items", JSONArray(trimmed)) else JSONObject(trimmed)
+
+            // 1. GIPHY & KLIPY: root.data (array) or root.data.data (KLIPY nested array)
+            val dataObj = rootObj.optJSONObject("data")
+            val arr: JSONArray? = when {
+                dataObj?.optJSONArray("data") != null -> dataObj.optJSONArray("data")
+                rootObj.optJSONArray("data") != null -> rootObj.optJSONArray("data")
+                rootObj.optJSONArray("results") != null -> rootObj.optJSONArray("results")
+                rootObj.optJSONArray("gifs") != null -> rootObj.optJSONArray("gifs")
+                rootObj.optJSONArray("items") != null -> rootObj.optJSONArray("items")
+                else -> null
+            }
+            if (arr == null) return out
+
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id", "").ifBlank { o.optString("slug", "g_$i") }
+                val title = o.optString("title", "").ifBlank { o.optString("content_description", "") }
+                var previewUrl = ""
+                var fullUrl = ""
+                var w = 320
+                var h = 240
+
+                // A) GIPHY format: images.{fixed_width_small, fixed_width, downsized, original}
+                val images = o.optJSONObject("images")
+                if (images != null) {
+                    val prevObj = images.optJSONObject("fixed_width_small")
+                        ?: images.optJSONObject("fixed_width")
+                        ?: images.optJSONObject("preview_gif")
+                    val fullObj = images.optJSONObject("fixed_width")
+                        ?: images.optJSONObject("downsized")
+                        ?: images.optJSONObject("original")
+                    previewUrl = prevObj?.optString("url", "").orEmpty().trim()
+                    fullUrl = fullObj?.optString("url", "").orEmpty().trim()
+                    w = (fullObj?.optString("width", "")?.toIntOrNull() ?: prevObj?.optString("width", "")?.toIntOrNull() ?: 320)
+                    h = (fullObj?.optString("height", "")?.toIntOrNull() ?: prevObj?.optString("height", "")?.toIntOrNull() ?: 240)
+                }
+
+                // B) Tenor v2 format: media_formats.{nanogif, tinygif, mediumgif, gif}
+                val mf = o.optJSONObject("media_formats")
+                if (fullUrl.isBlank() && mf != null) {
+                    val prevObj = mf.optJSONObject("tinygif") ?: mf.optJSONObject("nanogif") ?: mf.optJSONObject("mediumgif") ?: mf.optJSONObject("gif")
+                    val fullObj = mf.optJSONObject("mediumgif") ?: mf.optJSONObject("tinygif") ?: mf.optJSONObject("gif")
+                    previewUrl = prevObj?.optString("url", "").orEmpty().trim()
+                    fullUrl = fullObj?.optString("url", "").orEmpty().trim()
+                    val dims = fullObj?.optJSONArray("dims") ?: prevObj?.optJSONArray("dims")
+                    if (dims != null && dims.length() >= 2) {
+                        w = dims.optInt(0, 320); h = dims.optInt(1, 240)
+                    }
+                }
+
+                // C) Tenor v1 format: media[0].{tinygif, nanogif, mediumgif, gif}
+                val mediaArr = o.optJSONArray("media")
+                if (fullUrl.isBlank() && mediaArr != null && mediaArr.length() > 0) {
+                    val m0 = mediaArr.optJSONObject(0)
+                    if (m0 != null) {
+                        val prevObj = m0.optJSONObject("tinygif") ?: m0.optJSONObject("nanogif") ?: m0.optJSONObject("gif")
+                        val fullObj = m0.optJSONObject("mediumgif") ?: m0.optJSONObject("tinygif") ?: m0.optJSONObject("gif")
+                        previewUrl = prevObj?.optString("url", "").orEmpty().trim()
+                        fullUrl = fullObj?.optString("url", "").orEmpty().trim()
+                        val dims = fullObj?.optJSONArray("dims") ?: prevObj?.optJSONArray("dims")
+                        if (dims != null && dims.length() >= 2) {
+                            w = dims.optInt(0, 320); h = dims.optInt(1, 240)
+                        }
+                    }
+                }
+
+                // D) KLIPY format: file.{xs, sm, md, hd}.gif.url
+                val fileObj = o.optJSONObject("file")
+                if (fullUrl.isBlank() && fileObj != null) {
+                    val smGif = fileObj.optJSONObject("sm")?.optJSONObject("gif") ?: fileObj.optJSONObject("xs")?.optJSONObject("gif")
+                    val mdGif = fileObj.optJSONObject("md")?.optJSONObject("gif") ?: fileObj.optJSONObject("hd")?.optJSONObject("gif") ?: smGif
+                    previewUrl = smGif?.optString("url", "").orEmpty().trim()
+                    fullUrl = mdGif?.optString("url", "").orEmpty().trim()
+                    w = mdGif?.optInt("width", 320) ?: 320
+                    h = mdGif?.optInt("height", 240) ?: 240
+                }
+
+                // E) Custom Simple JSON: { previewUrl/preview/thumb, fullUrl/gifUrl/url, width/w, height/h }
+                if (fullUrl.isBlank()) {
+                    fullUrl = o.optString("fullUrl", "").ifBlank {
+                        o.optString("gifUrl", "").ifBlank { o.optString("url", "") }
+                    }.trim()
+                    previewUrl = o.optString("previewUrl", "").ifBlank {
+                        o.optString("preview", "").ifBlank { o.optString("thumb", fullUrl) }
+                    }.trim()
+                    w = o.optInt("width", o.optInt("w", 320))
+                    h = o.optInt("height", o.optInt("h", 240))
+                }
+
+                if (previewUrl.isBlank()) previewUrl = fullUrl
+                if (fullUrl.isBlank()) fullUrl = previewUrl
+                if (fullUrl.startsWith("http")) {
+                    out.add(
+                        GifItem(
+                            id = id,
+                            previewUrl = previewUrl,
+                            fullUrl = fullUrl,
+                            width = w.coerceIn(80, 1200),
+                            height = h.coerceIn(80, 1200),
+                            title = title
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun buildCandidateGifEndpoints(cfg: GifApiConfig, query: String, limit: Int): List<Pair<String, String>> {
+        val q = query.trim()
+        val encQ = try { java.net.URLEncoder.encode(q, "UTF-8") } catch (_: Throwable) { q.replace(" ", "+") }
+        val out = ArrayList<Pair<String, String>>()
+
+        fun addCustom() {
+            val tmpl = if (q.isEmpty()) cfg.trendingUrl else cfg.searchUrl.ifBlank { cfg.trendingUrl }
+            if (tmpl.startsWith("http")) {
+                val u = tmpl
+                    .replace("{query}", encQ)
+                    .replace("{q}", encQ)
+                    .replace("{limit}", limit.toString())
+                    .replace("{key}", cfg.apiKey)
+                out.add("Custom URL" to u)
+            }
+        }
+        fun addGiphy(key: String) {
+            val k = key.trim()
+            if (k.isBlank()) return
+            val u = if (q.isEmpty()) {
+                "https://api.giphy.com/v1/gifs/trending?api_key=$k&limit=$limit&rating=pg-13"
+            } else {
+                "https://api.giphy.com/v1/gifs/search?api_key=$k&q=$encQ&limit=$limit&rating=pg-13"
+            }
+            out.add("GIPHY" to u)
+        }
+        fun addTenorV2(key: String) {
+            val k = key.trim()
+            if (k.isBlank()) return
+            val u = if (q.isEmpty()) {
+                "https://tenor.googleapis.com/v2/featured?key=$k&client_key=novapulse&limit=$limit&media_filter=tinygif,mediumgif"
+            } else {
+                "https://tenor.googleapis.com/v2/search?q=$encQ&key=$k&client_key=novapulse&limit=$limit&media_filter=tinygif,mediumgif"
+            }
+            out.add("Tenor v2" to u)
+        }
+        fun addKlipy(key: String) {
+            val k = key.trim()
+            if (k.isBlank()) return
+            val u = if (q.isEmpty()) {
+                "https://api.klipy.com/api/v1/$k/gifs/trending?per_page=$limit&customer_id=novapulse"
+            } else {
+                "https://api.klipy.com/api/v1/$k/gifs/search?q=$encQ&per_page=$limit&customer_id=novapulse"
+            }
+            out.add("KLIPY" to u)
+        }
+        fun addTenorV1(key: String) {
+            val k = key.trim().ifBlank { DEFAULT_TENOR_V1_KEY }
+            val u = if (q.isEmpty()) {
+                "https://g.tenor.com/v1/trending?key=$k&limit=$limit&media_filter=minimal"
+            } else {
+                "https://g.tenor.com/v1/search?q=$encQ&key=$k&limit=$limit&media_filter=minimal"
+            }
+            out.add("Tenor v1" to u)
+        }
+
+        when (cfg.provider.uppercase(Locale.ENGLISH)) {
+            "CUSTOM" -> { addCustom(); addTenorV1(DEFAULT_TENOR_V1_KEY); addGiphy(DEFAULT_GIPHY_FALLBACK_KEY) }
+            "GIPHY" -> { addGiphy(cfg.apiKey.ifBlank { DEFAULT_GIPHY_FALLBACK_KEY }); addTenorV1(DEFAULT_TENOR_V1_KEY) }
+            "TENOR_V2" -> { addTenorV2(cfg.apiKey); addTenorV1(DEFAULT_TENOR_V1_KEY); addGiphy(DEFAULT_GIPHY_FALLBACK_KEY) }
+            "KLIPY" -> { addKlipy(cfg.apiKey); addTenorV1(DEFAULT_TENOR_V1_KEY); addGiphy(DEFAULT_GIPHY_FALLBACK_KEY) }
+            "TENOR_V1" -> { addTenorV1(cfg.apiKey.ifBlank { DEFAULT_TENOR_V1_KEY }); addGiphy(DEFAULT_GIPHY_FALLBACK_KEY) }
+            else -> {
+                // AUTO mode: custom URL first if configured, then free built-in mirrors!
+                addCustom()
+                if (cfg.apiKey.isNotBlank()) {
+                    addGiphy(cfg.apiKey)
+                    addTenorV2(cfg.apiKey)
+                    addKlipy(cfg.apiKey)
+                }
+                addTenorV1(DEFAULT_TENOR_V1_KEY)
+                addGiphy(DEFAULT_GIPHY_FALLBACK_KEY)
+            }
+        }
+        return out
+    }
+
+    internal fun fetchGifsAsync(
+        ctx: Context,
+        query: String,
+        limit: Int = 24,
+        overrideConfig: GifApiConfig? = null,
+        onResult: (List<GifItem>, String?) -> Unit
+    ) {
+        val app = ctx.applicationContext
+        val cfg = overrideConfig ?: getActiveGifApiConfig(app)
+        if (!cfg.enabled && overrideConfig == null) {
+            mainHandler.post { onResult(emptyList(), "GIF search is disabled by Admin") }
+            return
+        }
+        val cacheKey = "${cfg.provider}|${cfg.apiKey.take(8)}|${query.trim().lowercase(Locale.ENGLISH)}|$limit"
+        if (overrideConfig == null) {
+            gifQueryCache[cacheKey]?.let { (ts, items) ->
+                if (System.currentTimeMillis() - ts < 10L * 60_000L && items.isNotEmpty()) {
+                    mainHandler.post { onResult(items, null) }
+                    return
+                }
+            }
+        }
+
+        gifExec.execute {
+            val endpoints = buildCandidateGifEndpoints(cfg, query, limit)
+            var lastErr = "No GIF API endpoint configured"
+            for ((label, urlStr) in endpoints) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 7_500
+                        readTimeout = 10_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "NovaPulse/1.0 Android")
+                        setRequestProperty("Accept", "application/json")
+                    }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        val parsed = parseUniversalGifResponse(body)
+                        if (parsed.isNotEmpty()) {
+                            if (overrideConfig == null) {
+                                gifQueryCache[cacheKey] = System.currentTimeMillis() to parsed
+                            }
+                            mainHandler.post { onResult(parsed, null) }
+                            return@execute
+                        } else {
+                            lastErr = "$label returned 0 GIFs"
+                        }
+                    } else {
+                        lastErr = "$label HTTP $code"
+                    }
+                } catch (e: Throwable) {
+                    lastErr = "$label: ${e.message ?: "Network error"}"
+                } finally {
+                    try { conn?.disconnect() } catch (_: Throwable) {}
+                }
+            }
+            mainHandler.post { onResult(emptyList(), lastErr) }
+        }
+    }
+
+    internal fun sendGifMessageToFriend(
+        activity: Activity,
+        friend: FriendProfile,
+        gif: GifItem,
+        replyToId: String = "",
+        replyToSender: String = "",
+        replyToPreview: String = "",
+        replyIsQuote: Boolean = false
+    ): DirectChatMessage? {
+        if (!gif.fullUrl.startsWith("http")) return null
+        val app = activity.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friend.uid)
+        val now = System.currentTimeMillis()
+        val msgId = "gif_${now}_${(100..999).random()}"
+        val dimTag = "${gif.width.coerceIn(100, 900)}x${gif.height.coerceIn(100, 900)}"
+        recordRecentGif(app, gif)
+
+        val msg = DirectChatMessage(
+            id = msgId,
+            senderUid = myUid,
+            text = "",
+            tsMs = now,
+            sentToCloud = false,
+            replyToId = replyToId.trim(),
+            replyToSender = replyToSender.trim(),
+            replyToPreview = replyToPreview.trim().take(160),
+            replyIsQuote = replyIsQuote,
+            mediaType = "GIF",
+            mediaUrl = gif.fullUrl,
+            mediaFileName = dimTag,
+            mediaMime = "image/gif",
+            mediaResourceType = "image"
+        )
+        appendLocalMessageFast(app, fKey, msg)
+        notifyChatUpdated(fKey)
+
+        val payload = hashMapOf<String, Any>(
+            "type" to "MSG",
+            "msgId" to msgId,
+            "fromUid" to myUid,
+            "fromName" to myName,
+            "text" to "",
+            "tsMs" to now,
+            "replyToId" to msg.replyToId,
+            "replyToSender" to msg.replyToSender,
+            "replyToPreview" to msg.replyToPreview,
+            "replyIsQuote" to msg.replyIsQuote,
+            "mediaType" to "GIF",
+            "mediaUrl" to gif.fullUrl,
+            "mediaFileName" to dimTag,
+            "mediaMime" to "image/gif",
+            "mediaResourceType" to "image"
+        )
+        triggerVercelChatPushAsync(app, friend, msgId, "Sent a GIF", null, now, isAiReply = false, mediaType = "GIF")
+        ioExec.execute {
+            try { touchMyPresenceNow(app) } catch (_: Throwable) {}
+            pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                if (ok) {
+                    val key = scopedChatKey(app, fKey)
+                    val mem = localChatsMem[key]
+                    if (mem != null) {
+                        val idx = mem.indexOfLast { it.id == msgId }
+                        if (idx >= 0 && !mem[idx].sentToCloud) {
+                            val patched = mem[idx].copy(sentToCloud = true)
+                            mem[idx] = patched
+                            scheduleChatFileWrite(app, key)
+                            dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
+                        }
+                    }
+                } else {
+                    mainHandler.post { Toast.makeText(app, "GIF send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
+                }
+            }
+        }
+        return msg
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openGifApiConfigEditorDialog(
+        activity: Activity,
+        lightMode: Boolean = isChatLightTheme(activity),
+        onSaved: (() -> Unit)? = null
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val textP = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val textS = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#182032")
+        val strokeCol = if (lightMode) Color.parseColor("#180F172A") else Color.parseColor("#2AFFFFFF")
+        val accent = Color.parseColor("#2563EB")
+        val green = Color.parseColor("#10B981")
+
+        val curCfg = getActiveGifApiConfig(activity)
+        var selProvider = curCfg.provider
+        var enabledNow = curCfg.enabled
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val sheet = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+            ).apply {
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), strokeCol)
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(accent) }
+        })
+
+        val headR = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) }
+        }
+        headR.addView(TextView(activity).apply {
+            text = "Chat GIF API (Live Editable)"
+            setTextColor(textP); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val btnClose = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(pillBg) }
+            addView(ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER); setImageDrawable(FzGlyph("close", textP)) })
+            setOnClickListener { dlg.dismiss() }
+        }
+        headR.addView(btnClose)
+        sheet.addView(headR)
+
+        sheet.addView(TextView(activity).apply {
+            text = "Switch provider, API key, or Vercel proxy anytime — syncs instantly to all users with zero APK rebuild!"
+            setTextColor(textS); textSize = 11.2f; setPadding(0, 0, 0, dp(10))
+        })
+
+        // Provider Selector Pills
+        val providers = listOf(
+            "AUTO" to "Auto Free",
+            "GIPHY" to "GIPHY",
+            "KLIPY" to "KLIPY",
+            "TENOR_V2" to "Tenor v2",
+            "TENOR_V1" to "Tenor v1",
+            "CUSTOM" to "Custom URL"
+        )
+        val provRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val provBtns = LinkedHashMap<String, TextView>()
+        val etApiKey = EditText(activity).apply {
+            setText(curCfg.apiKey)
+            hint = "API Key (optional in Auto / Tenor v1)"
+            setHintTextColor(textS); setTextColor(textP); textSize = 13.4f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        }
+        val etTrendUrl = EditText(activity).apply {
+            setText(curCfg.trendingUrl)
+            hint = "Custom Trending URL (optional, e.g. https://.../api/gifs?limit={limit})"
+            setHintTextColor(textS); setTextColor(textP); textSize = 12.6f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        }
+        val etSearchUrl = EditText(activity).apply {
+            setText(curCfg.searchUrl)
+            hint = "Custom Search URL (optional, e.g. https://.../api/gifs?q={query}&limit={limit})"
+            setHintTextColor(textS); setTextColor(textP); textSize = 12.6f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+
+        fun styleProvBtns() {
+            for ((k, tv) in provBtns) {
+                val sel = k == selProvider
+                tv.setTextColor(if (sel) Color.WHITE else textS)
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (sel) accent else pillBg)
+                }
+            }
+            val showCustomUrls = selProvider == "CUSTOM" || selProvider == "AUTO"
+            etTrendUrl.visibility = if (showCustomUrls) View.VISIBLE else View.GONE
+            etSearchUrl.visibility = if (showCustomUrls) View.VISIBLE else View.GONE
+        }
+
+        for ((pk, plbl) in providers) {
+            val tv = TextView(activity).apply {
+                text = plbl; textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                setOnClickListener { selProvider = pk; styleProvBtns() }
+            }
+            provBtns[pk] = tv; provRow.addView(tv)
+        }
+        styleProvBtns()
+        sheet.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            addView(provRow)
+        })
+        sheet.addView(etApiKey)
+        sheet.addView(etTrendUrl)
+        sheet.addView(etSearchUrl)
+
+        val tvStatus = TextView(activity).apply {
+            text = "Current: ${formatGifApiStatusLabel(activity)}"
+            setTextColor(green); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            setPadding(dp(2), 0, dp(2), dp(10))
+        }
+        sheet.addView(tvStatus)
+
+        fun collectDraftCfg() = GifApiConfig(
+            provider = selProvider,
+            apiKey = etApiKey.text.toString().trim(),
+            trendingUrl = etTrendUrl.text.toString().trim(),
+            searchUrl = etSearchUrl.text.toString().trim(),
+            enabled = enabledNow
+        )
+
+        val btnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnTest = TextView(activity).apply {
+            text = "Test API"; gravity = Gravity.CENTER; setTextColor(textP); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                tvStatus.text = "Testing live GIF fetch..."
+                tvStatus.setTextColor(Color.parseColor("#38BDF8"))
+                fetchGifsAsync(activity, "", 8, overrideConfig = collectDraftCfg()) { items, err ->
+                    if (items.isNotEmpty()) {
+                        tvStatus.text = "Connected! Fetched ${items.size} live GIFs ✓"
+                        tvStatus.setTextColor(green)
+                    } else {
+                        tvStatus.text = "Failed: ${err ?: "Check key/URL"}"
+                        tvStatus.setTextColor(Color.parseColor("#EF4444"))
+                    }
+                }
+            }
+        }
+        val btnSave = TextView(activity).apply {
+            text = if (NovaCloudHub.isCurrentUserAdmin()) "Save & Sync All Users" else "Save Config"
+            gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#3B82F6"), accent)).apply {
+                cornerRadius = dp(14).toFloat()
+            }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f)
+            setOnClickListener {
+                val cfgToSave = collectDraftCfg()
+                saveGlobalGifApiConfig(activity, cfgToSave) { ok, msg ->
+                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    if (ok) {
+                        dlg.dismiss()
+                        onSaved?.invoke()
+                    }
+                }
+            }
+        }
+        btnRow.addView(btnTest); btnRow.addView(btnSave)
+        sheet.addView(btnRow)
+
+        dlg.setContentView(sheet)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dlg.show()
     }
 }
 

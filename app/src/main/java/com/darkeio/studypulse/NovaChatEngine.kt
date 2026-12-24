@@ -98,7 +98,12 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.airbnb.lottie.LottieAnimationView
+import com.airbnb.lottie.LottieCompositionFactory
+import com.airbnb.lottie.LottieDrawable
 import com.bumptech.glide.Glide
+import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import org.json.JSONArray
@@ -947,7 +952,7 @@ internal object NovaChatEngine {
             curList.add(newMsg)
             // Synchronous disk write so killed-app push NEVER loses message before Android suspends process!
             saveLocalMessagesImmediatelySync(app, fKey, curList)
-            if (!isVo && mType == "IMAGE" && mUrl.startsWith("http")) {
+            if (!isVo && (mType == "IMAGE" || mType == "STICKER") && mUrl.startsWith("http")) {
                 downloadMediaMessageLocallyAsync(app, fromUid, newMsg, silent = true)
             }
             if (!isOpenNow) {
@@ -971,6 +976,7 @@ internal object NovaChatEngine {
             if (mType == "VIDEO") "View Once Video" else "View Once Photo"
         } else text.ifBlank {
             when {
+                mType == "STICKER" -> "Sticker"
                 mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
                 mType == "ALBUM" -> "Album"
                 mType == "IMAGE" -> "Photo"
@@ -1004,9 +1010,15 @@ internal object NovaChatEngine {
         val myPhoto = resolveMyPhotoUrl(app)
         val targetFz = safeKey(friend.uid)
         chatPushExec.execute {
-            val targetAuth = friend.authUid.ifBlank { friendProfiles[friend.uid]?.authUid.orEmpty() }
+            val cachedFriend = friendProfiles[friend.uid] ?: friendProfiles[targetFz]
+            val targetSubId = friend.oneSignalSubId.ifBlank { cachedFriend?.oneSignalSubId.orEmpty() }
+            val targetAuth = friend.authUid.ifBlank { cachedFriend?.authUid.orEmpty() }
+            if (targetSubId.isBlank()) {
+                try { fetchFriendProfileOnce(friend.uid) } catch (_: Throwable) {}
+            }
             val payloadStr = JSONObject().apply {
                 put("secret", CHAT_PUSH_SECRET)
+                put("targetSubId", targetSubId)
                 put("targetAuthUid", targetAuth)
                 put("targetFzUid", targetFz)
                 put("fromUid", myUid)
@@ -1195,7 +1207,7 @@ internal object NovaChatEngine {
                     )
                     curList.add(msg)
                     saveLocalMessagesWith(app, fKey, curList)
-                    if (!isVo && mType == "IMAGE" && mUrl.startsWith("http") && mSize in 0L..(3L * 1024L * 1024L)) {
+                    if (!isVo && (mType == "IMAGE" || mType == "STICKER") && mUrl.startsWith("http") && mSize in 0L..(3L * 1024L * 1024L)) {
                         downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
                     } else if (mType == "VOICE" && mUrl.startsWith("http")) {
                         downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
@@ -1206,6 +1218,7 @@ internal object NovaChatEngine {
                             if (mType == "VIDEO") "View Once Video" else "View Once Photo"
                         } else txt.ifBlank {
                             when {
+                                mType == "STICKER" -> "Sticker"
                                 mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
                                 mType == "ALBUM" -> "Album (${try { JSONArray(albJson).length() } catch (_: Throwable) { 2 }} items)"
                                 mType == "IMAGE" -> "Photo"
@@ -1405,6 +1418,7 @@ internal object NovaChatEngine {
         ensureChatNotificationChannel(app)
         hydrateFriendsFromLocalCache(app)
         prewarmTopVipEmojisAsync(app)
+        ensureTgsPackExtractedAsync(app)
         attachEphemeralChatBridgeListener(app)
     }
 
@@ -3017,6 +3031,7 @@ internal object NovaChatEngine {
                     when (msg.mediaType) {
                         "IMAGE" -> "photo.jpg"
                         "VIDEO" -> "video.mp4"
+                        "STICKER" -> "sticker.webp"
                         "VOICE" -> "voice.m4a"
                         "PDF" -> "document.pdf"
                         else -> "file.bin"
@@ -3438,7 +3453,12 @@ internal object NovaChatEngine {
         activity: Activity,
         friendUid: String,
         slides: List<ViewerSlide>,
-        startIndex: Int
+        startIndex: Int,
+        onShowAllMedia: (() -> Unit)? = null,
+        onShowInChat: ((String) -> Unit)? = null,
+        onReplyToMsg: ((String) -> Unit)? = null,
+        onDeleteMsg: ((String) -> Unit)? = null,
+        onCreateStickerFromFile: ((java.io.File) -> Unit)? = null
     ) {
         if (slides.isEmpty()) return
         val myUid = resolveMyUid(activity)
@@ -3521,24 +3541,45 @@ internal object NovaChatEngine {
         }
         titleCol.addView(tvTitle); titleCol.addView(tvSub)
 
-        val btnSave = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8) }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#6610B981")) }
-            addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                setImageDrawable(FzGlyph("download_arrow", Color.WHITE))
-            })
-        }
-        val btnShare = FrameLayout(activity).apply {
+        val btnMoreMenu = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#55000000")) }
             addView(ImageView(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
-                setImageDrawable(FzGlyph("share_fwd", Color.WHITE))
+                layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                setImageDrawable(FzGlyph("more_dots", Color.WHITE))
             })
         }
-        topBar.addView(btnBack); topBar.addView(titleCol); topBar.addView(btnSave); topBar.addView(btnShare)
+        topBar.addView(btnBack); topBar.addView(titleCol); topBar.addView(btnMoreMenu)
         root.addView(topBar)
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val sTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top.coerceAtLeast(dp(28))
+            topBar.setPadding(dp(12), sTop + dp(8), dp(12), dp(16))
+            insets
+        }
+
+        val tgMenuBackdrop = FrameLayout(activity).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#2E000000"))
+            isClickable = true; isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val tgMenuCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            elevation = dp(16).toFloat()
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#F5171A21"))
+                setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+            }
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            layoutParams = FrameLayout.LayoutParams(dp(218), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(46); marginEnd = dp(12)
+            }
+        }
+        tgMenuBackdrop.addView(tgMenuCard)
+        fun closeTgMenu() { tgMenuBackdrop.visibility = View.GONE }
+        tgMenuBackdrop.setOnClickListener { closeTgMenu() }
 
         val bottomBar = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -3716,7 +3757,9 @@ internal object NovaChatEngine {
             highlightActiveFilmstrip()
         }
 
-        btnSave.setOnClickListener {
+        root.addView(tgMenuBackdrop)
+
+        fun doSaveCurrentSlide() {
             val sl = slides[curIdx]
             val f = resolveSlideFile(sl)
             if (f != null) {
@@ -3732,12 +3775,13 @@ internal object NovaChatEngine {
                 }
             }
         }
-        btnShare.setOnClickListener {
+
+        fun doShareCurrentSlide() {
             val sl = slides[curIdx]
             val f = resolveSlideFile(sl)
             if (f != null) {
                 try {
-                    val uri = resolveChatFileProviderUri(activity, f) ?: return@setOnClickListener
+                    val uri = resolveChatFileProviderUri(activity, f) ?: return
                     val mime = if (sl.mediaType == "VIDEO") "video/*" else "image/*"
                     val sh = Intent(Intent.ACTION_SEND).apply {
                         type = mime
@@ -3751,6 +3795,86 @@ internal object NovaChatEngine {
             } else {
                 Toast.makeText(activity, "Wait for download to complete before sharing", Toast.LENGTH_SHORT).show()
             }
+        }
+
+        btnMoreMenu.setOnClickListener {
+            if (tgMenuBackdrop.visibility == View.VISIBLE) {
+                closeTgMenu()
+                return@setOnClickListener
+            }
+            val sl = slides[curIdx]
+            tgMenuCard.removeAllViews()
+            fun addTgRow(iconKind: String, label: String, tint: Int = Color.WHITE, onTap: () -> Unit) {
+                val r = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(11), dp(12), dp(11))
+                    setOnClickListener { closeTgMenu(); onTap() }
+                    addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginEnd = dp(14) }
+                        setImageDrawable(FzGlyph(iconKind, tint))
+                    })
+                    addView(TextView(activity).apply {
+                        text = label; setTextColor(tint); textSize = 14.2f; setTypeface(null, Typeface.NORMAL)
+                    })
+                }
+                tgMenuCard.addView(r)
+            }
+
+            addTgRow("download_arrow", "Save to Gallery") { doSaveCurrentSlide() }
+            if (onShowAllMedia != null) {
+                addTgRow("grid_media", "Show All Media") {
+                    finishDismiss(0f)
+                    mainHandler.postDelayed({ onShowAllMedia() }, 185L)
+                }
+            }
+            if (onShowInChat != null && sl.msgId.isNotBlank()) {
+                addTgRow("eye", "Show in Chat") {
+                    val mid = sl.msgId
+                    finishDismiss(0f)
+                    mainHandler.postDelayed({ onShowInChat(mid) }, 185L)
+                }
+            }
+            if (sl.mediaType == "IMAGE" && onCreateStickerFromFile != null) {
+                addTgRow("sticker_add", "Create Sticker") {
+                    val f = resolveSlideFile(sl)
+                    if (f != null) {
+                        finishDismiss(0f)
+                        mainHandler.postDelayed({ onCreateStickerFromFile(f) }, 185L)
+                    } else {
+                        Toast.makeText(activity, "Downloading photo first...", Toast.LENGTH_SHORT).show()
+                        val msgObj = getLocalMessagesWith(activity, friendUid).firstOrNull { it.id == sl.msgId }
+                        if (msgObj != null) {
+                            downloadMediaMessageLocallyAsync(activity, friendUid, msgObj, silent = false) { dl ->
+                                if (dl != null && dl.exists()) {
+                                    finishDismiss(0f)
+                                    mainHandler.postDelayed({ onCreateStickerFromFile(dl) }, 185L)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (onReplyToMsg != null && sl.msgId.isNotBlank()) {
+                addTgRow("reply_arrow", "Reply") {
+                    val mid = sl.msgId
+                    finishDismiss(0f)
+                    mainHandler.postDelayed({ onReplyToMsg(mid) }, 185L)
+                }
+            }
+            addTgRow("share_fwd", "Share") { doShareCurrentSlide() }
+            if (onDeleteMsg != null && sl.msgId.isNotBlank()) {
+                addTgRow("trash", "Delete", Color.parseColor("#F87171")) {
+                    val mid = sl.msgId
+                    finishDismiss(0f)
+                    mainHandler.postDelayed({ onDeleteMsg(mid) }, 185L)
+                }
+            }
+
+            (tgMenuCard.layoutParams as FrameLayout.LayoutParams).topMargin = (topBar.paddingTop + dp(4)).coerceAtLeast(dp(36))
+            tgMenuBackdrop.visibility = View.VISIBLE
+            tgMenuCard.pivotX = dp(218).toFloat(); tgMenuCard.pivotY = 0f
+            tgMenuCard.alpha = 0f; tgMenuCard.scaleX = 0.88f; tgMenuCard.scaleY = 0.88f
+            tgMenuCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(DecelerateInterpolator()).start()
         }
 
         val scaleDetector = android.view.ScaleGestureDetector(activity, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -3883,7 +4007,16 @@ internal object NovaChatEngine {
     }
 
     @SuppressLint("SetTextI18n")
-    internal fun openChatMediaViewer(activity: Activity, friendUid: String, m: DirectChatMessage) {
+    internal fun openChatMediaViewer(
+        activity: Activity,
+        friendUid: String,
+        m: DirectChatMessage,
+        onShowAllMedia: (() -> Unit)? = null,
+        onShowInChat: ((String) -> Unit)? = null,
+        onReplyToMsg: ((String) -> Unit)? = null,
+        onDeleteMsg: ((String) -> Unit)? = null,
+        onCreateStickerFromFile: ((java.io.File) -> Unit)? = null
+    ) {
         if (m.isViewOnce) {
             openViewOnceMediaViewer(activity, friendUid, m)
             return
@@ -3926,7 +4059,7 @@ internal object NovaChatEngine {
             if (!hasLoc && m.mediaUrl.startsWith("http")) {
                 downloadMediaMessageLocallyAsync(activity, friendUid, m, silent = false)
             }
-            openTelegramMediaViewer(activity, friendUid, slides, targetStartIdx)
+            openTelegramMediaViewer(activity, friendUid, slides, targetStartIdx, onShowAllMedia, onShowInChat, onReplyToMsg, onDeleteMsg, onCreateStickerFromFile)
             return
         }
 
@@ -3972,7 +4105,17 @@ internal object NovaChatEngine {
     }
 
     @SuppressLint("SetTextI18n")
-    internal fun openAlbumGalleryViewer(activity: Activity, friendUid: String, m: DirectChatMessage, startIndex: Int) {
+    internal fun openAlbumGalleryViewer(
+        activity: Activity,
+        friendUid: String,
+        m: DirectChatMessage,
+        startIndex: Int,
+        onShowAllMedia: (() -> Unit)? = null,
+        onShowInChat: ((String) -> Unit)? = null,
+        onReplyToMsg: ((String) -> Unit)? = null,
+        onDeleteMsg: ((String) -> Unit)? = null,
+        onCreateStickerFromFile: ((java.io.File) -> Unit)? = null
+    ) {
         val arr = try { JSONArray(m.albumItemsJson.ifBlank { "[]" }) } catch (_: Throwable) { JSONArray() }
         if (arr.length() == 0) return
         val myUid = resolveMyUid(activity)
@@ -3998,7 +4141,7 @@ internal object NovaChatEngine {
         if (slides.any { it.localPath.isBlank() || !java.io.File(it.localPath).exists() }) {
             downloadAlbumLocallyAsync(activity, friendUid, m)
         }
-        openTelegramMediaViewer(activity, friendUid, slides, startIndex)
+        openTelegramMediaViewer(activity, friendUid, slides, startIndex, onShowAllMedia, onShowInChat, onReplyToMsg, onDeleteMsg, onCreateStickerFromFile)
     }
 
     internal class CircularProgressRingView(ctx: Context) : View(ctx) {
@@ -4730,11 +4873,16 @@ internal object NovaChatEngine {
         return if (hit.startsWith("http", ignoreCase = true)) hit else "https://$hit"
     }
 
+    internal val MD_BOLD_ITALIC_STAR_RX = Regex("""\*\*\*([^\s*](?:.*?[^\s*])?)\*\*\*""")
+    internal val MD_BOLD_ITALIC_UND_RX = Regex("""(?<!\w)___([^\s_](?:.*?[^\s_])?)___(?!\w)""")
     internal val MD_BOLD2_RX = Regex("""\*\*([^\s*](?:.*?[^\s*])?)\*\*""")
-    internal val MD_BOLD1_RX = Regex("""(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)""")
+    internal val MD_BOLD_UND_RX = Regex("""(?<!\w)__([^\s_](?:.*?[^\s_])?)__(?!\w)""")
+    internal val MD_ITALIC_STAR_RX = Regex("""(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)""")
     internal val MD_ITALIC_RX = Regex("""(?<!\w)_([^\s_](?:[^_\n]*?[^\s_])?)_(?!\w)""")
-    internal val MD_STRIKE_RX = Regex("""~~?([^\s~](?:[^~\n]*?[^\s~])?)~~?""")
+    internal val MD_STRIKE_RX = Regex("""~~([^\s~](?:[^~\n]*?[^\s~])?)~~""")
     internal val MD_CODE_RX = Regex("""`([^`\n]+)`""")
+    internal val MD_PILL_LINK_RX = Regex("""\[\[([a-zA-Z]+):\[([^\]\n]+)\]\((https?://[^\s)]+|www\.[^\s)]+)\)\]\]""", RegexOption.IGNORE_CASE)
+    internal val MD_ESCAPE_RX = Regex("""\\([\\`*_{}\[\]()#+\-.!~|>$])""")
 
     internal fun hasRichBlockSyntaxFast(raw: String): Boolean {
         if (raw.length < 4) return false
@@ -4749,7 +4897,10 @@ internal object NovaChatEngine {
         internal val bgColor: Int,
         internal val borderColor: Int,
         internal val textColor: Int,
-        internal val density: Float
+        internal val density: Float,
+        internal val italicText: Boolean = false,
+        internal val monoText: Boolean = false,
+        internal val underlined: Boolean = false
     ) : android.text.style.ReplacementSpan() {
         private val padH = 8.5f * density
         private val padV = 2.4f * density
@@ -4783,10 +4934,17 @@ internal object NovaChatEngine {
             val pillRad = rect.height() / 2f
             canvas.drawRoundRect(rect, pillRad, pillRad, bgPaint)
             canvas.drawRoundRect(rect, pillRad, pillRad, rimPaint)
+            val prevSkew = paint.textSkewX
+            val prevTf = paint.typeface
+            val prevUl = paint.isUnderlineText
+            if (italicText) paint.textSkewX = -0.22f
+            if (monoText) paint.typeface = Typeface.MONOSPACE
+            if (underlined) paint.isUnderlineText = true
             paint.color = textColor
             val textY = rect.centerY() - (fm.ascent + fm.descent) / 2f
             canvas.drawText(text, start, end, rect.left + padH, textY, paint)
             paint.color = prevC; paint.textSize = prevS; paint.isFakeBoldText = prevB
+            paint.textSkewX = prevSkew; paint.typeface = prevTf; paint.isUnderlineText = prevUl
         }
     }
 
@@ -4822,12 +4980,48 @@ internal object NovaChatEngine {
     internal val MD_LINK_RX = Regex("""\[([^\]\n]+)\]\((https?://[^\s)]+|www\.[^\s)]+)\)""", RegexOption.IGNORE_CASE)
 
     internal fun hasInlineRichMathOrPillFast(raw: String): Boolean {
-        if (raw.length < 3) return false
+        if (raw.length < 2) return false
         return raw.contains("$") || raw.contains("\\") || raw.contains("[[") ||
             raw.contains("](") ||
             raw.startsWith("#") || raw.contains("\n#") ||
-            raw.startsWith("> ") || raw.contains("\n> ") ||
-            raw.contains("\n---") || raw == "---"
+            raw.startsWith(">") || raw.contains("\n>") ||
+            raw.startsWith("- ") || raw.contains("\n- ") ||
+            raw.startsWith("* ") || raw.contains("\n* ") ||
+            raw.startsWith("+ ") || raw.contains("\n+ ") ||
+            raw.contains("  - ") || raw.contains("  * ") || raw.contains("  + ") ||
+            raw.contains("- [") || raw.contains("* [") ||
+            raw.contains("---") || raw.contains("***") || raw.contains("___")
+    }
+
+    internal fun resolveChatPillColors(toneRaw: String, onDarkBg: Boolean): Triple<Int, Int, Int> {
+        val tone = toneRaw.lowercase(Locale.ENGLISH)
+        return if (onDarkBg) {
+            when (tone) {
+                "green", "success", "done", "pass", "active" -> Triple(Color.parseColor("#4D10B981"), Color.parseColor("#CC34D399"), Color.parseColor("#ECFDF5"))
+                "red", "danger", "error", "fail" -> Triple(Color.parseColor("#52EF4444"), Color.parseColor("#CCF87171"), Color.parseColor("#FEF2F2"))
+                "yellow" -> Triple(Color.parseColor("#52EAB308"), Color.parseColor("#CCFDE047"), Color.parseColor("#FEFCE8"))
+                "orange" -> Triple(Color.parseColor("#52F97316"), Color.parseColor("#CCFB923C"), Color.parseColor("#FFF7ED"))
+                "gold", "amber", "warn", "pending", "premium" -> Triple(Color.parseColor("#52F59E0B"), Color.parseColor("#CCFBBF24"), Color.parseColor("#FFFBEB"))
+                "purple", "violet" -> Triple(Color.parseColor("#52A855F7"), Color.parseColor("#CCC084FC"), Color.parseColor("#FAF5FF"))
+                "pink", "rose" -> Triple(Color.parseColor("#52EC4899"), Color.parseColor("#CCF472B6"), Color.parseColor("#FDF2F8"))
+                "cyan", "teal", "sky" -> Triple(Color.parseColor("#4D06B6D4"), Color.parseColor("#CC22D3EE"), Color.parseColor("#ECFEFF"))
+                "gray", "grey", "muted", "disabled" -> Triple(Color.parseColor("#5264748B"), Color.parseColor("#CC94A3B8"), Color.parseColor("#F1F5F9"))
+                else -> Triple(Color.parseColor("#4D38BDF8"), Color.parseColor("#CC7DD3FC"), Color.parseColor("#F0F9FF"))
+            }
+        } else {
+            when (tone) {
+                "green", "success", "done", "pass", "active" -> Triple(Color.parseColor("#DCFCE7"), Color.parseColor("#22C55E"), Color.parseColor("#15803D"))
+                "red", "danger", "error", "fail" -> Triple(Color.parseColor("#FEE2E2"), Color.parseColor("#EF4444"), Color.parseColor("#B91C1C"))
+                "yellow" -> Triple(Color.parseColor("#FEF9C3"), Color.parseColor("#EAB308"), Color.parseColor("#854D0E"))
+                "orange" -> Triple(Color.parseColor("#FFEDD5"), Color.parseColor("#F97316"), Color.parseColor("#9A3412"))
+                "gold", "amber", "warn", "pending", "premium" -> Triple(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), Color.parseColor("#B45309"))
+                "purple", "violet" -> Triple(Color.parseColor("#F3E8FF"), Color.parseColor("#A855F7"), Color.parseColor("#7E22CE"))
+                "pink", "rose" -> Triple(Color.parseColor("#FCE7F3"), Color.parseColor("#EC4899"), Color.parseColor("#9D174D"))
+                "cyan", "teal", "sky" -> Triple(Color.parseColor("#CFFAFE"), Color.parseColor("#06B6D4"), Color.parseColor("#0E7490"))
+                "gray", "grey", "muted", "disabled" -> Triple(Color.parseColor("#F1F5F9"), Color.parseColor("#94A3B8"), Color.parseColor("#334155"))
+                else -> Triple(Color.parseColor("#E0F2FE"), Color.parseColor("#38BDF8"), Color.parseColor("#0369A1"))
+            }
+        }
     }
 
     internal fun convertFriendChatLatexSafe(raw: String): String {
@@ -4858,14 +5052,14 @@ internal object NovaChatEngine {
         val hasMention = raw.contains('@')
         val hasUrl = raw.contains("http", ignoreCase = true) || raw.contains("www.", ignoreCase = true)
         val hasEmoji = containsPossibleEmojiChar(raw)
-        val hasMd = raw.contains('*') || raw.contains('_') || raw.contains('~') || raw.contains('`')
+        val hasMd = raw.contains('*') || raw.contains('_') || raw.contains('~') || raw.contains('`') || raw.contains('\\')
         val hasRich = hasInlineRichMathOrPillFast(raw)
         val hasSearch = searchHighlightQuery.isNotBlank()
         if (!hasMention && !hasUrl && !hasEmoji && !hasMd && !hasRich && !hasSearch) return "$raw\u200A"
 
-        // Stash inline `code` spans FIRST so `[[green:Done]]`, `**bold**`, `# Heading`, `---` inside backticks stay literal!
+        // 1. Stash inline `code` spans FIRST so syntax examples inside backticks stay 100% literal!
         val inlineCodeStash = ArrayList<String>()
-        val stashedInput = if (raw.contains('`')) {
+        var stashedInput = if (raw.contains('`')) {
             MD_CODE_RX.replace(raw) { m ->
                 val tok = "\uE020C${inlineCodeStash.size}\uE021"
                 inlineCodeStash.add(m.groupValues[1])
@@ -4873,11 +5067,21 @@ internal object NovaChatEngine {
             }
         } else raw
 
+        // 2. Stash backslash-escaped Markdown chars (\#, \>, \*, \_, \`, etc.) BEFORE formatting!
+        val escapedCharStash = ArrayList<String>()
+        if (stashedInput.contains('\\')) {
+            stashedInput = MD_ESCAPE_RX.replace(stashedInput) { m ->
+                val tok = "\uE022E${escapedCharStash.size}\uE023"
+                escapedCharStash.add(m.groupValues[1])
+                tok
+            }
+        }
+
         val preText = if (hasRich) convertFriendChatLatexSafe(stashedInput) else stashedInput
         val ssb = SpannableStringBuilder(preText)
         val dNow = ctx.resources.displayMetrics.density
 
-        // Headings (#, ##, ###), blockquotes (> ), bullets (- ), dividers (---)
+        // 3. Block-level lines: Headings H1..H6, Dividers, Nested Quotes (>, >>, >>>), Task Checkboxes, Nested Lists (-, *, +)
         if (hasRich) {
             val lineStartOffsets = ArrayList<Pair<Int, Int>>()
             var pos = 0
@@ -4889,52 +5093,113 @@ internal object NovaChatEngine {
                 if (nl < 0) break
                 pos = nl + 1
             }
+            val hRx = Regex("""^(#{1,6})\s+(.+)$""")
+            val divRx = Regex("""^([-*_])\1{2,}$""")
+            val quoteRx = Regex("""^(>{1,4})\s*(.*)$""")
+            val taskRx = Regex("""^(\s*)[-*+]\s+\[([ xX])\]\s+(.+)$""")
+            val bulletRx = Regex("""^(\s*)[-*+]\s+(.+)$""")
             for ((ls, le) in lineStartOffsets.reversed()) {
                 val seg = ssb.substring(ls, le)
                 val tr = seg.trim()
+                val hMatch = hRx.matchEntire(tr)
+                val tMatch = taskRx.matchEntire(seg)
+                val bMatch = bulletRx.matchEntire(seg)
+                val qMatch = quoteRx.matchEntire(tr)
                 when {
-                    tr.startsWith("# ") -> {
-                        val hTxt = tr.substring(2).trim()
+                    hMatch != null -> {
+                        val level = hMatch.groupValues[1].length
+                        val hTxt = hMatch.groupValues[2].trim()
+                        val relSize = when (level) {
+                            1 -> 1.42f
+                            2 -> 1.26f
+                            3 -> 1.14f
+                            4 -> 1.06f
+                            5 -> 1.01f
+                            else -> 0.96f
+                        }
                         ssb.replace(ls, le, hTxt)
                         ssb.setSpan(StyleSpan(Typeface.BOLD), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        ssb.setSpan(android.text.style.RelativeSizeSpan(1.42f), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        ssb.setSpan(android.text.style.RelativeSizeSpan(relSize), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
-                    tr.startsWith("## ") -> {
-                        val hTxt = tr.substring(3).trim()
-                        ssb.replace(ls, le, hTxt)
-                        ssb.setSpan(StyleSpan(Typeface.BOLD), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        ssb.setSpan(android.text.style.RelativeSizeSpan(1.22f), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    tr.startsWith("### ") -> {
-                        val hTxt = tr.substring(4).trim()
-                        ssb.replace(ls, le, hTxt)
-                        ssb.setSpan(StyleSpan(Typeface.BOLD), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        ssb.setSpan(android.text.style.RelativeSizeSpan(1.08f), ls, ls + hTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    tr == "---" || tr == "***" -> {
-                        val div = "──────────────"
+                    divRx.matches(tr) -> {
+                        val div = "──────────────────────"
                         ssb.replace(ls, le, div)
-                        ssb.setSpan(ForegroundColorSpan(Color.argb(120, 148, 163, 184)), ls, ls + div.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        ssb.setSpan(
+                            ForegroundColorSpan(if (onDarkBg) Color.argb(120, 226, 232, 240) else Color.argb(135, 100, 116, 139)),
+                            ls, ls + div.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
                     }
-                    tr.startsWith("> ") -> {
-                        val qTxt = "▎ " + tr.substring(2)
+                    qMatch != null -> {
+                        val depth = qMatch.groupValues[1].length
+                        val barPrefix = "▎".repeat(depth) + " "
+                        val qTxt = barPrefix + qMatch.groupValues[2]
                         ssb.replace(ls, le, qTxt)
-                        ssb.setSpan(StyleSpan(Typeface.ITALIC), ls, ls + qTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        ssb.setSpan(
+                            ForegroundColorSpan(if (onDarkBg) Color.parseColor("#93C5FD") else Color.parseColor("#3B82F6")),
+                            ls, ls + barPrefix.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        ssb.setSpan(StyleSpan(Typeface.ITALIC), ls + barPrefix.length, ls + qTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
-                    tr.startsWith("- ") -> {
-                        val bTxt = "• " + tr.substring(2)
-                        ssb.replace(ls, le, bTxt)
+                    tMatch != null -> {
+                        val indentSpaces = tMatch.groupValues[1].length
+                        val done = tMatch.groupValues[2].equals("x", ignoreCase = true)
+                        val body = tMatch.groupValues[3]
+                        val padStr = "  ".repeat((indentSpaces / 2).coerceAtMost(3))
+                        val boxSym = if (done) "☑ " else "☐ "
+                        val outTxt = "$padStr$boxSym$body"
+                        ssb.replace(ls, le, outTxt)
+                        val symStart = ls + padStr.length
+                        ssb.setSpan(
+                            ForegroundColorSpan(if (done) Color.parseColor(if (onDarkBg) "#6EE7B7" else "#16A34A") else Color.parseColor(if (onDarkBg) "#CBD5E1" else "#64748B")),
+                            symStart, symStart + boxSym.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        if (done) {
+                            ssb.setSpan(StrikethroughSpan(), symStart + boxSym.length, ls + outTxt.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                    }
+                    bMatch != null -> {
+                        val indentSpaces = bMatch.groupValues[1].length
+                        val level = (indentSpaces / 2).coerceAtMost(3)
+                        val bulletSym = when (level) {
+                            0 -> "• "
+                            1 -> "  ◦ "
+                            else -> "    ▪ "
+                        }
+                        val outTxt = bulletSym + bMatch.groupValues[2]
+                        ssb.replace(ls, le, outTxt)
                     }
                 }
             }
 
-            // Unescape markdown punctuation like 2\. -> 2.
-            val escHits = Regex("""\\([.#*_\-])""").findAll(ssb.toString()).toList().reversed()
-            for (em in escHits) {
-                ssb.replace(em.range.first, em.range.last + 1, em.groupValues[1])
+            // 4. Clickable Colored Pill Links: [[green:[Google](https://google.com)]]
+            val pillLinkHits = MD_PILL_LINK_RX.findAll(ssb.toString()).toList().reversed()
+            for (plm in pillLinkHits) {
+                val s = plm.range.first; val e = plm.range.last + 1
+                val tone = plm.groupValues[1].trim()
+                val rawLbl = plm.groupValues[2].trim()
+                val rawUrl = plm.groupValues[3].trim()
+                val fullUrl = if (rawUrl.startsWith("http", ignoreCase = true)) rawUrl else "https://$rawUrl"
+                val (pBg, pRim, pFg) = resolveChatPillColors(tone, onDarkBg)
+                val cleanLbl = rawLbl.replace(Regex("""\*{1,3}|_{1,3}"""), "").trim().ifBlank { rawLbl }
+                val hasItalic = rawLbl.startsWith("*") && rawLbl.endsWith("*") && !rawLbl.startsWith("**")
+                ssb.replace(s, e, cleanLbl)
+                ssb.setSpan(object : android.text.style.ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        try {
+                            widget.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fullUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            })
+                        } catch (_: Throwable) {}
+                    }
+                    override fun updateDrawState(ds: android.text.TextPaint) {
+                        ds.color = pFg
+                        ds.isUnderlineText = false
+                    }
+                }, s, s + cleanLbl.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                ssb.setSpan(ChatRoundedPillSpan(pBg, pRim, pFg, dNow, italicText = hasItalic, underlined = true), s, s + cleanLbl.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
 
-            // Telegram-style Markdown Links: [Label](https://...)
+            // 5. Normal Markdown Links: [Label](https://...)
             val linkHits = MD_LINK_RX.findAll(ssb.toString()).toList().reversed()
             for (lm in linkHits) {
                 val s = lm.range.first; val e = lm.range.last + 1
@@ -4958,48 +5223,45 @@ internal object NovaChatEngine {
                 }, s, s + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
 
-            // Boxed formulas ⟪ ... ⟫ (rounded golden pill!)
+            // 6. Boxed formulas ⟪ ... ⟫ (rounded golden pill!)
             val boxHits = Regex("""⟪([^⟫]+)⟫""").findAll(ssb.toString()).toList().reversed()
             for (bm in boxHits) {
                 val s = bm.range.first; val e = bm.range.last + 1
                 val inner = bm.groupValues[1].trim()
                 ssb.replace(s, e, inner)
-                val (bBg, bRim, bFg) = if (onDarkBg) {
-                    Triple(Color.parseColor("#44FACC15"), Color.parseColor("#AAFEF08A"), Color.parseColor("#FEF9C3"))
-                } else {
-                    Triple(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), Color.parseColor("#92400E"))
-                }
+                val (bBg, bRim, bFg) = resolveChatPillColors("gold", onDarkBg)
                 ssb.setSpan(ChatRoundedPillSpan(bBg, bRim, bFg, dNow), s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
 
-            // Inline rounded colored pills [[tone:Label]] (GOL / Capsule-shaped, crisp on BOTH dark/blue AND white bubbles!)
+            // 7. All 10 Real Colored Pills [[tone:Label]] (supports nested **bold**, *italic*, `code` inside!)
             val pillHits = Regex("""\[\[([a-zA-Z]+):([^\]]+)\]\]""").findAll(ssb.toString()).toList().reversed()
             for (pm in pillHits) {
                 val s = pm.range.first; val e = pm.range.last + 1
-                val tone = pm.groupValues[1].lowercase(Locale.ENGLISH)
-                val lbl = pm.groupValues[2].trim()
-                val (pBg, pRim, pFg) = if (onDarkBg) {
-                    when (tone) {
-                        "green", "success", "done" -> Triple(Color.parseColor("#4D10B981"), Color.parseColor("#CC34D399"), Color.parseColor("#ECFDF5"))
-                        "red", "danger", "error" -> Triple(Color.parseColor("#52EF4444"), Color.parseColor("#CCF87171"), Color.parseColor("#FEF2F2"))
-                        "gold", "amber", "warn", "pending" -> Triple(Color.parseColor("#52F59E0B"), Color.parseColor("#CCFBBF24"), Color.parseColor("#FFFBEB"))
-                        "purple", "violet" -> Triple(Color.parseColor("#52A855F7"), Color.parseColor("#CCC084FC"), Color.parseColor("#FAF5FF"))
-                        else -> Triple(Color.parseColor("#4D38BDF8"), Color.parseColor("#CC7DD3FC"), Color.parseColor("#F0F9FF"))
-                    }
-                } else {
-                    when (tone) {
-                        "green", "success", "done" -> Triple(Color.parseColor("#DCFCE7"), Color.parseColor("#4ADE80"), Color.parseColor("#15803D"))
-                        "red", "danger", "error" -> Triple(Color.parseColor("#FEE2E2"), Color.parseColor("#F87171"), Color.parseColor("#B91C1C"))
-                        "gold", "amber", "warn", "pending" -> Triple(Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"), Color.parseColor("#B45309"))
-                        "purple", "violet" -> Triple(Color.parseColor("#F3E8FF"), Color.parseColor("#C084FC"), Color.parseColor("#7E22CE"))
-                        else -> Triple(Color.parseColor("#E0F2FE"), Color.parseColor("#38BDF8"), Color.parseColor("#0369A1"))
+                val tone = pm.groupValues[1].trim()
+                var lbl = pm.groupValues[2].trim()
+                var pillItalic = false
+                var pillMono = false
+                val codeTokMatch = Regex("""\uE020C(\d+)\uE021""").find(lbl)
+                if (codeTokMatch != null) {
+                    val ci = codeTokMatch.groupValues[1].toIntOrNull()
+                    if (ci != null && ci in inlineCodeStash.indices) {
+                        lbl = lbl.replace(codeTokMatch.value, inlineCodeStash[ci])
+                        pillMono = true
                     }
                 }
+                if ((lbl.startsWith("***") && lbl.endsWith("***") && lbl.length > 6) ||
+                    (lbl.startsWith("*") && lbl.endsWith("*") && !lbl.startsWith("**") && lbl.length > 2) ||
+                    (lbl.startsWith("_") && lbl.endsWith("_") && !lbl.startsWith("__") && lbl.length > 2)
+                ) {
+                    pillItalic = true
+                }
+                lbl = lbl.replace(Regex("""\*{1,3}|_{1,3}|~~"""), "").trim().ifBlank { lbl }
+                val (pBg, pRim, pFg) = resolveChatPillColors(tone, onDarkBg)
                 ssb.replace(s, e, lbl)
-                ssb.setSpan(ChatRoundedPillSpan(pBg, pRim, pFg, dNow), s, s + lbl.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                ssb.setSpan(ChatRoundedPillSpan(pBg, pRim, pFg, dNow, italicText = pillItalic, monoText = pillMono), s, s + lbl.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
 
-            // Inline math $...$ (currency-safe: skips $50 / $10.50!)
+            // 8. Inline math $...$ (currency-safe: skips $50 / $10.50!)
             val mathHits = Regex("""(?<!\$)\$([^$\n]+)\$(?!\$)""").findAll(ssb.toString()).toList().reversed()
             for (mm in mathHits) {
                 val cand = mm.groupValues[1]
@@ -5015,6 +5277,7 @@ internal object NovaChatEngine {
             }
         }
 
+        // 9. REAL STANDARD MARKDOWN INLINE FORMATTING (***Bold Italic*** -> **Bold** -> *Italic* -> ~~Strike~~)
         if (hasMd) {
             fun applyMd(rx: Regex, spanMaker: () -> Any) {
                 val hits = rx.findAll(ssb.toString()).toList().reversed()
@@ -5025,13 +5288,16 @@ internal object NovaChatEngine {
                     ssb.setSpan(spanMaker(), s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
+            applyMd(MD_BOLD_ITALIC_STAR_RX) { StyleSpan(Typeface.BOLD_ITALIC) }
+            applyMd(MD_BOLD_ITALIC_UND_RX) { StyleSpan(Typeface.BOLD_ITALIC) }
             applyMd(MD_BOLD2_RX) { StyleSpan(Typeface.BOLD) }
-            applyMd(MD_BOLD1_RX) { StyleSpan(Typeface.BOLD) }
+            applyMd(MD_BOLD_UND_RX) { StyleSpan(Typeface.BOLD) }
+            applyMd(MD_ITALIC_STAR_RX) { StyleSpan(Typeface.ITALIC) }
             applyMd(MD_ITALIC_RX) { StyleSpan(Typeface.ITALIC) }
             applyMd(MD_STRIKE_RX) { StrikethroughSpan() }
         }
 
-        // Restore stashed inline `code` spans as clean monospace chips (untouched by markdown/pills/headings!)
+        // 10. Restore stashed inline `code` spans as clean monospace chips
         if (inlineCodeStash.isNotEmpty()) {
             val codeBg = if (onDarkBg) Color.parseColor("#30000000") else Color.parseColor("#E2E8F0")
             for (ci in inlineCodeStash.indices.reversed()) {
@@ -5046,6 +5312,19 @@ internal object NovaChatEngine {
                 }
             }
         }
+
+        // 11. Restore backslash-escaped literal characters last!
+        if (escapedCharStash.isNotEmpty()) {
+            for (ei in escapedCharStash.indices.reversed()) {
+                val tok = "\uE022E${ei}\uE023"
+                val curStr = ssb.toString()
+                val idx = curStr.indexOf(tok)
+                if (idx >= 0) {
+                    ssb.replace(idx, idx + tok.length, escapedCharStash[ei])
+                }
+            }
+        }
+
         val cleanText = ssb.toString()
         if (hasMention) {
             for (m in NOVA_AI_MENTION_RX.findAll(cleanText)) {
@@ -5055,8 +5334,11 @@ internal object NovaChatEngine {
         }
         if (hasUrl) {
             for (m in CHAT_URL_RX.findAll(cleanText)) {
-                ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                ssb.setSpan(android.text.style.UnderlineSpan(), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                val existingClick = ssb.getSpans(m.range.first, m.range.last + 1, android.text.style.ClickableSpan::class.java)
+                if (existingClick.isEmpty()) {
+                    ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(android.text.style.UnderlineSpan(), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
             }
         }
         if (hasSearch) {
@@ -5992,6 +6274,647 @@ internal object NovaChatEngine {
             }
         }
     }
+
+    // ================= TELEGRAM .TGS ANIMATED EMOJI + REACTION BURST ENGINE (HYBRID ZIP + FOLDER) =================
+
+    @Volatile internal var tgsExtractionStarted = false
+    @Volatile internal var tgsPackReady = false
+    internal val tgsEmojiFilesMap = ConcurrentHashMap<String, java.io.File>()
+    internal val tgsReactionBurstFiles = CopyOnWriteArrayList<java.io.File>()
+
+    internal fun getTgsCacheDir(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.cacheDir, "nova_tgs_pack_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        return dir
+    }
+
+    internal fun emojiToNormalizedHexKey(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val cps = ArrayList<String>(4)
+        var i = 0
+        while (i < trimmed.length) {
+            val cp = trimmed.codePointAt(i)
+            i += Character.charCount(cp)
+            if (cp == 0xFE0F || cp == 0x200B || cp == 0x200A || cp == 0x20) continue
+            cps.add(cp.toString(16).lowercase(Locale.ENGLISH))
+        }
+        return cps.joinToString("_")
+    }
+
+    internal fun parseHexKeyFromTgsFilename(name: String): String {
+        val base = name.substringAfterLast('/').substringBeforeLast('.')
+        return if (base.contains("__")) {
+            base.substringBefore("__").lowercase(Locale.ENGLISH)
+        } else {
+            base.replace(Regex("""_\d+$"""), "")
+                .replace("U+", "", ignoreCase = true)
+                .lowercase(Locale.ENGLISH)
+        }
+    }
+
+    internal fun indexExtractedTgsDir(dir: java.io.File) {
+        val animDir = java.io.File(dir, "animated")
+        if (animDir.exists() && animDir.isDirectory) {
+            animDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".tgs", true) && f.length() > 80L) {
+                    val hk = parseHexKeyFromTgsFilename(f.name)
+                    if (hk.isNotBlank()) tgsEmojiFilesMap[hk] = f
+                }
+            }
+        }
+        val reactDir = java.io.File(dir, "reactions")
+        if (reactDir.exists() && reactDir.isDirectory) {
+            val bursts = reactDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".tgs", true) && it.length() > 80L }
+                ?.sortedBy { it.name }
+                .orEmpty()
+            if (bursts.isNotEmpty()) {
+                tgsReactionBurstFiles.clear()
+                tgsReactionBurstFiles.addAll(bursts)
+            }
+        }
+        tgsPackReady = tgsEmojiFilesMap.isNotEmpty()
+    }
+
+    internal fun ensureTgsPackExtractedAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        if (tgsPackReady) return
+        if (tgsExtractionStarted) return
+        tgsExtractionStarted = true
+        ioExec.execute {
+            try {
+                val outDir = getTgsCacheDir(app)
+                val marker = java.io.File(outDir, ".pack_sig")
+                val expectedSig = try {
+                    app.assets.openFd("tgs_emojis.zip").use { "zip_${it.length}" }
+                } catch (_: Throwable) {
+                    try {
+                        app.assets.open("tgs_emojis.zip").use { "zip_avail_${it.available()}" }
+                    } catch (_: Throwable) { "" }
+                }
+
+                if (expectedSig.isNotBlank()) {
+                    val savedSig = try { if (marker.exists()) marker.readText(Charsets.UTF_8).trim() else "" } catch (_: Throwable) { "" }
+                    if (savedSig != expectedSig || !java.io.File(outDir, "animated").exists()) {
+                        java.io.File(outDir, "animated").mkdirs()
+                        java.io.File(outDir, "reactions").mkdirs()
+                        app.assets.open("tgs_emojis.zip").use { rawIn ->
+                            ZipInputStream(java.io.BufferedInputStream(rawIn, 64 * 1024)).use { zis ->
+                                val buf = ByteArray(32 * 1024)
+                                while (true) {
+                                    val entry = zis.nextEntry ?: break
+                                    val ename = entry.name.replace('\\', '/').trimStart('/')
+                                    if (!entry.isDirectory && ename.endsWith(".tgs", true) && !ename.contains("..")) {
+                                        val target = java.io.File(outDir, ename)
+                                        target.parentFile?.mkdirs()
+                                        java.io.FileOutputStream(target).use { fos ->
+                                            while (true) {
+                                                val r = zis.read(buf)
+                                                if (r <= 0) break
+                                                fos.write(buf, 0, r)
+                                            }
+                                        }
+                                    }
+                                    zis.closeEntry()
+                                }
+                            }
+                        }
+                        try { marker.writeText(expectedSig, Charsets.UTF_8) } catch (_: Throwable) {}
+                    }
+                    indexExtractedTgsDir(outDir)
+                }
+
+                val looseList = try { app.assets.list("tgs_emojis").orEmpty() } catch (_: Throwable) { emptyArray() }
+                if (looseList.isNotEmpty()) {
+                    val animDir = java.io.File(outDir, "animated").apply { mkdirs() }
+                    for (fn in looseList) {
+                        if (!fn.endsWith(".tgs", true)) continue
+                        val target = java.io.File(animDir, fn)
+                        if (!target.exists() || target.length() < 80L) {
+                            try {
+                                app.assets.open("tgs_emojis/$fn").use { ins ->
+                                    java.io.FileOutputStream(target).use { ins.copyTo(it) }
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                        val hk = parseHexKeyFromTgsFilename(fn)
+                        if (hk.isNotBlank() && target.exists()) tgsEmojiFilesMap[hk] = target
+                    }
+                    tgsPackReady = tgsEmojiFilesMap.isNotEmpty()
+                }
+            } catch (_: Throwable) {
+            } finally {
+                if (!tgsPackReady) tgsExtractionStarted = false
+            }
+        }
+    }
+
+    internal fun resolveTgsFileForEmoji(ctx: Context, rawEmoji: String): java.io.File? {
+        if (!tgsPackReady) {
+            ensureTgsPackExtractedAsync(ctx)
+            val dir = getTgsCacheDir(ctx)
+            if (java.io.File(dir, ".pack_sig").exists() && tgsEmojiFilesMap.isEmpty()) {
+                indexExtractedTgsDir(dir)
+            }
+        }
+        val hk = emojiToNormalizedHexKey(rawEmoji)
+        if (hk.isBlank()) return null
+        return tgsEmojiFilesMap[hk]
+    }
+
+    internal fun getRandomTgsReactionBurstFile(ctx: Context): java.io.File? {
+        if (tgsReactionBurstFiles.isEmpty()) ensureTgsPackExtractedAsync(ctx)
+        val snap = tgsReactionBurstFiles
+        if (snap.isEmpty()) return null
+        return snap[(System.currentTimeMillis() % snap.size).toInt().coerceIn(0, snap.lastIndex)]
+    }
+
+    internal fun loadTgsIntoLottieView(
+        lottieView: LottieAnimationView,
+        tgsFile: java.io.File,
+        loop: Boolean = false,
+        autoPlay: Boolean = true,
+        onFinished: (() -> Unit)? = null
+    ) {
+        try {
+            val cacheKey = "tgs_${tgsFile.name}"
+            lottieView.repeatCount = if (loop) LottieDrawable.INFINITE else 0
+            LottieCompositionFactory.fromJsonInputStream(
+                GZIPInputStream(java.io.BufferedInputStream(java.io.FileInputStream(tgsFile))),
+                cacheKey
+            ).addListener { comp ->
+                if (comp != null) {
+                    lottieView.setComposition(comp)
+                    if (autoPlay) {
+                        lottieView.progress = 0f
+                        lottieView.playAnimation()
+                    }
+                }
+            }
+            if (onFinished != null) {
+                lottieView.removeAllAnimatorListeners()
+                lottieView.addAnimatorListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        onFinished()
+                    }
+                })
+            }
+        } catch (_: Throwable) {}
+    }
+
+    // ================= UNIFORM-SIZE CUSTOM STICKER ENGINE (512x512 WebP + GIF + TG STICKER CREATOR) =================
+
+    internal fun getSavedStickersDir(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.filesDir, "nova_stickers_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        return dir
+    }
+
+    internal fun getSavedCustomStickers(ctx: Context): List<java.io.File> {
+        val dir = getSavedStickersDir(ctx)
+        return dir.listFiles()
+            ?.filter { it.isFile && it.length() > 200L && (it.name.endsWith(".webp", true) || it.name.endsWith(".gif", true) || it.name.endsWith(".png", true)) }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+    }
+
+    internal fun saveStickerFileToMyLibrary(ctx: Context, srcFile: java.io.File): java.io.File? {
+        if (!srcFile.exists() || srcFile.length() <= 100L) return null
+        return try {
+            val ext = srcFile.extension.lowercase(Locale.ENGLISH).takeIf { it in setOf("webp", "gif", "png") } ?: "webp"
+            val dst = java.io.File(getSavedStickersDir(ctx), "stk_${System.currentTimeMillis()}_${(100..999).random()}.$ext")
+            srcFile.copyTo(dst, overwrite = true)
+            dst
+        } catch (_: Throwable) { null }
+    }
+
+    internal fun deleteSavedCustomSticker(file: java.io.File): Boolean =
+        try { file.delete() } catch (_: Throwable) { false }
+
+    internal fun uploadAndSendStickerFileToFriend(
+        activity: Activity,
+        friend: FriendProfile,
+        stickerFile: java.io.File,
+        replyToId: String = "",
+        replyToSender: String = "",
+        replyToPreview: String = "",
+        replyIsQuote: Boolean = false
+    ) {
+        if (!stickerFile.exists() || stickerFile.length() <= 100L) return
+        val app = activity.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friend.uid)
+        val now = System.currentTimeMillis()
+        val msgId = "stk_${now}_${(100..999).random()}"
+        val isGif = stickerFile.name.endsWith(".gif", true)
+        val mime = if (isGif) "image/gif" else if (stickerFile.name.endsWith(".png", true)) "image/png" else "image/webp"
+        val chatCopy = java.io.File(getChatMediaDir(app), "${msgId}.${stickerFile.extension.ifBlank { "webp" }}")
+        try { stickerFile.copyTo(chatCopy, overwrite = true) } catch (_: Throwable) {}
+        val sendFile = if (chatCopy.exists() && chatCopy.length() > 100L) chatCopy else stickerFile
+        val fSize = sendFile.length().coerceAtLeast(0L)
+
+        val placeholder = DirectChatMessage(
+            id = msgId,
+            senderUid = myUid,
+            text = "",
+            tsMs = now,
+            sentToCloud = false,
+            replyToId = replyToId,
+            replyToSender = replyToSender,
+            replyToPreview = replyToPreview,
+            replyIsQuote = replyIsQuote,
+            mediaType = "STICKER",
+            mediaLocalPath = sendFile.absolutePath,
+            mediaFileName = sendFile.name,
+            mediaSizeBytes = fSize,
+            mediaMime = mime,
+            mediaResourceType = "image"
+        )
+        mediaTransferProgress[msgId] = 8
+        mediaTransferLabel[msgId] = "Sticker"
+        mediaTransferErrors.remove(msgId)
+        appendLocalMessageFast(app, fKey, placeholder)
+        notifyChatUpdated(fKey)
+
+        mediaUploadExec.execute {
+            try {
+                ioExec.execute { try { touchMyPresenceNow(app) } catch (_: Throwable) {} }
+                val uploaded = uploadFileToCloudinaryStreaming(sendFile, "image", mime) { pct ->
+                    dispatchMediaProgressInPlace(msgId, pct, "Sticker")
+                } ?: throw RuntimeException("Sticker upload failed")
+                val (secureUrl, pubId, finalResType) = uploaded
+                mediaTransferProgress.remove(msgId)
+                mediaTransferLabel.remove(msgId)
+
+                val curDone = getLocalMessagesWith(app, fKey).toMutableList()
+                val dIdx = curDone.indexOfFirst { it.id == msgId }
+                if (dIdx >= 0) {
+                    curDone[dIdx] = curDone[dIdx].copy(
+                        mediaUrl = secureUrl,
+                        mediaPublicId = pubId,
+                        mediaResourceType = finalResType,
+                        sentToCloud = true
+                    )
+                    saveLocalMessagesWith(app, fKey, curDone)
+                    notifyChatUpdated(fKey)
+                }
+                val payload = hashMapOf<String, Any>(
+                    "type" to "MSG",
+                    "msgId" to msgId,
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "text" to "",
+                    "tsMs" to now,
+                    "replyToId" to replyToId,
+                    "replyToSender" to replyToSender,
+                    "replyToPreview" to replyToPreview,
+                    "replyIsQuote" to replyIsQuote,
+                    "mediaType" to "STICKER",
+                    "mediaUrl" to secureUrl,
+                    "mediaFileName" to sendFile.name,
+                    "mediaSizeBytes" to fSize,
+                    "mediaMime" to mime,
+                    "mediaPublicId" to pubId,
+                    "mediaResourceType" to finalResType
+                )
+                triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER")
+                pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                    if (!ok) {
+                        mainHandler.post { Toast.makeText(app, "Sticker send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+            } catch (e: Throwable) {
+                mediaTransferProgress.remove(msgId)
+                mediaTransferLabel.remove(msgId)
+                mediaTransferErrors[msgId] = e.message ?: "Upload failed"
+                notifyChatUpdated(fKey)
+                mainHandler.post { Toast.makeText(app, "Sticker failed: ${e.message ?: "Error"}", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    internal fun openStickerCreatorDialog(
+        activity: Activity,
+        sourceFileOrUri: Any,
+        onSavedAndMaybeSend: (java.io.File, Boolean) -> Unit
+    ) {
+        val app = activity.applicationContext
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+
+        val isGifInput = when (sourceFileOrUri) {
+            is java.io.File -> sourceFileOrUri.name.endsWith(".gif", true)
+            is Uri -> (app.contentResolver.getType(sourceFileOrUri)?.contains("gif", true) == true) ||
+                queryUriMeta(app, sourceFileOrUri).first.endsWith(".gif", true)
+            else -> false
+        }
+        if (isGifInput) {
+            ioExec.execute {
+                val outGif = java.io.File(getSavedStickersDir(app), "stk_${System.currentTimeMillis()}_${(100..999).random()}.gif")
+                var ok = false
+                try {
+                    when (sourceFileOrUri) {
+                        is java.io.File -> { sourceFileOrUri.copyTo(outGif, overwrite = true); ok = outGif.length() in 100L..(3L * 1024L * 1024L) }
+                        is Uri -> {
+                            app.contentResolver.openInputStream(sourceFileOrUri)?.use { ins ->
+                                java.io.FileOutputStream(outGif).use { ins.copyTo(it) }
+                            }
+                            ok = outGif.exists() && outGif.length() in 100L..(3L * 1024L * 1024L)
+                        }
+                    }
+                } catch (_: Throwable) {}
+                if (!ok) try { outGif.delete() } catch (_: Throwable) {}
+                mainHandler.post {
+                    if (ok) {
+                        Toast.makeText(activity, "Animated GIF sticker saved!", Toast.LENGTH_SHORT).show()
+                        onSavedAndMaybeSend(outGif, true)
+                    } else {
+                        Toast.makeText(activity, "GIF sticker must be under 3 MB", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            return
+        }
+
+        val srcBmp: Bitmap = try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            when (sourceFileOrUri) {
+                is java.io.File -> BitmapFactory.decodeFile(sourceFileOrUri.absolutePath, bounds)
+                is Uri -> app.contentResolver.openInputStream(sourceFileOrUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                else -> null
+            }
+            var sample = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / sample > 1400) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            when (sourceFileOrUri) {
+                is java.io.File -> BitmapFactory.decodeFile(sourceFileOrUri.absolutePath, opts)
+                is Uri -> app.contentResolver.openInputStream(sourceFileOrUri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                else -> null
+            }
+        } catch (_: Throwable) { null } ?: run {
+            Toast.makeText(activity, "Could not load photo for sticker", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        var cropShape = "SQUIRCLE"
+        var whiteBorder = true
+        var stickerText = ""
+        var userScale = 1f
+        var userPanX = 0f
+        var userPanY = 0f
+
+        val sDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#FF080A10"))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setPadding(dp(14), dp(38), dp(14), dp(18))
+        }
+
+        val topR = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        val btnClose = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#24FFFFFF")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                setImageDrawable(FzGlyph("close", Color.WHITE))
+            })
+            setOnClickListener { sDlg.dismiss() }
+        }
+        topR.addView(btnClose)
+        topR.addView(TextView(activity).apply {
+            text = "Create Sticker (512×512)"
+            setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        topR.addView(TextView(activity).apply {
+            text = "Pinch & Drag"
+            setTextColor(Color.parseColor("#93C5FD")); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#243B82F6")) }
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+        })
+        root.addView(topR)
+
+        fun renderStickerBitmap512(previewW: Int = 512): Bitmap {
+            val out = Bitmap.createBitmap(previewW, previewW, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val pad = if (whiteBorder) previewW * 0.045f else previewW * 0.015f
+            val rect = RectF(pad, pad, previewW - pad, previewW - pad)
+            val clipPath = Path().apply {
+                when (cropShape) {
+                    "CIRCLE" -> addOval(rect, Path.Direction.CW)
+                    "SQUARE" -> addRoundRect(rect, previewW * 0.08f, previewW * 0.08f, Path.Direction.CW)
+                    else -> addRoundRect(rect, previewW * 0.22f, previewW * 0.22f, Path.Direction.CW)
+                }
+            }
+            c.save()
+            c.clipPath(clipPath)
+            val baseScale = maxOf(rect.width() / srcBmp.width.toFloat(), rect.height() / srcBmp.height.toFloat())
+            val effScale = baseScale * userScale
+            val drawW = srcBmp.width * effScale
+            val drawH = srcBmp.height * effScale
+            val panScaleFactor = previewW / 512f
+            val cx = previewW / 2f + userPanX * panScaleFactor
+            val cy = previewW / 2f + userPanY * panScaleFactor
+            val dstR = RectF(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f)
+            c.drawBitmap(srcBmp, null, dstR, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            c.restore()
+
+            if (whiteBorder) {
+                val rimP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = Color.WHITE
+                    strokeWidth = previewW * 0.032f
+                    strokeJoin = Paint.Join.ROUND
+                }
+                c.drawPath(clipPath, rimP)
+            }
+            if (stickerText.isNotBlank()) {
+                val tSize = previewW * 0.115f
+                val tFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE; textSize = tSize; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+                }
+                val tStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeWidth = previewW * 0.024f; strokeJoin = Paint.Join.ROUND
+                    color = Color.parseColor("#EE0B0E17"); textSize = tSize; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+                }
+                val ty = previewW - pad - previewW * 0.07f
+                c.drawText(stickerText.take(18), previewW / 2f, ty, tStroke)
+                c.drawText(stickerText.take(18), previewW / 2f, ty, tFill)
+            }
+            return out
+        }
+
+        val previewSize = (activity.resources.displayMetrics.widthPixels * 0.78f).toInt().coerceIn(dp(240), dp(330))
+        val previewBox = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(previewSize, previewSize).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8); bottomMargin = dp(14)
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(Color.parseColor("#141926"))
+                setStroke(dp(2), Color.parseColor("#66FFFFFF"), dp(8).toFloat(), dp(6).toFloat())
+            }
+        }
+        val ivPreview = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        previewBox.addView(ivPreview)
+        root.addView(previewBox)
+
+        var lastPreviewBmp: Bitmap? = null
+        fun refreshPreview() {
+            val next = renderStickerBitmap512(512)
+            ivPreview.setImageBitmap(next)
+            if (lastPreviewBmp != null && lastPreviewBmp !== next) {
+                try { lastPreviewBmp?.recycle() } catch (_: Throwable) {}
+            }
+            lastPreviewBmp = next
+        }
+
+        val scaleDet = android.view.ScaleGestureDetector(activity, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                userScale = (userScale * detector.scaleFactor).coerceIn(0.6f, 4.0f)
+                refreshPreview()
+                return true
+            }
+        })
+        var pLastX = 0f; var pLastY = 0f
+        previewBox.setOnTouchListener { _, ev ->
+            scaleDet.onTouchEvent(ev)
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { pLastX = ev.rawX; pLastY = ev.rawY }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!scaleDet.isInProgress) {
+                        val factor = 512f / previewSize.toFloat().coerceAtLeast(1f)
+                        userPanX = (userPanX + (ev.rawX - pLastX) * factor).coerceIn(-380f, 380f)
+                        userPanY = (userPanY + (ev.rawY - pLastY) * factor).coerceIn(-380f, 380f)
+                        pLastX = ev.rawX; pLastY = ev.rawY
+                        refreshPreview()
+                    }
+                }
+            }
+            true
+        }
+
+        val ctrlRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        val shapeBtns = LinkedHashMap<String, TextView>()
+        fun styleShapeBtns() {
+            for ((k, tv) in shapeBtns) {
+                val sel = k == cropShape
+                tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1E2638"))
+                }
+            }
+        }
+        for ((k, lbl) in listOf("SQUIRCLE" to "Squircle", "CIRCLE" to "Circle", "SQUARE" to "Square")) {
+            val tv = TextView(activity).apply {
+                text = lbl; textSize = 12f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(13), dp(8), dp(13), dp(8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                setOnClickListener { cropShape = k; styleShapeBtns(); refreshPreview() }
+            }
+            shapeBtns[k] = tv; ctrlRow.addView(tv)
+        }
+        val btnBorderToggle = TextView(activity).apply {
+            text = "Border: ON"; setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#10B981")) }
+            setPadding(dp(13), dp(8), dp(13), dp(8))
+            setOnClickListener {
+                whiteBorder = !whiteBorder
+                text = if (whiteBorder) "Border: ON" else "Border: OFF"
+                (background as GradientDrawable).setColor(Color.parseColor(if (whiteBorder) "#10B981" else "#1E2638"))
+                refreshPreview()
+            }
+        }
+        ctrlRow.addView(btnBorderToggle)
+        styleShapeBtns()
+        root.addView(ctrlRow)
+
+        val etStickCap = EditText(activity).apply {
+            hint = "Optional sticker text (e.g. LOL, Bro 😂)"
+            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 13.8f; setSingleLine(true)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#161D2E")); setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+            }
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                    stickerText = s?.toString().orEmpty()
+                    refreshPreview()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        root.addView(etStickCap)
+        root.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
+
+        fun exportAndClose(sendNow: Boolean) {
+            val finalBmp = renderStickerBitmap512(512)
+            val outFile = java.io.File(getSavedStickersDir(app), "stk_${System.currentTimeMillis()}_${(100..999).random()}.webp")
+            try {
+                java.io.FileOutputStream(outFile).use { fos ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        finalBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 84, fos)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        finalBmp.compress(Bitmap.CompressFormat.WEBP, 84, fos)
+                    }
+                }
+                finalBmp.recycle()
+                sDlg.dismiss()
+                onSavedAndMaybeSend(outFile, sendNow)
+            } catch (_: Throwable) {
+                try { finalBmp.recycle() } catch (_: Throwable) {}
+                Toast.makeText(activity, "Could not save sticker", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val actRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnSaveOnly = TextView(activity).apply {
+            text = "Save to Pack"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#1E293B")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
+            setPadding(dp(12), dp(13), dp(12), dp(13))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(9) }
+            setOnClickListener { exportAndClose(false) }
+        }
+        val btnSaveAndSend = TextView(activity).apply {
+            text = "Save & Send"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))).apply {
+                cornerRadius = dp(16).toFloat()
+            }
+            setPadding(dp(12), dp(13), dp(12), dp(13))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f)
+            setOnClickListener { exportAndClose(true) }
+        }
+        actRow.addView(btnSaveOnly); actRow.addView(btnSaveAndSend)
+        root.addView(actRow)
+
+        refreshPreview()
+        sDlg.setOnDismissListener {
+            try { srcBmp.recycle() } catch (_: Throwable) {}
+            try { lastPreviewBmp?.recycle() } catch (_: Throwable) {}
+        }
+        sDlg.setContentView(root)
+        sDlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        sDlg.show()
+    }
+
 }
 
 // ================= VVIP PRECISION VECTOR ICONS (ZERO EMOJIS!) =================
@@ -6364,6 +7287,32 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                 canvas.drawLine(12.2f, 8.2f, 12.2f, 15.8f, stroke)
                 canvas.drawLine(10.0f, 9.8f, 12.2f, 8.2f, stroke)
                 canvas.drawLine(10.2f, 15.8f, 14.2f, 15.8f, stroke)
+            }
+            "grid_media" -> {
+                canvas.drawRoundRect(RectF(4.2f, 4.2f, 10.6f, 10.6f), 1.8f, 1.8f, stroke)
+                canvas.drawRoundRect(RectF(13.4f, 4.2f, 19.8f, 10.6f), 1.8f, 1.8f, stroke)
+                canvas.drawRoundRect(RectF(4.2f, 13.4f, 10.6f, 19.8f), 1.8f, 1.8f, stroke)
+                canvas.drawRoundRect(RectF(13.4f, 13.4f, 19.8f, 19.8f), 1.8f, 1.8f, stroke)
+            }
+            "sticker_add" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(6.0f, 4.2f); lineTo(18.0f, 4.2f)
+                    cubicTo(19.2f, 4.2f, 19.8f, 4.8f, 19.8f, 6.0f)
+                    lineTo(19.8f, 14.0f); lineTo(14.0f, 19.8f); lineTo(6.0f, 19.8f)
+                    cubicTo(4.8f, 19.8f, 4.2f, 19.2f, 4.2f, 18.0f)
+                    lineTo(4.2f, 6.0f); close()
+                }, stroke)
+                canvas.drawPath(Path().apply { moveTo(14.0f, 19.8f); lineTo(14.0f, 14.0f); lineTo(19.8f, 14.0f) }, stroke)
+                canvas.drawCircle(9.2f, 9.6f, 1.0f, fill)
+                canvas.drawCircle(14.2f, 9.6f, 1.0f, fill)
+                canvas.drawArc(RectF(8.4f, 10.2f, 14.6f, 14.6f), 20f, 130f, false, stroke)
+            }
+            "reply_arrow" -> {
+                canvas.drawPath(Path().apply { moveTo(9.4f, 6.2f); lineTo(4.2f, 11.2f); lineTo(9.4f, 16.2f) }, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(4.6f, 11.2f); lineTo(14.2f, 11.2f)
+                    cubicTo(17.8f, 11.2f, 19.8f, 13.4f, 19.8f, 17.2f)
+                }, stroke)
             }
         }
         canvas.restore()

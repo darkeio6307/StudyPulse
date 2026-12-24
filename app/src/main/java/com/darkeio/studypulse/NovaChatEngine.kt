@@ -157,7 +157,7 @@ internal object NovaChatEngine {
     internal const val CHAT_MEDIA_MAX_BYTES = 50L * 1024L * 1024L
     internal const val CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES = 10L * 1024L * 1024L
     internal const val CHAT_RAW_FILE_MAX_BYTES = 10L * 1024L * 1024L
-    internal const val CHAT_MEDIA_MAX_SELECT = 5
+    internal const val CHAT_MEDIA_MAX_SELECT = 10
     internal const val CHAT_MEDIA_AUTO_DELETE_DELAY_MS = 10L * 60_000L
 
     internal val mediaIoExec = Executors.newFixedThreadPool(3)
@@ -197,6 +197,7 @@ internal object NovaChatEngine {
     internal val chatFontChangeListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
     internal val chatScreenshotListeners = CopyOnWriteArrayList<(String, Boolean) -> Unit>()
     internal val chatPinListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
+    internal val chatWallpaperListeners = CopyOnWriteArrayList<(String, ChatWallpaperConfig) -> Unit>()
     internal val voicePlaybackListeners = CopyOnWriteArrayList<(String, Boolean, Int, Int, Float) -> Unit>()
     internal val pendingChatFileWrites = ConcurrentHashMap<String, Boolean>()
     internal var lastFriendsCacheSaveMs = 0L
@@ -1382,6 +1383,64 @@ internal object NovaChatEngine {
                     }
                 }
             }
+            "CHAT_WALLPAPER" -> {
+                val wpKind = map["kind"]?.toString()?.trim()?.uppercase(Locale.ENGLISH).orEmpty().ifBlank { "DEFAULT" }
+                val wpPreset = map["presetId"]?.toString()?.trim().orEmpty()
+                val wpUrl = map["cloudUrl"]?.toString()?.trim().orEmpty()
+                val wpDim = ((map["dimPercent"] as? Number)?.toInt() ?: 32).coerceIn(0, 82)
+                val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
+                val sysTxt = if (wpKind == "DEFAULT") "$who reset the chat wallpaper for both sides" else "$who changed the chat wallpaper for both sides"
+                curList.add(
+                    DirectChatMessage(
+                        id = "sys_wp_${now}_${(10..99).random()}",
+                        senderUid = "__system__",
+                        text = sysTxt,
+                        tsMs = now,
+                        sentToCloud = true,
+                        isSystemMsg = true
+                    )
+                )
+                saveLocalMessagesWith(app, fKey, curList)
+                notifyChatUpdated(fKey)
+
+                if (wpKind == "PHOTO" && wpUrl.startsWith("http")) {
+                    mediaIoExec.execute {
+                        var savedPath = ""
+                        var conn: HttpURLConnection? = null
+                        try {
+                            val dir = getChatWallpapersDir(app)
+                            val dst = java.io.File(dir, "wp_${safeKey(canonicalChatKey(myUid, fromUid))}_${now}.jpg")
+                            conn = (URL(wpUrl).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 14_000; readTimeout = 45_000; instanceFollowRedirects = true
+                            }
+                            if (conn.responseCode in 200..299) {
+                                conn.inputStream.use { ins -> java.io.FileOutputStream(dst).use { fos -> ins.copyTo(fos) } }
+                                if (dst.exists() && dst.length() > 500L) savedPath = dst.absolutePath
+                            }
+                        } catch (_: Throwable) {
+                        } finally {
+                            try { conn?.disconnect() } catch (_: Throwable) {}
+                        }
+                        if (savedPath.isNotBlank()) {
+                            val cfg = ChatWallpaperConfig("PHOTO", "", savedPath, wpUrl, wpDim, isSyncedBoth = true)
+                            setChatWallpaperConfigLocal(app, myUid, fromUid, cfg)
+                            mainHandler.post {
+                                for (wl in chatWallpaperListeners) {
+                                    try { wl.invoke(fKey, cfg) } catch (_: Throwable) {}
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val cfg = ChatWallpaperConfig(wpKind, wpPreset, "", "", wpDim, isSyncedBoth = true)
+                    setChatWallpaperConfigLocal(app, myUid, fromUid, cfg)
+                    mainHandler.post {
+                        for (wl in chatWallpaperListeners) {
+                            try { wl.invoke(fKey, cfg) } catch (_: Throwable) {}
+                        }
+                    }
+                }
+            }
             "VIEW_ONCE_OPENED" -> {
                 val msgId = map["msgId"]?.toString()?.trim().orEmpty()
                 val openedAt = (map["openedAtMs"] as? Number)?.toLong() ?: now
@@ -1749,10 +1808,6 @@ internal object NovaChatEngine {
         emojiUnicode: String
     ): Boolean {
         val app = ctx.applicationContext
-        ensureCustomEmojisScanned(app)
-        if (emojiUnicode.isNotBlank() && !availableCustomEmojiAssets.containsKey(emojiUnicode)) {
-            return false
-        }
         val myUid = resolveMyUid(app)
         val myKey = safeKey(myUid)
         val fKey = safeKey(friendUid)
@@ -1792,32 +1847,30 @@ internal object NovaChatEngine {
     internal val PREFERRED_VIP_REACTIONS = listOf("❤️", "😂", "😍", "🔥", "🥺", "👍", "😭", "😮", "🙏", "✨", "😎", "🎉")
 
     internal fun getTopVipReactionEmojis(ctx: Context, limit: Int = 6): List<String> {
-        ensureCustomEmojisScanned(ctx)
-        if (availableCustomEmojiAssets.isEmpty()) return emptyList()
         val freq = readVipReactionFreqMap(ctx)
         val out = LinkedHashSet<String>()
 
-        // 1. Most-used VIP reactions bubble to the front automatically!
+        // 1. Most-used native emoji reactions bubble to the front automatically!
         if (freq.isNotEmpty()) {
             val byUsage = freq.entries
-                .filter { availableCustomEmojiAssets.containsKey(it.key) }
+                .filter { it.key.isNotBlank() }
                 .sortedByDescending { it.value }
             for (e in byUsage) {
                 out.add(e.key)
                 if (out.size >= limit) break
             }
         }
-        // 2. Fill remaining slots with curated VIP defaults
+        // 2. Fill remaining slots with curated defaults
         if (out.size < limit) {
             for (e in PREFERRED_VIP_REACTIONS) {
-                if (availableCustomEmojiAssets.containsKey(e)) out.add(e)
+                out.add(e)
                 if (out.size >= limit) break
             }
         }
-        // 3. Fallback to any other available VIP emoji
+        // 3. Fallback to full emoji registry
         if (out.size < limit) {
             for ((uni, _, _) in CUSTOM_EMOJI_REGISTRY) {
-                if (availableCustomEmojiAssets.containsKey(uni)) out.add(uni)
+                out.add(uni)
                 if (out.size >= limit) break
             }
         }
@@ -1825,16 +1878,10 @@ internal object NovaChatEngine {
     }
 
     internal fun prewarmTopVipEmojisAsync(ctx: Context) {
-        val app = ctx.applicationContext
         ioExec.execute {
             try {
                 if (sendSoundPcm == null) sendSoundPcm = buildSendPcm24k()
                 if (recvSoundPcm == null) recvSoundPcm = buildReceivePcm24k()
-                ensureCustomEmojisScanned(app)
-                for (uni in getTopVipReactionEmojis(app, 18)) {
-                    val path = availableCustomEmojiAssets[uni] ?: continue
-                    loadCustomEmojiBitmap(app, path)
-                }
             } catch (_: Throwable) {}
         }
     }
@@ -4475,47 +4522,8 @@ internal object NovaChatEngine {
     }
 
     internal fun ensureCustomEmojisScanned(ctx: Context) {
-        if (customEmojiScanned) return
-        synchronized(this) {
-            if (customEmojiScanned) return
-            try {
-                val files = ctx.applicationContext.assets.list("emojis") ?: emptyArray()
-                val byBase = HashMap<String, String>()
-                for (fn in files) {
-                    val low = fn.lowercase(Locale.ENGLISH)
-                    if (low.endsWith(".png") || low.endsWith(".webp") || low.endsWith(".jpg") || low.endsWith(".jpeg")) {
-                        val base = low.substringBeforeLast('.')
-                        if (!byBase.containsKey(base) || low.endsWith(".webp") || low.endsWith(".png")) {
-                            byBase[base] = "emojis/$fn"
-                        }
-                    }
-                }
-                val matchMap = LinkedHashMap<String, String>()
-                for ((uni, baseName, _) in CUSTOM_EMOJI_REGISTRY) {
-                    val assetPath = byBase[baseName]
-                    if (assetPath != null) {
-                        availableCustomEmojiAssets[uni] = assetPath
-                        matchMap[uni] = assetPath
-                        val noFe0f = uni.replace("\uFE0F", "")
-                        if (noFe0f != uni && noFe0f.isNotEmpty() && !matchMap.containsKey(noFe0f)) {
-                            matchMap[noFe0f] = assetPath
-                        }
-                    }
-                }
-                val sortedList = matchMap.entries
-                    .sortedByDescending { it.key.length }
-                    .map { it.key to it.value }
-                sortedActiveEmojiMatchers = sortedList
-                val byFirst = HashMap<Char, MutableList<Pair<String, String>>>()
-                for (pair in sortedList) {
-                    if (pair.first.isNotEmpty()) {
-                        byFirst.getOrPut(pair.first[0]) { ArrayList() }.add(pair)
-                    }
-                }
-                emojiMatchersByFirstChar = byFirst
-            } catch (_: Throwable) {}
-            customEmojiScanned = true
-        }
+        // Native system emojis are used everywhere; assets/emojis/ folder is no longer required!
+        customEmojiScanned = true
     }
 
     /**
@@ -4912,59 +4920,7 @@ internal object NovaChatEngine {
         liftPx: Int,
         onAsyncDecoded: (() -> Unit)? = null
     ) {
-        if (editable.isEmpty()) return
-        val hasCandidateChar = containsPossibleEmojiChar(editable)
-        if (!hasCandidateChar) {
-            val existing = editable.getSpans(0, editable.length, CenteredEmojiSpan::class.java)
-            for (sp in existing) editable.removeSpan(sp)
-            return
-        }
-        ensureCustomEmojisScanned(ctx)
-        if (emojiMatchersByFirstChar.isEmpty()) return
-
-        val raw = editable.toString()
-        val desired = scanEmojiMatchesFast(raw)
-
-        val existing = editable.getSpans(0, editable.length, CenteredEmojiSpan::class.java)
-        val keptKeys = HashSet<String>()
-        for (sp in existing) {
-            val s = editable.getSpanStart(sp)
-            val e = editable.getSpanEnd(sp)
-            val exactMatch = desired.any { it.first == s && it.second == e && it.third == sp.assetKey }
-            if (exactMatch) {
-                keptKeys.add("$s:$e:${sp.assetKey}")
-            } else {
-                editable.removeSpan(sp)
-            }
-        }
-
-        val missingPaths = ArrayList<String>()
-        for ((idx, endIdx, assetPath) in desired) {
-            if (keptKeys.contains("$idx:$endIdx:$assetPath")) continue
-            val bmp = customEmojiBitmapCache.get(assetPath)
-            if (bmp != null) {
-                val bd = BitmapDrawable(ctx.resources, bmp).apply {
-                    setBounds(0, 0, emojiPx, emojiPx)
-                }
-                editable.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else if (onAsyncDecoded != null) {
-                missingPaths.add(assetPath)
-            } else {
-                val loaded = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
-                val bd = BitmapDrawable(ctx.resources, loaded).apply { setBounds(0, 0, emojiPx, emojiPx) }
-                editable.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
-        if (missingPaths.isNotEmpty() && onAsyncDecoded != null) {
-            val app = ctx.applicationContext
-            ioExec.execute {
-                var loadedAny = false
-                for (p in missingPaths) {
-                    if (loadCustomEmojiBitmap(app, p) != null) loadedAny = true
-                }
-                if (loadedAny) mainHandler.post { onAsyncDecoded() }
-            }
-        }
+        // Native system emojis render directly in EditText with 0ms lag!
     }
 
     internal val CHAT_URL_RX = Regex("""https?://\S+|www\.\S+""", RegexOption.IGNORE_CASE)
@@ -5457,8 +5413,15 @@ internal object NovaChatEngine {
             for (m in CHAT_URL_RX.findAll(cleanText)) {
                 val existingClick = ssb.getSpans(m.range.first, m.range.last + 1, android.text.style.ClickableSpan::class.java)
                 if (existingClick.isEmpty()) {
-                    ssb.setSpan(ForegroundColorSpan(mentionColor), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    ssb.setSpan(android.text.style.UnderlineSpan(), m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val rawLink = m.value.trimEnd('.', ',', ')', ']', '!', '?')
+                    val endIdx = (m.range.first + rawLink.length).coerceAtMost(ssb.length)
+                    val fullUrl = if (rawLink.startsWith("http", ignoreCase = true)) rawLink else "https://$rawLink"
+                    ssb.setSpan(object : android.text.style.URLSpan(fullUrl) {
+                        override fun updateDrawState(ds: android.text.TextPaint) {
+                            ds.color = mentionColor
+                            ds.isUnderlineText = true
+                        }
+                    }, m.range.first, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
         }
@@ -5472,40 +5435,329 @@ internal object NovaChatEngine {
                 idx = lowClean.indexOf(lowQ, idx + lowQ.length)
             }
         }
-        if (hasEmoji) {
-            ensureCustomEmojisScanned(ctx)
-            val matches = scanEmojiMatchesFast(cleanText)
-            for ((idx, endIdx, assetPath) in matches) {
-                val bmp = loadCustomEmojiBitmap(ctx, assetPath) ?: continue
-                val bd = BitmapDrawable(ctx.resources, bmp).apply {
-                    setBounds(0, 0, emojiPx, emojiPx)
-                }
-                ssb.setSpan(CenteredEmojiSpan(bd, liftPx, assetPath), idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
         ssb.append("\u200A")
         return ssb
     }
 
-    /**
-     * Redesigned Dual-Theme Chat Canvas:
-     * - Aero Frost Light Mode: Clean ivory-sky mist with subtle ambient radial glow (zero noisy dots!)
-     * - Obsidian Midnight Dark Mode: Deep velvet obsidian with soft ambient sapphire glow
-     */
+    // ================= BOTH-SIDE & SINGLE-SIDE CHAT WALLPAPER ENGINE =================
+
+    internal data class ChatWallpaperConfig(
+        val kind: String = "DEFAULT", // DEFAULT | PRESET | PHOTO
+        val presetId: String = "",
+        val localPath: String = "",
+        val cloudUrl: String = "",
+        val dimPercent: Int = 32,
+        val isSyncedBoth: Boolean = false
+    )
+
+    internal data class ChatWallpaperPreset(
+        val id: String,
+        val name: String,
+        val gradColors: IntArray,
+        val glowTop: Int,
+        val glowBot: Int,
+        val isDarkTone: Boolean
+    )
+
+    internal val CHAT_WALLPAPER_PRESETS: List<ChatWallpaperPreset> = listOf(
+        ChatWallpaperPreset("midnight_aurora", "Aurora", intArrayOf(Color.parseColor("#07111F"), Color.parseColor("#0F233D"), Color.parseColor("#0A1526")), Color.parseColor("#3838BDF8"), Color.parseColor("#3210B981"), true),
+        ChatWallpaperPreset("royal_obsidian", "Royal Gold", intArrayOf(Color.parseColor("#0A090F"), Color.parseColor("#191421"), Color.parseColor("#0D0B14")), Color.parseColor("#38F59E0B"), Color.parseColor("#2A8B5CF6"), true),
+        ChatWallpaperPreset("violet_nebula", "Nebula", intArrayOf(Color.parseColor("#110A1E"), Color.parseColor("#23123D"), Color.parseColor("#130C26")), Color.parseColor("#38A855F7"), Color.parseColor("#30EC4899"), true),
+        ChatWallpaperPreset("emerald_mist", "Forest", intArrayOf(Color.parseColor("#061714"), Color.parseColor("#0C2B24"), Color.parseColor("#071B17")), Color.parseColor("#3410B981"), Color.parseColor("#2A06B6D4"), true),
+        ChatWallpaperPreset("sunset_amber", "Sunset", intArrayOf(Color.parseColor("#1F0D14"), Color.parseColor("#3B1822"), Color.parseColor("#1D101B")), Color.parseColor("#40F97316"), Color.parseColor("#30EC4899"), true),
+        ChatWallpaperPreset("ocean_deep", "Deep Sea", intArrayOf(Color.parseColor("#061424"), Color.parseColor("#0B2A45"), Color.parseColor("#07182B")), Color.parseColor("#380EA5E9"), Color.parseColor("#283B82F6"), true),
+        ChatWallpaperPreset("ivory_cloud", "Sky Frost", intArrayOf(Color.parseColor("#EDF4FF"), Color.parseColor("#DFEBFD"), Color.parseColor("#F4F8FF")), Color.parseColor("#343B82F6"), Color.parseColor("#288B5CF6"), false),
+        ChatWallpaperPreset("mint_breeze", "Mint Leaf", intArrayOf(Color.parseColor("#ECFDF5"), Color.parseColor("#D1FAE5"), Color.parseColor("#F0FDF4")), Color.parseColor("#3010B981"), Color.parseColor("#2406B6D4"), false),
+        ChatWallpaperPreset("sakura_blush", "Sakura", intArrayOf(Color.parseColor("#FFF1F2"), Color.parseColor("#FFE4E6"), Color.parseColor("#FDF2F8")), Color.parseColor("#34EC4899"), Color.parseColor("#26F97316"), false),
+        ChatWallpaperPreset("warm_sand", "Warm Sand", intArrayOf(Color.parseColor("#FFFBEB"), Color.parseColor("#FEF3C7"), Color.parseColor("#FFF7ED")), Color.parseColor("#34F59E0B"), Color.parseColor("#24F97316"), false)
+    )
+
+    internal fun getChatWallpapersDir(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.filesDir, "nova_chat_wallpapers_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        return dir
+    }
+
+    internal fun getChatWallpaperConfig(ctx: Context, myUid: String, friendUid: String): ChatWallpaperConfig {
+        val ck = canonicalChatKey(myUid, friendUid)
+        val raw = fPrefs(ctx).getString("chat_wp_v1_$ck", "").orEmpty()
+        if (raw.isBlank()) return ChatWallpaperConfig()
+        return try {
+            val o = JSONObject(raw)
+            val kind = o.optString("kind", "DEFAULT").uppercase(Locale.ENGLISH)
+            val lp = o.optString("localPath", "")
+            val validKind = if (kind == "PHOTO" && (lp.isBlank() || !java.io.File(lp).exists())) "DEFAULT" else kind
+            ChatWallpaperConfig(
+                kind = validKind,
+                presetId = o.optString("presetId", ""),
+                localPath = lp,
+                cloudUrl = o.optString("cloudUrl", ""),
+                dimPercent = o.optInt("dimPercent", 32).coerceIn(0, 82),
+                isSyncedBoth = o.optBoolean("isSyncedBoth", false)
+            )
+        } catch (_: Throwable) { ChatWallpaperConfig() }
+    }
+
+    internal fun setChatWallpaperConfigLocal(ctx: Context, myUid: String, friendUid: String, cfg: ChatWallpaperConfig) {
+        val ck = canonicalChatKey(myUid, friendUid)
+        val ed = fPrefs(ctx).edit()
+        if (cfg.kind == "DEFAULT") {
+            ed.remove("chat_wp_v1_$ck")
+        } else {
+            val o = JSONObject().apply {
+                put("kind", cfg.kind)
+                put("presetId", cfg.presetId)
+                put("localPath", cfg.localPath)
+                put("cloudUrl", cfg.cloudUrl)
+                put("dimPercent", cfg.dimPercent.coerceIn(0, 82))
+                put("isSyncedBoth", cfg.isSyncedBoth)
+            }
+            ed.putString("chat_wp_v1_$ck", o.toString())
+        }
+        ed.apply()
+    }
+
+    internal fun formatChatWallpaperLabel(cfg: ChatWallpaperConfig): String {
+        val scope = if (cfg.isSyncedBoth) "Both Sides" else "Only You"
+        return when (cfg.kind) {
+            "PHOTO" -> "Custom Photo • $scope"
+            "PRESET" -> {
+                val nm = CHAT_WALLPAPER_PRESETS.firstOrNull { it.id == cfg.presetId }?.name ?: "Gradient"
+                "$nm • $scope"
+            }
+            else -> "Default Theme Canvas"
+        }
+    }
+
+    internal fun decodeBitmapWithExifSafe(ctx: Context, uri: Uri, maxEdge: Int = 1920): Bitmap? {
+        return try {
+            var orientation = android.media.ExifInterface.ORIENTATION_NORMAL
+            try {
+                ctx.contentResolver.openInputStream(uri)?.use { exIn ->
+                    orientation = android.media.ExifInterface(exIn).getAttributeInt(
+                        android.media.ExifInterface.TAG_ORIENTATION,
+                        android.media.ExifInterface.ORIENTATION_NORMAL
+                    )
+                }
+            } catch (_: Throwable) {}
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            val big = maxOf(bounds.outWidth, bounds.outHeight)
+            while (big / sample > maxEdge * 2) sample *= 2
+            val rawBmp = ctx.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: return null
+
+            val mat = android.graphics.Matrix()
+            when (orientation) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> mat.postRotate(90f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> mat.postRotate(180f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> mat.postRotate(270f)
+                android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> mat.postScale(-1f, 1f)
+                android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> mat.postScale(1f, -1f)
+            }
+            val maxSide = maxOf(rawBmp.width, rawBmp.height)
+            if (maxSide > maxEdge) {
+                val sc = maxEdge.toFloat() / maxSide.toFloat()
+                mat.postScale(sc, sc)
+            }
+            if (mat.isIdentity) return rawBmp
+            val transformed = Bitmap.createBitmap(rawBmp, 0, 0, rawBmp.width, rawBmp.height, mat, true)
+            if (transformed !== rawBmp) try { rawBmp.recycle() } catch (_: Throwable) {}
+            transformed
+        } catch (_: Throwable) { null }
+    }
+
+    internal fun prepareChatWallpaperPhotoFile(ctx: Context, uri: Uri, chatKey: String): java.io.File? {
+        return try {
+            val bmp = decodeBitmapWithExifSafe(ctx, uri, 1440) ?: return null
+            val out = java.io.File(getChatWallpapersDir(ctx), "wp_${safeKey(chatKey)}_${System.currentTimeMillis()}.jpg")
+            java.io.FileOutputStream(out).use { fos -> bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos) }
+            try { bmp.recycle() } catch (_: Throwable) {}
+            if (out.exists() && out.length() > 400L) out else null
+        } catch (_: Throwable) { null }
+    }
+
+    internal fun applyChatWallpaper(
+        ctx: Context,
+        friendUid: String,
+        cfg: ChatWallpaperConfig,
+        forBothSides: Boolean
+    ) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friendUid)
+        val finalCfg = cfg.copy(isSyncedBoth = forBothSides)
+        setChatWallpaperConfigLocal(app, myUid, friendUid, finalCfg)
+        mainHandler.post {
+            for (wl in chatWallpaperListeners) {
+                try { wl.invoke(fKey, finalCfg) } catch (_: Throwable) {}
+            }
+        }
+        if (!forBothSides) return
+
+        val now = System.currentTimeMillis()
+        val cur = getLocalMessagesWith(app, fKey).toMutableList()
+        cur.add(
+            DirectChatMessage(
+                id = "sys_wp_${now}_${(10..99).random()}",
+                senderUid = "__system__",
+                text = if (finalCfg.kind == "DEFAULT") "You reset the chat wallpaper for both sides" else "You changed the chat wallpaper for both sides",
+                tsMs = now,
+                sentToCloud = true,
+                isSystemMsg = true
+            )
+        )
+        saveLocalMessagesWith(app, fKey, cur)
+        notifyChatUpdated(fKey)
+
+        if (finalCfg.kind == "PHOTO" && finalCfg.localPath.isNotBlank()) {
+            val lf = java.io.File(finalCfg.localPath)
+            if (lf.exists()) {
+                mediaUploadExec.execute {
+                    try {
+                        val up = uploadFileToCloudinaryStreaming(lf, "image", "image/jpeg") {}
+                        val url = up?.first.orEmpty()
+                        if (url.startsWith("http")) {
+                            val synced = finalCfg.copy(cloudUrl = url)
+                            setChatWallpaperConfigLocal(app, myUid, friendUid, synced)
+                            pushEphemeralBridgePacket(
+                                targetUid = friendUid,
+                                pktId = "wp_${myUid}_$now",
+                                payload = hashMapOf<String, Any>(
+                                    "type" to "CHAT_WALLPAPER",
+                                    "fromUid" to myUid,
+                                    "fromName" to myName,
+                                    "kind" to "PHOTO",
+                                    "presetId" to "",
+                                    "cloudUrl" to url,
+                                    "dimPercent" to finalCfg.dimPercent,
+                                    "tsMs" to now
+                                )
+                            )
+                        }
+                    } catch (_: Throwable) {}
+                }
+            }
+        } else {
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "wp_${myUid}_$now",
+                payload = hashMapOf<String, Any>(
+                    "type" to "CHAT_WALLPAPER",
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "kind" to finalCfg.kind,
+                    "presetId" to finalCfg.presetId,
+                    "cloudUrl" to "",
+                    "dimPercent" to finalCfg.dimPercent,
+                    "tsMs" to now
+                )
+            )
+        }
+    }
+
     internal class ChatWallpaperView(ctx: Context, var lightMode: Boolean) : View(ctx) {
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val glowTopPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val glowBotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var cachedW = 0
         private var cachedH = 0
         private var cachedLight = !lightMode
+        private var cachedPresetKey = ""
+        private var loadedPhotoPath = ""
+        @Volatile private var photoBitmap: Bitmap? = null
+        private val dstRect = RectF()
+        private val srcRect = android.graphics.Rect()
+
+        var wallpaperConfig: ChatWallpaperConfig = ChatWallpaperConfig()
+            set(value) {
+                field = value
+                cachedPresetKey = ""
+                if (value.kind == "PHOTO" && value.localPath.isNotBlank()) {
+                    if (loadedPhotoPath != value.localPath || photoBitmap == null || photoBitmap?.isRecycled == true) {
+                        val targetPath = value.localPath
+                        loadedPhotoPath = targetPath
+                        ioExec.execute {
+                            val bmp = try {
+                                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                BitmapFactory.decodeFile(targetPath, opts)
+                                var sample = 1
+                                val big = maxOf(opts.outWidth, opts.outHeight)
+                                while (big / sample > 1440) sample *= 2
+                                BitmapFactory.decodeFile(targetPath, BitmapFactory.Options().apply { inSampleSize = sample })
+                            } catch (_: Throwable) { null }
+                            mainHandler.post {
+                                if (loadedPhotoPath == targetPath) {
+                                    photoBitmap = bmp
+                                    invalidate()
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    loadedPhotoPath = ""
+                    photoBitmap = null
+                }
+                invalidate()
+            }
 
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat(); val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            if (width != cachedW || height != cachedH || cachedLight != lightMode) {
-                cachedW = width; cachedH = height; cachedLight = lightMode
-                if (lightMode) {
+            val cfg = wallpaperConfig
+
+            if (cfg.kind == "PHOTO") {
+                val bmp = photoBitmap
+                if (bmp != null && !bmp.isRecycled) {
+                    val bw = bmp.width.toFloat(); val bh = bmp.height.toFloat()
+                    val scale = maxOf(w / bw, h / bh)
+                    val sw = (w / scale).toInt().coerceIn(1, bmp.width)
+                    val sh = (h / scale).toInt().coerceIn(1, bmp.height)
+                    val sx = ((bmp.width - sw) / 2).coerceAtLeast(0)
+                    val sy = ((bmp.height - sh) / 2).coerceAtLeast(0)
+                    srcRect.set(sx, sy, (sx + sw).coerceAtMost(bmp.width), (sy + sh).coerceAtMost(bmp.height))
+                    dstRect.set(0f, 0f, w, h)
+                    canvas.drawBitmap(bmp, srcRect, dstRect, bmpPaint)
+                    val dimA = ((cfg.dimPercent.coerceIn(0, 82) / 100f) * 255f).toInt().coerceIn(0, 220)
+                    if (dimA > 0) {
+                        dimPaint.color = Color.argb(dimA, 5, 8, 16)
+                        canvas.drawRect(0f, 0f, w, h, dimPaint)
+                    }
+                    return
+                }
+            }
+
+            val preset = if (cfg.kind == "PRESET") CHAT_WALLPAPER_PRESETS.firstOrNull { it.id == cfg.presetId } else null
+            val keyNow = "${cfg.kind}_${cfg.presetId}_$lightMode"
+            if (width != cachedW || height != cachedH || cachedLight != lightMode || cachedPresetKey != keyNow) {
+                cachedW = width; cachedH = height; cachedLight = lightMode; cachedPresetKey = keyNow
+                if (preset != null) {
+                    bgPaint.shader = LinearGradient(
+                        0f, 0f, w * 0.42f, h,
+                        preset.gradColors,
+                        floatArrayOf(0f, 0.52f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    glowTopPaint.shader = RadialGradient(
+                        w * 0.84f, h * 0.14f, w * 0.74f,
+                        intArrayOf(preset.glowTop, Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    glowBotPaint.shader = RadialGradient(
+                        w * 0.15f, h * 0.84f, w * 0.66f,
+                        intArrayOf(preset.glowBot, Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                } else if (lightMode) {
                     bgPaint.shader = LinearGradient(
                         0f, 0f, w * 0.4f, h,
                         intArrayOf(Color.parseColor("#F5F8FD"), Color.parseColor("#ECF2FA"), Color.parseColor("#F3F6FC")),
@@ -5548,7 +5800,562 @@ internal object NovaChatEngine {
             canvas.drawRect(0f, 0f, w, h, bgPaint)
             canvas.drawRect(0f, 0f, w, h, glowTopPaint)
             canvas.drawRect(0f, 0f, w, h, glowBotPaint)
+            if (preset != null && cfg.dimPercent > 0) {
+                val dimA = ((cfg.dimPercent.coerceIn(0, 82) / 100f) * 165f).toInt().coerceIn(0, 165)
+                dimPaint.color = Color.argb(dimA, 5, 8, 16)
+                canvas.drawRect(0f, 0f, w, h, dimPaint)
+            }
         }
+    }
+
+    // ================= NATIVE TELEGRAM-GRADE PHOTO CROP & BRUSH DRAW EDITORS =================
+
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    internal fun openImageCropEditorDialog(
+        activity: Activity,
+        sourceUri: Uri,
+        onSavedUri: (Uri) -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val cDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#FF05070C"))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        val topBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(36), dp(12), dp(10))
+        }
+        val btnCancel = TextView(activity).apply {
+            text = "Cancel"; setTextColor(Color.parseColor("#CBD5E1")); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener { cDlg.dismiss() }
+        }
+        val tvHead = TextView(activity).apply {
+            text = "Crop & Rotate"; setTextColor(Color.WHITE); textSize = 16f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnDone = TextView(activity).apply {
+            text = "Done"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#2563EB")) }
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        topBar.addView(btnCancel); topBar.addView(tvHead); topBar.addView(btnDone)
+        root.addView(topBar)
+
+        var workBitmap: Bitmap? = null
+        var aspectRatio = 0f // 0 = Free
+
+        val cropView = object : View(activity) {
+            val imgRect = RectF()
+            val cropRect = RectF()
+            private val maskPaint = Paint().apply { color = Color.parseColor("#A6000000"); style = Paint.Style.FILL }
+            private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2f * d }
+            private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#66FFFFFF"); style = Paint.Style.STROKE; strokeWidth = 1f * d }
+            private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 4f * d; strokeCap = Paint.Cap.ROUND }
+            private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            private var activeMode = 0 // 0=none,1=TL,2=TR,3=BL,4=BR,5=MOVE
+            private var lastX = 0f; private var lastY = 0f
+            private val minCrop = 72f * d
+
+            fun resetCrop(ratio: Float = aspectRatio) {
+                aspectRatio = ratio
+                val bmp = workBitmap ?: return
+                if (width <= 0 || height <= 0) return
+                val pad = 18f * d
+                val availW = (width - pad * 2f).coerceAtLeast(100f)
+                val availH = (height - pad * 2f).coerceAtLeast(100f)
+                val sc = minOf(availW / bmp.width.toFloat(), availH / bmp.height.toFloat())
+                val dw = bmp.width * sc; val dh = bmp.height * sc
+                val l = (width - dw) / 2f; val t = (height - dh) / 2f
+                imgRect.set(l, t, l + dw, t + dh)
+                if (ratio <= 0f) {
+                    cropRect.set(imgRect)
+                } else {
+                    var cw = dw; var ch = cw / ratio
+                    if (ch > dh) { ch = dh; cw = ch * ratio }
+                    val cl = imgRect.centerX() - cw / 2f
+                    val ct = imgRect.centerY() - ch / 2f
+                    cropRect.set(cl, ct, cl + cw, ct + ch)
+                }
+                invalidate()
+            }
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                super.onSizeChanged(w, h, oldw, oldh)
+                if (workBitmap != null) resetCrop(aspectRatio)
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val bmp = workBitmap ?: return
+                if (imgRect.isEmpty) resetCrop(aspectRatio)
+                canvas.drawBitmap(bmp, null, imgRect, bmpPaint)
+                // Dark outer scrim around cropRect
+                canvas.drawRect(0f, 0f, width.toFloat(), cropRect.top, maskPaint)
+                canvas.drawRect(0f, cropRect.bottom, width.toFloat(), height.toFloat(), maskPaint)
+                canvas.drawRect(0f, cropRect.top, cropRect.left, cropRect.bottom, maskPaint)
+                canvas.drawRect(cropRect.right, cropRect.top, width.toFloat(), cropRect.bottom, maskPaint)
+                // Rule-of-thirds grid
+                val tw = cropRect.width() / 3f; val th = cropRect.height() / 3f
+                canvas.drawLine(cropRect.left + tw, cropRect.top, cropRect.left + tw, cropRect.bottom, gridPaint)
+                canvas.drawLine(cropRect.left + tw * 2f, cropRect.top, cropRect.left + tw * 2f, cropRect.bottom, gridPaint)
+                canvas.drawLine(cropRect.left, cropRect.top + th, cropRect.right, cropRect.top + th, gridPaint)
+                canvas.drawLine(cropRect.left, cropRect.top + th * 2f, cropRect.right, cropRect.top + th * 2f, gridPaint)
+                canvas.drawRect(cropRect, borderPaint)
+                // Crisp L-shaped Telegram corner handles
+                val hl = 20f * d
+                canvas.drawLine(cropRect.left, cropRect.top, cropRect.left + hl, cropRect.top, handlePaint)
+                canvas.drawLine(cropRect.left, cropRect.top, cropRect.left, cropRect.top + hl, handlePaint)
+                canvas.drawLine(cropRect.right, cropRect.top, cropRect.right - hl, cropRect.top, handlePaint)
+                canvas.drawLine(cropRect.right, cropRect.top, cropRect.right, cropRect.top + hl, handlePaint)
+                canvas.drawLine(cropRect.left, cropRect.bottom, cropRect.left + hl, cropRect.bottom, handlePaint)
+                canvas.drawLine(cropRect.left, cropRect.bottom, cropRect.left, cropRect.bottom - hl, handlePaint)
+                canvas.drawLine(cropRect.right, cropRect.bottom, cropRect.right - hl, cropRect.bottom, handlePaint)
+                canvas.drawLine(cropRect.right, cropRect.bottom, cropRect.right, cropRect.bottom - hl, handlePaint)
+            }
+
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                if (workBitmap == null) return false
+                val hitR = 34f * d
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        lastX = ev.x; lastY = ev.y
+                        activeMode = when {
+                            kotlin.math.hypot((ev.x - cropRect.left).toDouble(), (ev.y - cropRect.top).toDouble()) < hitR -> 1
+                            kotlin.math.hypot((ev.x - cropRect.right).toDouble(), (ev.y - cropRect.top).toDouble()) < hitR -> 2
+                            kotlin.math.hypot((ev.x - cropRect.left).toDouble(), (ev.y - cropRect.bottom).toDouble()) < hitR -> 3
+                            kotlin.math.hypot((ev.x - cropRect.right).toDouble(), (ev.y - cropRect.bottom).toDouble()) < hitR -> 4
+                            cropRect.contains(ev.x, ev.y) -> 5
+                            else -> 0
+                        }
+                        return activeMode != 0
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.x - lastX; val dy = ev.y - lastY
+                        lastX = ev.x; lastY = ev.y
+                        when (activeMode) {
+                            5 -> {
+                                val cw = cropRect.width(); val ch = cropRect.height()
+                                val nl = (cropRect.left + dx).coerceIn(imgRect.left, imgRect.right - cw)
+                                val nt = (cropRect.top + dy).coerceIn(imgRect.top, imgRect.bottom - ch)
+                                cropRect.set(nl, nt, nl + cw, nt + ch)
+                            }
+                            1 -> {
+                                cropRect.left = (cropRect.left + dx).coerceIn(imgRect.left, cropRect.right - minCrop)
+                                cropRect.top = (cropRect.top + dy).coerceIn(imgRect.top, cropRect.bottom - minCrop)
+                                if (aspectRatio > 0f) {
+                                    val nw = cropRect.width(); val nh = (nw / aspectRatio).coerceIn(minCrop, cropRect.bottom - imgRect.top)
+                                    cropRect.top = cropRect.bottom - nh
+                                    cropRect.left = (cropRect.right - nh * aspectRatio).coerceAtLeast(imgRect.left)
+                                }
+                            }
+                            2 -> {
+                                cropRect.right = (cropRect.right + dx).coerceIn(cropRect.left + minCrop, imgRect.right)
+                                cropRect.top = (cropRect.top + dy).coerceIn(imgRect.top, cropRect.bottom - minCrop)
+                                if (aspectRatio > 0f) {
+                                    val nw = cropRect.width(); val nh = (nw / aspectRatio).coerceIn(minCrop, cropRect.bottom - imgRect.top)
+                                    cropRect.top = cropRect.bottom - nh
+                                    cropRect.right = (cropRect.left + nh * aspectRatio).coerceAtMost(imgRect.right)
+                                }
+                            }
+                            3 -> {
+                                cropRect.left = (cropRect.left + dx).coerceIn(imgRect.left, cropRect.right - minCrop)
+                                cropRect.bottom = (cropRect.bottom + dy).coerceIn(cropRect.top + minCrop, imgRect.bottom)
+                                if (aspectRatio > 0f) {
+                                    val nw = cropRect.width(); val nh = (nw / aspectRatio).coerceIn(minCrop, imgRect.bottom - cropRect.top)
+                                    cropRect.bottom = cropRect.top + nh
+                                    cropRect.left = (cropRect.right - nh * aspectRatio).coerceAtLeast(imgRect.left)
+                                }
+                            }
+                            4 -> {
+                                cropRect.right = (cropRect.right + dx).coerceIn(cropRect.left + minCrop, imgRect.right)
+                                cropRect.bottom = (cropRect.bottom + dy).coerceIn(cropRect.top + minCrop, imgRect.bottom)
+                                if (aspectRatio > 0f) {
+                                    val nw = cropRect.width(); val nh = (nw / aspectRatio).coerceIn(minCrop, imgRect.bottom - cropRect.top)
+                                    cropRect.bottom = cropRect.top + nh
+                                    cropRect.right = (cropRect.left + nh * aspectRatio).coerceAtMost(imgRect.right)
+                                }
+                            }
+                        }
+                        invalidate()
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { activeMode = 0; return true }
+                }
+                return super.onTouchEvent(ev)
+            }
+        }
+        cropView.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        root.addView(cropView)
+
+        val toolsDock = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#FF0B0F19"))
+            setPadding(dp(12), dp(10), dp(12), dp(22))
+        }
+        val ratioRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        val ratios = listOf("Free" to 0f, "1:1" to 1f, "4:3" to 4f / 3f, "3:4" to 3f / 4f, "16:9" to 16f / 9f)
+        val ratioBtns = ArrayList<Pair<Float, TextView>>()
+        fun styleRatioBtns() {
+            for ((rv, tv) in ratioBtns) {
+                val sel = kotlin.math.abs(rv - aspectRatio) < 0.01f
+                tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#94A3B8"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1A2234"))
+                }
+            }
+        }
+        for ((lbl, rv) in ratios) {
+            val tv = TextView(activity).apply {
+                text = lbl; textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                setOnClickListener { cropView.resetCrop(rv); styleRatioBtns() }
+            }
+            ratioBtns.add(rv to tv); ratioRow.addView(tv)
+        }
+        styleRatioBtns()
+        toolsDock.addView(ratioRow)
+
+        val actRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val btnRotate = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#1E293B")) }
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(7) }
+                setImageDrawable(FzGlyph("rotate", Color.WHITE))
+            })
+            addView(TextView(activity).apply { text = "Rotate 90°"; setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD) })
+            setOnClickListener {
+                val cur = workBitmap ?: return@setOnClickListener
+                val m = android.graphics.Matrix().apply { postRotate(90f) }
+                val rot = Bitmap.createBitmap(cur, 0, 0, cur.width, cur.height, m, true)
+                if (rot !== cur) try { cur.recycle() } catch (_: Throwable) {}
+                workBitmap = rot
+                cropView.resetCrop(aspectRatio)
+            }
+        }
+        val btnReset = TextView(activity).apply {
+            text = "Reset"; setTextColor(Color.parseColor("#CBD5E1")); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#1E293B")) }
+            setPadding(dp(18), dp(9), dp(18), dp(9))
+            setOnClickListener { aspectRatio = 0f; cropView.resetCrop(0f); styleRatioBtns() }
+        }
+        actRow.addView(btnRotate); actRow.addView(btnReset)
+        toolsDock.addView(actRow)
+        root.addView(toolsDock)
+
+        btnDone.setOnClickListener {
+            val bmp = workBitmap ?: return@setOnClickListener
+            val ir = cropView.imgRect; val cr = cropView.cropRect
+            if (ir.width() <= 1f || ir.height() <= 1f) return@setOnClickListener
+            val sx = ((cr.left - ir.left) / ir.width() * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+            val sy = ((cr.top - ir.top) / ir.height() * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+            val sw = ((cr.width() / ir.width()) * bmp.width).toInt().coerceIn(1, bmp.width - sx)
+            val sh = ((cr.height() / ir.height()) * bmp.height).toInt().coerceIn(1, bmp.height - sy)
+            ioExec.execute {
+                val outF = try {
+                    val cropped = Bitmap.createBitmap(bmp, sx, sy, sw, sh)
+                    val f = java.io.File(activity.cacheDir, "crop_edit_${System.currentTimeMillis()}.jpg")
+                    java.io.FileOutputStream(f).use { fos -> cropped.compress(Bitmap.CompressFormat.JPEG, 92, fos) }
+                    if (cropped !== bmp) try { cropped.recycle() } catch (_: Throwable) {}
+                    f
+                } catch (_: Throwable) { null }
+                mainHandler.post {
+                    try { cDlg.dismiss() } catch (_: Throwable) {}
+                    if (outF != null && outF.exists()) onSavedUri(Uri.fromFile(outF))
+                    else Toast.makeText(activity, "Could not save cropped image", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        ioExec.execute {
+            val loaded = decodeBitmapWithExifSafe(activity, sourceUri, 2048)
+            mainHandler.post {
+                if (!cDlg.isShowing) return@post
+                if (loaded == null) {
+                    Toast.makeText(activity, "Could not load image for crop", Toast.LENGTH_SHORT).show()
+                    cDlg.dismiss()
+                } else {
+                    workBitmap = loaded
+                    cropView.resetCrop(0f)
+                }
+            }
+        }
+
+        cDlg.setOnDismissListener {
+            val b = workBitmap; workBitmap = null
+            if (b != null && !b.isRecycled) try { b.recycle() } catch (_: Throwable) {}
+        }
+        cDlg.setContentView(root)
+        cDlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        cDlg.show()
+    }
+
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
+    internal fun openImageDrawEditorDialog(
+        activity: Activity,
+        sourceUri: Uri,
+        onSavedUri: (Uri) -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val dDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#FF05070C"))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        data class DrawStroke(val path: Path, val color: Int, val widthNorm: Float)
+        val strokes = ArrayList<DrawStroke>()
+        var brushColor = Color.parseColor("#EF4444")
+        var brushWidthNorm = 0.014f // Medium relative to min(imgW, imgH)
+        var baseBitmap: Bitmap? = null
+
+        val topBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(36), dp(12), dp(10))
+        }
+        val btnCancel = TextView(activity).apply {
+            text = "Cancel"; setTextColor(Color.parseColor("#CBD5E1")); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setOnClickListener { dDlg.dismiss() }
+        }
+        val btnUndo = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(8) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#1E293B")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                setImageDrawable(FzGlyph("undo", Color.WHITE))
+            })
+        }
+        val btnClear = TextView(activity).apply {
+            text = "Clear"; setTextColor(Color.parseColor("#FCA5A5")); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        val btnDone = TextView(activity).apply {
+            text = "Done"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#2563EB")) }
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        topBar.addView(btnCancel)
+        topBar.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        topBar.addView(btnUndo); topBar.addView(btnClear); topBar.addView(btnDone)
+        root.addView(topBar)
+
+        val drawView = object : View(activity) {
+            val imgRect = RectF()
+            private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+            }
+            private var curPath: Path? = null
+            private var prevX = 0f; private var prevY = 0f
+
+            fun layoutImgRect() {
+                val bmp = baseBitmap ?: return
+                if (width <= 0 || height <= 0) return
+                val pad = 8f * d
+                val availW = (width - pad * 2f).coerceAtLeast(100f)
+                val availH = (height - pad * 2f).coerceAtLeast(100f)
+                val sc = minOf(availW / bmp.width.toFloat(), availH / bmp.height.toFloat())
+                val dw = bmp.width * sc; val dh = bmp.height * sc
+                val l = (width - dw) / 2f; val t = (height - dh) / 2f
+                imgRect.set(l, t, l + dw, t + dh)
+                invalidate()
+            }
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                super.onSizeChanged(w, h, oldw, oldh)
+                layoutImgRect()
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val bmp = baseBitmap ?: return
+                if (imgRect.isEmpty) layoutImgRect()
+                canvas.drawBitmap(bmp, null, imgRect, bmpPaint)
+                val minSide = minOf(imgRect.width(), imgRect.height()).coerceAtLeast(100f)
+                canvas.save()
+                canvas.clipRect(imgRect)
+                for (st in strokes) {
+                    strokePaint.color = st.color
+                    strokePaint.strokeWidth = (st.widthNorm * minSide).coerceAtLeast(3f)
+                    canvas.drawPath(st.path, strokePaint)
+                }
+                canvas.restore()
+            }
+
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                if (baseBitmap == null || imgRect.isEmpty) return false
+                val cx = ev.x.coerceIn(imgRect.left, imgRect.right)
+                val cy = ev.y.coerceIn(imgRect.top, imgRect.bottom)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        val p = Path().apply { moveTo(cx, cy); lineTo(cx + 0.5f, cy + 0.5f) }
+                        curPath = p; prevX = cx; prevY = cy
+                        strokes.add(DrawStroke(p, brushColor, brushWidthNorm))
+                        invalidate()
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        curPath?.quadTo(prevX, prevY, (prevX + cx) / 2f, (prevY + cy) / 2f)
+                        prevX = cx; prevY = cy
+                        invalidate()
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        curPath?.lineTo(cx, cy)
+                        curPath = null
+                        invalidate()
+                        return true
+                    }
+                }
+                return super.onTouchEvent(ev)
+            }
+        }
+        drawView.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        root.addView(drawView)
+
+        btnUndo.setOnClickListener {
+            if (strokes.isNotEmpty()) { strokes.removeAt(strokes.lastIndex); drawView.invalidate() }
+        }
+        btnClear.setOnClickListener {
+            strokes.clear(); drawView.invalidate()
+        }
+
+        val paletteDock = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#FF0B0F19"))
+            setPadding(dp(12), dp(10), dp(12), dp(22))
+        }
+        val sizeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        val widths = listOf("Thin" to 0.007f, "Medium" to 0.014f, "Bold" to 0.026f, "Marker" to 0.042f)
+        val widthBtns = ArrayList<Pair<Float, TextView>>()
+        fun styleWidthBtns() {
+            for ((wv, tv) in widthBtns) {
+                val sel = kotlin.math.abs(wv - brushWidthNorm) < 0.002f
+                tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#94A3B8"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1A2234"))
+                }
+            }
+        }
+        for ((lbl, wv) in widths) {
+            val tv = TextView(activity).apply {
+                text = lbl; textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(13), dp(6), dp(13), dp(6))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                setOnClickListener { brushWidthNorm = wv; styleWidthBtns() }
+            }
+            widthBtns.add(wv to tv); sizeRow.addView(tv)
+        }
+        styleWidthBtns()
+        paletteDock.addView(sizeRow)
+
+        val colors = intArrayOf(
+            Color.WHITE, Color.parseColor("#0F172A"), Color.parseColor("#EF4444"),
+            Color.parseColor("#F59E0B"), Color.parseColor("#22C55E"), Color.parseColor("#38BDF8"),
+            Color.parseColor("#A855F7"), Color.parseColor("#EC4899")
+        )
+        val colorRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val colorDots = ArrayList<Pair<Int, View>>()
+        fun styleColorDots() {
+            for ((col, dot) in colorDots) {
+                val sel = col == brushColor
+                dot.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(col)
+                    setStroke(dp(if (sel) 3 else 1), if (sel) Color.parseColor("#38BDF8") else Color.parseColor("#55FFFFFF"))
+                }
+                dot.scaleX = if (sel) 1.16f else 1f
+                dot.scaleY = if (sel) 1.16f else 1f
+            }
+        }
+        for (c in colors) {
+            val dot = View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) }
+                setOnClickListener { brushColor = c; styleColorDots() }
+            }
+            colorDots.add(c to dot); colorRow.addView(dot)
+        }
+        styleColorDots()
+        paletteDock.addView(colorRow)
+        root.addView(paletteDock)
+
+        btnDone.setOnClickListener {
+            val bmp = baseBitmap ?: return@setOnClickListener
+            val ir = drawView.imgRect
+            if (ir.width() <= 1f || ir.height() <= 1f) return@setOnClickListener
+            val snapStrokes = strokes.toList()
+            ioExec.execute {
+                val outF = try {
+                    val outBmp = bmp.copy(Bitmap.Config.ARGB_8888, true)
+                    val cvs = Canvas(outBmp)
+                    val sx = outBmp.width.toFloat() / ir.width()
+                    val sy = outBmp.height.toFloat() / ir.height()
+                    val mat = android.graphics.Matrix().apply {
+                        postTranslate(-ir.left, -ir.top)
+                        postScale(sx, sy)
+                    }
+                    val minOutSide = minOf(outBmp.width, outBmp.height).toFloat()
+                    val pnt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+                    }
+                    for (st in snapStrokes) {
+                        val mapped = Path(st.path)
+                        mapped.transform(mat)
+                        pnt.color = st.color
+                        pnt.strokeWidth = (st.widthNorm * minOutSide).coerceAtLeast(4f)
+                        cvs.drawPath(mapped, pnt)
+                    }
+                    val f = java.io.File(activity.cacheDir, "draw_edit_${System.currentTimeMillis()}.jpg")
+                    java.io.FileOutputStream(f).use { fos -> outBmp.compress(Bitmap.CompressFormat.JPEG, 92, fos) }
+                    try { outBmp.recycle() } catch (_: Throwable) {}
+                    f
+                } catch (_: Throwable) { null }
+                mainHandler.post {
+                    try { dDlg.dismiss() } catch (_: Throwable) {}
+                    if (outF != null && outF.exists()) onSavedUri(Uri.fromFile(outF))
+                    else Toast.makeText(activity, "Could not save drawing", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        ioExec.execute {
+            val loaded = decodeBitmapWithExifSafe(activity, sourceUri, 2048)
+            mainHandler.post {
+                if (!dDlg.isShowing) return@post
+                if (loaded == null) {
+                    Toast.makeText(activity, "Could not load image to draw", Toast.LENGTH_SHORT).show()
+                    dDlg.dismiss()
+                } else {
+                    baseBitmap = loaded
+                    drawView.layoutImgRect()
+                }
+            }
+        }
+
+        dDlg.setOnDismissListener {
+            val b = baseBitmap; baseBitmap = null
+            if (b != null && !b.isRecycled) try { b.recycle() } catch (_: Throwable) {}
+        }
+        dDlg.setContentView(root)
+        dDlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        dDlg.show()
     }
 
     // ================= PHASE 3: DRAFTS, PINNED MESSAGES (SYNCED) & FORWARDING =================
@@ -11098,6 +11905,41 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                 canvas.drawLine(12f, 19.0f, 12f, 21.2f, stroke)
                 canvas.drawLine(2.8f, 12f, 5.0f, 12f, stroke)
                 canvas.drawLine(19.0f, 12f, 21.2f, 12f, stroke)
+            }
+            "crop" -> {
+                canvas.drawPath(Path().apply { moveTo(7.2f, 3.6f); lineTo(7.2f, 16.8f); lineTo(20.4f, 16.8f) }, stroke)
+                canvas.drawPath(Path().apply { moveTo(3.6f, 7.2f); lineTo(16.8f, 7.2f); lineTo(16.8f, 20.4f) }, stroke)
+            }
+            "brush" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(18.6f, 3.8f); lineTo(20.2f, 5.4f); lineTo(11.6f, 14.0f); lineTo(10.0f, 12.4f); close()
+                }, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(9.8f, 12.6f)
+                    cubicTo(7.2f, 13.0f, 6.2f, 15.0f, 5.6f, 16.8f)
+                    cubicTo(5.1f, 18.2f, 4.2f, 19.0f, 3.4f, 19.4f)
+                    cubicTo(5.6f, 20.4f, 8.8f, 19.8f, 10.6f, 17.8f)
+                    cubicTo(11.6f, 16.6f, 11.8f, 15.2f, 11.4f, 14.0f)
+                }, stroke)
+            }
+            "rotate" -> {
+                canvas.drawArc(RectF(4.6f, 5.2f, 19.4f, 20.0f), -60f, 290f, false, stroke)
+                canvas.drawPath(Path().apply { moveTo(14.5f, 3.8f); lineTo(18.4f, 6.4f); lineTo(14.6f, 9.2f) }, stroke)
+            }
+            "undo" -> {
+                canvas.drawPath(Path().apply { moveTo(8.6f, 6.2f); lineTo(4.2f, 10.4f); lineTo(8.6f, 14.6f) }, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(4.6f, 10.4f); lineTo(14.2f, 10.4f)
+                    cubicTo(17.8f, 10.4f, 19.8f, 12.6f, 19.8f, 15.6f)
+                    cubicTo(19.8f, 17.8f, 18.2f, 19.2f, 15.6f, 19.2f)
+                }, stroke)
+            }
+            "wallpaper" -> {
+                canvas.drawRoundRect(RectF(3.6f, 4.2f, 20.4f, 19.8f), 3.0f, 3.0f, stroke)
+                canvas.drawCircle(8.6f, 9.0f, 1.5f, fill)
+                canvas.drawPath(Path().apply {
+                    moveTo(4.6f, 17.4f); lineTo(9.4f, 12.6f); lineTo(13.0f, 16.0f); lineTo(16.2f, 12.2f); lineTo(19.4f, 17.4f)
+                }, stroke)
             }
         }
         canvas.restore()

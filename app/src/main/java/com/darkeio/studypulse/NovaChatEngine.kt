@@ -487,7 +487,8 @@ internal object NovaChatEngine {
             voiceDurationMs = o.optLong("voiceDurationMs", 0L),
             voiceWaveform = o.optString("voiceWaveform", ""),
             isViewOnce = o.optBoolean("isViewOnce", false),
-            viewOnceOpenedAtMs = o.optLong("viewOnceOpenedAtMs", 0L)
+            viewOnceOpenedAtMs = o.optLong("viewOnceOpenedAtMs", 0L),
+            useMarkdown = o.optBoolean("useMarkdown", false)
         )
     }
 
@@ -582,6 +583,7 @@ internal object NovaChatEngine {
                         if (m.voiceWaveform.isNotBlank()) put("voiceWaveform", m.voiceWaveform)
                         if (m.isViewOnce) put("isViewOnce", true)
                         if (m.viewOnceOpenedAtMs > 0L) put("viewOnceOpenedAtMs", m.viewOnceOpenedAtMs)
+                        if (m.useMarkdown) put("useMarkdown", true)
                     })
                 }
                 val dbFile = getChatDbFile(app, key)
@@ -660,6 +662,7 @@ internal object NovaChatEngine {
                     if (m.voiceWaveform.isNotBlank()) put("voiceWaveform", m.voiceWaveform)
                     if (m.isViewOnce) put("isViewOnce", true)
                     if (m.viewOnceOpenedAtMs > 0L) put("viewOnceOpenedAtMs", m.viewOnceOpenedAtMs)
+                    if (m.useMarkdown) put("useMarkdown", true)
                 })
             }
             val dbFile = getChatDbFile(app, key)
@@ -956,7 +959,8 @@ internal object NovaChatEngine {
                 isForwarded = data.optBoolean("isForwarded", false),
                 voiceDurationMs = vDurMs,
                 voiceWaveform = vWave,
-                isViewOnce = isVo
+                isViewOnce = isVo,
+                useMarkdown = data.optBoolean("useMarkdown", false)
             )
             curList.add(newMsg)
             // Synchronous disk write so killed-app push NEVER loses message before Android suspends process!
@@ -1215,7 +1219,8 @@ internal object NovaChatEngine {
                         voiceDurationMs = vDurMs,
                         voiceWaveform = vWave,
                         isViewOnce = isVo,
-                        viewOnceOpenedAtMs = voOpened
+                        viewOnceOpenedAtMs = voOpened,
+                        useMarkdown = (map["useMarkdown"] as? Boolean) == true
                     )
                     curList.add(msg)
                     saveLocalMessagesWith(app, fKey, curList)
@@ -1498,7 +1503,8 @@ internal object NovaChatEngine {
         roomInviteCode: String = "",
         roomInviteName: String = "",
         skipOpenChatNotify: Boolean = false,
-        isForwarded: Boolean = false
+        isForwarded: Boolean = false,
+        useMarkdown: Boolean = false
     ): DirectChatMessage {
         val app = ctx.applicationContext
         val myUid = resolveMyUid(app)
@@ -1523,7 +1529,8 @@ internal object NovaChatEngine {
             replyIsQuote = replyIsQuote,
             roomInviteCode = roomInviteCode.trim().uppercase(Locale.ENGLISH),
             roomInviteName = roomInviteName.trim(),
-            isForwarded = isForwarded
+            isForwarded = isForwarded,
+            useMarkdown = useMarkdown
         )
         val fKey = safeKey(friend.uid)
         // O(1) direct append in memory — ZERO full list copy or sort on main thread!
@@ -1552,7 +1559,8 @@ internal object NovaChatEngine {
             "replyIsQuote" to msg.replyIsQuote,
             "roomInviteCode" to msg.roomInviteCode,
             "roomInviteName" to msg.roomInviteName,
-            "isForwarded" to msg.isForwarded
+            "isForwarded" to msg.isForwarded,
+            "useMarkdown" to msg.useMarkdown
         )
         // Fire High-Priority Push IMMEDIATELY in parallel on dedicated chatPushExec (ZERO wait behind Firebase WebSocket!)
         val pushPreviewText = cleanText.ifBlank {
@@ -4681,7 +4689,7 @@ internal object NovaChatEngine {
             val cw = maxX - minX + 1
             val ch = maxY - minY + 1
             val side = maxOf(cw, ch)
-            val pad = (side * 0.025f).toInt().coerceAtLeast(2)
+            val pad = (side * 0.055f).toInt().coerceAtLeast(4)
             val outSide = side + pad * 2
             val outBmp = Bitmap.createBitmap(outSide, outSide, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(outBmp)
@@ -4698,7 +4706,7 @@ internal object NovaChatEngine {
     }
 
     internal fun getCleanEmojiCacheFile(ctx: Context, assetPath: String): java.io.File {
-        val dir = java.io.File(ctx.applicationContext.cacheDir, "nova_clean_emojis_v1")
+        val dir = java.io.File(ctx.applicationContext.cacheDir, "nova_clean_emojis_v2")
         if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
         val safeName = assetPath.replace('/', '_').replace('.', '_') + ".png"
         return java.io.File(dir, safeName)
@@ -4748,6 +4756,8 @@ internal object NovaChatEngine {
         internal val liftPx: Int = 0,
         val assetKey: String = ""
     ) : ImageSpan(drawable, ALIGN_BASELINE) {
+        private val padH: Int = (drawable.bounds.width() * 0.08f).toInt().coerceIn(2, 6)
+
         override fun getSize(
             paint: Paint,
             text: CharSequence?,
@@ -4758,22 +4768,16 @@ internal object NovaChatEngine {
             val rect = drawable.bounds
             if (fm != null) {
                 val pfm = paint.fontMetricsInt
-                val fontH = pfm.descent - pfm.ascent
-                val drH = rect.height()
-                if (drH > fontH) {
-                    val halfExtra = (drH - fontH) / 2 + 2
-                    fm.ascent = pfm.ascent - halfExtra - liftPx
-                    fm.top = fm.ascent
-                    fm.descent = pfm.descent + halfExtra - liftPx
-                    fm.bottom = fm.descent
-                } else {
-                    fm.ascent = pfm.ascent
-                    fm.top = pfm.top
-                    fm.descent = pfm.descent
-                    fm.bottom = pfm.bottom
-                }
+                val center = (pfm.ascent + pfm.descent) / 2 - liftPx
+                val halfH = (rect.height() + 6) / 2
+                val reqAsc = center - halfH
+                val reqDesc = center + halfH
+                fm.ascent = minOf(pfm.ascent, reqAsc)
+                fm.top = minOf(pfm.top, fm.ascent)
+                fm.descent = maxOf(pfm.descent, reqDesc)
+                fm.bottom = maxOf(pfm.bottom, fm.descent)
             }
-            return rect.width()
+            return rect.width() + padH * 2
         }
 
         override fun draw(
@@ -4790,9 +4794,9 @@ internal object NovaChatEngine {
             val d = drawable
             canvas.save()
             val fm = paint.fontMetricsInt
-            val centerY = y + (fm.descent + fm.ascent) / 2
-            val transY = centerY - d.bounds.height() / 2 - liftPx
-            canvas.translate(x, transY.toFloat())
+            val centerY = y + (fm.descent + fm.ascent) / 2 - liftPx
+            val transY = centerY - d.bounds.height() / 2
+            canvas.translate(x + padH, transY.toFloat())
             d.draw(canvas)
             canvas.restore()
         }
@@ -4824,7 +4828,49 @@ internal object NovaChatEngine {
         return if (count in 1..3) count else 0
     }
 
-    internal fun isPureShortEmojiMessage(raw: String): Boolean = countPureShortEmojiMessage(raw) in 1..3
+    internal fun extractPureShortEmojiTokens(raw: String): List<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 26 || !containsPossibleEmojiChar(trimmed)) return emptyList()
+        val out = ArrayList<String>(3)
+        var i = 0
+        val n = trimmed.length
+        while (i < n) {
+            val ch = trimmed[i]
+            if (ch == ' ' || ch == '\uFE0F' || ch == '\u200A' || ch == '\u200B') { i++; continue }
+            var matchedTok: String? = null
+            for (tok in SORTED_EMOJI_TOKENS) {
+                if (trimmed.startsWith(tok, i)) {
+                    matchedTok = tok
+                    break
+                }
+            }
+            if (matchedTok != null) {
+                out.add(matchedTok)
+                i += matchedTok.length
+            } else {
+                // Support any valid Unicode emoji grapheme even if outside the 209 registry
+                val cp = trimmed.codePointAt(i)
+                val isEmo = (cp in 0x1F000..0x1FAFF) || (cp in 0x2600..0x27BF) || (cp in 0x2300..0x23FF) || cp == 0x2B50
+                if (!isEmo) return emptyList()
+                var endI = i + Character.charCount(cp)
+                while (endI < n) {
+                    val nxt = trimmed.codePointAt(endI)
+                    if (nxt == 0xFE0F || nxt == 0x200D || (nxt in 0x1F3FB..0x1F3FF)) {
+                        endI += Character.charCount(nxt)
+                        if (nxt == 0x200D && endI < n) {
+                            endI += Character.charCount(trimmed.codePointAt(endI))
+                        }
+                    } else break
+                }
+                out.add(trimmed.substring(i, endI))
+                i = endI
+            }
+            if (out.size > 3) return emptyList()
+        }
+        return if (out.size in 1..3) out else emptyList()
+    }
+
+    internal fun isPureShortEmojiMessage(raw: String): Boolean = extractPureShortEmojiTokens(raw).size in 1..3
 
     internal fun scanEmojiMatchesFast(raw: String): ArrayList<Triple<Int, Int, String>> {
         val out = ArrayList<Triple<Int, Int, String>>()
@@ -5034,6 +5080,25 @@ internal object NovaChatEngine {
 
     internal val MD_LINK_RX = Regex("""\[([^\]\n]+)\]\((https?://[^\s)]+|www\.[^\s)]+)\)""", RegexOption.IGNORE_CASE)
 
+    internal fun hasMarkdownSyntaxForPrompt(raw: String): Boolean {
+        val s = raw.trim()
+        if (s.length < 3) return false
+        if (hasRichBlockSyntaxFast(s)) return true
+        if (MD_BOLD_ITALIC_STAR_RX.containsMatchIn(s) || MD_BOLD_ITALIC_UND_RX.containsMatchIn(s)) return true
+        if (MD_BOLD2_RX.containsMatchIn(s) || MD_BOLD_UND_RX.containsMatchIn(s)) return true
+        if (MD_ITALIC_STAR_RX.containsMatchIn(s) || MD_ITALIC_RX.containsMatchIn(s)) return true
+        if (MD_STRIKE_RX.containsMatchIn(s) || MD_CODE_RX.containsMatchIn(s)) return true
+        if (MD_PILL_LINK_RX.containsMatchIn(s) || MD_LINK_RX.containsMatchIn(s)) return true
+        if (Regex("""\[\[[a-zA-Z]+:[^\]]+\]\]""").containsMatchIn(s)) return true
+        if (Regex("""(?m)^(#{1,6}\s+\S|>{1,4}\s+\S|\s*[-*+]\s+\[[ xX]\]\s+\S)""").containsMatchIn(s)) return true
+        if (Regex("""(?<!\$)\$([^$\n]+)\$(?!\$)""").findAll(s).any { mm ->
+                val c = mm.groupValues[1]
+                c.isNotEmpty() && !c.first().isWhitespace() && !c.last().isWhitespace() &&
+                    (c.any { it in "=+-*/^_\\→⇌αβγθλμπσΩΔ√" } || !Regex("""^\d[\d,.]*$""").matches(c))
+            }) return true
+        return false
+    }
+
     internal fun hasInlineRichMathOrPillFast(raw: String): Boolean {
         if (raw.length < 2) return false
         return raw.contains("$") || raw.contains("\\") || raw.contains("[[") ||
@@ -5102,19 +5167,20 @@ internal object NovaChatEngine {
         mentionColor: Int,
         liftPx: Int = 0,
         searchHighlightQuery: String = "",
-        onDarkBg: Boolean = true
+        onDarkBg: Boolean = true,
+        enableMarkdown: Boolean = false
     ): CharSequence {
         val hasMention = raw.contains('@')
         val hasUrl = raw.contains("http", ignoreCase = true) || raw.contains("www.", ignoreCase = true)
         val hasEmoji = containsPossibleEmojiChar(raw)
-        val hasMd = raw.contains('*') || raw.contains('_') || raw.contains('~') || raw.contains('`') || raw.contains('\\')
-        val hasRich = hasInlineRichMathOrPillFast(raw)
+        val hasMd = enableMarkdown && (raw.contains('*') || raw.contains('_') || raw.contains('~') || raw.contains('`') || raw.contains('\\'))
+        val hasRich = enableMarkdown && hasInlineRichMathOrPillFast(raw)
         val hasSearch = searchHighlightQuery.isNotBlank()
         if (!hasMention && !hasUrl && !hasEmoji && !hasMd && !hasRich && !hasSearch) return "$raw\u200A"
 
-        // 1. Stash inline `code` spans FIRST so syntax examples inside backticks stay 100% literal!
+        // 1. Stash inline `code` spans FIRST (only when Markdown is enabled!)
         val inlineCodeStash = ArrayList<String>()
-        var stashedInput = if (raw.contains('`')) {
+        var stashedInput = if (enableMarkdown && raw.contains('`')) {
             MD_CODE_RX.replace(raw) { m ->
                 val tok = "\uE020C${inlineCodeStash.size}\uE021"
                 inlineCodeStash.add(m.groupValues[1])
@@ -5122,9 +5188,9 @@ internal object NovaChatEngine {
             }
         } else raw
 
-        // 2. Stash backslash-escaped Markdown chars (\#, \>, \*, \_, \`, etc.) BEFORE formatting!
+        // 2. Stash backslash-escaped Markdown chars ONLY when Markdown is enabled!
         val escapedCharStash = ArrayList<String>()
-        if (stashedInput.contains('\\')) {
+        if (enableMarkdown && stashedInput.contains('\\')) {
             stashedInput = MD_ESCAPE_RX.replace(stashedInput) { m ->
                 val tok = "\uE022E${escapedCharStash.size}\uE023"
                 escapedCharStash.add(m.groupValues[1])
@@ -5603,7 +5669,8 @@ internal object NovaChatEngine {
                             song = trk,
                             roomInviteCode = srcMsg.roomInviteCode,
                             roomInviteName = srcMsg.roomInviteName,
-                            isForwarded = true
+                            isForwarded = true,
+                            useMarkdown = srcMsg.useMarkdown
                         )
                     }
                     else -> {

@@ -183,6 +183,11 @@ import com.darkeio.studypulse.NovaChatEngine.getHiddenAccessMode
 import com.darkeio.studypulse.NovaChatEngine.getHiddenChatSecretCode
 import com.darkeio.studypulse.NovaChatEngine.getLocalMessagesWith
 import com.darkeio.studypulse.NovaChatEngine.getPinnedMessageIdFor
+import com.darkeio.studypulse.NovaChatEngine.getPinnedMessageIdsFor
+import com.darkeio.studypulse.NovaChatEngine.isMessagePinnedFor
+import com.darkeio.studypulse.NovaChatEngine.pinChatMessage
+import com.darkeio.studypulse.NovaChatEngine.unpinAllChatMessages
+import com.darkeio.studypulse.NovaChatEngine.unpinChatMessage
 import com.darkeio.studypulse.NovaChatEngine.getTopVipReactionEmojis
 import com.darkeio.studypulse.NovaChatEngine.extractPureShortEmojiTokens
 import com.darkeio.studypulse.NovaChatEngine.hasMarkdownSyntaxForPrompt
@@ -684,8 +689,10 @@ internal object NovaChatUi {
         multiSelectHeader.addView(btnSelDelete)
         headerDock.addView(multiSelectHeader)
 
-        // PHASE 3: FLOATING PINNED MESSAGE BANNER (SYNCED BOTH SIDES — 1-TAP JUMP!)
-        var activePinnedMsgId = getPinnedMessageIdFor(activity, friend.uid)
+        // TELEGRAM-EXACT MULTI-PIN FLOATING BANNER (Segmented Bar + Media Thumb + 1-Tap Cycle + Pin-List Viewer!)
+        var activePinnedIds: List<String> = getPinnedMessageIdsFor(activity, friend.uid)
+        var activePinnedCursor = -1
+        var activePinnedMsgId = activePinnedIds.lastOrNull().orEmpty()
         val pinnedBanner = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -696,12 +703,19 @@ internal object NovaChatUi {
                 topMargin = dp(7)
             }
         }
-        val pinAccentBar = View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(3), dp(28)).apply { marginEnd = dp(9) }
-            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(ACCENT_SKY) }
+        val pinSegmentsCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(4), dp(34)).apply { marginEnd = dp(9) }
         }
-        val ivPinBannerGlyph = ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(7) }
+        val ivPinThumb = ImageView(activity).apply {
+            visibility = View.GONE
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(9) }
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(7).toFloat()) }
+            }
+            clipToOutline = true
         }
         val pinTextCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -709,25 +723,25 @@ internal object NovaChatUi {
         }
         val tvPinnedTitle = TextView(activity).apply {
             text = "Pinned Message"
-            textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+            textSize = 11.4f; setTypeface(null, Typeface.BOLD)
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
         val tvPinnedSub = TextView(activity).apply {
             text = ""
-            textSize = 11.8f
+            textSize = 12f
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
         pinTextCol.addView(tvPinnedTitle); pinTextCol.addView(tvPinnedSub)
-        val ivPinBannerClose = ImageView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+        val ivPinBannerRight = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
         }
         val btnUnpinBanner = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-            addView(ivPinBannerClose)
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            addView(ivPinBannerRight)
         }
         springTap(btnUnpinBanner, 0.86f)
-        pinnedBanner.addView(pinAccentBar)
-        pinnedBanner.addView(ivPinBannerGlyph)
+        pinnedBanner.addView(pinSegmentsCol)
+        pinnedBanner.addView(ivPinThumb)
         pinnedBanner.addView(pinTextCol)
         pinnedBanner.addView(btnUnpinBanner)
         headerDock.addView(pinnedBanner)
@@ -3143,6 +3157,7 @@ internal object NovaChatUi {
 
         lateinit var openChatFontPickerSheet: () -> Unit
         lateinit var openChatWallpaperPickerSheet: () -> Unit
+        lateinit var openPinnedMessagesViewerDialog: () -> Unit
         lateinit var enterChatSearchMode: () -> Unit
         lateinit var exitChatSearchMode: () -> Unit
 
@@ -3196,6 +3211,9 @@ internal object NovaChatUi {
             }
             addMenuRow("user_avatar", "View Profile", colTextPrimary()) { openInChatFriendProfileInfo() }
             addMenuRow("search", "Search Chat", colTextPrimary()) { enterChatSearchMode() }
+            if (activePinnedIds.isNotEmpty()) {
+                addMenuRow("pin_list", "Pinned Messages (${activePinnedIds.size})", Color.parseColor("#F59E0B")) { openPinnedMessagesViewerDialog() }
+            }
             addMenuRow("font", "Chat Font (Both Sides)", Color.parseColor("#8B5CF6")) { openChatFontPickerSheet() }
             addMenuRow("wallpaper", "Chat Wallpaper", Color.parseColor("#EC4899")) { openChatWallpaperPickerSheet() }
             if (getChatLockPin(activity).length == 4) {
@@ -3286,11 +3304,10 @@ internal object NovaChatUi {
                 cornerRadius = dp(18).toFloat()
                 setStroke(dp(1), Color.parseColor("#4438BDF8"))
             }
-            ivPinBannerGlyph.setImageDrawable(FzGlyph("pin", ACCENT_SKY))
             tvPinnedTitle.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
             tvPinnedSub.setTextColor(colTextPrimary())
             btnUnpinBanner.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
-            ivPinBannerClose.setImageDrawable(FzGlyph("close", colIconTint()))
+            ivPinBannerRight.setImageDrawable(FzGlyph(if (activePinnedIds.size >= 2) "pin_list" else "close", if (activePinnedIds.size >= 2) ACCENT_SKY else colIconTint()))
             tvFloatingDate.setTextColor(colDatePillFg())
             tvFloatingDate.background = GradientDrawable().apply {
                 cornerRadius = dp(14).toFloat()
@@ -4357,7 +4374,7 @@ internal object NovaChatUi {
                 }
             }
             if (!m.isSystemMsg) {
-                val isPinnedNow = activePinnedMsgId == m.id
+                val isPinnedNow = isMessagePinnedFor(activity, friend.uid, m.id)
                 addCompactAction(
                     iconKind = if (isPinnedNow) "unpin" else "pin_tilt",
                     label = if (isPinnedNow) "Unpin" else "Pin",
@@ -4366,9 +4383,9 @@ internal object NovaChatUi {
                     rightBadgeTint = Color.parseColor("#F59E0B")
                 ) {
                     if (isPinnedNow) {
-                        pinOrUnpinChatMessage(activity, friend.uid, "", "")
+                        unpinChatMessage(activity, friend.uid, m.id)
                     } else {
-                        pinOrUnpinChatMessage(activity, friend.uid, m.id, resolveReplyPreviewLine(m))
+                        pinChatMessage(activity, friend.uid, m.id, resolveReplyPreviewLine(m))
                     }
                 }
             }
@@ -4719,30 +4736,141 @@ internal object NovaChatUi {
             }
         }
 
-        fun refreshPinnedBanner() {
-            activePinnedMsgId = getPinnedMessageIdFor(activity, friend.uid)
-            val pinnedMsg = if (activePinnedMsgId.isNotBlank()) getFreshMessageById(activePinnedMsgId) else null
-            if (pinnedMsg == null || pinnedMsg.isSystemMsg) {
+        fun resolvePinnedMessageThumbAny(m: DirectChatMessage): Any? {
+            if (m.isViewOnce) return null
+            return when {
+                m.mediaType == "IMAGE" || m.mediaType == "VIDEO" || m.mediaType == "GIF" || m.mediaType == "STICKER" -> {
+                    m.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) }
+                        ?: m.mediaUrl.takeIf { it.startsWith("http") }
+                }
+                m.mediaType == "ALBUM" -> {
+                    val fo = try { JSONArray(m.albumItemsJson.ifBlank { "[]" }).optJSONObject(0) } catch (_: Throwable) { null }
+                    fo?.optString("localPath", "")?.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) }
+                        ?: fo?.optString("url", "")?.takeIf { it.startsWith("http") }
+                }
+                m.songArtUrl.startsWith("http") -> m.songArtUrl
+                else -> null
+            }
+        }
+
+        fun resolveActivePinnedMessagesOrdered(): List<DirectChatMessage> {
+            val rawIds = getPinnedMessageIdsFor(activity, friend.uid)
+            if (rawIds.isEmpty()) return emptyList()
+            val byId = getLocalMessagesWith(activity, fKey).associateBy { it.id }
+            val out = ArrayList<DirectChatMessage>(rawIds.size)
+            for (id in rawIds) {
+                val m = byId[id]
+                if (m != null && !m.isSystemMsg) out.add(m)
+            }
+            return out
+        }
+
+        fun refreshPinnedBanner(keepCursor: Boolean = false) {
+            val pinnedList = resolveActivePinnedMessagesOrdered()
+            activePinnedIds = pinnedList.map { it.id }
+            rebuildOverflowMenu()
+            if (pinnedList.isEmpty()) {
+                activePinnedCursor = -1
+                activePinnedMsgId = ""
                 if (pinnedBanner.visibility != View.GONE) {
                     pinnedBanner.visibility = View.GONE
                     updateMsgListBottomPadding()
                 }
                 return
             }
-            tvPinnedTitle.text = "Pinned • ${resolveReplySenderLabel(pinnedMsg)}"
-            tvPinnedSub.text = resolveReplyPreviewLine(pinnedMsg)
+            if (!keepCursor || activePinnedCursor !in pinnedList.indices) {
+                activePinnedCursor = pinnedList.lastIndex
+            }
+            val curMsg = pinnedList[activePinnedCursor]
+            activePinnedMsgId = curMsg.id
+
+            // 1. Telegram vertical segmented bar on left (highlights active pin among total pins!)
+            val total = pinnedList.size
+            val visSegs = total.coerceAtMost(5)
+            val activeSegFromTop = if (total <= 1) 0 else {
+                val revIdx = (total - 1) - activePinnedCursor
+                if (total <= 5) revIdx else ((revIdx * (visSegs - 1)) / (total - 1)).coerceIn(0, visSegs - 1)
+            }
+            pinSegmentsCol.removeAllViews()
+            val gapPx = if (visSegs > 1) dp(2) else 0
+            for (si in 0 until visSegs) {
+                val isActSeg = si == activeSegFromTop
+                pinSegmentsCol.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(3), 0, 1f).apply {
+                        if (si < visSegs - 1) bottomMargin = gapPx
+                    }
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(2).toFloat()
+                        setColor(
+                            if (isActSeg) ACCENT_SKY
+                            else (if (isLight) Color.parseColor("#402563EB") else Color.parseColor("#4493C5FD"))
+                        )
+                    }
+                })
+            }
+
+            // 2. Crisp thumbnail if pinned message contains visual media or song cover
+            val thumbSrc = resolvePinnedMessageThumbAny(curMsg)
+            if (thumbSrc != null) {
+                ivPinThumb.visibility = View.VISIBLE
+                try { Glide.with(activity).load(thumbSrc).override(84, 84).centerCrop().into(ivPinThumb) } catch (_: Throwable) {}
+            } else {
+                ivPinThumb.visibility = View.GONE
+            }
+
+            // 3. Exact Telegram Title + Preview
+            val pinNum = activePinnedCursor + 1
+            tvPinnedTitle.text = when {
+                total == 1 -> "Pinned Message"
+                activePinnedCursor == pinnedList.lastIndex -> "Pinned Message #$pinNum"
+                else -> "Previous Message #$pinNum"
+            }
+            tvPinnedSub.text = resolveReplyPreviewLine(curMsg)
+
+            // 4. Right Icon: Telegram pin_list icon when 2+ pins (opens All Pinned screen!), close when 1 pin
+            if (total >= 2) {
+                ivPinBannerRight.setImageDrawable(FzGlyph("pin_list", ACCENT_SKY))
+            } else {
+                ivPinBannerRight.setImageDrawable(FzGlyph("close", colIconTint()))
+            }
+
             if (pinnedBanner.visibility != View.VISIBLE) {
                 pinnedBanner.visibility = View.VISIBLE
                 updateMsgListBottomPadding()
             }
         }
+
         pinnedBanner.setOnClickListener {
-            if (activePinnedMsgId.isNotBlank()) {
-                jumpToAndHighlightQuotedMessage(activePinnedMsgId, "", false)
+            val pinnedList = resolveActivePinnedMessagesOrdered()
+            if (pinnedList.isEmpty()) { refreshPinnedBanner(); return@setOnClickListener }
+            val idxNow = activePinnedCursor.coerceIn(0, pinnedList.lastIndex)
+            val targetId = pinnedList[idxNow].id
+            jumpToAndHighlightQuotedMessage(targetId, "", false)
+            if (pinnedList.size > 1) {
+                activePinnedCursor = if (idxNow > 0) idxNow - 1 else pinnedList.lastIndex
+                refreshPinnedBanner(keepCursor = true)
             }
         }
+        pinnedBanner.setOnLongClickListener {
+            if (activePinnedIds.isNotEmpty()) openPinnedMessagesViewerDialog()
+            true
+        }
         btnUnpinBanner.setOnClickListener {
-            pinOrUnpinChatMessage(activity, friend.uid, "", "")
+            val pinnedList = resolveActivePinnedMessagesOrdered()
+            if (pinnedList.size >= 2) {
+                openPinnedMessagesViewerDialog()
+            } else if (pinnedList.size == 1) {
+                val singleId = pinnedList[0].id
+                showGlassConfirmSheet(
+                    title = "Unpin Message?",
+                    subtitle = "Unpin this message for both sides?",
+                    confirmLabel = "Unpin",
+                    confirmBg = Color.parseColor("#F59E0B"),
+                    confirmTextCol = Color.WHITE
+                ) {
+                    unpinChatMessage(activity, friend.uid, singleId)
+                }
+            }
         }
 
         fun openUnifiedMediaHubDialog(initialTab: String = "ALL") {
@@ -5108,6 +5236,422 @@ internal object NovaChatUi {
                 openAlbumGalleryViewer(activity, friend.uid, m, albumIdx, showAllCb, showChatCb, replyCb, delCb, stickerCb)
             } else {
                 openChatMediaViewer(activity, friend.uid, m, showAllCb, showChatCb, replyCb, delCb, stickerCb)
+            }
+        }
+
+
+        openPinnedMessagesViewerDialog = {
+            val initialPins = resolveActivePinnedMessagesOrdered()
+            if (initialPins.isEmpty()) {
+                Toast.makeText(activity, "No pinned messages yet", Toast.LENGTH_SHORT).show()
+            } else {
+                val pDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+                val pRoot = FrameLayout(activity).apply {
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                }
+                val pWp = ChatWallpaperView(activity, isLight).apply {
+                    wallpaperConfig = getChatWallpaperConfig(activity, myUid, friend.uid)
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                }
+                pRoot.addView(pWp)
+
+                val pScroll = ScrollView(activity).apply {
+                    isVerticalScrollBarEnabled = false
+                    clipToPadding = false
+                    overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                }
+                val pListCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(78) + lastSysTop, dp(12), dp(92) + lastEffBottom)
+                }
+                pScroll.addView(pListCol)
+                pRoot.addView(pScroll)
+
+                // Floating Top Bar: Back circle + Centered "N Pinned Messages" capsule (exact Telegram style!)
+                val pTopBar = FrameLayout(activity).apply {
+                    setPadding(dp(12), dp(12) + lastSysTop, dp(12), dp(12))
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        if (isLight) intArrayOf(Color.parseColor("#E6F5F8FD"), Color.parseColor("#66F5F8FD"), Color.TRANSPARENT)
+                        else intArrayOf(Color.parseColor("#E6070A10"), Color.parseColor("#66070A10"), Color.TRANSPARENT)
+                    )
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+                }
+                val btnPBack = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER_VERTICAL or Gravity.START)
+                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
+                        shape = GradientDrawable.OVAL
+                        setStroke(dp(1), colHeaderStroke())
+                    }
+                    elevation = dp(6).toFloat()
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("back", colIconTint()))
+                    })
+                    setOnClickListener { pDlg.dismiss() }
+                }
+                springTap(btnPBack, 0.88f)
+                val tvPCountPill = TextView(activity).apply {
+                    setTextColor(colTextPrimary()); textSize = 15.5f; setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
+                        cornerRadius = dp(22).toFloat()
+                        setStroke(dp(1), colHeaderStroke())
+                    }
+                    elevation = dp(6).toFloat()
+                    setPadding(dp(20), dp(10), dp(20), dp(10))
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+                }
+                pTopBar.addView(btnPBack)
+                pTopBar.addView(tvPCountPill)
+                pRoot.addView(pTopBar)
+
+                // Floating Bottom Bar: "Unpin all Messages" (exact Telegram style!)
+                val pBottomBar = FrameLayout(activity).apply {
+                    setPadding(dp(14), dp(10), dp(14), dp(14) + lastEffBottom)
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.BOTTOM_TOP,
+                        if (isLight) intArrayOf(Color.parseColor("#F4EDF3FB"), Color.parseColor("#BBEDF3FB"), Color.TRANSPARENT)
+                        else intArrayOf(Color.parseColor("#F4070A10"), Color.parseColor("#BB070A10"), Color.TRANSPARENT)
+                    )
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+                }
+                val btnUnpinAll = TextView(activity).apply {
+                    text = "Unpin all Messages"
+                    setTextColor(colTextPrimary()); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
+                        cornerRadius = dp(24).toFloat()
+                        setStroke(dp(1), colHeaderStroke())
+                    }
+                    elevation = dp(8).toFloat()
+                    setPadding(dp(18), dp(13), dp(18), dp(13))
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                springTap(btnUnpinAll, 0.96f)
+                pBottomBar.addView(btnUnpinAll)
+                pRoot.addView(pBottomBar)
+
+                ViewCompat.setOnApplyWindowInsetsListener(pRoot) { _, insets ->
+                    val sTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top.coerceAtLeast(lastSysTop)
+                    val nBot = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom.coerceAtLeast(lastEffBottom)
+                    pTopBar.setPadding(dp(12), dp(10) + sTop, dp(12), dp(12))
+                    pBottomBar.setPadding(dp(14), dp(10), dp(14), dp(14) + nBot)
+                    pListCol.setPadding(dp(12), dp(76) + sTop, dp(12), dp(92) + nBot)
+                    insets
+                }
+
+                lateinit var renderPinnedViewerItems: () -> Unit
+
+                fun buildPinnedCard(pm: DirectChatMessage): LinearLayout {
+                    val isAiM = pm.isAiReply || pm.senderUid == "__nova_ai__"
+                    val isMineM = !isAiM && pm.senderUid == myUid
+                    val cardMaxW = (activity.resources.displayMetrics.widthPixels * 0.88f).toInt().coerceIn(dp(260), dp(370))
+                    val cardBg = if (isMineM) {
+                        GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            if (isLight) intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))
+                            else intArrayOf(Color.parseColor("#2E4BC8"), Color.parseColor("#1E3A8A"))
+                        ).apply { cornerRadius = dp(20).toFloat() }
+                    } else {
+                        GradientDrawable().apply {
+                            cornerRadius = dp(20).toFloat()
+                            setColor(if (isLight) Color.WHITE else Color.parseColor("#151C2A"))
+                            setStroke(dp(1), if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF"))
+                        }
+                    }
+                    val ink = if (isMineM) Color.WHITE else colTextPrimary()
+                    val subInk = if (isMineM) Color.parseColor("#DBEAFE") else colTextSub()
+                    val linkInk = if (isMineM) Color.parseColor("#FEF08A") else ACCENT_SKY
+
+                    val card = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = cardBg
+                        elevation = dp(3).toFloat()
+                        setPadding(dp(13), dp(11), dp(13), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(cardMaxW, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            gravity = if (isMineM) Gravity.END else Gravity.START
+                            bottomMargin = dp(12)
+                        }
+                    }
+
+                    // Header row: Sender + Forwarded + Time
+                    val hRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                    }
+                    hRow.addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginEnd = dp(5) }
+                        setImageDrawable(FzGlyph("pin_tilt", if (isMineM) Color.parseColor("#FDE047") else Color.parseColor("#F59E0B")))
+                    })
+                    hRow.addView(TextView(activity).apply {
+                        text = buildString {
+                            append(resolveReplySenderLabel(pm))
+                            if (pm.isForwarded) append("  •  Forwarded")
+                        }
+                        setTextColor(if (isMineM) Color.parseColor("#FEF08A") else ACCENT_SKY)
+                        textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    hRow.addView(TextView(activity).apply {
+                        text = formatChatClockTime(pm.tsMs)
+                        setTextColor(subInk); textSize = 10.4f; setTypeface(null, Typeface.BOLD)
+                    })
+                    card.addView(hRow)
+
+                    // Media / Song / Voice / File preview inside Pinned Card
+                    if (!pm.isViewOnce && (pm.mediaType == "IMAGE" || pm.mediaType == "VIDEO" || pm.mediaType == "GIF" || pm.mediaType == "ALBUM")) {
+                        val thumbAny = resolvePinnedMessageThumbAny(pm)
+                        if (thumbAny != null) {
+                            val imgBox = FrameLayout(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(196)).apply { bottomMargin = dp(8) }
+                                setBackgroundColor(Color.parseColor("#111827"))
+                                outlineProvider = object : ViewOutlineProvider() {
+                                    override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+                                }
+                                clipToOutline = true
+                                setOnClickListener {
+                                    if (pm.mediaType == "ALBUM") openMediaWithTgMenu(pm, 0)
+                                    else if (pm.mediaType == "IMAGE" || pm.mediaType == "VIDEO") openMediaWithTgMenu(pm, -1)
+                                }
+                            }
+                            val iv = ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                                scaleType = ImageView.ScaleType.CENTER_CROP
+                            }
+                            try {
+                                if (pm.mediaType == "GIF") Glide.with(activity).asGif().load(thumbAny).centerCrop().into(iv)
+                                else Glide.with(activity).load(thumbAny).override(640, 480).centerCrop().into(iv)
+                            } catch (_: Throwable) {}
+                            imgBox.addView(iv)
+                            if (pm.mediaType == "VIDEO") {
+                                imgBox.addView(FrameLayout(activity).apply {
+                                    layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER)
+                                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#AA000000")) }
+                                    addView(ImageView(activity).apply {
+                                        layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                                        setImageDrawable(FzGlyph("play", Color.WHITE))
+                                    })
+                                })
+                            } else if (pm.mediaType == "ALBUM") {
+                                imgBox.addView(TextView(activity).apply {
+                                    text = "ALBUM • ${pm.mediaFileName.ifBlank { "Photos" }}"
+                                    setTextColor(Color.WHITE); textSize = 10f; setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(Color.parseColor("#B0080D18")) }
+                                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+                                        marginStart = dp(8); bottomMargin = dp(8)
+                                    }
+                                })
+                            }
+                            card.addView(imgBox)
+                        }
+                    } else if (pm.mediaType == "STICKER") {
+                        val thumbAny = resolvePinnedMessageThumbAny(pm)
+                        if (thumbAny != null) {
+                            val ivStk = ImageView(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(dp(120), dp(120)).apply { bottomMargin = dp(6) }
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                            }
+                            loadStickerIntoImageView(activity, thumbAny, ivStk, 240)
+                            card.addView(ivStk)
+                        }
+                    } else if (pm.songTitle.isNotBlank()) {
+                        val sRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(13).toFloat()
+                                setColor(if (isMineM) Color.parseColor("#2B0A1633") else colIconPillBg())
+                            }
+                            setPadding(dp(9), dp(8), dp(9), dp(8))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                            setOnClickListener {
+                                handleChatSongToggle(NovaTrack(pm.songId.ifBlank { "pin_${pm.id}" }, pm.songTitle, pm.songArtist, pm.songStreamUrl, pm.songArtUrl.takeIf { it.isNotBlank() }, false))
+                            }
+                        }
+                        val ivA = ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(9) }
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            outlineProvider = object : ViewOutlineProvider() {
+                                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(9).toFloat()) }
+                            }
+                            clipToOutline = true
+                        }
+                        if (pm.songArtUrl.startsWith("http")) Glide.with(activity).load(pm.songArtUrl).override(96, 96).centerCrop().into(ivA)
+                        else { ivA.setBackgroundColor(ACCENT_BLUE); ivA.setImageDrawable(FzGlyph("headphones", Color.WHITE)) }
+                        val tc = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                        tc.addView(TextView(activity).apply { text = pm.songTitle; setTextColor(ink); textSize = 13.4f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                        tc.addView(TextView(activity).apply { text = pm.songArtist.ifBlank { "NovaMusic" }; setTextColor(subInk); textSize = 11f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                        sRow.addView(ivA); sRow.addView(tc)
+                        sRow.addView(FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+                            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+                            addView(ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER); setImageDrawable(FzGlyph("play", Color.WHITE)) })
+                        })
+                        card.addView(sRow)
+                    } else if (pm.mediaType == "VOICE") {
+                        val vRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(13).toFloat()
+                                setColor(if (isMineM) Color.parseColor("#2B0A1633") else colIconPillBg())
+                            }
+                            setPadding(dp(10), dp(9), dp(10), dp(9))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                            setOnClickListener { toggleVoicePlayback(activity, friend.uid, pm) }
+                        }
+                        vRow.addView(FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(9) }
+                            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT_SKY) }
+                            addView(ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER); setImageDrawable(FzGlyph("mic", Color.WHITE)) })
+                        })
+                        vRow.addView(TextView(activity).apply {
+                            text = "Voice Message • ${formatVoiceDurationShort(pm.voiceDurationMs)}"
+                            setTextColor(ink); textSize = 13.2f; setTypeface(null, Typeface.BOLD)
+                        })
+                        card.addView(vRow)
+                    } else if (pm.mediaType == "PDF" || pm.mediaType == "FILE") {
+                        val isPdf = pm.mediaType == "PDF"
+                        val fRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(13).toFloat()
+                                setColor(if (isMineM) Color.parseColor("#2B0A1633") else colIconPillBg())
+                            }
+                            setPadding(dp(10), dp(9), dp(10), dp(9))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                            setOnClickListener { openChatMediaViewer(activity, friend.uid, pm) }
+                        }
+                        fRow.addView(FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(9) }
+                            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (isPdf) Color.parseColor("#EF4444") else ACCENT_SKY) }
+                            addView(ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER); setImageDrawable(FzGlyph("file_doc", Color.WHITE)) })
+                        })
+                        val fc = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                        fc.addView(TextView(activity).apply { text = pm.mediaFileName.ifBlank { if (isPdf) "Document.pdf" else "File" }; setTextColor(ink); textSize = 13.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                        fc.addView(TextView(activity).apply { text = formatMediaSizeShort(pm.mediaSizeBytes).ifBlank { pm.mediaType }; setTextColor(subInk); textSize = 10.6f })
+                        fRow.addView(fc)
+                        card.addView(fRow)
+                    }
+
+                    if (pm.text.isNotBlank()) {
+                        card.addView(TextView(activity).apply {
+                            text = buildRichChatTextWithCustomEmojis(activity, pm.text, dp(24), linkInk, liftPx = dp(1), onDarkBg = isMineM || !isLight, enableMarkdown = pm.useMarkdown)
+                            typeface = activeChatTypeface
+                            setTextColor(ink); textSize = 14.2f
+                            setLineSpacing(dp(3).toFloat(), 1.15f)
+                            movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                            linksClickable = true
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                        })
+                    }
+
+                    // Action Footer: Show in Chat + Unpin
+                    val foot = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(4), 0, 0)
+                    }
+                    val btnShowChat = TextView(activity).apply {
+                        text = "Show in Chat"
+                        setTextColor(if (isMineM) Color.WHITE else ACCENT_SKY)
+                        textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(if (isMineM) Color.parseColor("#33FFFFFF") else Color.argb(24, 59, 130, 246))
+                        }
+                        setPadding(dp(11), dp(6), dp(11), dp(6))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                        setOnClickListener {
+                            pDlg.dismiss()
+                            jumpToAndHighlightQuotedMessage(pm.id, "", false)
+                        }
+                    }
+                    val btnUnpinOne = TextView(activity).apply {
+                        text = "Unpin"
+                        setTextColor(if (isMineM) Color.parseColor("#FDE047") else Color.parseColor("#F59E0B"))
+                        textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(if (isMineM) Color.parseColor("#2B0A1633") else Color.argb(24, 245, 158, 11))
+                        }
+                        setPadding(dp(11), dp(6), dp(11), dp(6))
+                        setOnClickListener {
+                            unpinChatMessage(activity, friend.uid, pm.id)
+                            renderPinnedViewerItems()
+                        }
+                    }
+                    springTap(btnShowChat, 0.92f); springTap(btnUnpinOne, 0.92f)
+                    foot.addView(btnShowChat); foot.addView(btnUnpinOne)
+                    card.addView(foot)
+                    return card
+                }
+
+                renderPinnedViewerItems = {
+                    val curPins = resolveActivePinnedMessagesOrdered().sortedBy { it.tsMs }
+                    if (curPins.isEmpty()) {
+                        try { pDlg.dismiss() } catch (_: Throwable) {}
+                    } else {
+                        val n = curPins.size
+                        tvPCountPill.text = "$n Pinned Message${if (n == 1) "" else "s"}"
+                        btnUnpinAll.text = if (n == 1) "Unpin Message" else "Unpin all Messages"
+                        pListCol.removeAllViews()
+                        var lastDay = -1
+                        for (pm in curPins) {
+                            val dBuck = chatDayBucket(pm.tsMs)
+                            if (dBuck != lastDay) {
+                                lastDay = dBuck
+                                pListCol.addView(LinearLayout(activity).apply {
+                                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                                    setPadding(0, dp(4), 0, dp(10))
+                                    addView(TextView(activity).apply {
+                                        text = formatChatDayDivider(pm.tsMs)
+                                        setTextColor(colDatePillFg()); textSize = 11f; setTypeface(null, Typeface.BOLD)
+                                        background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(colDatePillBg()) }
+                                        setPadding(dp(12), dp(4), dp(12), dp(4))
+                                    })
+                                })
+                            }
+                            pListCol.addView(buildPinnedCard(pm))
+                        }
+                    }
+                }
+
+                btnUnpinAll.setOnClickListener {
+                    val cntNow = resolveActivePinnedMessagesOrdered().size
+                    showGlassConfirmSheet(
+                        title = if (cntNow <= 1) "Unpin Message?" else "Unpin all $cntNow Messages?",
+                        subtitle = "This will unpin ${if (cntNow <= 1) "this message" else "all $cntNow pinned messages"} for both you and ${friend.name}.",
+                        confirmLabel = if (cntNow <= 1) "Unpin" else "Unpin All",
+                        confirmBg = Color.parseColor("#EF4444"),
+                        confirmTextCol = Color.WHITE
+                    ) {
+                        pDlg.dismiss()
+                        unpinAllChatMessages(activity, friend.uid)
+                    }
+                }
+
+                val viewerPinWatcher: (String, String) -> Unit = { changedKey, _ ->
+                    if (changedKey == fKey && pDlg.isShowing) {
+                        renderPinnedViewerItems()
+                    }
+                }
+                chatPinListeners.add(viewerPinWatcher)
+                pDlg.setOnDismissListener {
+                    chatPinListeners.remove(viewerPinWatcher)
+                }
+
+                renderPinnedViewerItems()
+                pDlg.setContentView(pRoot)
+                pDlg.window?.apply {
+                    setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+                    if (isChatScreenshotBlocked(activity, myUid, friend.uid)) {
+                        addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                }
+                pDlg.show()
+                pScroll.post { pScroll.fullScroll(View.FOCUS_DOWN) }
             }
         }
 

@@ -560,6 +560,7 @@ object NovaFriendZone {
     private val localChatsMem = ConcurrentHashMap<String, MutableList<DirectChatMessage>>()
     private val unreadChatCounts = ConcurrentHashMap<String, Int>()
     private val activeChatRefreshListeners = CopyOnWriteArrayList<(String) -> Unit>()
+    private val activeChatStatusListeners = CopyOnWriteArrayList<(String, String, Long, Long, Boolean) -> Unit>()
     private val activeTypingListeners = CopyOnWriteArrayList<(String, Boolean) -> Unit>()
     @Volatile private var activeOpenChatFriendUid: String = ""
     @Volatile private var chatBridgeAttachedUid: String = ""
@@ -723,16 +724,12 @@ object NovaFriendZone {
     fun getLastChatMessageWith(ctx: Context, friendUid: String): DirectChatMessage? =
         getLocalMessagesWith(ctx, friendUid).lastOrNull()
 
-    private fun saveLocalMessagesWith(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
-        val key = scopedChatKey(ctx, friendUid)
-        // UNLIMITED CHAT HISTORY (Thousands / Lakhs of messages, ZERO 180-message cap!)
-        val sorted = list.sortedBy { it.tsMs }.toMutableList()
-        localChatsMem[key] = sorted
+    private fun scheduleChatFileWrite(ctx: Context, key: String) {
         if (pendingChatFileWrites.putIfAbsent(key, true) != null) return
         val app = ctx.applicationContext
         ioExec.execute {
             try {
-                Thread.sleep(60L)
+                Thread.sleep(90L)
                 pendingChatFileWrites.remove(key)
                 val snap = localChatsMem[key]?.toList() ?: return@execute
                 val arr = JSONArray()
@@ -782,6 +779,36 @@ object NovaFriendZone {
                 pendingChatFileWrites.remove(key)
             }
         }
+    }
+
+    private fun appendLocalMessageFast(ctx: Context, friendUid: String, msg: DirectChatMessage) {
+        val key = scopedChatKey(ctx, friendUid)
+        val existing = localChatsMem[key]
+        if (existing != null) {
+            existing.add(msg)
+            scheduleChatFileWrite(ctx, key)
+        } else {
+            val loaded = getLocalMessagesWith(ctx, friendUid).toMutableList()
+            loaded.add(msg)
+            localChatsMem[key] = loaded
+            scheduleChatFileWrite(ctx, key)
+        }
+    }
+
+    private fun dispatchStatusTickO1(fKey: String, msgId: String, delMs: Long, rdMs: Long, sent: Boolean) {
+        mainHandler.post {
+            for (sl in activeChatStatusListeners) {
+                try { sl.invoke(fKey, msgId, delMs, rdMs, sent) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun saveLocalMessagesWith(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
+        val key = scopedChatKey(ctx, friendUid)
+        // UNLIMITED CHAT HISTORY (Thousands / Lakhs of messages, ZERO 180-message cap!)
+        val sorted = list.sortedBy { it.tsMs }.toMutableList()
+        localChatsMem[key] = sorted
+        scheduleChatFileWrite(ctx, key)
     }
 
     fun getUnreadChatCountFor(friendUid: String): Int = unreadChatCounts[safeKey(friendUid)] ?: 0
@@ -1456,7 +1483,8 @@ object NovaFriendZone {
         replyToPreview: String = "",
         replyIsQuote: Boolean = false,
         roomInviteCode: String = "",
-        roomInviteName: String = ""
+        roomInviteName: String = "",
+        skipOpenChatNotify: Boolean = false
     ): DirectChatMessage {
         val app = ctx.applicationContext
         val myUid = resolveMyUid(app)
@@ -1483,11 +1511,13 @@ object NovaFriendZone {
             roomInviteName = roomInviteName.trim()
         )
         val fKey = safeKey(friend.uid)
-        val cur = getLocalMessagesWith(app, fKey).toMutableList()
-        cur.add(msg)
-        saveLocalMessagesWith(app, fKey, cur)
-        notifyChatUpdated(fKey)
-        ioExec.execute { try { touchMyPresenceNow(app) } catch (_: Throwable) {} }
+        // O(1) direct append in memory — ZERO full list copy or sort on main thread!
+        appendLocalMessageFast(app, fKey, msg)
+        if (!skipOpenChatNotify) {
+            notifyChatUpdated(fKey)
+        } else {
+            friendZonePendingRefresh = true
+        }
 
         val payload = hashMapOf<String, Any>(
             "type" to "MSG",
@@ -1508,19 +1538,28 @@ object NovaFriendZone {
             "roomInviteCode" to msg.roomInviteCode,
             "roomInviteName" to msg.roomInviteName
         )
-        pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
-            if (ok) {
-                val updatedList = getLocalMessagesWith(app, fKey).toMutableList()
-                val idx = updatedList.indexOfFirst { it.id == msgId }
-                if (idx >= 0 && !updatedList[idx].sentToCloud) {
-                    updatedList[idx] = updatedList[idx].copy(sentToCloud = true)
-                    saveLocalMessagesWith(app, fKey, updatedList)
-                    notifyChatUpdated(fKey)
-                }
-                triggerVercelChatPushAsync(app, friend, msgId, cleanText, song, now, isAiReply = false)
-            } else {
-                mainHandler.post {
-                    Toast.makeText(app, "Message send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show()
+        // 100% off-thread network dispatch so the Send tap frame stays locked at 144Hz!
+        ioExec.execute {
+            try { touchMyPresenceNow(app) } catch (_: Throwable) {}
+            pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                if (ok) {
+                    val key = scopedChatKey(app, fKey)
+                    val mem = localChatsMem[key]
+                    if (mem != null) {
+                        val idx = mem.indexOfLast { it.id == msgId }
+                        if (idx >= 0 && !mem[idx].sentToCloud) {
+                            val patched = mem[idx].copy(sentToCloud = true)
+                            mem[idx] = patched
+                            scheduleChatFileWrite(app, key)
+                            // O(1) single-icon tick update (ZERO renderChatMessages rebuild/diff!)
+                            dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
+                        }
+                    }
+                    triggerVercelChatPushAsync(app, friend, msgId, cleanText, song, now, isAiReply = false)
+                } else {
+                    mainHandler.post {
+                        Toast.makeText(app, "Message send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -4389,6 +4428,35 @@ object NovaFriendZone {
         }
     }
 
+    private class ChatQuoteFlashSpan(
+        private val bgColor: Int,
+        private val borderColor: Int,
+        private val textColor: Int,
+        private val density: Float
+    ) : android.text.style.ReplacementSpan() {
+        private val padH = 4f * density
+        private val padV = 1.5f * density
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = bgColor }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f * density; color = borderColor }
+
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            return (paint.measureText(text, start, end) + padH * 2f).toInt()
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
+            val prevC = paint.color
+            val tw = paint.measureText(text, start, end)
+            val fm = paint.fontMetrics
+            val rect = RectF(x, y + fm.ascent - padV, x + tw + padH * 2f, y + fm.descent + padV)
+            val r = 6f * density
+            canvas.drawRoundRect(rect, r, r, bgPaint)
+            canvas.drawRoundRect(rect, r, r, rimPaint)
+            paint.color = textColor
+            canvas.drawText(text, start, end, x + padH, y.toFloat(), paint)
+            paint.color = prevC
+        }
+    }
+
     private val MD_LINK_RX = Regex("""\[([^\]\n]+)\]\((https?://[^\s)]+|www\.[^\s)]+)\)""", RegexOption.IGNORE_CASE)
 
     private fun hasInlineRichMathOrPillFast(raw: String): Boolean {
@@ -4865,37 +4933,22 @@ object NovaFriendZone {
         }
         val msgCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(86), dp(12), dp(104))
+            setPadding(dp(12), dp(80), dp(12), dp(70))
         }
         msgScroll.addView(msgCol)
         rootFrame.addView(msgScroll)
 
         var activeScrollAnim: ObjectAnimator? = null
         var pendingPreDrawScroll: ViewTreeObserver.OnPreDrawListener? = null
-        fun scrollChatToBottom(smooth: Boolean = false) {
-            fun runScrollNow() {
-                if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
-                val maxScrollY = (msgCol.height - msgScroll.height).coerceAtLeast(0)
-                if (smooth) {
-                    val curY = msgScroll.scrollY
-                    val dist = maxScrollY - curY
-                    if (kotlin.math.abs(dist) > dp(1)) {
-                        activeScrollAnim?.cancel()
-                        if (dist > dp(420)) {
-                            msgScroll.scrollTo(0, (maxScrollY - dp(180)).coerceAtLeast(0))
-                        }
-                        val startY = msgScroll.scrollY
-                        activeScrollAnim = ObjectAnimator.ofInt(msgScroll, "scrollY", startY, maxScrollY).apply {
-                            duration = 155L
-                            interpolator = PathInterpolator(0.20f, 0.94f, 0.25f, 1f)
-                            start()
-                        }
-                    }
-                } else {
-                    activeScrollAnim?.cancel()
-                    msgScroll.scrollTo(0, maxScrollY)
-                }
-            }
+        val gpuGlideCurve = PathInterpolator(0.18f, 0.96f, 0.24f, 1f)
+
+        // BRAND-NEW TELEGRAM-GRADE 144Hz GPU SCROLL ENGINE:
+        // Snaps ScrollView BEFORE draw (inside OnPreDrawListener) & animates ONLY visible bottom bubbles via GPU translationY!
+        // Result: ZERO CPU scrollY polling, ZERO dropped frames, ZERO send jhatka!
+        fun glideToBottomGpuFast(newRow: View?) {
+            val prevScrollY = msgScroll.scrollY
+            val prevColH = msgCol.height
+            activeScrollAnim?.cancel()
             pendingPreDrawScroll?.let { old ->
                 try { if (msgCol.viewTreeObserver.isAlive) msgCol.viewTreeObserver.removeOnPreDrawListener(old) } catch (_: Throwable) {}
             }
@@ -4907,7 +4960,61 @@ object NovaFriendZone {
                     override fun onPreDraw(): Boolean {
                         try { if (msgCol.viewTreeObserver.isAlive) msgCol.viewTreeObserver.removeOnPreDrawListener(this) } catch (_: Throwable) {}
                         if (pendingPreDrawScroll === this) pendingPreDrawScroll = null
-                        runScrollNow()
+                        if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return true
+                        val newMaxY = (msgCol.height - msgScroll.height).coerceAtLeast(0)
+                        val scrollDelta = (newMaxY - prevScrollY).coerceAtLeast(0)
+                        msgScroll.scrollTo(0, newMaxY)
+                        val liftPx = (if (scrollDelta > 0) scrollDelta else (msgCol.height - prevColH).coerceAtLeast(dp(26)))
+                            .coerceIn(dp(18), dp(124)).toFloat()
+                        val cnt = msgCol.childCount
+                        val startIdx = (cnt - 12).coerceAtLeast(0)
+                        for (i in startIdx until cnt) {
+                            val ch = msgCol.getChildAt(i) ?: continue
+                            ch.animate().cancel()
+                            val extra = if (ch === newRow) dp(8).toFloat() else 0f
+                            ch.translationY = liftPx + extra
+                            ch.animate()
+                                .translationY(0f)
+                                .setDuration(145L)
+                                .setInterpolator(gpuGlideCurve)
+                                .start()
+                        }
+                        return true
+                    }
+                }
+                pendingPreDrawScroll = preDraw
+                vto.addOnPreDrawListener(preDraw)
+                msgCol.requestLayout()
+            } else {
+                msgScroll.post {
+                    val maxY = (msgCol.height - msgScroll.height).coerceAtLeast(0)
+                    msgScroll.scrollTo(0, maxY)
+                }
+            }
+        }
+
+        fun scrollChatToBottom(smooth: Boolean = false) {
+            if (smooth) {
+                glideToBottomGpuFast(null)
+                return
+            }
+            fun snapNow() {
+                if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
+                activeScrollAnim?.cancel()
+                val maxScrollY = (msgCol.height - msgScroll.height).coerceAtLeast(0)
+                msgScroll.scrollTo(0, maxScrollY)
+            }
+            pendingPreDrawScroll?.let { old ->
+                try { if (msgCol.viewTreeObserver.isAlive) msgCol.viewTreeObserver.removeOnPreDrawListener(old) } catch (_: Throwable) {}
+            }
+            pendingPreDrawScroll = null
+            val vto = msgCol.viewTreeObserver
+            if (vto.isAlive) {
+                val preDraw = object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        try { if (msgCol.viewTreeObserver.isAlive) msgCol.viewTreeObserver.removeOnPreDrawListener(this) } catch (_: Throwable) {}
+                        if (pendingPreDrawScroll === this) pendingPreDrawScroll = null
+                        snapNow()
                         return true
                     }
                 }
@@ -4915,11 +5022,9 @@ object NovaFriendZone {
                 vto.addOnPreDrawListener(preDraw)
                 msgCol.invalidate()
             } else {
-                msgScroll.post { runScrollNow() }
+                msgScroll.post { snapNow() }
             }
-            if (!smooth) {
-                msgScroll.postDelayed({ runScrollNow() }, 60L)
-            }
+            msgScroll.postDelayed({ snapNow() }, 55L)
         }
 
         var chatSearchActiveRef = false
@@ -5123,7 +5228,7 @@ object NovaFriendZone {
         // 4. FLOATING GLASS FOOTER + COMPOSER + CUSTOM FACE EMOJI PICKER TRAY
         val floatingBottomWrap = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setPadding(dp(12), dp(6), dp(12), dp(8))
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
         }
 
@@ -5285,8 +5390,22 @@ object NovaFriendZone {
         var lastEffBottom = 0
         fun updateMsgListBottomPadding() {
             val trayH = if (emojiTrayOpen) dp(232) else 0
-            val replyH = if (replyPreviewBar.visibility == View.VISIBLE) dp(48) else 0
-            msgCol.setPadding(dp(12), dp(86) + lastSysTop, dp(12), dp(104) + lastEffBottom + trayH + replyH)
+            val replyH = if (replyPreviewBar.visibility == View.VISIBLE) dp(46) else 0
+            val measuredWrapH = floatingBottomWrap.height
+            val targetBottom = if (measuredWrapH > dp(44)) {
+                measuredWrapH + dp(2)
+            } else {
+                dp(68) + lastEffBottom + trayH + replyH
+            }
+            val targetTop = dp(80) + lastSysTop
+            if (msgCol.paddingTop != targetTop || msgCol.paddingBottom != targetBottom) {
+                msgCol.setPadding(dp(12), targetTop, dp(12), targetBottom)
+            }
+        }
+        floatingBottomWrap.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if ((bottom - top) != (oldBottom - oldTop)) {
+                updateMsgListBottomPadding()
+            }
         }
 
         fun resolveReplySenderLabel(m: DirectChatMessage): String = when {
@@ -6063,7 +6182,7 @@ object NovaFriendZone {
             }
             headerDock.setPadding(dp(12), dp(10) + sysTop, dp(12), dp(10))
             (menuCard.layoutParams as FrameLayout.LayoutParams).topMargin = dp(74) + sysTop
-            floatingBottomWrap.setPadding(dp(12), dp(12), dp(12), dp(12) + effBottom)
+            floatingBottomWrap.setPadding(dp(12), dp(6), dp(12), dp(8) + effBottom)
             updateMsgListBottomPadding()
             if (imeBottom > 0) {
                 scrollChatToBottom(false)
@@ -6419,8 +6538,11 @@ object NovaFriendZone {
         val renderedReactionBars = HashMap<String, LinearLayout>()
         val renderedProgressRings = HashMap<String, Triple<View, CircularProgressRingView, TextView>>()
         val renderedSelectableTvs = HashMap<String, Pair<TextView, DirectChatMessage>>()
+        val renderedMessageTextViews = HashMap<String, MutableList<TextView>>()
+        var activeQuoteFlashTask: Runnable? = null
         var activeSearchQueryText = ""
         var lastRenderedMsgIds = ArrayList<String>()
+        var lastRenderedDayBucket = -1
         var lastRenderedIsLight: Boolean? = null
         var visibleMsgLimit = 14
         var emptyPlaceholderView: View? = null
@@ -7264,6 +7386,96 @@ object NovaFriendZone {
             }
         }
 
+        fun jumpToAndHighlightQuotedMessage(targetMsgId: String, quotedSnippet: String, isPartialQuote: Boolean) {
+            if (targetMsgId.isBlank()) return
+            fun executeJumpAndFlash(origRow: View) {
+                val targetY = (origRow.top - (msgScroll.height / 3).coerceAtLeast(dp(110))).coerceAtLeast(0)
+                activeScrollAnim?.cancel()
+                activeScrollAnim = ObjectAnimator.ofInt(msgScroll, "scrollY", msgScroll.scrollY, targetY).apply {
+                    duration = 220L
+                    interpolator = PathInterpolator(0.20f, 0.94f, 0.25f, 1f)
+                    start()
+                }
+                val cleanSnippet = quotedSnippet.trim()
+                if (isPartialQuote && cleanSnippet.isNotBlank()) {
+                    val tvList = renderedMessageTextViews[targetMsgId].orEmpty()
+                    var highlightedTv: TextView? = null
+                    var prevCharSeq: CharSequence? = null
+                    for (tv in tvList) {
+                        val curCs = tv.text ?: continue
+                        val fullStr = curCs.toString()
+                        val idx = fullStr.indexOf(cleanSnippet, ignoreCase = true)
+                        if (idx >= 0) {
+                            val ssb = SpannableStringBuilder(curCs)
+                            val endIdx = (idx + cleanSnippet.length).coerceAtMost(ssb.length)
+                            val isDarkText = tv.currentTextColor == Color.WHITE
+                            val flashSpan = ChatQuoteFlashSpan(
+                                bgColor = if (isDarkText) Color.parseColor("#D9FDE047") else Color.parseColor("#CCFEF08A"),
+                                borderColor = if (isDarkText) Color.parseColor("#FFFACC15") else Color.parseColor("#FFF59E0B"),
+                                textColor = Color.parseColor("#0F172A"),
+                                density = d
+                            )
+                            ssb.setSpan(flashSpan, idx, endIdx, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            prevCharSeq = curCs
+                            highlightedTv = tv
+                            tv.text = ssb
+                            break
+                        }
+                    }
+                    if (highlightedTv != null && prevCharSeq != null) {
+                        activeQuoteFlashTask?.let { mainHandler.removeCallbacks(it) }
+                        val restoreTv = highlightedTv
+                        val restoreCs = prevCharSeq
+                        val restoreTask = Runnable {
+                            if (dlg.isShowing) {
+                                try { restoreTv.text = restoreCs } catch (_: Throwable) {}
+                            }
+                        }
+                        activeQuoteFlashTask = restoreTask
+                        mainHandler.postDelayed(restoreTask, 2100L)
+                        return
+                    }
+                }
+                // Whole-message reply fallback: smooth Telegram row highlight flash (no bouncy scale jitter!)
+                val flashBg = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#443B82F6"))
+                }
+                origRow.background = flashBg
+                ValueAnimator.ofInt(68, 0).apply {
+                    duration = 1150L
+                    startDelay = 280L
+                    addUpdateListener { a ->
+                        val av = a.animatedValue as Int
+                        flashBg.setColor(Color.argb(av, 59, 130, 246))
+                    }
+                    addListener(object : android.animation.AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: android.animation.Animator) {
+                            if (!selectedMsgIds.contains(targetMsgId)) origRow.background = null
+                        }
+                    })
+                    start()
+                }
+            }
+
+            val existing = renderedRowWraps[targetMsgId]
+            if (existing != null) {
+                executeJumpAndFlash(existing)
+                return
+            }
+            // Original message is older than current window -> auto-load it and jump + highlight!
+            val allNow = getLocalMessagesWith(activity, fKey)
+            val idxInAll = allNow.indexOfFirst { it.id == targetMsgId }
+            if (idxInAll >= 0) {
+                visibleMsgLimit = maxOf(visibleMsgLimit, allNow.size - idxInAll + 4)
+                hasCompletedInitialRender = false
+                renderChatMessages(false)
+                msgCol.post {
+                    renderedRowWraps[targetMsgId]?.let { executeJumpAndFlash(it) }
+                }
+            }
+        }
+
         fun buildSingleMessageRowView(m: DirectChatMessage, sameSenderAsNext: Boolean): LinearLayout {
             if (m.isSystemMsg || m.senderUid == "__system__") {
                 return LinearLayout(activity).apply {
@@ -7310,13 +7522,30 @@ object NovaFriendZone {
 
             fun addQuotedReplyStripIfAny(parent: LinearLayout, onBlueBg: Boolean) {
                 if (m.replyToPreview.isBlank()) return
-                val quoteMaxTextW = (bubbleTextMaxW - dp(26)).coerceAtLeast(dp(168))
+                val quoteMaxTextW = (bubbleTextMaxW - dp(36)).coerceAtLeast(dp(156))
+                val origMsg = if (m.replyToId.isNotBlank()) getFreshMessageById(m.replyToId) else null
+                val thumbAny: Any? = when {
+                    origMsg == null -> null
+                    origMsg.mediaType == "IMAGE" || origMsg.mediaType == "VIDEO" -> {
+                        origMsg.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) }
+                            ?: origMsg.mediaUrl.takeIf { it.startsWith("http") }
+                    }
+                    origMsg.mediaType == "ALBUM" -> {
+                        val firstObj = try { JSONArray(origMsg.albumItemsJson.ifBlank { "[]" }).optJSONObject(0) } catch (_: Throwable) { null }
+                        val lp = firstObj?.optString("localPath", "").orEmpty()
+                        val u = firstObj?.optString("url", "").orEmpty()
+                        lp.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) } ?: u.takeIf { it.startsWith("http") }
+                    }
+                    origMsg.songArtUrl.startsWith("http") -> origMsg.songArtUrl
+                    else -> null
+                }
+
                 val quoteBox = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    minimumWidth = dp(164)
+                    minimumWidth = dp(116)
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(11).toFloat()
+                        cornerRadius = dp(10).toFloat()
                         setColor(
                             when {
                                 onBlueBg -> Color.parseColor("#330A1633")
@@ -7325,23 +7554,18 @@ object NovaFriendZone {
                             }
                         )
                     }
-                    setPadding(dp(9), dp(6), dp(11), dp(6))
+                    setPadding(dp(8), dp(6), dp(9), dp(6))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(6)
+                        bottomMargin = dp(5)
                     }
                     setOnClickListener {
                         if (m.replyToId.isNotBlank()) {
-                            renderedRowWraps[m.replyToId]?.let { orig ->
-                                msgScroll.smoothScrollTo(0, (orig.top - dp(100)).coerceAtLeast(0))
-                                orig.animate().scaleX(1.03f).scaleY(1.03f).setDuration(110L).withEndAction {
-                                    orig.animate().scaleX(1f).scaleY(1f).setDuration(150L).start()
-                                }.start()
-                            }
+                            jumpToAndHighlightQuotedMessage(m.replyToId, m.replyToPreview, m.replyIsQuote)
                         }
                     }
                 }
                 quoteBox.addView(View(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(3), dp(28)).apply { marginEnd = dp(8) }
+                    layoutParams = LinearLayout.LayoutParams(dp(3), dp(30)).apply { marginEnd = dp(8) }
                     background = GradientDrawable().apply {
                         cornerRadius = dp(2).toFloat()
                         setColor(
@@ -7354,23 +7578,51 @@ object NovaFriendZone {
                         )
                     }
                 })
+                if (thumbAny != null) {
+                    val qThumb = ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(8) }
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(6).toFloat()) }
+                        }
+                        clipToOutline = true
+                    }
+                    try { Glide.with(activity).load(thumbAny).override(72, 72).centerCrop().into(qThumb) } catch (_: Throwable) {}
+                    quoteBox.addView(qThumb)
+                }
                 val qCol = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
-                qCol.addView(TextView(activity).apply {
-                    val senderLbl = m.replyToSender.ifBlank { "Reply" }
-                    text = if (m.replyIsQuote) "$senderLbl • Quote" else senderLbl
-                    setTextColor(if (onBlueBg) Color.parseColor("#FEF08A") else if (m.replyIsQuote) Color.parseColor("#8B5CF6") else ACCENT_SKY)
-                    textSize = 10.6f; setTypeface(null, Typeface.BOLD)
-                    maxWidth = quoteMaxTextW
+                val qHeadRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                val accentTitleCol = if (onBlueBg) Color.parseColor("#FEF08A") else if (m.replyIsQuote) Color.parseColor("#8B5CF6") else ACCENT_SKY
+                qHeadRow.addView(TextView(activity).apply {
+                    text = m.replyToSender.ifBlank { "Reply" }
+                    setTextColor(accentTitleCol)
+                    textSize = 11f; setTypeface(null, Typeface.BOLD)
+                    maxWidth = (quoteMaxTextW - dp(18)).coerceAtLeast(dp(80))
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
+                if (m.replyIsQuote) {
+                    qHeadRow.addView(TextView(activity).apply {
+                        text = "”"
+                        setTextColor(accentTitleCol)
+                        textSize = 14f; setTypeface(null, Typeface.BOLD)
+                        includeFontPadding = false
+                        setPadding(dp(8), 0, 0, 0)
+                    })
+                }
+                qCol.addView(qHeadRow)
                 qCol.addView(TextView(activity).apply {
-                    text = if (m.replyIsQuote) "“${m.replyToPreview}”" else m.replyToPreview
+                    text = m.replyToPreview
                     typeface = activeChatTypeface
-                    setTextColor(if (onBlueBg) Color.parseColor("#EFF6FF") else colTextSub())
-                    textSize = 11.6f
+                    setTextColor(if (onBlueBg) Color.parseColor("#F1F5F9") else colTextSub())
+                    textSize = 11.8f
                     maxWidth = quoteMaxTextW
                     maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                 })
@@ -8122,8 +8374,8 @@ object NovaFriendZone {
                     val bubble = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         background = bubbleBg
-                        elevation = dp(if (isLight) 2 else 1).toFloat()
-                        if (m.replyToPreview.isNotBlank()) minimumWidth = dp(186)
+                        elevation = 0f
+                        if (m.replyToPreview.isNotBlank()) minimumWidth = dp(132)
                         setPadding(dp(12), dp(8), dp(11), dp(7))
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     }
@@ -8159,19 +8411,23 @@ object NovaFriendZone {
                     val isShortSingleLine = !hasRichBlocksNow && m.replyToPreview.isBlank() && !hasUrlInBody && m.text.isNotBlank() && m.text.length <= 16 && !m.text.contains('\n')
 
                     if (isShortSingleLine) {
-                        val formattedBody = buildRichChatTextWithCustomEmojis(activity, m.text, dp(26), mentionCol, liftPx = dp(3), searchHighlightQuery = activeSearchQueryText)
+                        val formattedBody = buildRichChatTextWithCustomEmojis(activity, m.text, dp(26), mentionCol, liftPx = dp(3), searchHighlightQuery = activeSearchQueryText, onDarkBg = isMine || !isLight)
                         val inlineRow = LinearLayout(activity).apply {
                             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
                         }
-                        inlineRow.addView(TextView(activity).apply {
+                        val shortTv = TextView(activity).apply {
                             text = formattedBody
                             typeface = activeChatTypeface
                             setTextColor(bubbleTextCol); textSize = 14.8f
+                            highlightColor = if (isMine) Color.parseColor("#88FDE047") else Color.parseColor("#553B82F6")
                             applyZeroCutTextLayout(this, (bubbleTextMaxW - dp(64)).coerceAtLeast(dp(120)))
                             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                                 marginEnd = dp(8)
                             }
-                        })
+                        }
+                        renderedSelectableTvs[m.id] = shortTv to m
+                        renderedMessageTextViews.getOrPut(m.id) { ArrayList() }.add(shortTv)
+                        inlineRow.addView(shortTv)
                         inlineRow.addView(buildMetaChip().apply { setPadding(0, 0, 0, dp(1)) })
                         bubble.addView(inlineRow)
                     } else if (hasRichBlocksNow) {
@@ -8201,7 +8457,9 @@ object NovaFriendZone {
                                     bottomMargin = dp(5)
                                 }
                             }
+                            tvPart.highlightColor = if (isMine) Color.parseColor("#88FDE047") else Color.parseColor("#553B82F6")
                             if (!renderedSelectableTvs.containsKey(m.id)) renderedSelectableTvs[m.id] = tvPart to m
+                            renderedMessageTextViews.getOrPut(m.id) { ArrayList() }.add(tvPart)
                             bubble.addView(tvPart)
                         }
 
@@ -8434,7 +8692,9 @@ object NovaFriendZone {
                                 val targetTvW = (maxLinePx + dp(14)).toInt().coerceIn(dp(72), bubbleTextMaxW)
                                 bodyTv.layoutParams = LinearLayout.LayoutParams(targetTvW, ViewGroup.LayoutParams.WRAP_CONTENT)
                             }
+                            bodyTv.highlightColor = if (isMine) Color.parseColor("#88FDE047") else Color.parseColor("#553B82F6")
                             renderedSelectableTvs[m.id] = bodyTv to m
+                            renderedMessageTextViews.getOrPut(m.id) { ArrayList() }.add(bodyTv)
                             bubble.addView(bodyTv)
                         }
                         bubble.addView(buildMetaChip().apply {
@@ -8507,7 +8767,10 @@ object NovaFriendZone {
                     renderedContentSigs.clear()
                     renderedStatusIcons.clear()
                     renderedReactionBars.clear()
+                    renderedSelectableTvs.clear()
+                    renderedMessageTextViews.clear()
                     lastRenderedMsgIds.clear()
+                    lastRenderedDayBucket = -1
                     msgCol.removeAllViews()
                     emptyPlaceholderView = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -8538,7 +8801,10 @@ object NovaFriendZone {
                     renderedContentSigs.clear()
                     renderedStatusIcons.clear()
                     renderedReactionBars.clear()
+                    renderedSelectableTvs.clear()
+                    renderedMessageTextViews.clear()
                     lastRenderedMsgIds.clear()
+                    lastRenderedDayBucket = -1
                     emptyPlaceholderView = null
                     msgCol.removeAllViews()
 
@@ -8576,6 +8842,7 @@ object NovaFriendZone {
                         lastRenderedMsgIds.add(m.id)
                         msgCol.addView(row)
                     }
+                    lastRenderedDayBucket = lastDayBucket
                     lastRenderedIsLight = isLight
                     hasCompletedInitialRender = true
                     syncFriendChatPlayIcons()
@@ -8598,6 +8865,7 @@ object NovaFriendZone {
                         renderedReactionBars.remove(rid)
                         renderedProgressRings.remove(rid)
                         renderedSelectableTvs.remove(rid)
+                        renderedMessageTextViews.remove(rid)
                         selectedMsgIds.remove(rid)
                         if (rowToKill != null) {
                             val rLoc = IntArray(2); val cLoc = IntArray(2)
@@ -8735,13 +9003,48 @@ object NovaFriendZone {
                         }
                     }
 
+                    if (lastExistingDay != -1) lastRenderedDayBucket = lastExistingDay
                     lastRenderedMsgIds = ArrayList(visibleMsgs.map { it.id })
                     if (appendedAny && !hadDeletes) {
                         syncFriendChatPlayIcons()
-                        if (scrollBottom) scrollChatToBottom(true)
+                        if (scrollBottom) glideToBottomGpuFast(null)
                     }
                 }
             }
+        }
+
+        // BRAND-NEW TRUE O(1) DIRECT SEND APPENDER — 0 full scans, 0 HashSets, 0 header redraws, 100% 144Hz GPU glide!
+        fun appendSentRowDirectO1(sentMsg: DirectChatMessage) {
+            if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
+            if (!hasCompletedInitialRender) {
+                renderChatMessages(true)
+                return
+            }
+            emptyPlaceholderView?.let {
+                msgCol.removeView(it)
+                emptyPlaceholderView = null
+            }
+            val dayB = chatDayBucket(sentMsg.tsMs)
+            if (dayB != lastRenderedDayBucket) {
+                lastRenderedDayBucket = dayB
+                msgCol.addView(TextView(activity).apply {
+                    text = formatChatDayDivider(sentMsg.tsMs)
+                    setTextColor(colDatePillFg()); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(colDatePillBg()) }
+                    setPadding(dp(11), dp(4), dp(11), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8); bottomMargin = dp(10)
+                    }
+                })
+            }
+            val newRow = buildSingleMessageRowView(sentMsg, sameSenderAsNext = false)
+            renderedRowWraps[sentMsg.id] = newRow
+            renderedContentSigs[sentMsg.id] = contentSig(sentMsg)
+            seenRenderedIds.add(sentMsg.id)
+            lastRenderedMsgIds.add(sentMsg.id)
+            visibleMsgLimit = maxOf(visibleMsgLimit, lastRenderedMsgIds.size)
+            msgCol.addView(newRow)
+            glideToBottomGpuFast(newRow)
         }
 
         // ZERO-JUMP TRUE PREPEND AUTO-LOAD WHEN USER SCROLLS TO TOP (0% full rebuild, 0% visual jump!)
@@ -10102,12 +10405,14 @@ object NovaFriendZone {
         }
 
         var isApplyingInputEmojis = false
+        var suppressTypingWatcher = false
         var lastTypingPushMs = 0L
         var clearTypingTask: Runnable? = null
         var sendBtnBoosted = false
         etMsg.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
             override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                if (suppressTypingWatcher) return
                 clearTypingTask?.let { mainHandler.removeCallbacks(it) }
                 val hasTxt = !s.isNullOrBlank()
                 (composerPill.background as? GradientDrawable)?.setStroke(
@@ -10162,12 +10467,21 @@ object NovaFriendZone {
             if (txt.isEmpty()) return@setOnClickListener
             val replyRef = activeReplyTarget
             val replyQuoteOnly = activeReplyCustomQuote
-            setReplyTarget(null, openKeyboard = false)
-            aiMentionSuggestPill.visibility = View.GONE
-            etMsg.text?.clear()
-            playChatSoundFx(activity, isSend = true)
-            setEphemeralTypingSignal(activity, friend.uid, false)
-            sendDirectMessageToFriend(
+            if (replyRef != null || activeReplyCustomQuote != null) {
+                setReplyTarget(null, openKeyboard = false)
+            }
+            if (aiMentionSuggestPill.visibility == View.VISIBLE) {
+                aiMentionSuggestPill.visibility = View.GONE
+            }
+            suppressTypingWatcher = true
+            try {
+                etMsg.text?.clear()
+                (composerPill.background as? GradientDrawable)?.setStroke(dp(1), colHeaderStroke())
+                sendBtnBoosted = false
+            } finally {
+                suppressTypingWatcher = false
+            }
+            val sentMsg = sendDirectMessageToFriend(
                 ctx = activity,
                 friend = friend,
                 text = txt,
@@ -10175,10 +10489,16 @@ object NovaFriendZone {
                 replyToId = replyRef?.id.orEmpty(),
                 replyToSender = replyRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
                 replyToPreview = replyQuoteOnly ?: replyRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
-                replyIsQuote = replyQuoteOnly != null
+                replyIsQuote = replyQuoteOnly != null,
+                skipOpenChatNotify = true
             )
-            // Render & scroll on the EXACT tap frame (0ms wait — guarantees instant visibility!)
-            renderChatMessages(true)
+            // True O(1) direct bubble append + 144Hz GPU RenderThread glide!
+            appendSentRowDirectO1(sentMsg)
+            // Defer audio + typing-off signal 1 frame so tap frame stays 100% pure UI!
+            rootFrame.post {
+                playChatSoundFx(activity, isSend = true)
+                setEphemeralTypingSignal(activity, friend.uid, false)
+            }
 
             val aiQuery = NovaAiAssistant.extractNovaAiMentionQuery(txt)
             if (aiQuery != null && !aiIsThinkingInFriendChat) {
@@ -10299,6 +10619,20 @@ object NovaFriendZone {
             }
         }
         activeChatRefreshListeners.add(chatListener)
+        val statusTickListener: (String, String, Long, Long, Boolean) -> Unit = { changedKey, mid, delMs, rdMs, sent ->
+            if (changedKey == fKey && dlg.isShowing) {
+                renderedStatusIcons[mid]?.let { (ivStat, onBlue) ->
+                    val fakeM = DirectChatMessage(id = mid, senderUid = myUid, text = "", tsMs = 0L, deliveredAtMs = delMs, readAtMs = rdMs, sentToCloud = sent)
+                    val (icKind, icCol) = resolveCircleStatus(fakeM, onBlueBubble = onBlue)
+                    val sTag = "${icKind}_$icCol"
+                    if (ivStat.tag != sTag) {
+                        ivStat.tag = sTag
+                        ivStat.setImageDrawable(FzGlyph(icKind, icCol))
+                    }
+                }
+            }
+        }
+        activeChatStatusListeners.add(statusTickListener)
         activeChatOnForegroundResume = {
             if (dlg.isShowing && isAppInForeground && activeOpenChatFriendUid == fKey) {
                 markChatReadWith(activity, friend.uid)
@@ -10355,6 +10689,9 @@ object NovaFriendZone {
             activeOpenChatFriendUid = ""
             activeChatOnForegroundResume = null
             activeChatRefreshListeners.remove(chatListener)
+            activeChatStatusListeners.remove(statusTickListener)
+            activeQuoteFlashTask?.let { mainHandler.removeCallbacks(it) }
+            activeQuoteFlashTask = null
             chatFontChangeListeners.remove(fontSyncListener)
             chatScreenshotListeners.remove(ssSyncListener)
             mediaProgressListeners.remove(mediaProgListener)

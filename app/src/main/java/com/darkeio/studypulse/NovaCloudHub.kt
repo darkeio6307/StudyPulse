@@ -140,6 +140,7 @@ class CloudNotifSyncReceiver : BroadcastReceiver() {
         }
         Handler(Looper.getMainLooper()).postDelayed({ finishSafely() }, 9500L)
         val appCtx = context.applicationContext
+        try { NovaChatEngine.forcePullChatInboxOnce(appCtx) } catch (_: Throwable) {}
         NovaCloudHub.checkDatabaseNotificationsOnce(appCtx) {
             NovaPremiumSystem.checkPendingPaymentsOnceForBackground(appCtx) {
                 NovaCloudHub.checkBackgroundWeatherAlertOnce(appCtx) {
@@ -444,6 +445,25 @@ object NovaCloudHub {
         val ctx = appCtx.applicationContext
         if (!initialized) {
             initialized = true
+            // Pre-create IMPORTANCE_HIGH channels immediately so OneSignal pushes ALWAYS pop heads-up instantly!
+            try { NovaChatEngine.ensureChatNotificationChannel(ctx) } catch (_: Throwable) {}
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    if (nm.getNotificationChannel(PUSH_CHANNEL_ID) == null) {
+                        nm.createNotificationChannel(
+                            NotificationChannel(
+                                PUSH_CHANNEL_ID,
+                                "NovaPulse Announcements",
+                                NotificationManager.IMPORTANCE_HIGH
+                            ).apply {
+                                enableLights(true)
+                                enableVibration(true)
+                            }
+                        )
+                    }
+                }
+            } catch (_: Throwable) {}
             try {
                 OneSignal.Debug.logLevel = LogLevel.NONE
                 OneSignal.initWithContext(ctx, ONESIGNAL_APP_ID)
@@ -1033,12 +1053,17 @@ object NovaCloudHub {
                     val formattedBody = formatPushBodyWithBold(body).ifBlank { "Tap to open NovaPulse Bell Inbox" }
                     val json = JSONObject().apply {
                         put("app_id", ONESIGNAL_APP_ID)
+                        put("target_channel", "push")
                         put("included_segments", JSONArray().put(seg))
                         put("headings", JSONObject().put("en", boldHeading))
                         put("contents", JSONObject().put("en", formattedBody))
+                        put("existing_android_channel_id", PUSH_CHANNEL_ID)
                         put("android_accent_color", style.oneSignalHex)
+                        put("android_visibility", 1)
+                        put("small_icon", "ic_clock")
                         put("large_icon", "ic_app_logo")
                         put("priority", 10)
+                        put("ttl", 86400)
                         put("data", JSONObject().put("badge", style.tag))
                     }
 
@@ -7574,14 +7599,23 @@ object NovaCloudHub {
  */
 class NovaChatPushExtension : INotificationServiceExtension {
     override fun onNotificationReceived(event: INotificationReceivedEvent) {
+        var wl: android.os.PowerManager.WakeLock? = null
         try {
             val data = event.notification.additionalData ?: return
             if (data.optString("type") != "nova_chat_msg") return
+            try {
+                val pm = event.context.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                wl = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "novapulse:chat_push_wake")
+                wl?.setReferenceCounted(false)
+                wl?.acquire(4000L)
+            } catch (_: Throwable) {}
             val handled = NovaFriendZone.handleIncomingPushFromBackground(event.context, data)
             if (handled) {
                 event.preventDefault()
             }
         } catch (_: Throwable) {
+        } finally {
+            try { if (wl?.isHeld == true) wl.release() } catch (_: Throwable) {}
         }
     }
 }

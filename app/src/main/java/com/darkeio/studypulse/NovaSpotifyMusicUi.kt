@@ -1528,20 +1528,24 @@ class NovaSpotifyMusicUi(
             setTypeface(null, Typeface.BOLD)
         })
         ownerTitleRow.addView(TextView(activity).apply {
-            text = "PUBLIC"
-            setTextColor(Color.BLACK)
+            text = if (NovaCloudHub.isCurrentUserAdmin()) "PUBLIC" else "NON-EDITABLE"
+            setTextColor(if (NovaCloudHub.isCurrentUserAdmin()) Color.BLACK else Color.parseColor("#FEF08A"))
             textSize = 8.5f
             setTypeface(null, Typeface.BOLD)
             letterSpacing = 0.08f
-            background = GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(SP_GREEN) }
-            setPadding(dp(6), dp(2), dp(6), dp(2))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(if (NovaCloudHub.isCurrentUserAdmin()) SP_GREEN else Color.parseColor("#29FACC15"))
+                if (!NovaCloudHub.isCurrentUserAdmin()) setStroke(dp(1), Color.parseColor("#66FACC15"))
+            }
+            setPadding(dp(7), dp(2), dp(7), dp(2))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(8)
             }
         })
         ownerTextCol.addView(ownerTitleRow)
         tvOwnerHeroCount = TextView(activity).apply {
-            text = "80%+ Owner picks • Tap to listen"
+            text = if (NovaCloudHub.isCurrentUserAdmin()) "80%+ Owner picks • Tap to listen" else "Curated by Owner • Non-Editable (Read-Only)"
             setTextColor(SP_SUB)
             textSize = 11.2f
             setPadding(0, dp(2), 0, 0)
@@ -1907,7 +1911,7 @@ class NovaSpotifyMusicUi(
 
         // 3. Owner Playlist Strip (signature diffed!)
         val oSig = ownerSongs.take(10).joinToString(",") { it.id }
-        val ownerTag = if (NovaCloudHub.isCurrentUserAdmin()) " • Auto-adds your 80%+ songs" else " • Tap to listen"
+        val ownerTag = if (NovaCloudHub.isCurrentUserAdmin()) " • Auto-adds your 80%+ songs" else " • Non-Editable (Read-Only)"
         tvOwnerHeroCount.text = "${ownerSongs.size} songs$ownerTag"
         if (force || oSig != lastOwnerSig) {
             lastOwnerSig = oSig
@@ -1922,7 +1926,7 @@ class NovaSpotifyMusicUi(
             return
         }
         replayMixSection.visibility = View.VISIBLE
-        tvReplayMixSub.text = "${entries.size} favorites + 25% new similar mix • Cloud synced"
+        tvReplayMixSub.text = "${entries.size} favorites (60% repeat • 40% new) • Cloud synced"
         for (entry in entries) {
             val card = LinearLayout(activity).apply {
                 tag = NOVA_WAVE_ROW_TAG
@@ -2035,7 +2039,7 @@ class NovaSpotifyMusicUi(
             val cStart: String, val cEnd: String, val onClick: () -> Unit
         )
         val tiles = listOf(
-            QuickTile("Owner Playlist", "$ownerCnt picks", "crown", "#1DB954", "#0C4A22") { switchSubPage(3) },
+            QuickTile("Owner Playlist", if (NovaCloudHub.isCurrentUserAdmin()) "$ownerCnt picks" else "$ownerCnt • Read-Only", "crown", "#1DB954", "#0C4A22") { switchSubPage(3) },
             QuickTile("Liked Songs", "$likedCnt songs", "heart", "#6D28D9", "#312E81") { libActiveCardKey = "LIKED"; switchSubPage(2) },
             QuickTile("Up Next Queue", if (queueCnt > 0) "$queueCnt queued" else "Edit queue", "queue", "#0369A1", "#1E3A8A") { showEditableQueueSheet() },
             QuickTile("Offline Ready", "Saved & local", "download", "#047857", "#115E59") { libActiveCardKey = "OFFLINE"; switchSubPage(2) },
@@ -3554,7 +3558,7 @@ class NovaSpotifyMusicUi(
             addView(TextView(activity).apply { text = "Play Album"; setTextColor(Color.BLACK); textSize = 12.5f; setTypeface(null, Typeface.BOLD) })
             setOnClickListener {
                 if (activeAlbumTracks.isNotEmpty()) {
-                    NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, activeAlbumTracks.first(), activeAlbumTracks)
+                    NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, activeAlbumTracks.first(), activeAlbumTracks, contextType = "ALBUM")
                 }
             }
         }
@@ -3597,7 +3601,7 @@ class NovaSpotifyMusicUi(
                 addEmptyNote(albumDetailList, "Could not load tracks for this album.")
             } else {
                 tvAlbumDetailSub.text = "${alb.artist} • ${tracks.size} tracks"
-                appendSpotifyRows(albumDetailList, tracks, albumRowHolders, tracks, fromSearch = false)
+                appendSpotifyRows(albumDetailList, tracks, albumRowHolders, tracks, fromSearch = false, contextType = "ALBUM")
             }
         }
     }
@@ -3823,7 +3827,7 @@ class NovaSpotifyMusicUi(
 
         data class LibCardSpec(val key: String, val title: String, val sub: String, val icon: String, val c1: String, val c2: String, val onTap: () -> Unit)
         val cards = listOf(
-            LibCardSpec("OWNER", "Owner Playlist", "$ownerCnt curated picks", "crown", "#1DB954", "#0B3D1D") { libActiveCardKey = "OWNER"; renderLibraryContent() },
+            LibCardSpec("OWNER", "Owner Playlist", if (NovaCloudHub.isCurrentUserAdmin()) "$ownerCnt curated picks" else "$ownerCnt • Non-Editable", "crown", "#1DB954", "#0B3D1D") { libActiveCardKey = "OWNER"; renderLibraryContent() },
             LibCardSpec("LIKED", "Liked Songs", "$likedCnt saved songs", "heart", "#7C3AED", "#2E1065") { libActiveCardKey = "LIKED"; renderLibraryContent() },
             LibCardSpec("REPLAY", "Your Replay Mix", if (replayCnt > 0) "$replayCnt on repeat" else "Cloud synced mix", "repeat", "#0284C7", "#0C2D57") { libActiveCardKey = "REPLAY"; renderLibraryContent() },
             LibCardSpec("QUEUE", "Up Next Queue", if (queueCnt > 0) "$queueCnt queued" else "Manage queue", "queue", "#2563EB", "#172554") { libActiveCardKey = "QUEUE"; renderLibraryContent() },
@@ -4323,7 +4327,7 @@ class NovaSpotifyMusicUi(
                 setOnClickListener {
                     if (customPl.tracks.isNotEmpty()) {
                         NovaMusicEngine.shuffleEnabled = false
-                        NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, customPl.tracks.first(), customPl.tracks)
+                        NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, customPl.tracks.first(), customPl.tracks, contextType = "PLAYLIST")
                     } else {
                         Toast.makeText(activity, "Add songs from Home or Search first!", Toast.LENGTH_SHORT).show()
                     }
@@ -4349,7 +4353,7 @@ class NovaSpotifyMusicUi(
             val btnShufHero = makeHeroCircle("shuffle", Color.WHITE) {
                 if (customPl.tracks.isNotEmpty()) {
                     NovaMusicEngine.shuffleEnabled = true
-                    NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, customPl.tracks.random(), customPl.tracks.shuffled())
+                    NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, customPl.tracks.random(), customPl.tracks.shuffled(), contextType = "PLAYLIST")
                 }
             }
             val btnShareHero = makeHeroCircle("share", SP_GREEN) {
@@ -4371,7 +4375,7 @@ class NovaSpotifyMusicUi(
                     setTextColor(SP_SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
                     setPadding(dp(4), 0, 0, dp(8))
                 })
-                appendSpotifyRows(libListContainer, customPl.tracks, libRowHolders, customPl.tracks, fromSearch = false, insidePlaylistId = customPl.id)
+                appendSpotifyRows(libListContainer, customPl.tracks, libRowHolders, customPl.tracks, fromSearch = false, insidePlaylistId = customPl.id, contextType = "PLAYLIST")
             }
             return
         }
@@ -4480,7 +4484,7 @@ class NovaSpotifyMusicUi(
                 setColorFilter(Color.BLACK)
             })
             addView(TextView(activity).apply {
-                text = "Play Replay Mix (${entries.size} Favorites + New)"
+                text = "Play Replay Mix (60% Repeat • 40% New)"
                 setTextColor(Color.BLACK)
                 textSize = 13f
                 setTypeface(null, Typeface.BOLD)
@@ -4827,15 +4831,42 @@ class NovaSpotifyMusicUi(
         }
         col.addView(backBtn)
 
-        col.addView(TextView(activity).apply {
+        val ownerTitleHeaderRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(14), 0, dp(4))
+        }
+        ownerTitleHeaderRow.addView(TextView(activity).apply {
             text = "Owner Playlist"
             setTextColor(Color.WHITE)
-            textSize = 26f
+            textSize = 25f
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(14), 0, dp(4))
         })
+        if (!NovaCloudHub.isCurrentUserAdmin()) {
+            ownerTitleHeaderRow.addView(TextView(activity).apply {
+                text = "NON-EDITABLE"
+                setTextColor(Color.parseColor("#FEF08A"))
+                textSize = 9.2f
+                setTypeface(null, Typeface.BOLD)
+                letterSpacing = 0.08f
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(Color.parseColor("#29FACC15"))
+                    setStroke(dp(1), Color.parseColor("#66FACC15"))
+                }
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(10)
+                }
+            })
+        }
+        col.addView(ownerTitleHeaderRow)
         tvOwnerDetailSub = TextView(activity).apply {
-            text = "Auto-synced from Owner's 80%+ listens • Public to all NovaPulse users"
+            text = if (NovaCloudHub.isCurrentUserAdmin()) {
+                "Auto-synced from Owner's 80%+ listens • Public to all NovaPulse users"
+            } else {
+                "Curated by Owner • Non-Editable (Read-Only Playlist)"
+            }
             setTextColor(SP_SUB)
             textSize = 12f
         }
@@ -4858,7 +4889,11 @@ class NovaSpotifyMusicUi(
         if (!force && sig == lastOwnerDetailSig && ownerDetailList.childCount > 0) return
         lastOwnerDetailSig = sig
         ownerDetailList.removeAllViews()
-        tvOwnerDetailSub.text = "${entries.size} songs • Auto-synced when Owner listens 80%+"
+        tvOwnerDetailSub.text = if (NovaCloudHub.isCurrentUserAdmin()) {
+            "${entries.size} songs • Auto-synced when Owner listens 80%+"
+        } else {
+            "${entries.size} songs • Curated by Owner • Non-Editable (Read-Only)"
+        }
         renderOwnerEntriesInto(ownerDetailList, entries)
     }
 
@@ -4868,6 +4903,23 @@ class NovaSpotifyMusicUi(
             return
         }
         val isAdmin = NovaCloudHub.isCurrentUserAdmin()
+        if (!isAdmin) {
+            container.addView(TextView(activity).apply {
+                text = "Owner's Curated Playlist  •  Non-Editable (Read-Only)"
+                setTextColor(Color.parseColor("#FEF08A"))
+                textSize = 11.2f
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#1EFACC15"))
+                    setStroke(dp(1), Color.parseColor("#44FACC15"))
+                }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10)
+                }
+            })
+        }
         for (e in entries) {
             val row = LinearLayout(activity).apply {
                 tag = NOVA_WAVE_ROW_TAG
@@ -5829,6 +5881,45 @@ class NovaSpotifyMusicUi(
         onlyMusicCard.addView(omCol); onlyMusicCard.addView(swOnlyMusic)
         profileTasteContent.addView(onlyMusicCard)
 
+        // 3b. OWNER PLAYLIST AUTO-PLAY TOGGLE (User decides whether Owner Playlist songs auto-play!)
+        val ownerAutoOn = NovaSpotifyTasteEngine.isOwnerPlaylistAutoPlayEnabled(activity)
+        val ownerAutoCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(SP_CARD)
+                setStroke(dp(1), Color.parseColor(if (ownerAutoOn) "#44FACC15" else "#18FFFFFF"))
+            }
+            setPadding(dp(16), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+        }
+        val oaCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+        }
+        oaCol.addView(TextView(activity).apply {
+            text = "Auto-Play Owner Playlist"; setTextColor(Color.WHITE); textSize = 14.8f; setTypeface(null, Typeface.BOLD)
+        })
+        oaCol.addView(TextView(activity).apply {
+            text = if (ownerAutoOn) "ON • Owner Playlist songs auto-play continuously" else "OFF • Only plays the song you tap (no auto Owner Playlist)"
+            setTextColor(if (ownerAutoOn) Color.parseColor("#FEF08A") else SP_SUB); textSize = 11.2f; setPadding(0, dp(3), 0, 0)
+        })
+        val swOwnerAuto = SwitchCompat(activity).apply {
+            isChecked = ownerAutoOn
+            setOnCheckedChangeListener { _, checked ->
+                NovaSpotifyTasteEngine.setOwnerPlaylistAutoPlayEnabled(activity, checked)
+                renderProfileTastePage()
+                Toast.makeText(
+                    activity,
+                    if (checked) "Auto-Play Owner Playlist ON" else "Auto-Play Owner Playlist OFF",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        ownerAutoCard.addView(oaCol); ownerAutoCard.addView(swOwnerAuto)
+        profileTasteContent.addView(ownerAutoCard)
+
         // 4. PREFERENCES LIST CARD — Clean [ Title   [ Selector Pill v ] ] Architecture!
         profileTasteContent.addView(TextView(activity).apply {
             text = "PREFERENCES"
@@ -6563,12 +6654,13 @@ class NovaSpotifyMusicUi(
         fromSearch: Boolean,
         insidePlaylistId: String? = null,
         isAiResult: Boolean = false,
-        aiTrackIds: Set<String> = emptySet()
+        aiTrackIds: Set<String> = emptySet(),
+        contextType: String = "FEED"
     ) {
         if (tracks.isEmpty()) return
         // Frame-budget chunking: inflate first 8 rows immediately, stream rest in 6-row slices (0% frame drops!)
         val firstSlice = if (tracks.size > 8) tracks.subList(0, 8) else tracks
-        appendSpotifyRowsImmediate(container, firstSlice, holderMap, contextQueue, fromSearch, insidePlaylistId, isAiResult, aiTrackIds)
+        appendSpotifyRowsImmediate(container, firstSlice, holderMap, contextQueue, fromSearch, insidePlaylistId, isAiResult, aiTrackIds, contextType)
         if (tracks.size > 8) {
             val rest = tracks.subList(8, tracks.size).toList()
             var offset = 0
@@ -6576,7 +6668,7 @@ class NovaSpotifyMusicUi(
                 override fun run() {
                     if (activity.isFinishing || activity.isDestroyed || offset >= rest.size) return
                     val end = minOf(offset + 6, rest.size)
-                    appendSpotifyRowsImmediate(container, rest.subList(offset, end), holderMap, contextQueue, fromSearch, insidePlaylistId, isAiResult, aiTrackIds)
+                    appendSpotifyRowsImmediate(container, rest.subList(offset, end), holderMap, contextQueue, fromSearch, insidePlaylistId, isAiResult, aiTrackIds, contextType)
                     offset = end
                     if (offset < rest.size) mainHandler.post(this)
                 }
@@ -6593,7 +6685,8 @@ class NovaSpotifyMusicUi(
         fromSearch: Boolean,
         insidePlaylistId: String? = null,
         isAiResult: Boolean = false,
-        aiTrackIds: Set<String> = emptySet()
+        aiTrackIds: Set<String> = emptySet(),
+        contextType: String = "FEED"
     ) {
         val activeId = NovaMusicEngine.currentTrack?.id
         for (track in tracks) {
@@ -6634,7 +6727,7 @@ class NovaSpotifyMusicUi(
                         } else if (fromSearch) {
                             NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, track)
                         } else {
-                            NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue)
+                            NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue, contextType = contextType)
                         }
                     }
                 }
@@ -6655,7 +6748,7 @@ class NovaSpotifyMusicUi(
                         } else if (fromSearch) {
                             NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, track)
                         } else {
-                            NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue)
+                            NovaSpotifyTasteEngine.playTrackWithSmartQueue(activity, track, contextQueue, contextType = contextType)
                         }
                     }
                 }

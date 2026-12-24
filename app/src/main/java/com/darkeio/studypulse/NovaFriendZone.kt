@@ -6390,7 +6390,9 @@ object NovaFriendZone {
                                     val a = minOf(st, ed); val b = maxOf(st, ed)
                                     val picked = if (b > a) fullStr.substring(a, b).trim() else msgObj.text.trim()
                                     mode?.finish()
-                                    exitMultiSelectMode()
+                                    selectedMsgIds.clear()
+                                    multiSelectActive = false
+                                    syncMultiSelectBarUi()
                                     if (picked.isNotBlank()) {
                                         setReplyTarget(msgObj, openKeyboard = true, customQuote = picked)
                                     }

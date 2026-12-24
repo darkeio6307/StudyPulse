@@ -8423,12 +8423,10 @@ object NovaFriendZone {
                                 applyZeroCutTextLayout(this, bubbleTextMaxW)
                             }
                             // Measure longest line so custom fonts / multi-line spans NEVER squish down to timestamp width (45dp)!
-                            if (m.text.length > 22 || m.text.contains('
-')) {
+                            if (m.text.length > 22 || m.text.contains('\n')) {
                                 val plainStr = formattedBody.toString()
                                 var maxLinePx = 0f
-                                for (ln in plainStr.split('
-')) {
+                                for (ln in plainStr.split('\n')) {
                                     val w = bodyTv.paint.measureText(ln)
                                     if (w > maxLinePx) maxLinePx = w
                                     if (maxLinePx >= bubbleTextMaxW) break

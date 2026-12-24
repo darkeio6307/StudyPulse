@@ -155,7 +155,34 @@ internal object NovaChatEngine {
     internal const val CHAT_MEDIA_MAX_SELECT = 5
     internal const val CHAT_MEDIA_AUTO_DELETE_DELAY_MS = 10L * 60_000L
 
-    internal val mediaIoExec = Executors.newFixedThreadPool(2)
+    internal val mediaIoExec = Executors.newFixedThreadPool(3)
+    internal val mediaUploadExec = Executors.newFixedThreadPool(4)
+    @Volatile internal var lastCloudinaryWarmMs = 0L
+
+    internal fun prewarmCloudinaryUploadConnectionAsync() {
+        val now = System.currentTimeMillis()
+        if (now - lastCloudinaryWarmMs < 75_000L) return
+        lastCloudinaryWarmMs = now
+        mediaUploadExec.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                // Pre-resolve DNS + warm TLS 1.3 Keep-Alive socket to api.cloudinary.com BEFORE user taps Send!
+                conn = (URL("https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/ping").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    connectTimeout = 6_000
+                    readTimeout = 6_000
+                    useCaches = false
+                    setRequestProperty("Connection", "keep-alive")
+                }
+                conn.responseCode
+                try { conn.inputStream?.close() } catch (_: Throwable) {}
+                try { conn.errorStream?.close() } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            } finally {
+                // Do NOT call conn.disconnect() on success so Android OkHttp ConnectionPool keeps TLS socket alive!
+            }
+        }
+    }
     internal val mediaTransferProgress = ConcurrentHashMap<String, Int>()
     internal val mediaTransferLabel = ConcurrentHashMap<String, String>()
     internal val mediaTransferErrors = ConcurrentHashMap<String, String>()
@@ -326,6 +353,28 @@ internal object NovaChatEngine {
     internal var chatInboxRef: DatabaseReference? = null
     internal var chatInboxChildListener: ChildEventListener? = null
     internal val pushExec = Executors.newSingleThreadExecutor()
+    internal val chatPushExec = Executors.newFixedThreadPool(3)
+    @Volatile internal var lastPushWarmMs = 0L
+
+    internal fun prewarmChatPushEndpointAsync() {
+        val now = System.currentTimeMillis()
+        if (now - lastPushWarmMs < 180_000L) return
+        lastPushWarmMs = now
+        chatPushExec.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(CHAT_PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                conn.responseCode
+            } catch (_: Throwable) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+        }
+    }
 
     internal fun chatPrefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(LOCAL_CHAT_PREFS, Context.MODE_PRIVATE)
@@ -558,12 +607,73 @@ internal object NovaChatEngine {
         }
     }
 
+    internal fun writeChatListToDiskSync(app: Context, key: String, snap: List<DirectChatMessage>) {
+        try {
+            val arr = JSONArray()
+            for (m in snap) {
+                arr.put(JSONObject().apply {
+                    put("id", m.id)
+                    put("senderUid", m.senderUid)
+                    put("text", m.text)
+                    put("tsMs", m.tsMs)
+                    if (m.editedAtMs > 0L) put("editedAtMs", m.editedAtMs)
+                    if (m.deliveredAtMs > 0L) put("deliveredAtMs", m.deliveredAtMs)
+                    if (m.readAtMs > 0L) put("readAtMs", m.readAtMs)
+                    if (m.songId.isNotBlank()) put("songId", m.songId)
+                    if (m.songTitle.isNotBlank()) put("songTitle", m.songTitle)
+                    if (m.songArtist.isNotBlank()) put("songArtist", m.songArtist)
+                    if (m.songArtUrl.isNotBlank()) put("songArtUrl", m.songArtUrl)
+                    if (m.songStreamUrl.isNotBlank()) put("songStreamUrl", m.songStreamUrl)
+                    if (m.sentToCloud) put("sentToCloud", true)
+                    if (m.isAiReply) put("isAiReply", true)
+                    if (m.aiBlocksJson.isNotBlank() && m.aiBlocksJson != "[]") put("aiBlocksJson", m.aiBlocksJson)
+                    if (m.aiSongsJson.isNotBlank() && m.aiSongsJson != "[]") put("aiSongsJson", m.aiSongsJson)
+                    if (m.reactionsJson.isNotBlank() && m.reactionsJson != "{}") put("reactionsJson", m.reactionsJson)
+                    if (m.replyToId.isNotBlank()) put("replyToId", m.replyToId)
+                    if (m.replyToSender.isNotBlank()) put("replyToSender", m.replyToSender)
+                    if (m.replyToPreview.isNotBlank()) put("replyToPreview", m.replyToPreview)
+                    if (m.replyIsQuote) put("replyIsQuote", true)
+                    if (m.roomInviteCode.isNotBlank()) put("roomInviteCode", m.roomInviteCode)
+                    if (m.roomInviteName.isNotBlank()) put("roomInviteName", m.roomInviteName)
+                    if (m.mediaType.isNotBlank()) put("mediaType", m.mediaType)
+                    if (m.mediaUrl.isNotBlank()) put("mediaUrl", m.mediaUrl)
+                    if (m.mediaLocalPath.isNotBlank()) put("mediaLocalPath", m.mediaLocalPath)
+                    if (m.mediaFileName.isNotBlank()) put("mediaFileName", m.mediaFileName)
+                    if (m.mediaSizeBytes > 0L) put("mediaSizeBytes", m.mediaSizeBytes)
+                    if (m.mediaMime.isNotBlank()) put("mediaMime", m.mediaMime)
+                    if (m.mediaPublicId.isNotBlank()) put("mediaPublicId", m.mediaPublicId)
+                    if (m.mediaResourceType.isNotBlank()) put("mediaResourceType", m.mediaResourceType)
+                    if (m.albumItemsJson.isNotBlank() && m.albumItemsJson != "[]") put("albumItemsJson", m.albumItemsJson)
+                    if (m.isSystemMsg) put("isSystemMsg", true)
+                    if (m.isForwarded) put("isForwarded", true)
+                    if (m.voiceDurationMs > 0L) put("voiceDurationMs", m.voiceDurationMs)
+                    if (m.voiceWaveform.isNotBlank()) put("voiceWaveform", m.voiceWaveform)
+                    if (m.isViewOnce) put("isViewOnce", true)
+                    if (m.viewOnceOpenedAtMs > 0L) put("viewOnceOpenedAtMs", m.viewOnceOpenedAtMs)
+                })
+            }
+            val dbFile = getChatDbFile(app, key)
+            val tmp = java.io.File(getChatDbDir(app), "${dbFile.name}.tmp")
+            tmp.writeText(arr.toString(), Charsets.UTF_8)
+            if (dbFile.exists()) dbFile.delete()
+            tmp.renameTo(dbFile)
+        } catch (_: Throwable) {}
+    }
+
     internal fun saveLocalMessagesWith(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
         val key = scopedChatKey(ctx, friendUid)
         // UNLIMITED CHAT HISTORY (Thousands / Lakhs of messages, ZERO 180-message cap!)
         val sorted = list.sortedBy { it.tsMs }.toMutableList()
         localChatsMem[key] = sorted
         scheduleChatFileWrite(ctx, key)
+    }
+
+    internal fun saveLocalMessagesImmediatelySync(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
+        val app = ctx.applicationContext
+        val key = scopedChatKey(app, friendUid)
+        val sorted = list.sortedBy { it.tsMs }.toMutableList()
+        localChatsMem[key] = sorted
+        writeChatListToDiskSync(app, key, sorted)
     }
 
     fun getUnreadChatCountFor(friendUid: String): Int = unreadChatCounts[safeKey(friendUid)] ?: 0
@@ -617,6 +727,9 @@ internal object NovaChatEngine {
                         enableLights(true)
                         lightColor = Color.parseColor("#2AABEE")
                         enableVibration(true)
+                        vibrationPattern = longArrayOf(0L, 180L, 90L, 180L)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                        setShowBadge(true)
                     }
                     nm.createNotificationChannel(ch)
                 }
@@ -644,12 +757,12 @@ internal object NovaChatEngine {
         previewText: String,
         tsMs: Long,
         isAiReply: Boolean = false
-    ) {
+    ): Boolean {
         val app = ctx.applicationContext
         val fKey = safeKey(fromUid)
-        if (isChatActivelyVisible(fKey)) return
-        if (isFriendChatMuted(app, fromUid)) return
-        try {
+        if (isChatActivelyVisible(fKey)) return true
+        if (isFriendChatMuted(app, fromUid)) return true
+        return try {
             ensureChatNotificationChannel(app)
             val resolvedName = fromNameRaw.takeIf { it.isNotBlank() }
                 ?: friendProfiles[fromUid]?.name
@@ -658,6 +771,7 @@ internal object NovaChatEngine {
             val isLocked = isFriendChatLocked(app, fromUid)
             val isHidden = isFriendChatHidden(app, fromUid)
             val isPrivateNotif = isLocked || isHidden
+            val effTs = if (tsMs > 0L) tsMs else System.currentTimeMillis()
 
             val sp = chatNotifStackPrefs(app)
             val rawArr = sp.getString("stack_$fKey", "[]") ?: "[]"
@@ -665,7 +779,7 @@ internal object NovaChatEngine {
 
             // Deduplicate by msgId so RTDB + OneSignal never double-stack the same message!
             for (i in 0 until arr.length()) {
-                if (arr.optJSONObject(i)?.optString("id") == msgId) return
+                if (arr.optJSONObject(i)?.optString("id") == msgId) return true
             }
             val storedText = if (isPrivateNotif) "Received a new message" else previewText.ifBlank { "New message" }
             val storedSender = when {
@@ -678,12 +792,12 @@ internal object NovaChatEngine {
                 put("id", msgId)
                 put("sender", storedSender)
                 put("text", storedText)
-                put("ts", if (tsMs > 0L) tsMs else System.currentTimeMillis())
+                put("ts", effTs)
             })
             val trimmed = JSONArray()
             val startIdx = (arr.length() - 8).coerceAtLeast(0)
             for (i in startIdx until arr.length()) trimmed.put(arr.get(i))
-            sp.edit().putString("stack_$fKey", trimmed.toString()).apply()
+            sp.edit().putString("stack_$fKey", trimmed.toString()).commit()
 
             val openIntent = Intent(app, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -710,12 +824,14 @@ internal object NovaChatEngine {
                     .setColor(Color.parseColor("#2AABEE"))
                     .setContentTitle(titlePrivate)
                     .setContentText(bodyPrivate)
+                    .setWhen(effTs)
+                    .setShowWhen(true)
                     .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                     .setNumber(cnt)
                     .setOnlyAlertOnce(false)
                     .setAutoCancel(true)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setDefaults(NotificationCompat.DEFAULT_ALL)
                     .setContentIntent(pi)
                     .build()
@@ -727,7 +843,7 @@ internal object NovaChatEngine {
                     val o = trimmed.optJSONObject(i) ?: continue
                     val sName = o.optString("sender", resolvedName)
                     val p = Person.Builder().setName(sName).setKey(if (sName == "Nova AI") "nova_ai" else fKey).build()
-                    style.addMessage(o.optString("text", ""), o.optLong("ts", System.currentTimeMillis()), p)
+                    style.addMessage(o.optString("text", ""), o.optLong("ts", effTs), p)
                 }
                 val latestText = trimmed.optJSONObject(trimmed.length() - 1)?.optString("text", previewText) ?: previewText
                 NotificationCompat.Builder(app, CHAT_CHANNEL_ID)
@@ -736,11 +852,14 @@ internal object NovaChatEngine {
                     .setContentTitle(resolvedName)
                     .setContentText(latestText)
                     .setStyle(style)
+                    .setWhen(effTs)
+                    .setShowWhen(true)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setNumber(trimmed.length())
                     .setOnlyAlertOnce(false)
                     .setAutoCancel(true)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setDefaults(NotificationCompat.DEFAULT_ALL)
                     .setContentIntent(pi)
                     .build()
@@ -748,7 +867,10 @@ internal object NovaChatEngine {
 
             val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(chatNotificationIdFor(fKey), notif)
-        } catch (_: Throwable) {}
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /**
@@ -784,6 +906,9 @@ internal object NovaChatEngine {
         val mMime = data.optString("mediaMime", "").trim()
         val mPubId = data.optString("mediaPublicId", "").trim()
         val mResType = data.optString("mediaResourceType", "").trim()
+        val isVo = data.optBoolean("isViewOnce", false)
+        val vDurMs = data.optLong("voiceDurationMs", 0L)
+        val vWave = data.optString("voiceWaveform", "").trim()
 
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
         if (curList.none { it.id == msgId }) {
@@ -813,13 +938,18 @@ internal object NovaChatEngine {
                 mediaSizeBytes = mSize,
                 mediaMime = mMime,
                 mediaPublicId = mPubId,
-                mediaResourceType = mResType
+                mediaResourceType = mResType,
+                isForwarded = data.optBoolean("isForwarded", false),
+                voiceDurationMs = vDurMs,
+                voiceWaveform = vWave,
+                isViewOnce = isVo
             )
             curList.add(newMsg)
-            if (!data.optBoolean("isViewOnce", false) && mType == "IMAGE" && mUrl.startsWith("http")) {
+            // Synchronous disk write so killed-app push NEVER loses message before Android suspends process!
+            saveLocalMessagesImmediatelySync(app, fKey, curList)
+            if (!isVo && mType == "IMAGE" && mUrl.startsWith("http")) {
                 downloadMediaMessageLocallyAsync(app, fromUid, newMsg, silent = true)
             }
-            saveLocalMessagesWith(app, fKey, curList)
             if (!isOpenNow) {
                 unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
             }
@@ -836,13 +966,23 @@ internal object NovaChatEngine {
             notifyChatUpdated(fKey)
         }
 
-        if (!isOpenNow) {
-            val preview = text.ifBlank {
-                if (songTitle.isNotBlank()) "Song: $songTitle" else "New message"
+        if (isOpenNow) return true
+        val preview = if (isVo) {
+            if (mType == "VIDEO") "View Once Video" else "View Once Photo"
+        } else text.ifBlank {
+            when {
+                mType == "VOICE" -> "Voice message (${formatVoiceDurationShort(vDurMs)})"
+                mType == "ALBUM" -> "Album"
+                mType == "IMAGE" -> "Photo"
+                mType == "VIDEO" -> "Video"
+                mType == "PDF" -> "PDF • ${mFileName.ifBlank { "Document.pdf" }}"
+                mType == "FILE" -> "File • ${mFileName.ifBlank { "Attachment" }}"
+                rInvCode.isNotBlank() -> "Live Room Invite: ${rInvName.ifBlank { rInvCode }}"
+                songTitle.isNotBlank() -> "Song: $songTitle"
+                else -> "New message"
             }
-            postStackedChatNotification(app, fromUid, fromName, msgId, preview, tsMs, isAi)
         }
-        return true
+        return postStackedChatNotification(app, fromUid, fromName, msgId, preview, tsMs, isAi)
     }
 
     internal fun triggerVercelChatPushAsync(
@@ -852,48 +992,73 @@ internal object NovaChatEngine {
         text: String,
         song: NovaTrack?,
         tsMs: Long,
-        isAiReply: Boolean = false
+        isAiReply: Boolean = false,
+        roomInviteCode: String = "",
+        roomInviteName: String = "",
+        mediaType: String = "",
+        isViewOnce: Boolean = false,
+        voiceDurationMs: Long = 0L
     ) {
         val myUid = resolveMyUid(app)
         val myName = resolveMyName(app)
         val myPhoto = resolveMyPhotoUrl(app)
-        val targetAuth = friend.authUid.ifBlank { friendProfiles[friend.uid]?.authUid.orEmpty() }
         val targetFz = safeKey(friend.uid)
-        pushExec.execute {
-            var conn: HttpURLConnection? = null
-            try {
-                val payload = JSONObject().apply {
-                    put("secret", CHAT_PUSH_SECRET)
-                    put("targetAuthUid", targetAuth)
-                    put("targetFzUid", targetFz)
-                    put("fromUid", myUid)
-                    put("fromName", myName)
-                    put("fromPhotoUrl", myPhoto)
-                    put("msgId", msgId)
-                    put("text", text)
-                    put("songId", song?.id.orEmpty())
-                    put("songTitle", song?.title.orEmpty())
-                    put("songArtist", song?.artist.orEmpty())
-                    put("songArtUrl", song?.artworkUrl.orEmpty())
-                    put("songStreamUrl", song?.streamUrl.orEmpty())
-                    put("tsMs", tsMs)
-                    put("isAiReply", isAiReply)
+        chatPushExec.execute {
+            val targetAuth = friend.authUid.ifBlank { friendProfiles[friend.uid]?.authUid.orEmpty() }
+            val payloadStr = JSONObject().apply {
+                put("secret", CHAT_PUSH_SECRET)
+                put("targetAuthUid", targetAuth)
+                put("targetFzUid", targetFz)
+                put("fromUid", myUid)
+                put("fromName", myName)
+                put("fromPhotoUrl", myPhoto)
+                put("msgId", msgId)
+                put("text", text)
+                put("songId", song?.id.orEmpty())
+                put("songTitle", song?.title.orEmpty())
+                put("songArtist", song?.artist.orEmpty())
+                put("songArtUrl", song?.artworkUrl.orEmpty())
+                put("songStreamUrl", song?.streamUrl.orEmpty())
+                put("roomInviteCode", roomInviteCode)
+                put("roomInviteName", roomInviteName)
+                put("mediaType", mediaType)
+                put("isViewOnce", isViewOnce)
+                put("voiceDurationMs", voiceDurationMs)
+                put("tsMs", tsMs)
+                put("isAiReply", isAiReply)
+            }.toString()
+
+            val retryDelays = longArrayOf(0L, 700L, 1800L)
+            for (attempt in retryDelays.indices) {
+                if (retryDelays[attempt] > 0L) {
+                    try { Thread.sleep(retryDelays[attempt]) } catch (_: Throwable) {}
                 }
-                conn = (URL(CHAT_PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 7000
-                    readTimeout = 9000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(CHAT_PUSH_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 10_000
+                        readTimeout = 12_000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    }
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
+                        w.write(payloadStr)
+                        w.flush()
+                    }
+                    val code = conn.responseCode
+                    val respText = try {
+                        (if (code in 200..299) conn.inputStream else conn.errorStream)
+                            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    } catch (_: Throwable) { "" }
+                    if (code in 200..299) {
+                        val okFlag = try { JSONObject(respText).optBoolean("ok", true) } catch (_: Throwable) { true }
+                        if (okFlag) return@execute
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try { conn?.disconnect() } catch (_: Throwable) {}
                 }
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
-                    w.write(payload.toString())
-                    w.flush()
-                }
-                conn.responseCode
-            } catch (_: Throwable) {
-            } finally {
-                try { conn?.disconnect() } catch (_: Throwable) {}
             }
         }
     }
@@ -1237,6 +1402,7 @@ internal object NovaChatEngine {
     fun attachIncomingChatBridgeOnly(ctx: Context) {
         val app = ctx.applicationContext
         appCtx = app
+        ensureChatNotificationChannel(app)
         hydrateFriendsFromLocalCache(app)
         prewarmTopVipEmojisAsync(app)
         attachEphemeralChatBridgeListener(app)
@@ -1274,6 +1440,8 @@ internal object NovaChatEngine {
     }
 
     internal fun forcePullChatInboxOnce(ctx: Context) {
+        prewarmChatPushEndpointAsync()
+        prewarmCloudinaryUploadConnectionAsync()
         val myUid = resolveMyUid(ctx)
         if (myUid.isBlank()) return
         val app = ctx.applicationContext
@@ -1356,7 +1524,23 @@ internal object NovaChatEngine {
             "roomInviteName" to msg.roomInviteName,
             "isForwarded" to msg.isForwarded
         )
-        // 100% off-thread network dispatch so the Send tap frame stays locked at 144Hz!
+        // Fire High-Priority Push IMMEDIATELY in parallel on dedicated chatPushExec (ZERO wait behind Firebase WebSocket!)
+        val pushPreviewText = cleanText.ifBlank {
+            if (msg.roomInviteCode.isNotBlank()) "Live Room Invite: ${msg.roomInviteName.ifBlank { msg.roomInviteCode }}" else ""
+        }
+        triggerVercelChatPushAsync(
+            app = app,
+            friend = friend,
+            msgId = msgId,
+            text = pushPreviewText,
+            song = song,
+            tsMs = now,
+            isAiReply = false,
+            roomInviteCode = msg.roomInviteCode,
+            roomInviteName = msg.roomInviteName
+        )
+
+        // 100% off-thread Firebase RTDB bridge dispatch so the Send tap frame stays locked at 144Hz!
         ioExec.execute {
             try { touchMyPresenceNow(app) } catch (_: Throwable) {}
             pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
@@ -1373,7 +1557,6 @@ internal object NovaChatEngine {
                             dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
                         }
                     }
-                    triggerVercelChatPushAsync(app, friend, msgId, cleanText, song, now, isAiReply = false)
                 } else {
                     mainHandler.post {
                         Toast.makeText(app, "Message send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show()
@@ -2455,7 +2638,9 @@ internal object NovaChatEngine {
         uri: Uri,
         msgId: String,
         origName: String,
-        mediaType: String
+        mediaType: String,
+        expectedBytes: Long = -1L,
+        onPrepProgress: ((Int) -> Unit)? = null
     ): java.io.File? {
         val dir = getChatMediaDir(ctx)
         val safeBase = origName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(44).ifBlank { "media.bin" }
@@ -2470,6 +2655,8 @@ internal object NovaChatEngine {
                 java.io.BufferedOutputStream(java.io.FileOutputStream(targetFile), 64 * 1024).use { bos ->
                     val buf = ByteArray(64 * 1024)
                     var total = 0L
+                    var lastPrepPct = 2
+                    onPrepProgress?.invoke(3)
                     while (true) {
                         val r = ins.read(buf)
                         if (r <= 0) break
@@ -2479,6 +2666,13 @@ internal object NovaChatEngine {
                             return null
                         }
                         bos.write(buf, 0, r)
+                        if (expectedBytes > 0L && onPrepProgress != null) {
+                            val p = (3 + ((total * 9L) / expectedBytes).toInt()).coerceIn(3, 12)
+                            if (p - lastPrepPct >= 2) {
+                                lastPrepPct = p
+                                onPrepProgress(p)
+                            }
+                        }
                     }
                 }
             }
@@ -2611,72 +2805,105 @@ internal object NovaChatEngine {
     ): Triple<String, String, String>? {
         val boundary = "----NovaPulseBoundary${System.currentTimeMillis()}"
         val endpoint = "https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/$resourceType/upload"
-        var conn: HttpURLConnection? = null
-        return try {
-            val headBytes = buildString {
-                append("--$boundary\r\n")
-                append("Content-Disposition: form-data; name=\"upload_preset\"\r\n\r\n")
-                append("$CLOUDINARY_UPLOAD_PRESET\r\n")
-                append("--$boundary\r\n")
-                append("Content-Disposition: form-data; name=\"folder\"\r\n\r\n")
-                append("novapulse_chat_media\r\n")
-                append("--$boundary\r\n")
-                append("Content-Disposition: form-data; name=\"file\"; filename=\"${file.name}\"\r\n")
-                append("Content-Type: ${mimeType.ifBlank { "application/octet-stream" }}\r\n\r\n")
-            }.toByteArray(Charsets.UTF_8)
-            val tailBytes = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-            val totalSize = file.length().coerceAtLeast(1L)
+        val headBytes = buildString {
+            append("--$boundary\r\n")
+            append("Content-Disposition: form-data; name=\"upload_preset\"\r\n\r\n")
+            append("$CLOUDINARY_UPLOAD_PRESET\r\n")
+            append("--$boundary\r\n")
+            append("Content-Disposition: form-data; name=\"folder\"\r\n\r\n")
+            append("novapulse_chat_media\r\n")
+            append("--$boundary\r\n")
+            append("Content-Disposition: form-data; name=\"file\"; filename=\"${file.name}\"\r\n")
+            append("Content-Type: ${mimeType.ifBlank { "application/octet-stream" }}\r\n\r\n")
+        }.toByteArray(Charsets.UTF_8)
+        val tailBytes = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+        val fileBytesLen = file.length().coerceAtLeast(1L)
+        val exactContentLen = headBytes.size.toLong() + fileBytesLen + tailBytes.size.toLong()
+        val chunkSize = when {
+            fileBytesLen <= 128L * 1024L -> 8 * 1024
+            fileBytesLen <= 2L * 1024L * 1024L -> 16 * 1024
+            else -> 32 * 1024
+        }
 
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                doInput = true
-                useCaches = false
-                connectTimeout = 20_000
-                readTimeout = 120_000
-                setChunkedStreamingMode(64 * 1024)
-                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            }
-            conn.outputStream.use { out ->
-                out.write(headBytes)
-                java.io.FileInputStream(file).use { fis ->
-                    val buf = ByteArray(64 * 1024)
-                    var sent = 0L
-                    var lastPct = -1
-                    while (true) {
-                        val r = fis.read(buf)
-                        if (r <= 0) break
-                        out.write(buf, 0, r)
-                        sent += r
-                        val pct = ((sent * 96L) / totalSize).toInt().coerceIn(1, 96)
-                        if (pct != lastPct && (pct - lastPct >= 3 || pct == 96)) {
-                            lastPct = pct
-                            onProgress(pct)
+        var lastErr: Throwable? = null
+        for (attempt in 0..1) {
+            var conn: HttpURLConnection? = null
+            var keepAliveOk = false
+            try {
+                if (attempt > 0) {
+                    try { Thread.sleep(350L) } catch (_: Throwable) {}
+                }
+                onProgress(12)
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    doInput = true
+                    useCaches = false
+                    connectTimeout = if (attempt == 0) 9_000 else 15_000
+                    readTimeout = 90_000
+                    setFixedLengthStreamingMode(exactContentLen)
+                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                    setRequestProperty("Connection", "keep-alive")
+                }
+                conn.outputStream.use { out ->
+                    onProgress(16)
+                    out.write(headBytes)
+                    java.io.FileInputStream(file).use { fis ->
+                        val buf = ByteArray(chunkSize)
+                        var sent = 0L
+                        var lastPct = 16
+                        while (true) {
+                            val r = fis.read(buf)
+                            if (r <= 0) break
+                            out.write(buf, 0, r)
+                            sent += r
+                            val pct = (16 + ((sent * 78L) / fileBytesLen).toInt()).coerceIn(17, 94)
+                            if (pct != lastPct && (pct - lastPct >= 2 || pct == 94)) {
+                                lastPct = pct
+                                onProgress(pct)
+                            }
                         }
                     }
+                    out.write(tailBytes)
+                    out.flush()
                 }
-                out.write(tailBytes)
-                out.flush()
+                onProgress(96)
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code in 200..299) {
+                    keepAliveOk = true
+                    lastCloudinaryWarmMs = System.currentTimeMillis()
+                    val j = JSONObject(body)
+                    val secureUrl = j.optString("secure_url", "").trim()
+                    val pubId = j.optString("public_id", "").trim()
+                    val rType = j.optString("resource_type", resourceType).trim().ifBlank { resourceType }
+                    if (secureUrl.startsWith("http")) {
+                        onProgress(100)
+                        return Triple(secureUrl, pubId, rType)
+                    }
+                    return null
+                } else {
+                    val errMsg = try { JSONObject(body).optJSONObject("error")?.optString("message").orEmpty() } catch (_: Throwable) { "" }
+                    if (code in 500..599 && attempt == 0) {
+                        lastErr = RuntimeException(errMsg.ifBlank { "Upload failed (HTTP $code)" })
+                        continue
+                    }
+                    throw RuntimeException(errMsg.ifBlank { "Upload failed (HTTP $code)" })
+                }
+            } catch (e: Throwable) {
+                lastErr = e
+                if (attempt == 0 && (e is java.io.IOException || e is java.net.SocketTimeoutException)) {
+                    continue
+                }
+                throw e
+            } finally {
+                if (!keepAliveOk) {
+                    try { conn?.disconnect() } catch (_: Throwable) {}
+                }
             }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code in 200..299) {
-                val j = JSONObject(body)
-                val secureUrl = j.optString("secure_url", "").trim()
-                val pubId = j.optString("public_id", "").trim()
-                val rType = j.optString("resource_type", resourceType).trim().ifBlank { resourceType }
-                if (secureUrl.startsWith("http")) {
-                    onProgress(100)
-                    Triple(secureUrl, pubId, rType)
-                } else null
-            } else {
-                val errMsg = try { JSONObject(body).optJSONObject("error")?.optString("message").orEmpty() } catch (_: Throwable) { "" }
-                throw RuntimeException(errMsg.ifBlank { "Upload failed (HTTP $code)" })
-            }
-        } finally {
-            try { conn?.disconnect() } catch (_: Throwable) {}
         }
+        throw (lastErr ?: RuntimeException("Upload failed"))
     }
 
     internal fun scheduleMediaAutoDeleteAfter10Min(ctx: Context, publicId: String, resourceType: String) {
@@ -2790,6 +3017,7 @@ internal object NovaChatEngine {
                     when (msg.mediaType) {
                         "IMAGE" -> "photo.jpg"
                         "VIDEO" -> "video.mp4"
+                        "VOICE" -> "voice.m4a"
                         "PDF" -> "document.pdf"
                         else -> "file.bin"
                     }
@@ -2927,14 +3155,16 @@ internal object NovaChatEngine {
             notifyChatUpdated(fKey)
             touchMyPresenceNow(app)
 
-            mediaIoExec.execute {
+            mediaUploadExec.execute {
                 val finalArr = JSONArray()
                 var totalActual = 0L
                 val nItems = visualBatch.size
                 try {
+                    dispatchMediaProgressInPlace(msgId, 4, "Preparing 0/$nItems")
                     visualBatch.forEachIndexed { i, (u, meta, types) ->
-                        val localF = prepareLocalMediaFileForSend(app, u, "${msgId}_$i", meta.first, types.first)
+                        val localF = prepareLocalMediaFileForSend(app, u, "${msgId}_$i", meta.first, types.first, meta.second)
                             ?: throw RuntimeException("\"${meta.first}\" exceeds limit")
+                        dispatchMediaProgressInPlace(msgId, (5 + ((i + 1) * 10) / nItems).coerceAtMost(15), "Ready ${i + 1}/$nItems")
                         totalActual += localF.length()
                         val itemObj = JSONObject().apply {
                             put("mediaType", types.first)
@@ -2962,7 +3192,7 @@ internal object NovaChatEngine {
                         val resT = obj.optString("resourceType", "image")
                         val mm = obj.optString("mime", "")
                         val uploaded = uploadFileToCloudinaryStreaming(f, resT, mm) { itemPct ->
-                            val overall = (((i * 100) + itemPct) / nItems).coerceIn(1, 99)
+                            val overall = (15 + (((i * 100) + itemPct) * 84) / (nItems * 100)).coerceIn(16, 99)
                             dispatchMediaProgressInPlace(msgId, overall, "${i + 1}/$nItems • ${formatMediaSizeShort(f.length())}")
                         } ?: throw RuntimeException("Upload failed on item ${i + 1}")
                         obj.put("url", uploaded.first)
@@ -3073,8 +3303,11 @@ internal object NovaChatEngine {
             notifyChatUpdated(fKey)
             touchMyPresenceNow(app)
 
-            mediaIoExec.execute {
-                val localFile = prepareLocalMediaFileForSend(app, uri, msgId, origName, mType)
+            mediaUploadExec.execute {
+                val estSizeLbl = formatMediaSizeShort(rawSize.coerceAtLeast(0L))
+                val localFile = prepareLocalMediaFileForSend(app, uri, msgId, origName, mType, rawSize) { pp ->
+                    dispatchMediaProgressInPlace(msgId, pp, estSizeLbl)
+                }
                 if (localFile == null || !localFile.exists()) {
                     mediaTransferProgress.remove(msgId)
                     mediaTransferLabel.remove(msgId)
@@ -3084,6 +3317,8 @@ internal object NovaChatEngine {
                     return@execute
                 }
                 val actualSize = localFile.length()
+                mediaTransferProgress[msgId] = 12
+                mediaTransferLabel[msgId] = formatMediaSizeShort(actualSize)
                 val curPrepared = getLocalMessagesWith(app, fKey).toMutableList()
                 val pIdx = curPrepared.indexOfFirst { it.id == msgId }
                 if (pIdx >= 0) {
@@ -3152,7 +3387,7 @@ internal object NovaChatEngine {
                                 "PDF" -> cap.ifBlank { "Sent a PDF: $origName" }
                                 else -> cap.ifBlank { "Sent a file: $origName" }
                             }
-                            triggerVercelChatPushAsync(app, friend, msgId, pushLabel, null, now, isAiReply = false)
+                            triggerVercelChatPushAsync(app, friend, msgId, pushLabel, null, now, isAiReply = false, mediaType = mType, isViewOnce = placeholderMsg.isViewOnce)
                         } else {
                             mainHandler.post { Toast.makeText(app, "Send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
                         }
@@ -5057,14 +5292,14 @@ internal object NovaChatEngine {
                         appendLocalMessageFast(app, tKey, cloned)
                         notifyChatUpdated(tKey)
 
-                        mediaIoExec.execute {
+                        mediaUploadExec.execute {
                             try {
                                 var finalUrl = cloned.mediaUrl
                                 var finalPubId = cloned.mediaPublicId
                                 var finalResType = cloned.mediaResourceType.ifBlank {
                                     when (cloned.mediaType) {
                                         "IMAGE" -> "image"
-                                        "VIDEO", "VOICE" -> "video"
+                                        "VIDEO" -> "video"
                                         else -> "raw"
                                     }
                                 }
@@ -5292,20 +5527,21 @@ internal object NovaChatEngine {
             mediaFileName = audioFile.name,
             mediaSizeBytes = fSize,
             mediaMime = "audio/mp4",
-            mediaResourceType = "video",
+            mediaResourceType = "raw",
             voiceDurationMs = durationMs,
             voiceWaveform = waveformCsv
         )
-        mediaTransferProgress[msgId] = 1
+        mediaTransferProgress[msgId] = 5
         mediaTransferLabel[msgId] = formatVoiceDurationShort(durationMs)
         mediaTransferErrors.remove(msgId)
         appendLocalMessageFast(app, fKey, placeholder)
         notifyChatUpdated(fKey)
 
-        mediaIoExec.execute {
+        mediaUploadExec.execute {
             try {
-                touchMyPresenceNow(app)
-                val uploaded = uploadFileToCloudinaryStreaming(audioFile, "video", "audio/mp4") { pct ->
+                ioExec.execute { try { touchMyPresenceNow(app) } catch (_: Throwable) {} }
+                // Upload .m4a via /raw/upload to bypass Cloudinary's slow synchronous FFmpeg video probing!
+                val uploaded = uploadFileToCloudinaryStreaming(audioFile, "raw", "audio/mp4") { pct ->
                     dispatchMediaProgressInPlace(msgId, pct, formatVoiceDurationShort(durationMs))
                 } ?: throw RuntimeException("Voice upload failed")
 
@@ -5349,7 +5585,7 @@ internal object NovaChatEngine {
                 )
                 pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
                     if (ok) {
-                        triggerVercelChatPushAsync(app, friend, msgId, "Voice message (${formatVoiceDurationShort(durationMs)})", null, now, isAiReply = false)
+                        triggerVercelChatPushAsync(app, friend, msgId, "Voice message (${formatVoiceDurationShort(durationMs)})", null, now, isAiReply = false, mediaType = "VOICE", voiceDurationMs = durationMs)
                     } else {
                         mainHandler.post { Toast.makeText(app, "Voice send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
                     }

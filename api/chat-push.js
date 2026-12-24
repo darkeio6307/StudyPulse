@@ -14,7 +14,7 @@ export default async function handler(req, res) {
   }
   // Fast warm-up ping endpoint so opening chat keeps the Vercel function warm (0ms cold start!)
   if (req.method === "GET") {
-    return res.status(200).json({ ok: true, warm: true });
+    return res.status(200).json({ ok: true, warm: true, version: "ultra_v3" });
   }
   if (req.method !== "POST") {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
@@ -33,6 +33,7 @@ export default async function handler(req, res) {
       return res.status(500).json({ ok: false, error: "Missing ONESIGNAL_REST_KEY env var on Vercel" });
     }
 
+    const targetSubId = String(body.targetSubId || "").trim();
     const targetAuthUid = String(body.targetAuthUid || "").trim();
     const targetFzUid = String(body.targetFzUid || "").trim();
     const fromUid = String(body.fromUid || "").trim();
@@ -53,36 +54,40 @@ export default async function handler(req, res) {
     const tsMs = Number(body.tsMs || Date.now());
     const isAiReply = Boolean(body.isAiReply);
 
-    if (!targetAuthUid && !targetFzUid) {
+    if (!targetSubId && !targetAuthUid && !targetFzUid) {
       return res.status(400).json({ ok: false, error: "Missing target user ID" });
     }
 
     const previewText = text
       ? text
-      : (roomInviteCode
-          ? `Live Room Invite: ${roomInviteName || roomInviteCode}`
-          : (songTitle
-              ? `Shared a song: ${songTitle}${songArtist ? ` — ${songArtist}` : ""}`
-              : "New message"));
+      : (mediaType === "STICKER"
+          ? "Sent a sticker"
+          : (roomInviteCode
+              ? `Live Room Invite: ${roomInviteName || roomInviteCode}`
+              : (songTitle
+                  ? `Shared a song: ${songTitle}${songArtist ? ` — ${songArtist}` : ""}`
+                  : "New message")));
 
     const authHeader =
       /^key\s+/i.test(restKey) || /^basic\s+/i.test(restKey)
         ? restKey
         : (restKey.startsWith("os_v2_") ? `Key ${restKey}` : `Basic ${restKey}`);
 
-    // CRITICAL FOR INSTANT DELIVERY (ZERO 10-MIN DOZE DELAY):
-    // 1. Non-collapsible push (no collapse key) so Android Doze NEVER batches/defers it!
-    // 2. priority: 10 -> FCM High Priority wakes sleeping/locked devices immediately
-    // 3. existing_android_channel_id -> routes directly into IMPORTANCE_HIGH heads-up channel
+    // ULTRA PRO MAX INSTANT DELIVERY PAYLOAD:
+    // 1. Direct include_subscription_ids FIRST -> ZERO external_id alias lag!
+    // 2. Non-collapsible (no collapse key) -> Android Doze NEVER defers or batches it!
+    // 3. priority: 10 + isAndroid: true -> FCM High Priority wakes sleeping/locked devices immediately!
     const basePayload = {
       app_id: appId,
       target_channel: "push",
+      isAndroid: true,
       headings: { en: isAiReply ? `Nova AI • ${fromName}` : fromName },
       contents: { en: previewText },
       existing_android_channel_id: "novapulse_friend_chat_v1",
       android_group: `nova_chat_${fromUid || "friend"}`,
       android_accent_color: "FF2AABEE",
       android_visibility: 1,
+      android_sound: "default",
       small_icon: "ic_clock",
       large_icon: "ic_app_logo",
       priority: 10,
@@ -109,7 +114,17 @@ export default async function handler(req, res) {
       }
     };
 
-    async function dispatchOneSignal(targetPatch) {
+    function hasDeliveryError(data) {
+      if (!data) return true;
+      const hasValidId = typeof data.id === "string" && data.id.trim().length > 0;
+      if (!hasValidId) return true;
+      if (Array.isArray(data.errors) && data.errors.length > 0) return true;
+      if (data.errors && typeof data.errors === "object" && Object.keys(data.errors).length > 0) return true;
+      if (typeof data.recipients === "number" && data.recipients === 0) return true;
+      return false;
+    }
+
+    async function dispatchOneSignal(label, targetPatch) {
       const osResp = await fetch("https://api.onesignal.com/notifications", {
         method: "POST",
         headers: {
@@ -119,35 +134,34 @@ export default async function handler(req, res) {
         body: JSON.stringify({ ...basePayload, ...targetPatch })
       });
       const data = await osResp.json().catch(() => ({}));
-      const hasValidId = Boolean(data && typeof data.id === "string" && data.id.length > 0);
-      const hasInvalidAliases = Boolean(data && data.errors && data.errors.invalid_aliases);
-      return { ok: osResp.ok && hasValidId && !hasInvalidAliases, status: osResp.status, data };
+      const ok = osResp.ok && !hasDeliveryError(data);
+      return { ok, label, status: osResp.status, data };
     }
 
-    let result = null;
+    // 3-Tier Waterfall: Direct Device Sub ID -> External Auth UID -> Friend Zone Tag
+    const attempts = [];
+    if (targetSubId) {
+      attempts.push(["sub_id", { include_subscription_ids: [targetSubId] }]);
+    }
     if (targetAuthUid) {
-      result = await dispatchOneSignal({
-        include_aliases: { external_id: [targetAuthUid] }
-      });
-      // Automatic fallback to fz_uid tag if external_id alias wasn't subscribed / switched account!
-      if (!result.ok && targetFzUid) {
-        const fb = await dispatchOneSignal({
-          filters: [{ field: "tag", key: "fz_uid", relation: "=", value: targetFzUid }]
-        });
-        if (fb.ok || !result.data?.id) {
-          result = fb;
-        }
-      }
-    } else {
-      result = await dispatchOneSignal({
-        filters: [{ field: "tag", key: "fz_uid", relation: "=", value: targetFzUid }]
-      });
+      attempts.push(["external_id", { include_aliases: { external_id: [targetAuthUid] } }]);
+    }
+    if (targetFzUid) {
+      attempts.push(["fz_uid", { filters: [{ field: "tag", key: "fz_uid", relation: "=", value: targetFzUid }] }]);
     }
 
-    return res.status(result.ok ? 200 : (result.status || 502)).json({
-      ok: result.ok,
-      id: result.data?.id || null,
-      errors: result.data?.errors || null
+    let finalRes = null;
+    for (const [label, patch] of attempts) {
+      const r = await dispatchOneSignal(label, patch);
+      finalRes = r;
+      if (r.ok) break;
+    }
+
+    return res.status(finalRes?.ok ? 200 : (finalRes?.status || 502)).json({
+      ok: Boolean(finalRes?.ok),
+      usedTarget: finalRes?.label || null,
+      id: finalRes?.data?.id || null,
+      errors: finalRes?.data?.errors || null
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err?.message || "Server error" });

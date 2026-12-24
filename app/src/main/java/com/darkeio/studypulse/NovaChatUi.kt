@@ -1395,6 +1395,58 @@ internal object NovaChatUi {
             )
         }
 
+        fun showGlassConfirmSheet(
+            title: String,
+            subtitle: String,
+            confirmLabel: String,
+            confirmBg: Int,
+            confirmTextCol: Int,
+            onConfirm: () -> Unit
+        ) {
+            val cDlg = Dialog(activity)
+            cDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    if (isLight) intArrayOf(Color.parseColor("#FCFFFFFF"), Color.parseColor("#FCF4F7FC"))
+                    else intArrayOf(Color.parseColor("#F8141B2B"), Color.parseColor("#FC090D16"))
+                ).apply {
+                    cornerRadius = dp(22).toFloat()
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(18), dp(16), dp(18), dp(16))
+            }
+            card.addView(TextView(activity).apply { text = title; setTextColor(colTextPrimary()); textSize = 16.5f; setTypeface(null, Typeface.BOLD) })
+            card.addView(TextView(activity).apply { text = subtitle; setTextColor(colTextSub()); textSize = 12.6f; setPadding(0, dp(6), 0, dp(16)) })
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnCan = TextView(activity).apply {
+                text = "Cancel"; gravity = Gravity.CENTER; setTextColor(colTextPrimary()); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colIconPillBg()) }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                setOnClickListener { cDlg.dismiss() }
+            }
+            val btnOk = TextView(activity).apply {
+                text = confirmLabel; gravity = Gravity.CENTER; setTextColor(confirmTextCol); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(confirmBg) }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { cDlg.dismiss(); onConfirm() }
+            }
+            springTap(btnCan, 0.94f); springTap(btnOk, 0.94f)
+            row.addView(btnCan); row.addView(btnOk)
+            card.addView(row)
+            cDlg.setContentView(card)
+            cDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.CENTER)
+                setLayout((activity.resources.displayMetrics.widthPixels * 0.84f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.55f)
+            }
+            cDlg.show()
+        }
+
         var activeEmojiCat = "FACE"
         var activeTrayMode = "EMOJI" // EMOJI | STICKER
         fun populateEmojiTray() {
@@ -1744,58 +1796,6 @@ internal object NovaChatUi {
         fun closeMenu() {
             menuBackdrop.visibility = View.GONE
             menuBackdrop.isClickable = false; menuBackdrop.isFocusable = false
-        }
-
-        fun showGlassConfirmSheet(
-            title: String,
-            subtitle: String,
-            confirmLabel: String,
-            confirmBg: Int,
-            confirmTextCol: Int,
-            onConfirm: () -> Unit
-        ) {
-            val cDlg = Dialog(activity)
-            cDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
-            val card = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    if (isLight) intArrayOf(Color.parseColor("#FCFFFFFF"), Color.parseColor("#FCF4F7FC"))
-                    else intArrayOf(Color.parseColor("#F8141B2B"), Color.parseColor("#FC090D16"))
-                ).apply {
-                    cornerRadius = dp(22).toFloat()
-                    setStroke(dp(1), colHeaderStroke())
-                }
-                setPadding(dp(18), dp(16), dp(18), dp(16))
-            }
-            card.addView(TextView(activity).apply { text = title; setTextColor(colTextPrimary()); textSize = 16.5f; setTypeface(null, Typeface.BOLD) })
-            card.addView(TextView(activity).apply { text = subtitle; setTextColor(colTextSub()); textSize = 12.6f; setPadding(0, dp(6), 0, dp(16)) })
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            val btnCan = TextView(activity).apply {
-                text = "Cancel"; gravity = Gravity.CENTER; setTextColor(colTextPrimary()); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colIconPillBg()) }
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                setOnClickListener { cDlg.dismiss() }
-            }
-            val btnOk = TextView(activity).apply {
-                text = confirmLabel; gravity = Gravity.CENTER; setTextColor(confirmTextCol); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(confirmBg) }
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener { cDlg.dismiss(); onConfirm() }
-            }
-            springTap(btnCan, 0.94f); springTap(btnOk, 0.94f)
-            row.addView(btnCan); row.addView(btnOk)
-            card.addView(row)
-            cDlg.setContentView(card)
-            cDlg.window?.apply {
-                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                setGravity(Gravity.CENTER)
-                setLayout((activity.resources.displayMetrics.widthPixels * 0.84f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
-                setDimAmount(0.55f)
-            }
-            cDlg.show()
         }
 
         fun showGlassEditMessageSheet(m: DirectChatMessage) {

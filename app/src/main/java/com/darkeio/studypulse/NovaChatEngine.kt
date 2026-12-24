@@ -826,7 +826,7 @@ internal object NovaChatEngine {
             pushEphemeralBridgePacket(
                 targetUid = fromUid,
                 pktId = "ack_${msgId}_${now}",
-                payload = hashMapOf(
+                payload = hashMapOf<String, Any>(
                     "type" to (if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"),
                     "fromUid" to myUid,
                     "msgId" to msgId,
@@ -939,7 +939,7 @@ internal object NovaChatEngine {
     internal fun pushEphemeralBridgePacket(
         targetUid: String,
         pktId: String,
-        payload: HashMap<String, Any>,
+        payload: Map<String, Any>,
         onResult: ((Boolean, String?) -> Unit)? = null
     ) {
         val node = getChatInboxRefForUid(targetUid)?.child(safeKey(pktId))
@@ -1061,7 +1061,7 @@ internal object NovaChatEngine {
                     pushEphemeralBridgePacket(
                         targetUid = fromUid,
                         pktId = "ack_${msgId}_${now}",
-                        payload = hashMapOf(
+                        payload = hashMapOf<String, Any>(
                             "type" to ackType,
                             "fromUid" to myUid,
                             "msgId" to msgId,
@@ -1417,7 +1417,7 @@ internal object NovaChatEngine {
         pushEphemeralBridgePacket(
             targetUid = friend.uid,
             pktId = msgId,
-            payload = hashMapOf(
+            payload = hashMapOf<String, Any>(
                 "type" to "MSG",
                 "msgId" to msgId,
                 "fromUid" to myUid,
@@ -1451,7 +1451,7 @@ internal object NovaChatEngine {
         pushEphemeralBridgePacket(
             targetUid = friendUid,
             pktId = "ed_${msgId}_${now}",
-            payload = hashMapOf(
+            payload = hashMapOf<String, Any>(
                 "type" to "EDIT",
                 "fromUid" to myUid,
                 "msgId" to msgId,
@@ -1486,7 +1486,7 @@ internal object NovaChatEngine {
             pushEphemeralBridgePacket(
                 targetUid = friendUid,
                 pktId = "del_${mid}_${now}",
-                payload = hashMapOf(
+                payload = hashMapOf<String, Any>(
                     "type" to "DELETE_BOTH",
                     "fromUid" to myUid,
                     "msgId" to mid,
@@ -1557,7 +1557,7 @@ internal object NovaChatEngine {
         pushEphemeralBridgePacket(
             targetUid = friendUid,
             pktId = "rx_${msgId}_${now}",
-            payload = hashMapOf(
+            payload = hashMapOf<String, Any>(
                 "type" to "REACT",
                 "fromUid" to myUid,
                 "msgId" to msgId,
@@ -1639,7 +1639,7 @@ internal object NovaChatEngine {
             pushEphemeralBridgePacket(
                 targetUid = friendUid,
                 pktId = "rd_${myUid}_${now}",
-                payload = hashMapOf(
+                payload = hashMapOf<String, Any>(
                     "type" to "READ_ACK",
                     "fromUid" to myUid,
                     "msgId" to "ALL",
@@ -2277,7 +2277,7 @@ internal object NovaChatEngine {
         pushEphemeralBridgePacket(
             targetUid = friendUid,
             pktId = "fnt_${myUid}_$now",
-            payload = hashMapOf(
+            payload = hashMapOf<String, Any>(
                 "type" to "CHAT_FONT",
                 "fromUid" to myUid,
                 "fromName" to myName,
@@ -2326,7 +2326,7 @@ internal object NovaChatEngine {
         pushEphemeralBridgePacket(
             targetUid = friendUid,
             pktId = "ss_${myUid}_$now",
-            payload = hashMapOf(
+            payload = hashMapOf<String, Any>(
                 "type" to "CHAT_SCREENSHOT_BLOCK",
                 "fromUid" to myUid,
                 "fromName" to myName,
@@ -4983,7 +4983,7 @@ internal object NovaChatEngine {
             pushEphemeralBridgePacket(
                 targetUid = friendUid,
                 pktId = "pin_${now}_${(100..999).random()}",
-                payload = hashMapOf(
+                payload = hashMapOf<String, Any>(
                     "type" to "CHAT_PIN",
                     "fromUid" to myUid,
                     "fromName" to myName,
@@ -5605,7 +5605,7 @@ internal object NovaChatEngine {
                 pushEphemeralBridgePacket(
                     targetUid = friendUid,
                     pktId = "vo_${msgId}_$now",
-                    payload = hashMapOf(
+                    payload = hashMapOf<String, Any>(
                         "type" to "VIEW_ONCE_OPENED",
                         "fromUid" to myUid,
                         "msgId" to msgId,

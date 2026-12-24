@@ -6588,6 +6588,7 @@ internal object NovaChatUi {
                 bubbleStack.addView(cardShell)
             } else if (m.mediaType == "STICKER") {
                 val progPct = mediaTransferProgress[m.id]
+                val errMsg = mediaTransferErrors[m.id]
                 val hasLocal = m.mediaLocalPath.isNotBlank() && java.io.File(m.mediaLocalPath).exists()
                 val stkWrap = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -6599,47 +6600,72 @@ internal object NovaChatUi {
                 addForwardedBadgeIfAny(stkWrap, onBlueBg = false)
                 addQuotedReplyStripIfAny(stkWrap, onBlueBg = false)
 
-                val stkBox = FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(152), dp(152)).apply { bottomMargin = dp(4) }
-                    outlineProvider = object : ViewOutlineProvider() {
-                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
-                    }
-                    clipToOutline = true
-                }
-                val ivStk = ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                }
                 val srcAny: Any? = when {
                     hasLocal -> java.io.File(m.mediaLocalPath)
                     m.mediaUrl.startsWith("http") -> m.mediaUrl
                     else -> null
                 }
-                if (srcAny != null) {
-                    loadStickerIntoImageView(activity, srcAny, ivStk, 0)
+                if (!hasLocal && m.mediaUrl.startsWith("http") && progPct == null && errMsg.isNullOrBlank()) {
+                    downloadMediaMessageLocallyAsync(activity, friend.uid, m, silent = true)
                 }
-                stkBox.addView(ivStk)
-                if (progPct != null) {
-                    val inBox = FrameLayout(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.START).apply {
-                            topMargin = dp(6); marginStart = dp(6)
+                if (srcAny == null && progPct == null) {
+                    val missingPill = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(16).toFloat()
+                            setColor(if (isLight) Color.parseColor("#E6FFFFFF") else Color.parseColor("#CC161E30"))
+                            setStroke(dp(1), colHeaderStroke())
                         }
-                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#CC080D18")) }
-                        setOnClickListener {
-                            cancelledMediaTransfers.add(m.id)
-                            Toast.makeText(activity, "Cancelled", Toast.LENGTH_SHORT).show()
+                        setPadding(dp(12), dp(10), dp(14), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) }
+                        addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
+                            setImageDrawable(FzGlyph("sticker_add", colTextSub()))
+                        })
+                        addView(TextView(activity).apply {
+                            text = if (!errMsg.isNullOrBlank()) "Sticker failed • $errMsg" else "Sticker unavailable"
+                            setTextColor(colTextSub()); textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+                        })
+                    }
+                    stkWrap.addView(missingPill)
+                } else {
+                    val stkBox = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(152), dp(152)).apply { bottomMargin = dp(4) }
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
                         }
+                        clipToOutline = true
                     }
-                    val ring = CircularProgressRingView(activity).apply {
-                        compactMode = true; progress = progPct
-                        layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+                    val ivStk = ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
                     }
-                    val tvStub = TextView(activity)
-                    inBox.addView(ring)
-                    stkBox.addView(inBox)
-                    renderedProgressRings[m.id] = Triple(inBox, ring, tvStub)
+                    if (srcAny != null) {
+                        loadStickerIntoImageView(activity, srcAny, ivStk, 0)
+                    }
+                    stkBox.addView(ivStk)
+                    if (progPct != null) {
+                        val inBox = FrameLayout(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.START).apply {
+                                topMargin = dp(6); marginStart = dp(6)
+                            }
+                            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#CC080D18")) }
+                            setOnClickListener {
+                                cancelledMediaTransfers.add(m.id)
+                                Toast.makeText(activity, "Cancelled", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        val ring = CircularProgressRingView(activity).apply {
+                            compactMode = true; progress = progPct
+                            layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+                        }
+                        val tvStub = TextView(activity)
+                        inBox.addView(ring)
+                        stkBox.addView(inBox)
+                        renderedProgressRings[m.id] = Triple(inBox, ring, tvStub)
+                    }
+                    stkWrap.addView(stkBox)
                 }
-                stkWrap.addView(stkBox)
 
                 val metaPill = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -8264,7 +8290,7 @@ internal object NovaChatUi {
         fun contentSig(m: DirectChatMessage): String {
             val uploading = mediaTransferProgress.containsKey(m.id)
             val err = mediaTransferErrors[m.id].orEmpty()
-            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$activeChatFontKey|$activeSearchQueryText"
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$activeChatFontKey|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)
@@ -9069,8 +9095,7 @@ internal object NovaChatUi {
         }
 
         fun buildHighlightedSnippet(raw: String, qLower: String): CharSequence {
-            val clean = raw.replace('
-', ' ').trim()
+            val clean = raw.replace('\n', ' ').trim()
             if (qLower.isBlank() || clean.isBlank()) return clean
             val sp = SpannableString(clean)
             val low = clean.lowercase(Locale.ENGLISH)

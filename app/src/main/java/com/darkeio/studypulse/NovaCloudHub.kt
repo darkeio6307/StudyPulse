@@ -125,7 +125,7 @@ class NovaApplication : Application() {
 class CloudNotifSyncReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: ""
-        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+        if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED || action == NovaCloudHub.ACTION_SYNC_CLOUD_NOTIFS) {
             NovaCloudHub.scheduleBackgroundDbSync(context)
         }
         val pending = goAsync()
@@ -469,6 +469,14 @@ object NovaCloudHub {
                 OneSignal.initWithContext(ctx, ONESIGNAL_APP_ID)
                 try {
                     OneSignal.User.pushSubscription.optIn()
+                    OneSignal.User.pushSubscription.addObserver(object : com.onesignal.user.subscriptions.IPushSubscriptionObserver {
+                        override fun onPushSubscriptionChange(state: com.onesignal.user.subscriptions.PushSubscriptionChangedState) {
+                            val newId = state.current.id.trim()
+                            if (newId.isNotBlank()) {
+                                try { NovaFriendZone.pushMyProfileAndPresence(ctx, force = true) } catch (_: Throwable) {}
+                            }
+                        }
+                    })
                 } catch (_: Throwable) {
                 }
             } catch (_: Throwable) {
@@ -501,12 +509,19 @@ object NovaCloudHub {
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            am.setInexactRepeating(
-                AlarmManager.RTC_WAKEUP,
-                System.currentTimeMillis() + 60_000L,
-                AlarmManager.INTERVAL_FIFTEEN_MINUTES,
-                pi
-            )
+            val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val unrestricted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || (pm?.isIgnoringBatteryOptimizations(appCtx.packageName) == true)
+            val nextDelayMs = if (unrestricted) 3L * 60_000L else 10L * 60_000L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + nextDelayMs, pi)
+            } else {
+                am.setInexactRepeating(
+                    AlarmManager.RTC_WAKEUP,
+                    System.currentTimeMillis() + 60_000L,
+                    AlarmManager.INTERVAL_FIFTEEN_MINUTES,
+                    pi
+                )
+            }
         } catch (_: Throwable) {
         }
     }
@@ -7607,8 +7622,9 @@ class NovaChatPushExtension : INotificationServiceExtension {
                 val pm = event.context.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                 wl = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "novapulse:chat_push_wake")
                 wl?.setReferenceCounted(false)
-                wl?.acquire(4000L)
+                wl?.acquire(5500L)
             } catch (_: Throwable) {}
+            try { NovaChatEngine.ensureChatNotificationChannel(event.context) } catch (_: Throwable) {}
             val handled = NovaFriendZone.handleIncomingPushFromBackground(event.context, data)
             if (handled) {
                 event.preventDefault()

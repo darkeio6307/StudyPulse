@@ -22,7 +22,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 17
-        versionName = "17.3"
+        versionName = "17.4"
     }
 
     buildTypes {
@@ -59,4 +59,7 @@ dependencies {
 
     // OneSignal Push Notifications
     implementation("com.onesignal:OneSignal:5.1.25")
+
+    // Telegram .tgs Animated Emojis & Reaction Bursts (Lottie)
+    implementation("com.airbnb.android:lottie:6.4.0")
 }

@@ -182,7 +182,6 @@ data class NovaAiEndpointHealth(
  */
 object NovaMusicEngine {
 
-    private const val LOADING_LOCK_TIMEOUT_MS = 6500L
     private const val MAX_HISTORY_SIZE = 70
     private const val MIN_UP_NEXT_BUFFER = 4
 
@@ -264,17 +263,6 @@ object NovaMusicEngine {
     )
     private val trackQualityMetaMap = ConcurrentHashMap<String, TrackQualityMeta>()
 
-    private data class AiResolvedSong(
-        val song: String,
-        val artist: String,
-        val movie: String,
-        val alts: List<Pair<String, String>>,
-        val modelUsed: String,
-        val tsMs: Long,
-        val confidence: Int = 90,
-        val verifiedByInternet: Boolean = false
-    )
-
     private data class LiveInternetEvidenceBundle(
         val exactLyricsHit: Pair<String, String>?,
         val exactSource: String,
@@ -297,7 +285,6 @@ object NovaMusicEngine {
             return sb.toString().trim()
         }
     }
-    private val aiLyricsMemCache = LinkedHashMap<String, AiResolvedSong>(40, 0.75f, true)
     private val aiCacheLock = Any()
     private data class CachedIntentEntry(val tsMs: Long, val analysis: NovaSearchIntentAnalysis)
     private val intentAnalysisMemCache = LinkedHashMap<String, CachedIntentEntry>(64, 0.75f, true)
@@ -335,6 +322,8 @@ object NovaMusicEngine {
     private var lastWidgetSyncMs: Long = 0L
     @Volatile
     private var lastWidgetTrackId: String = ""
+    @Volatile
+    private var lastWidgetPlayingState: Boolean = false
     @Volatile
     private var pendingSeekOnPreparedMs: Int = 0
 
@@ -522,10 +511,6 @@ object NovaMusicEngine {
         listeners.remove(listener)
     }
 
-    private fun isTransitionLocked(): Boolean {
-        return isLoading && (System.currentTimeMillis() - loadingStartedAtMs) < LOADING_LOCK_TIMEOUT_MS
-    }
-
     private var stateSyncRunnable: Runnable? = null
 
     private fun isMediaPlayerActuallyPlaying(): Boolean {
@@ -640,6 +625,11 @@ object NovaMusicEngine {
                     }
                 }
 
+                // Zero idle CPU wakeups when user explicitly paused playback (togglePlayPause restarts watchdog on resume!)
+                if (!actualPlaying && userExplicitlyPaused) {
+                    stateSyncRunnable = null
+                    return
+                }
                 if (player != null && currentTrack != null && watchedToken == playbackToken.get()) {
                     mainHandler.postDelayed(this, 1000L)
                 }
@@ -799,22 +789,27 @@ object NovaMusicEngine {
                     val wdgTask = Runnable {
                         pendingWidgetSyncTask = null
                         val curId = currentTrack?.id ?: ""
-                        lastWidgetTrackId = curId
-                        lastWidgetSyncMs = System.currentTimeMillis()
-                        downloadExecutor.execute {
-                            try { WidgetRefreshHelper.refreshAllWidgets(appCtx) } catch (_: Throwable) {}
+                        val curPlay = isPlaying
+                        if (curId != lastWidgetTrackId || curPlay != lastWidgetPlayingState) {
+                            lastWidgetTrackId = curId
+                            lastWidgetPlayingState = curPlay
+                            lastWidgetSyncMs = System.currentTimeMillis()
+                            downloadExecutor.execute {
+                                try { WidgetRefreshHelper.refreshAllWidgets(appCtx) } catch (_: Throwable) {}
+                            }
                         }
                     }
                     pendingWidgetSyncTask = wdgTask
-                    mainHandler.postDelayed(wdgTask, 650L)
+                    mainHandler.postDelayed(wdgTask, 850L)
                 } else {
                     pendingServiceSyncTask?.let { mainHandler.removeCallbacks(it) }
                     pendingServiceSyncTask = null
                     try { MusicPlaybackService.syncService(appCtx) } catch (_: Throwable) {}
                     val nowMs = System.currentTimeMillis()
                     val curId = latestTrack?.id ?: ""
-                    if (curId != lastWidgetTrackId || (nowMs - lastWidgetSyncMs) > 1100L) {
+                    if (curId != lastWidgetTrackId || latestPlaying != lastWidgetPlayingState || (nowMs - lastWidgetSyncMs) > 4500L) {
                         lastWidgetTrackId = curId
+                        lastWidgetPlayingState = latestPlaying
                         lastWidgetSyncMs = nowMs
                         pendingWidgetSyncTask?.let { mainHandler.removeCallbacks(it) }
                         pendingWidgetSyncTask = null
@@ -3035,86 +3030,6 @@ object NovaMusicEngine {
         return filtered.map { it.track }
     }
 
-    private fun readPersistedAiLyricsCache(appCtx: Context, cacheKey: String): AiResolvedSong? {
-        synchronized(aiCacheLock) {
-            aiLyricsMemCache[cacheKey]?.let { hit ->
-                if (System.currentTimeMillis() - hit.tsMs < 30L * 24L * 3_600_000L) return hit
-            }
-        }
-        return try {
-            val sp = appCtx.getSharedPreferences("novapulse_ai_lyrics_cache_v2", Context.MODE_PRIVATE)
-            val raw = sp.getString("entries_json", null) ?: return null
-            val root = JSONObject(raw)
-            val o = root.optJSONObject(cacheKey) ?: return null
-            val ts = o.optLong("ts", 0L)
-            if (System.currentTimeMillis() - ts > 30L * 24L * 3_600_000L) return null
-            val song = o.optString("song", "").trim()
-            if (song.isBlank()) return null
-            val artist = o.optString("artist", "").trim()
-            val movie = o.optString("movie", "").trim()
-            val modelUsed = o.optString("model", "ai").trim()
-            val alts = mutableListOf<Pair<String, String>>()
-            val aArr = o.optJSONArray("alts")
-            if (aArr != null) {
-                for (i in 0 until aArr.length()) {
-                    val ao = aArr.optJSONObject(i) ?: continue
-                    val s = ao.optString("song", "").trim()
-                    val a = ao.optString("artist", "").trim()
-                    if (s.isNotBlank()) alts.add(s to a)
-                }
-            }
-            val parsed = AiResolvedSong(song, artist, movie, alts, modelUsed, ts)
-            synchronized(aiCacheLock) { aiLyricsMemCache[cacheKey] = parsed }
-            parsed
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun savePersistedAiLyricsCache(appCtx: Context, cacheKey: String, entry: AiResolvedSong) {
-        synchronized(aiCacheLock) {
-            aiLyricsMemCache[cacheKey] = entry
-            if (aiLyricsMemCache.size > 48) {
-                val oldest = aiLyricsMemCache.keys.firstOrNull()
-                if (oldest != null) aiLyricsMemCache.remove(oldest)
-            }
-        }
-        try {
-            val sp = appCtx.getSharedPreferences("novapulse_ai_lyrics_cache_v2", Context.MODE_PRIVATE)
-            val root = try { JSONObject(sp.getString("entries_json", "{}") ?: "{}") } catch (_: Throwable) { JSONObject() }
-            val o = JSONObject().apply {
-                put("song", entry.song)
-                put("artist", entry.artist)
-                put("movie", entry.movie)
-                put("model", entry.modelUsed)
-                put("ts", entry.tsMs)
-                val aArr = JSONArray()
-                for ((s, a) in entry.alts.take(2)) {
-                    aArr.put(JSONObject().put("song", s).put("artist", a))
-                }
-                put("alts", aArr)
-            }
-            root.put(cacheKey, o)
-            if (root.length() > 110) {
-                val keys = root.keys().asSequence().toList()
-                    .sortedBy { root.optJSONObject(it)?.optLong("ts", 0L) ?: 0L }
-                    .take(root.length() - 90)
-                for (k in keys) root.remove(k)
-            }
-            sp.edit().putString("entries_json", root.toString()).apply()
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun cleanInputForAiLyrics(raw: String): String {
-        return raw
-            .replace(Regex("[\\r\\n]+"), " ")
-            .replace(Regex("""[…"“”‘’]+"""), " ")
-            .replace("...", " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
-
     private fun extractBestAiJson(raw: String): JSONObject? {
         if (raw.isBlank()) return null
         val cleaned = raw
@@ -3258,21 +3173,6 @@ object NovaMusicEngine {
             }
         }
         return matched to (matched.toDouble() / queryTokens.size.toDouble())
-    }
-
-    private fun stripHtmlTagsAndEntities(html: String): String {
-        return html
-            .replace(Regex("<[^>]+>"), " ")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&#039;", "'")
-            .replace("&#x27;", "'")
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&nbsp;", " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
     }
 
     private fun httpGetWebBrowserSync(urlStr: String, connectMs: Int, readMs: Int): String? {
@@ -5574,6 +5474,7 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
                 val lblStr = decodeHtml(obj.optString("label", obj.optString("copyright", "")))
                 val langStr = obj.optString("language", "").trim()
                 val yearStr = obj.optString("year", "").trim()
+                if (trackQualityMetaMap.size > 400) trackQualityMetaMap.clear()
                 trackQualityMetaMap[id] = TrackQualityMeta(playCnt, lblStr, langStr, yearStr)
 
                 // Deduplicate identical (song + primary artist), NEVER delete a different artist's song with the same title (e.g. "Mood" by 24kGoldn)!
@@ -6028,23 +5929,19 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
                     isPlaying = true
                     notifyState(appContext)
                     startStateSyncWatchdog(appContext)
-                    // Sync MediaSession notification position & PLAYING state reliably after native pipeline starts
+                    // Single lightweight MediaSession sync after native pipeline settles (zero redundant UI/widget storms!)
                     mainHandler.postDelayed({
                         if (token == playbackToken.get() && readyPlayer === player) {
-                            if (isMediaPlayerActuallyPlaying()) {
+                            val drifted = isMediaPlayerActuallyPlaying() && (!isPlaying || isLoading)
+                            if (drifted) {
                                 isLoading = false
                                 isPlaying = true
+                                notifyState(appContext, coalesceHeavySync = true)
+                            } else {
+                                try { MusicPlaybackService.syncService(appContext) } catch (_: Throwable) {}
                             }
-                            notifyState(appContext)
                         }
-                    }, 300L)
-                    mainHandler.postDelayed({
-                        if (token == playbackToken.get() && readyPlayer === player && isMediaPlayerActuallyPlaying()) {
-                            isLoading = false
-                            isPlaying = true
-                            notifyState(appContext)
-                        }
-                    }, 950L)
+                    }, 360L)
                 } catch (_: Exception) {
                     cancelPrepareTimeout()
                     isLoading = false

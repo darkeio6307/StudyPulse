@@ -2328,6 +2328,290 @@ internal object NovaChatEngine {
         return false
     }
 
+    internal data class EmojiCategoryDef(
+        val id: String,
+        val title: String,
+        val iconEmoji: String,
+        val emojis: List<Pair<String, String>>
+    )
+
+    internal val DEFAULT_RECENT_EMOJIS: List<String> = listOf(
+        "😂", "❤️", "🔥", "😍", "🥺", "😭", "👍", "😊",
+        "😎", "🙏", "✨", "🥰", "😘", "🤣", "🤔", "🎉"
+    )
+
+    @Volatile private var recentEmojisMem: MutableList<String>? = null
+
+    internal fun getRecentEmojis(ctx: Context, limit: Int = 32): List<String> {
+        val cached = recentEmojisMem
+        if (cached != null) {
+            synchronized(cached) { return cached.take(limit) }
+        }
+        val raw = try { fPrefs(ctx).getString("recent_emojis_v1", "").orEmpty() } catch (_: Throwable) { "" }
+        val loaded = if (raw.isBlank()) DEFAULT_RECENT_EMOJIS.toMutableList()
+            else raw.split("\u001F").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        if (loaded.isEmpty()) loaded.addAll(DEFAULT_RECENT_EMOJIS)
+        recentEmojisMem = loaded
+        synchronized(loaded) { return loaded.take(limit) }
+    }
+
+    internal fun recordRecentEmoji(ctx: Context, emoji: String) {
+        val clean = emoji.trim()
+        if (clean.isEmpty()) return
+        val app = ctx.applicationContext
+        val list = recentEmojisMem ?: getRecentEmojis(app).toMutableList().also { recentEmojisMem = it }
+        val snapshot = synchronized(list) {
+            list.remove(clean)
+            list.add(0, clean)
+            while (list.size > 40) list.removeAt(list.lastIndex)
+            list.toList()
+        }
+        ioExec.execute {
+            try {
+                fPrefs(app).edit().putString("recent_emojis_v1", snapshot.joinToString("\u001F")).apply()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    internal val EMOJI_CATEGORIES: List<EmojiCategoryDef> by lazy {
+        listOf(
+            EmojiCategoryDef("PEOPLE", "Emoji & People", "😀", listOf(
+                "😀" to "grinning happy smile", "😃" to "smiley big smile", "😁" to "beaming grin", "😆" to "laughing squint", "😅" to "sweat smile relief", "🤣" to "rofl laugh floor",
+                "😂" to "joy tears laugh", "🙂" to "slight smile", "🙃" to "upside down", "🫠" to "melting", "😉" to "wink", "😊" to "blush warm smile",
+                "😇" to "angel halo", "🥰" to "love blush hearts", "😍" to "heart eyes love", "🤩" to "star struck excited", "😘" to "kiss heart", "😗" to "kissing",
+                "☺️" to "warm smile", "😚" to "kiss closed eyes", "😙" to "kiss smile", "🥲" to "smile tear", "😋" to "yum delicious", "😛" to "tongue",
+                "😜" to "wink tongue", "🤪" to "zany crazy", "😝" to "squint tongue", "🤑" to "money rich", "🤗" to "hug", "🤭" to "giggle shy",
+                "🫢" to "gasp oops", "🫣" to "peek", "🤫" to "shush quiet", "🤔" to "thinking", "🫡" to "salute", "🤐" to "zipper mouth",
+                "🤨" to "raised eyebrow", "😐" to "neutral", "😑" to "expressionless", "😶" to "no mouth", "🫥" to "dotted", "😶‍🌫️" to "clouds",
+                "😏" to "smirk", "😒" to "unamused", "🙄" to "eye roll", "😬" to "grimace", "😮‍💨" to "exhale sigh", "🤥" to "liar nose",
+                "🫨" to "shaking", "😌" to "relieved", "😔" to "sad pensive", "😪" to "sleepy", "🤤" to "drool", "😴" to "sleep zzz",
+                "😷" to "mask sick", "🤒" to "fever thermometer", "🤕" to "bandage hurt", "🤢" to "nauseated", "🤮" to "vomit", "🤧" to "sneeze",
+                "🥵" to "hot heat", "🥶" to "cold freeze", "🥴" to "woozy dizzy", "😵" to "dizzy", "😵‍💫" to "spiral eyes", "🤯" to "mind blown",
+                "🤠" to "cowboy", "🥳" to "party celebrate", "🥸" to "disguise", "😎" to "cool sunglasses", "🤓" to "nerd glasses", "🧐" to "monocle",
+                "😕" to "confused", "🫤" to "diagonal", "😟" to "worried", "🙁" to "frown", "☹️" to "sad frown", "😮" to "open mouth",
+                "😯" to "hushed", "😲" to "astonished", "😳" to "flushed embarrassed", "🥺" to "pleading cute", "🥹" to "holding tears", "😦" to "frown open",
+                "😧" to "anguished", "😨" to "fearful", "😰" to "anxious sweat", "😥" to "sad relief", "😓" to "sweat downcast", "😞" to "disappointed",
+                "😖" to "confounded", "😣" to "persevering", "😩" to "weary", "😫" to "tired", "🥱" to "yawn", "😤" to "triumph huff",
+                "😡" to "rage angry", "😠" to "angry mad", "🤬" to "cursing swear", "😈" to "devil smile", "👿" to "devil angry", "💀" to "skull dead",
+                "☠️" to "skull crossbones", "💩" to "poop", "🤡" to "clown", "👹" to "ogre", "👺" to "goblin", "👻" to "ghost",
+                "👽" to "alien", "👾" to "alien monster", "🤖" to "robot", "😺" to "cat smile", "😸" to "cat grin", "😹" to "cat joy",
+                "😻" to "cat heart eyes", "😼" to "cat smirk", "😽" to "cat kiss", "🙀" to "cat shock", "😿" to "cat cry", "😾" to "cat angry",
+                "🙈" to "see no evil monkey", "🙉" to "hear no evil monkey", "🙊" to "speak no evil monkey", "💌" to "love letter", "💘" to "heart arrow", "💝" to "ribbon heart",
+                "💖" to "sparkle heart", "💗" to "growing heart", "💓" to "beating heart", "💞" to "revolving hearts", "💕" to "two hearts", "💟" to "heart deco",
+                "❣️" to "exclamation heart", "💔" to "broken heart", "❤️‍🔥" to "heart fire", "❤️‍🩹" to "mending heart", "❤️" to "red heart", "🩷" to "pink heart",
+                "🧡" to "orange heart", "💛" to "yellow heart", "💚" to "green heart", "💙" to "blue heart", "🩵" to "light blue heart", "💜" to "purple heart",
+                "🤎" to "brown heart", "🖤" to "black heart", "🩶" to "grey heart", "🤍" to "white heart", "💋" to "kiss mark", "💯" to "hundred",
+                "💢" to "anger", "💥" to "boom", "💫" to "dizzy star", "💦" to "sweat drops", "💨" to "dash wind", "🕳️" to "hole",
+                "💬" to "speech bubble", "👁️‍🗨️" to "eye speech", "🗨️" to "left speech", "🗯️" to "anger bubble", "💭" to "thought bubble", "💤" to "zzz sleep",
+                "👋" to "wave hello", "🤚" to "raised back", "🖐️" to "hand splayed", "✋" to "raised hand", "🖖" to "vulcan", "🫱" to "rightwards hand",
+                "🫲" to "leftwards hand", "🫳" to "palm down", "🫴" to "palm up", "🫷" to "push left", "🫸" to "push right", "👌" to "ok",
+                "🤌" to "pinched", "🤏" to "pinching", "✌️" to "peace victory", "🤞" to "crossed fingers", "🫰" to "finger heart", "🤟" to "love you",
+                "🤘" to "rock on", "🤙" to "call me shaka", "👈" to "point left", "👉" to "point right", "👆" to "point up", "🖕" to "middle finger",
+                "👇" to "point down", "☝️" to "index up", "🫵" to "point you", "👍" to "thumbs up like", "👎" to "thumbs down dislike", "✊" to "fist raised",
+                "👊" to "fist bump punch", "🤛" to "left fist", "🤜" to "right fist", "👏" to "clap", "🙌" to "raised hands", "🫶" to "heart hands",
+                "👐" to "open hands", "🤲" to "palms up", "🤝" to "handshake", "🙏" to "pray please thanks", "✍️" to "writing", "💅" to "nail polish",
+                "🤳" to "selfie", "💪" to "muscle strong", "🦾" to "mechanical arm", "🦵" to "leg", "🦶" to "foot", "👂" to "ear",
+                "🦻" to "hearing aid", "👃" to "nose", "🧠" to "brain", "🫀" to "heart organ", "🫁" to "lungs", "🦷" to "tooth",
+                "🦴" to "bone", "👀" to "eyes look", "👁️" to "eye", "👅" to "tongue", "👄" to "mouth", "🫦" to "biting lip",
+                "👶" to "baby", "🧒" to "child", "👦" to "boy", "👧" to "girl", "🧑" to "person", "👱" to "blond",
+                "👨" to "man", "🧔" to "beard", "👩" to "woman", "🧓" to "older", "👴" to "old man", "👵" to "old woman",
+                "🙍" to "frowning", "🙎" to "pouting", "🙅" to "no gesture", "🙆" to "ok gesture", "💁" to "tip hand", "🙋" to "raising hand",
+                "🧏" to "deaf", "🙇" to "bowing", "🤦" to "facepalm", "🤷" to "shrug", "👮" to "police", "🕵️" to "detective",
+                "💂" to "guard", "🥷" to "ninja", "👷" to "worker", "🫅" to "royalty", "🤴" to "prince", "👸" to "princess",
+                "👳" to "turban", "🧕" to "headscarf", "🤵" to "tuxedo", "👰" to "bride", "🤰" to "pregnant", "👼" to "angel baby",
+                "🎅" to "santa", "🤶" to "mrs claus", "🦸" to "superhero", "🦹" to "supervillain", "🧙" to "mage wizard", "🧚" to "fairy",
+                "🧛" to "vampire", "🧜" to "merperson", "🧝" to "elf", "🧞" to "genie", "🧟" to "zombie", "💆" to "massage",
+                "💇" to "haircut", "🚶" to "walk", "🧍" to "stand", "🧎" to "kneel", "🏃" to "run", "💃" to "dance woman",
+                "🕺" to "dance man", "👯" to "bunny dance", "🧘" to "yoga meditation", "🫂" to "hug people", "🗣️" to "speaking", "👤" to "silhouette",
+                "👥" to "people", "👣" to "footprints", "👪" to "family", "👫" to "couple", "👬" to "men holding hands", "👭" to "women holding hands",
+                "💏" to "kiss couple", "💑" to "couple heart"
+            )),
+            EmojiCategoryDef("ANIMALS", "Animals & Nature", "🐶", listOf(
+                "🐶" to "dog puppy", "🐱" to "cat kitty", "🐭" to "mouse", "🐹" to "hamster", "🐰" to "rabbit bunny", "🦊" to "fox",
+                "🐻" to "bear", "🐼" to "panda", "🐻‍❄️" to "polar bear", "🐨" to "koala", "🐯" to "tiger", "🦁" to "lion",
+                "🐮" to "cow", "🐷" to "pig", "🐽" to "pig nose", "🐸" to "frog", "🐵" to "monkey face", "🐒" to "monkey",
+                "🐔" to "chicken", "🐧" to "penguin", "🐦" to "bird", "🐦‍⬛" to "black bird", "🐤" to "baby chick", "🐣" to "hatching chick",
+                "🐥" to "front chick", "🦆" to "duck", "🦅" to "eagle", "🦉" to "owl", "🦇" to "bat", "🐺" to "wolf",
+                "🐗" to "boar", "🐴" to "horse", "🦄" to "unicorn", "🫎" to "moose", "🫏" to "donkey", "🐝" to "bee honey",
+                "🪱" to "worm", "🐛" to "caterpillar bug", "🦋" to "butterfly", "🐌" to "snail", "🐞" to "ladybug", "🐜" to "ant",
+                "🪰" to "fly", "🪲" to "beetle", "🪳" to "cockroach", "🦟" to "mosquito", "🦗" to "cricket", "🕷️" to "spider",
+                "🕸️" to "web", "🦂" to "scorpion", "🐢" to "turtle", "🐍" to "snake", "🦎" to "lizard", "🦖" to "trex dinosaur",
+                "🦕" to "sauropod", "🐙" to "octopus", "🦑" to "squid", "🦐" to "shrimp", "🦞" to "lobster", "🦀" to "crab",
+                "🪼" to "jellyfish", "🐡" to "blowfish", "🐠" to "tropical fish", "🐟" to "fish", "🐬" to "dolphin", "🐳" to "whale spout",
+                "🐋" to "whale", "🦈" to "shark", "🐊" to "crocodile", "🐅" to "tiger body", "🐆" to "leopard", "🦓" to "zebra",
+                "🦍" to "gorilla", "🦧" to "orangutan", "🦣" to "mammoth", "🐘" to "elephant", "🦛" to "hippo", "🦏" to "rhino",
+                "🐪" to "camel", "🐫" to "two hump camel", "🦒" to "giraffe", "🦘" to "kangaroo", "🦬" to "bison", "🐃" to "buffalo",
+                "🐂" to "ox", "🐄" to "cow body", "🐎" to "horse run", "🐖" to "pig body", "🐏" to "ram", "🐑" to "sheep",
+                "🦙" to "llama", "🐐" to "goat", "🦌" to "deer", "🐕" to "dog body", "🐩" to "poodle", "🦮" to "guide dog",
+                "🐈" to "cat body", "🐈‍⬛" to "black cat", "🐓" to "rooster", "🦃" to "turkey", "🦤" to "dodo", "🦚" to "peacock",
+                "🦜" to "parrot", "🦢" to "swan", "🦩" to "flamingo", "🕊️" to "dove peace", "🐇" to "rabbit body", "🦝" to "raccoon",
+                "🦨" to "skunk", "🦡" to "badger", "🦫" to "beaver", "🦦" to "otter", "🦥" to "sloth", "🐁" to "mouse body",
+                "🐀" to "rat", "🐿️" to "chipmunk", "🦔" to "hedgehog", "🐾" to "paw prints", "🐉" to "dragon", "🐲" to "dragon face",
+                "🌵" to "cactus", "🎄" to "christmas tree", "🌲" to "evergreen tree", "🌳" to "tree", "🌴" to "palm tree", "🪵" to "wood",
+                "🌱" to "seedling sprout", "🌿" to "herb leaf", "☘️" to "shamrock", "🍀" to "four leaf clover", "🎍" to "bamboo pine", "🪴" to "potted plant",
+                "🎋" to "tanabata", "🍃" to "leaf wind", "🍂" to "fallen leaf", "🍁" to "maple leaf", "🪺" to "nest eggs", "🪹" to "empty nest",
+                "🍄" to "mushroom", "🐚" to "shell", "🪨" to "rock", "🌾" to "rice sheaf", "💐" to "bouquet flowers", "🌷" to "tulip",
+                "🪷" to "lotus", "🌹" to "rose", "🥀" to "wilted rose", "🌺" to "hibiscus", "🌸" to "cherry blossom sakura", "🌼" to "blossom",
+                "🌻" to "sunflower", "🌞" to "sun face", "🌝" to "full moon face", "🌛" to "first quarter moon", "🌜" to "last quarter moon", "🌚" to "new moon face",
+                "🌕" to "full moon", "🌖" to "waning gibbous", "🌗" to "last quarter", "🌘" to "waning crescent", "🌑" to "new moon", "🌒" to "waxing crescent",
+                "🌓" to "first quarter", "🌔" to "waxing gibbous", "🌙" to "crescent moon", "🌎" to "earth americas", "🌍" to "earth europe africa", "🌏" to "earth asia",
+                "🪐" to "ringed planet", "💫" to "shooting star", "⭐" to "star", "🌟" to "glowing star", "✨" to "sparkles", "⚡" to "lightning bolt",
+                "☄️" to "comet", "💥" to "explosion", "🔥" to "fire lit", "🌪️" to "tornado", "🌈" to "rainbow", "☀️" to "sun sunny",
+                "🌤️" to "sun small cloud", "⛅" to "partly cloudy", "🌥️" to "mostly cloudy", "☁️" to "cloud", "🌦️" to "sun rain", "🌧️" to "rain cloud",
+                "⛈️" to "thunder storm", "🌩️" to "lightning cloud", "🌨️" to "snow cloud", "❄️" to "snowflake", "☃️" to "snowman", "⛄" to "snowman no snow",
+                "🌬️" to "wind face", "💧" to "water drop", "💦" to "sweat water", "🌊" to "ocean wave", "☂️" to "umbrella", "☔" to "umbrella rain"
+            )),
+            EmojiCategoryDef("FOOD", "Food & Drink", "🍕", listOf(
+                "🍏" to "green apple", "🍎" to "red apple", "🍐" to "pear", "🍊" to "orange tangerine", "🍋" to "lemon", "🍌" to "banana",
+                "🍉" to "watermelon", "🍇" to "grapes", "🍓" to "strawberry", "🫐" to "blueberry", "🍈" to "melon", "🍒" to "cherry",
+                "🍑" to "peach", "🥭" to "mango", "🍍" to "pineapple", "🥥" to "coconut", "🥝" to "kiwi", "🍅" to "tomato",
+                "🍆" to "eggplant", "🥑" to "avocado", "🥦" to "broccoli", "🥬" to "leafy green", "🥒" to "cucumber", "🌶️" to "chili pepper",
+                "🫑" to "bell pepper", "🌽" to "corn", "🥕" to "carrot", "🫒" to "olive", "🧄" to "garlic", "🧅" to "onion",
+                "🥔" to "potato", "🍠" to "sweet potato", "🫘" to "beans", "🥐" to "croissant", "🥯" to "bagel", "🍞" to "bread",
+                "🥖" to "baguette", "🥨" to "pretzel", "🧀" to "cheese", "🥚" to "egg", "🍳" to "fried egg", "🧈" to "butter",
+                "🥞" to "pancakes", "🧇" to "waffle", "🥓" to "bacon", "🥩" to "steak meat", "🍗" to "chicken leg", "🍖" to "meat bone",
+                "🦴" to "bone", "🌭" to "hotdog", "🍔" to "burger hamburger", "🍟" to "french fries", "🍕" to "pizza", "🫓" to "flatbread",
+                "🥪" to "sandwich", "🥙" to "pita", "🧆" to "falafel", "🌮" to "taco", "🌯" to "burrito", "🫔" to "tamale",
+                "🥗" to "salad", "🥘" to "pan food", "🫕" to "fondue", "🥫" to "canned", "🍝" to "pasta spaghetti", "🍜" to "noodles ramen",
+                "🍲" to "stew pot", "🍛" to "curry rice", "🍣" to "sushi", "🍱" to "bento", "🥟" to "dumpling", "🦪" to "oyster",
+                "🍤" to "shrimp fry", "🍙" to "rice ball", "🍚" to "cooked rice", "🍘" to "cracker", "🍥" to "fish cake", "🥠" to "fortune cookie",
+                "🥮" to "moon cake", "🍢" to "oden", "🍡" to "dango", "🍧" to "shaved ice", "🍨" to "ice cream", "🍦" to "soft serve",
+                "🥧" to "pie", "🧁" to "cupcake", "🍰" to "cake slice", "🎂" to "birthday cake", "🍮" to "pudding", "🍭" to "lollipop",
+                "🍬" to "candy", "🍫" to "chocolate", "🍿" to "popcorn", "🍩" to "donut", "🍪" to "cookie", "🌰" to "chestnut",
+                "🥜" to "peanuts", "🍯" to "honey", "🥛" to "milk", "🍼" to "baby bottle", "🫖" to "teapot", "☕" to "coffee tea hot",
+                "🍵" to "green tea", "🧃" to "juice box", "🥤" to "cup straw", "🧋" to "bubble tea boba", "🍶" to "sake", "🍺" to "beer",
+                "🍻" to "cheers beers", "🥂" to "champagne toast", "🍷" to "wine", "🥃" to "whiskey", "🍸" to "cocktail", "🍹" to "tropical drink",
+                "🧉" to "mate", "🍾" to "champagne bottle", "🧊" to "ice cube", "🥄" to "spoon", "🍴" to "fork knife", "🍽️" to "plate cutlery",
+                "🥣" to "bowl spoon", "🥡" to "takeout", "🥢" to "chopsticks", "🧂" to "salt"
+            )),
+            EmojiCategoryDef("ACTIVITY", "Activity & Sports", "⚽", listOf(
+                "⚽" to "soccer football", "🏀" to "basketball", "🏈" to "american football", "⚾" to "baseball", "🥎" to "softball", "🎾" to "tennis",
+                "🏐" to "volleyball", "🏉" to "rugby", "🥏" to "frisbee", "🎱" to "pool billiards", "🪀" to "yoyo", "🏓" to "ping pong",
+                "🏸" to "badminton", "🏒" to "hockey", "🏑" to "field hockey", "🥍" to "lacrosse", "🏏" to "cricket", "🪃" to "boomerang",
+                "🥅" to "goal net", "⛳" to "golf", "🪁" to "kite", "🛝" to "playground slide", "🏹" to "bow arrow", "🎣" to "fishing",
+                "🤿" to "diving mask", "🥊" to "boxing glove", "🥋" to "martial arts", "🎽" to "running shirt", "🛹" to "skateboard", "🛼" to "roller skate",
+                "🛷" to "sled", "⛸️" to "ice skate", "🥌" to "curling", "🎿" to "skiing", "🏂" to "snowboard", "🪂" to "parachute",
+                "🏋️" to "weightlifting gym", "🤼" to "wrestling", "🤸" to "cartwheel", "⛹️" to "basketball bounce", "🤺" to "fencing", "🤾" to "handball",
+                "🏌️" to "golf swing", "🏇" to "horse racing", "🧘" to "yoga", "🏄" to "surfing", "🏊" to "swimming", "🤽" to "water polo",
+                "🚣" to "rowing", "🧗" to "climbing", "🚵" to "mountain bike", "🚴" to "cycling", "🏆" to "trophy win", "🥇" to "gold medal",
+                "🥈" to "silver medal", "🥉" to "bronze medal", "🏅" to "sports medal", "🎖️" to "military medal", "🏵️" to "rosette", "🎗️" to "ribbon",
+                "🎫" to "ticket", "🎟️" to "admission ticket", "🎪" to "circus", "🤹" to "juggling", "🎭" to "theater drama", "🩰" to "ballet",
+                "🎨" to "art palette", "🎬" to "clapper movie", "🎤" to "mic microphone sing", "🎧" to "headphones music", "🎼" to "music score", "🎹" to "piano keyboard",
+                "🥁" to "drum", "🪘" to "long drum", "🎷" to "saxophone", "🎺" to "trumpet", "🪗" to "accordion", "🎸" to "guitar",
+                "🪕" to "banjo", "🎻" to "violin", "🪈" to "flute", "🎲" to "dice game", "♟️" to "chess pawn", "🎯" to "bullseye dart",
+                "🎳" to "bowling", "🎮" to "video game controller", "🕹️" to "joystick", "🎰" to "slot machine", "🧩" to "puzzle piece"
+            )),
+            EmojiCategoryDef("TRAVEL", "Travel & Places", "🚗", listOf(
+                "🚗" to "car red", "🚕" to "taxi cab", "🚙" to "suv", "🚌" to "bus", "🚎" to "trolley", "🏎️" to "race car",
+                "🚓" to "police car", "🚑" to "ambulance", "🚒" to "fire truck", "🚐" to "van", "🛻" to "pickup truck", "🚚" to "delivery truck",
+                "🚛" to "semi truck", "🚜" to "tractor", "🦯" to "cane", "🦽" to "wheelchair", "🦼" to "motorized wheelchair", "🛴" to "scooter",
+                "🚲" to "bicycle bike", "🛵" to "motor scooter", "🏍️" to "motorcycle", "🛺" to "auto rickshaw", "🚨" to "police light siren", "🚔" to "oncoming police",
+                "🚍" to "oncoming bus", "🚘" to "oncoming car", "🚖" to "oncoming taxi", "🛞" to "wheel", "🚡" to "aerial tramway", "🚠" to "mountain cableway",
+                "🚟" to "suspension railway", "🚃" to "railway car", "🚋" to "tram", "🚞" to "mountain railway", "🚝" to "monorail", "🚄" to "bullet train",
+                "🚅" to "fast train", "🚈" to "light rail", "🚂" to "locomotive", "🚆" to "train", "🚇" to "metro subway", "🚊" to "tram",
+                "🚉" to "station", "✈️" to "airplane plane", "🛫" to "takeoff", "🛬" to "landing", "🛩️" to "small plane", "💺" to "seat",
+                "🛰️" to "satellite", "🚀" to "rocket launch", "🛸" to "ufo alien ship", "🚁" to "helicopter", "🛶" to "canoe", "⛵" to "sailboat",
+                "🚤" to "speedboat", "🛥️" to "motor boat", "🛳️" to "cruise ship", "⛴️" to "ferry", "🚢" to "ship", "⚓" to "anchor",
+                "🛟" to "life ring", "⛽" to "fuel gas pump", "🚧" to "construction", "🚦" to "traffic light", "🚥" to "horizontal light", "🚏" to "bus stop",
+                "🗺️" to "world map", "🗿" to "moai statue", "🗽" to "statue liberty", "🗼" to "tokyo tower", "🏰" to "castle", "🏯" to "japanese castle",
+                "🏟️" to "stadium", "🎡" to "ferris wheel", "🎢" to "roller coaster", "🎠" to "carousel", "⛲" to "fountain", "⛱️" to "beach umbrella",
+                "🏖️" to "beach sand", "🏝️" to "island", "🏜️" to "desert", "🌋" to "volcano", "⛰️" to "mountain", "🏔️" to "snow mountain",
+                "🗻" to "mount fuji", "🏕️" to "camping tent", "⛺" to "tent", "🏠" to "house home", "🏡" to "house garden", "🏘️" to "houses",
+                "🏚️" to "derelict house", "🏗️" to "building construction", "🏭" to "factory", "🏢" to "office building", "🏬" to "department store", "🏣" to "post office",
+                "🏥" to "hospital", "🏦" to "bank", "🏨" to "hotel", "🏪" to "convenience store", "🏫" to "school", "🏩" to "love hotel",
+                "💒" to "wedding chapel", "🏛️" to "classical building", "⛪" to "church", "🕌" to "mosque", "🛕" to "hindu temple", "🕍" to "synagogue",
+                "⛩️" to "shinto shrine", "🕋" to "kaaba", "🌆" to "city dusk", "🌇" to "sunset", "🏙️" to "cityscape", "🌃" to "night stars",
+                "🌌" to "milky way", "🌉" to "bridge night", "🌁" to "foggy"
+            )),
+            EmojiCategoryDef("OBJECTS", "Objects", "💡", listOf(
+                "⌚" to "watch", "📱" to "phone mobile smartphone", "📲" to "phone arrow", "💻" to "laptop computer", "⌨️" to "keyboard", "🖥️" to "desktop computer",
+                "🖨️" to "printer", "🖱️" to "mouse computer", "🖲️" to "trackball", "🕹️" to "joystick", "🗜️" to "clamp", "💽" to "minidisc",
+                "💾" to "floppy disk", "💿" to "cd disc", "📀" to "dvd", "📼" to "vhs", "📷" to "camera", "📸" to "camera flash",
+                "📹" to "video camera", "🎥" to "movie camera", "📽️" to "projector", "🎞️" to "film frames", "📞" to "telephone receiver", "☎️" to "telephone",
+                "📟" to "pager", "📠" to "fax", "📺" to "tv television", "📻" to "radio", "🎙️" to "studio mic", "🎚️" to "level slider",
+                "🎛️" to "control knobs", "🧭" to "compass", "⏱️" to "stopwatch", "⏲️" to "timer clock", "⏰" to "alarm clock", "🕰️" to "mantle clock",
+                "⌛" to "hourglass done", "⏳" to "hourglass sand", "📡" to "satellite antenna", "🔋" to "battery", "🪫" to "low battery", "🔌" to "plug electric",
+                "💡" to "lightbulb idea", "🔦" to "flashlight", "🕯️" to "candle", "🪔" to "diya lamp", "🧯" to "fire extinguisher", "🛢️" to "oil drum",
+                "💸" to "money wings", "💵" to "dollar bill", "💴" to "yen", "💶" to "euro", "💷" to "pound", "🪙" to "coin",
+                "💰" to "money bag", "💳" to "credit card", "💎" to "diamond gem", "⚖️" to "balance scale", "🪜" to "ladder", "🧰" to "toolbox",
+                "🪛" to "screwdriver", "🔧" to "wrench", "🔨" to "hammer", "⚒️" to "hammer pick", "🛠️" to "tools", "⛏️" to "pick",
+                "🪚" to "saw", "🔩" to "nut bolt", "⚙️" to "gear settings", "🪤" to "trap", "🧱" to "brick", "⛓️" to "chains",
+                "🧲" to "magnet", "🔫" to "water gun", "💣" to "bomb", "🧨" to "firecracker", "🪓" to "axe", "🔪" to "knife",
+                "🗡️" to "dagger", "⚔️" to "swords", "🛡️" to "shield", "🚬" to "cigarette", "⚰️" to "coffin", "🪦" to "headstone",
+                "⚱️" to "urn", "🏺" to "amphora", "🔮" to "crystal ball", "📿" to "prayer beads", "🧿" to "nazar amulet", "💈" to "barber",
+                "⚗️" to "alembic", "🔭" to "telescope", "🔬" to "microscope", "🕳️" to "hole", "🩹" to "bandage", "🩺" to "stethoscope",
+                "💊" to "pill medicine", "💉" to "syringe", "🩸" to "blood drop", "🧬" to "dna", "🦠" to "microbe", "🧫" to "petri dish",
+                "🧪" to "test tube", "🌡️" to "thermometer", "🧹" to "broom", "🪠" to "plunger", "🧺" to "basket", "🧻" to "toilet paper",
+                "🚽" to "toilet", "🚰" to "potable water", "🚿" to "shower", "🛁" to "bathtub", "🧼" to "soap", "🫧" to "bubbles",
+                "🪥" to "toothbrush", "🧽" to "sponge", "🪣" to "bucket", "🧴" to "lotion", "🛎️" to "bellhop bell", "🔑" to "key",
+                "🗝️" to "old key", "🚪" to "door", "🪑" to "chair", "🛋️" to "couch sofa", "🛏️" to "bed", "🛌" to "sleeping bed",
+                "🧸" to "teddy bear", "🪆" to "nesting doll", "🖼️" to "framed picture", "🪞" to "mirror", "🪟" to "window", "🛍️" to "shopping bags",
+                "🛒" to "shopping cart", "🎁" to "gift present", "🎈" to "balloon", "🎏" to "carp streamer", "🎀" to "ribbon", "🪄" to "magic wand",
+                "🪅" to "pinata", "🎊" to "confetti ball", "🎉" to "party popper", "🎎" to "dolls", "🏮" to "lantern", "🎐" to "wind chime",
+                "🧧" to "red envelope", "✉️" to "envelope mail", "📩" to "envelope arrow", "📨" to "incoming envelope", "📧" to "email", "📥" to "inbox",
+                "📤" to "outbox", "📦" to "package box", "🏷️" to "label tag", "🪧" to "placard", "📪" to "mailbox", "📫" to "mailbox flag",
+                "📬" to "mailbox open", "📭" to "mailbox closed", "📮" to "postbox", "📯" to "postal horn", "📜" to "scroll", "📃" to "page curl",
+                "📄" to "document page", "📑" to "bookmark tabs", "🧾" to "receipt", "📊" to "bar chart", "📈" to "chart up", "📉" to "chart down",
+                "🗒️" to "notepad", "🗓️" to "calendar spiral", "📆" to "tear calendar", "📅" to "calendar", "🗑️" to "trash bin", "📇" to "card index",
+                "🗃️" to "card box", "🗳️" to "ballot box", "🗄️" to "file cabinet", "📋" to "clipboard", "📁" to "folder", "📂" to "open folder",
+                "🗂️" to "dividers", "🗞️" to "rolled newspaper", "📰" to "newspaper", "📓" to "notebook", "📔" to "decorated notebook", "📒" to "ledger",
+                "📕" to "closed book", "📗" to "green book", "📘" to "blue book", "📙" to "orange book", "📚" to "books study", "📖" to "open book",
+                "🔖" to "bookmark", "🧷" to "safety pin", "🔗" to "link chain", "📎" to "paperclip", "🖇️" to "linked clips", "📐" to "triangular ruler",
+                "📏" to "straight ruler", "🧮" to "abacus", "📌" to "pushpin", "📍" to "round pin", "✂️" to "scissors", "🖊️" to "pen",
+                "🖋️" to "fountain pen", "✒️" to "nib", "🖌️" to "paintbrush", "🖍️" to "crayon", "📝" to "memo note", "✏️" to "pencil",
+                "🔍" to "magnifying left", "🔎" to "magnifying right", "🔏" to "locked pen", "🔐" to "locked key", "🔒" to "lock locked", "🔓" to "unlock open"
+            )),
+            EmojiCategoryDef("SYMBOLS", "Symbols", "❤️", listOf(
+                "❤️" to "red heart", "🩷" to "pink heart", "🧡" to "orange heart", "💛" to "yellow heart", "💚" to "green heart", "💙" to "blue heart",
+                "🩵" to "light blue heart", "💜" to "purple heart", "🖤" to "black heart", "🤍" to "white heart", "🤎" to "brown heart", "💔" to "broken heart",
+                "❣️" to "exclamation heart", "💕" to "two hearts", "💞" to "revolving hearts", "💓" to "beating heart", "💗" to "growing heart", "💖" to "sparkle heart",
+                "💘" to "arrow heart", "💝" to "gift heart", "💟" to "heart box", "☮️" to "peace", "✝️" to "cross", "☪️" to "star crescent",
+                "🕉️" to "om", "☸️" to "wheel dharma", "🪯" to "khanda", "✡️" to "star david", "🔯" to "six star", "🕎" to "menorah",
+                "☯️" to "yin yang", "☦️" to "orthodox cross", "🛐" to "worship", "⛎" to "ophiuchus", "♈" to "aries", "♉" to "taurus",
+                "♊" to "gemini", "♋" to "cancer", "♌" to "leo", "♍" to "virgo", "♎" to "libra", "♏" to "scorpio",
+                "♐" to "sagittarius", "♑" to "capricorn", "♒" to "aquarius", "♓" to "pisces", "🆔" to "id", "⚛️" to "atom science",
+                "🉑" to "accept", "☢️" to "radioactive", "☣️" to "biohazard", "📴" to "mobile off", "📳" to "vibration", "🈶" to "not free",
+                "🈚" to "free", "🈸" to "apply", "🈺" to "open", "🈷️" to "monthly", "✴️" to "eight star", "🆚" to "vs versus",
+                "💮" to "white flower", "🉐" to "bargain", "㊙️" to "secret", "㊗️" to "congrats", "🈴" to "passing", "🈵" to "no vacancy",
+                "🔴" to "red circle", "🟠" to "orange circle", "🟡" to "yellow circle", "🟢" to "green circle", "🔵" to "blue circle", "🟣" to "purple circle",
+                "🟤" to "brown circle", "⚫" to "black circle", "⚪" to "white circle", "🟥" to "red square", "🟧" to "orange square", "🟨" to "yellow square",
+                "🟩" to "green square", "🟦" to "blue square", "🟪" to "purple square", "🟫" to "brown square", "⬛" to "black square", "⬜" to "white square",
+                "◼️" to "black med square", "◻️" to "white med square", "◾" to "black small square", "◽" to "white small square", "▪️" to "black tiny", "▫️" to "white tiny",
+                "🔶" to "large orange diamond", "🔷" to "large blue diamond", "🔸" to "small orange diamond", "🔹" to "small blue diamond", "🔺" to "red triangle up", "🔻" to "red triangle down",
+                "💠" to "diamond dot", "🔘" to "radio button", "🔳" to "white square button", "🔲" to "black square button", "✔️" to "check mark", "☑️" to "check box",
+                "✅" to "green check", "❌" to "cross x", "❎" to "cross mark", "➕" to "plus", "➖" to "minus", "➗" to "divide",
+                "✖️" to "multiply", "🟰" to "equals", "♾️" to "infinity", "💲" to "dollar sign", "💱" to "currency", "™️" to "trademark",
+                "©️" to "copyright", "®️" to "registered", "〰️" to "wavy dash", "➰" to "curly loop", "➿" to "double loop", "🔚" to "end",
+                "🔙" to "back", "🔛" to "on", "🔜" to "soon", "🔝" to "top", "⚠️" to "warning", "🚸" to "children crossing",
+                "⛔" to "no entry", "🚫" to "prohibited", "🚳" to "no bikes", "🚭" to "no smoking", "🚯" to "no litter", "🚱" to "non potable",
+                "🚷" to "no pedestrians", "📵" to "no phones", "🔞" to "18 plus", "⬆️" to "up arrow", "↗️" to "up right", "➡️" to "right arrow",
+                "↘️" to "down right", "⬇️" to "down arrow", "↙️" to "down left", "⬅️" to "left arrow", "↖️" to "up left", "↕️" to "up down",
+                "↔️" to "left right", "↩️" to "return left", "↪️" to "forward right", "⤴️" to "curve up", "⤵️" to "curve down", "🔃" to "clockwise",
+                "🔄" to "refresh reload", "🎵" to "music note", "🎶" to "music notes", "🔇" to "mute", "🔈" to "speaker low", "🔉" to "speaker med",
+                "🔊" to "speaker loud", "📢" to "loudspeaker", "📣" to "megaphone", "🔔" to "bell", "🔕" to "bell muted", "❓" to "question red",
+                "❔" to "question white", "❕" to "exclamation white", "❗" to "exclamation red", "‼️" to "double exclamation", "⁉️" to "exclamation question", "💯" to "hundred",
+                "🔰" to "beginner", "♻️" to "recycle", "⚜️" to "fleur de lis", "🔱" to "trident", "📛" to "name badge", "⭕" to "hollow circle",
+                "✳️" to "eight spoked", "❇️" to "sparkle green", "0️⃣" to "zero", "1️⃣" to "one", "2️⃣" to "two", "3️⃣" to "three",
+                "4️⃣" to "four", "5️⃣" to "five", "6️⃣" to "six", "7️⃣" to "seven", "8️⃣" to "eight", "9️⃣" to "nine",
+                "🔟" to "ten", "#️⃣" to "hash", "*️⃣" to "asterisk", "▶️" to "play", "⏸️" to "pause", "⏯️" to "play pause",
+                "⏹️" to "stop", "⏺️" to "record", "⏭️" to "next track", "⏮️" to "prev track", "⏩" to "fast forward", "⏪" to "rewind",
+                "🔀" to "shuffle", "🔁" to "repeat", "🔂" to "repeat one"
+            )),
+            EmojiCategoryDef("FLAGS", "Flags", "🇮🇳", listOf(
+                "🇮🇳" to "india", "🇺🇸" to "usa united states america", "🇬🇧" to "uk britain england", "🇨🇦" to "canada", "🇦🇺" to "australia", "🇯🇵" to "japan",
+                "🇰🇷" to "south korea", "🇨🇳" to "china", "🇩🇪" to "germany", "🇫🇷" to "france", "🇮🇹" to "italy", "🇪🇸" to "spain",
+                "🇧🇷" to "brazil", "🇷🇺" to "russia", "🇵🇰" to "pakistan", "🇧🇩" to "bangladesh", "🇳🇵" to "nepal", "🇱🇰" to "sri lanka",
+                "🇦🇪" to "uae dubai", "🇸🇦" to "saudi arabia", "🇶🇦" to "qatar", "🇹🇷" to "turkey", "🇮🇩" to "indonesia", "🇲🇾" to "malaysia",
+                "🇸🇬" to "singapore", "🇹🇭" to "thailand", "🇻🇳" to "vietnam", "🇵🇭" to "philippines", "🇲🇽" to "mexico", "🇦🇷" to "argentina",
+                "🇿🇦" to "south africa", "🇪🇬" to "egypt", "🇳🇬" to "nigeria", "🇰🇪" to "kenya", "🇳🇱" to "netherlands", "🇨🇭" to "switzerland",
+                "🇸🇪" to "sweden", "🇳🇴" to "norway", "🇩🇰" to "denmark", "🇫🇮" to "finland", "🇵🇱" to "poland", "🇺🇦" to "ukraine",
+                "🇵🇹" to "portugal", "🇬🇷" to "greece", "🇮🇪" to "ireland", "🇳🇿" to "new zealand", "🇮🇱" to "israel", "🇮🇷" to "iran",
+                "🇮🇶" to "iraq", "🇦🇫" to "afghanistan", "🇧🇹" to "bhutan", "🇲🇻" to "maldives", "🇲🇲" to "myanmar", "🏳️" to "white flag",
+                "🏴" to "black flag", "🏁" to "checkered flag", "🚩" to "triangular flag", "🏳️‍🌈" to "rainbow pride"
+            ))
+        )
+    }
+
     // ================= PER-FRIEND MUTE, CHAT SOUNDS & 4-DIGIT CHAT LOCK HELPERS =================
 
     fun isChatSoundEnabled(ctx: Context): Boolean =
@@ -8274,67 +8558,161 @@ internal object NovaChatEngine {
         } catch (_: Throwable) { false }
     }
 
+    internal val stickerThumbCache = LruCache<String, BitmapDrawable>(180)
+    internal val stickerIsAnimCache = ConcurrentHashMap<String, Boolean>()
+
+    private fun decodeScaledStickerBitmap(file: java.io.File, targetPx: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val bw = bounds.outWidth; val bh = bounds.outHeight
+            var sample = 1
+            if (targetPx > 0 && bw > 0 && bh > 0) {
+                val maxSide = maxOf(bw, bh)
+                while (maxSide / sample > targetPx * 2) sample *= 2
+            }
+            val raw = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: return null
+            if (targetPx > 0 && maxOf(raw.width, raw.height) > targetPx) {
+                val sc = targetPx.toFloat() / maxOf(raw.width, raw.height).toFloat()
+                val nw = (raw.width * sc).toInt().coerceAtLeast(24)
+                val nh = (raw.height * sc).toInt().coerceAtLeast(24)
+                val scaled = Bitmap.createScaledBitmap(raw, nw, nh, true)
+                if (scaled !== raw) try { raw.recycle() } catch (_: Throwable) {}
+                scaled
+            } else raw
+        } catch (_: Throwable) { null }
+    }
+
+    internal fun prewarmStickerThumbsAsync(ctx: Context, thumbPx: Int = 144) {
+        val app = ctx.applicationContext
+        ioExec.execute {
+            try {
+                val files = LinkedHashSet<java.io.File>()
+                for (it in getFavoriteStickerItems(app)) {
+                    val f = java.io.File(it.filePath)
+                    if (f.exists() && f.length() > 100L) files.add(f)
+                }
+                for (it in getRecentStickerItems(app, 24)) {
+                    val f = java.io.File(it.filePath)
+                    if (f.exists() && f.length() > 100L) files.add(f)
+                }
+                for (p in getAllStickerPacks(app)) {
+                    for (it in p.items) {
+                        val f = java.io.File(it.filePath)
+                        if (f.exists() && f.length() > 100L) files.add(f)
+                        if (files.size >= 120) break
+                    }
+                    if (files.size >= 120) break
+                }
+                for (f in files) {
+                    val ck = "${f.absolutePath}_$thumbPx"
+                    if (stickerThumbCache.get(ck) == null) {
+                        decodeScaledStickerBitmap(f, thumbPx)?.let { bmp ->
+                            stickerThumbCache.put(ck, BitmapDrawable(app.resources, bmp))
+                        }
+                    }
+                    if (!stickerIsAnimCache.containsKey(f.absolutePath)) {
+                        val isAnim = f.name.endsWith(".gif", true) || (f.name.endsWith(".webp", true) && isAnimatedWebpFile(f))
+                        stickerIsAnimCache[f.absolutePath] = isAnim
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
     internal fun loadStickerIntoImageView(ctx: Context, src: Any, iv: ImageView, thumbPx: Int = 0) {
+        val effPx = if (thumbPx > 0) thumbPx else 288
         val tagKey = "stk_${src.hashCode()}_$thumbPx"
         iv.tag = tagKey
-        if (src is java.io.File && src.exists() && src.length() > 32L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            (src.name.endsWith(".webp", true) || src.name.endsWith(".gif", true))
-        ) {
-            ioExec.execute {
-                try {
-                    val decSrc = android.graphics.ImageDecoder.createSource(src)
-                    val dr = android.graphics.ImageDecoder.decodeDrawable(decSrc) { decoder, info, _ ->
-                        if (thumbPx > 0) {
-                            val w = info.size.width.coerceAtLeast(1)
-                            val h = info.size.height.coerceAtLeast(1)
-                            val maxSide = maxOf(w, h)
-                            if (maxSide > thumbPx) {
-                                val sc = thumbPx.toFloat() / maxSide.toFloat()
-                                decoder.setTargetSize((w * sc).toInt().coerceAtLeast(32), (h * sc).toInt().coerceAtLeast(32))
-                            }
-                        }
+        if (src is java.io.File && src.exists() && src.length() > 32L) {
+            val cacheKey = "${src.absolutePath}_$effPx"
+            val cachedThumb = stickerThumbCache.get(cacheKey)
+                ?: if (thumbPx == 0) stickerThumbCache.get("${src.absolutePath}_144") else null
+            if (cachedThumb != null) {
+                iv.setImageDrawable(cachedThumb)
+            }
+            val knownAnim = stickerIsAnimCache[src.absolutePath]
+            if (cachedThumb != null && knownAnim == false) {
+                return
+            }
+            val needAnimDecode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                (src.name.endsWith(".webp", true) || src.name.endsWith(".gif", true)) &&
+                (knownAnim != false)
+            if (needAnimDecode) {
+                ioExec.execute {
+                    val isAnim = knownAnim ?: (src.name.endsWith(".gif", true) || isAnimatedWebpFile(src)).also {
+                        stickerIsAnimCache[src.absolutePath] = it
                     }
-                    mainHandler.post {
-                        if (iv.tag == tagKey) {
-                            iv.setImageDrawable(dr)
-                            if (dr is android.graphics.drawable.AnimatedImageDrawable) {
-                                dr.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
-                                dr.start()
-                                iv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                                    override fun onViewAttachedToWindow(v: View) {
-                                        if (iv.drawable === dr) {
-                                            try { dr.start() } catch (_: Throwable) {}
-                                        } else {
-                                            v.removeOnAttachStateChangeListener(this)
-                                        }
+                    if (isAnim) {
+                        try {
+                            val decSrc = android.graphics.ImageDecoder.createSource(src)
+                            val dr = android.graphics.ImageDecoder.decodeDrawable(decSrc) { decoder, info, _ ->
+                                if (thumbPx > 0) {
+                                    val w = info.size.width.coerceAtLeast(1)
+                                    val h = info.size.height.coerceAtLeast(1)
+                                    val maxSide = maxOf(w, h)
+                                    if (maxSide > thumbPx) {
+                                        val sc = thumbPx.toFloat() / maxSide.toFloat()
+                                        decoder.setTargetSize((w * sc).toInt().coerceAtLeast(32), (h * sc).toInt().coerceAtLeast(32))
                                     }
-                                    override fun onViewDetachedFromWindow(v: View) {
-                                        if (iv.drawable === dr) {
-                                            try { dr.stop() } catch (_: Throwable) {}
-                                        } else {
-                                            v.removeOnAttachStateChangeListener(this)
-                                        }
-                                    }
-                                })
+                                }
                             }
-                        }
+                            if (cachedThumb == null) {
+                                decodeScaledStickerBitmap(src, effPx)?.let { bmp ->
+                                    stickerThumbCache.put(cacheKey, BitmapDrawable(ctx.resources, bmp))
+                                }
+                            }
+                            mainHandler.post {
+                                if (iv.tag == tagKey) {
+                                    iv.setImageDrawable(dr)
+                                    if (dr is android.graphics.drawable.AnimatedImageDrawable) {
+                                        dr.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                                        dr.start()
+                                        iv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                                            override fun onViewAttachedToWindow(v: View) {
+                                                if (iv.drawable === dr) {
+                                                    try { dr.start() } catch (_: Throwable) {}
+                                                } else {
+                                                    v.removeOnAttachStateChangeListener(this)
+                                                }
+                                            }
+                                            override fun onViewDetachedFromWindow(v: View) {
+                                                if (iv.drawable === dr) {
+                                                    try { dr.stop() } catch (_: Throwable) {}
+                                                } else {
+                                                    v.removeOnAttachStateChangeListener(this)
+                                                }
+                                            }
+                                        })
+                                    }
+                                }
+                            }
+                            return@execute
+                        } catch (_: Throwable) {}
                     }
-                    return@execute
-                } catch (_: Throwable) {}
-                val bmpFallback = try { BitmapFactory.decodeFile(src.absolutePath) } catch (_: Throwable) { null }
-                mainHandler.post {
-                    if (iv.tag == tagKey) {
-                        if (bmpFallback != null) {
-                            iv.setImageBitmap(bmpFallback)
-                        } else {
-                            try {
-                                val req = Glide.with(ctx).load(src).diskCacheStrategy(DiskCacheStrategy.ALL)
-                                if (thumbPx > 0) req.override(thumbPx, thumbPx).fitCenter().into(iv)
-                                else req.fitCenter().into(iv)
-                            } catch (_: Throwable) {}
+                    if (cachedThumb == null) {
+                        val bmp = decodeScaledStickerBitmap(src, effPx)
+                        if (bmp != null) {
+                            val bd = BitmapDrawable(ctx.resources, bmp)
+                            stickerThumbCache.put(cacheKey, bd)
+                            mainHandler.post { if (iv.tag == tagKey) iv.setImageDrawable(bd) }
+                            return@execute
                         }
                     }
                 }
+                return
+            }
+            if (cachedThumb == null) {
+                ioExec.execute {
+                    val bmp = decodeScaledStickerBitmap(src, effPx)
+                    if (bmp != null) {
+                        val bd = BitmapDrawable(ctx.resources, bmp)
+                        stickerThumbCache.put(cacheKey, bd)
+                        mainHandler.post { if (iv.tag == tagKey) iv.setImageDrawable(bd) }
+                    }
+                }
+                return
             }
             return
         }
@@ -8342,16 +8720,7 @@ internal object NovaChatEngine {
             val req = Glide.with(ctx).load(src).diskCacheStrategy(DiskCacheStrategy.ALL)
             if (thumbPx > 0) req.override(thumbPx, thumbPx).fitCenter().into(iv)
             else req.fitCenter().into(iv)
-        } catch (_: Throwable) {
-            if (src is java.io.File && src.exists()) {
-                ioExec.execute {
-                    val bmp = try { BitmapFactory.decodeFile(src.absolutePath) } catch (_: Throwable) { null }
-                    if (bmp != null) {
-                        mainHandler.post { if (iv.tag == tagKey) iv.setImageBitmap(bmp) }
-                    }
-                }
-            }
-        }
+        } catch (_: Throwable) {}
     }
     private val STICKER_EMOJI_QUICK_PICKS = listOf("😂", "❤️", "🔥", "😍", "🥺", "👍", "😭", "😎", "✨", "🎉", "🙏", "💀", "😡", "🤔", "🥳", "🤗")
 
@@ -9134,7 +9503,11 @@ internal object NovaChatEngine {
         replyToId: String = "",
         replyToSender: String = "",
         replyToPreview: String = "",
-        replyIsQuote: Boolean = false
+        replyIsQuote: Boolean = false,
+        knownHash: String = "",
+        knownCloudUrl: String = "",
+        skipOpenChatNotify: Boolean = false,
+        onInstantMsgCreated: ((DirectChatMessage) -> Unit)? = null
     ) {
         if (!stickerFile.exists() || stickerFile.length() <= 100L) return
         val app = activity.applicationContext
@@ -9146,15 +9519,13 @@ internal object NovaChatEngine {
         val isGif = stickerFile.name.endsWith(".gif", true)
         val ext = if (isGif) "gif" else if (stickerFile.name.endsWith(".png", true)) "png" else "webp"
         val mime = if (isGif) "image/gif" else if (ext == "png") "image/png" else "image/webp"
+        val fastHash = knownHash.trim().lowercase(Locale.ENGLISH)
+        val fastUrl = knownCloudUrl.trim().takeIf { it.startsWith("http") }
+            ?: if (fastHash.length >= 8) getCachedStickerCloudUrl(app, fastHash) else ""
+        val fSize = stickerFile.length().coerceAtLeast(0L)
+        val fastWireName = if (fastHash.length >= 8) "stkh_${fastHash}.$ext" else stickerFile.name
 
-        val (cachedFile, hash) = cacheStickerFileByHash(app, stickerFile)
-        recordRecentStickerUsed(app, hash)
-        val wireFileName = "stkh_${hash}.$ext"
-        val fSize = cachedFile.length().coerceAtLeast(0L)
-        val cachedUrl = getCachedStickerCloudUrl(app, hash)
-
-        // 0ms INSTANT SEND if this sticker was already uploaded once before — ZERO loading ring, ZERO re-upload!
-        if (cachedUrl.startsWith("http")) {
+        if (fastUrl.startsWith("http")) {
             val instantMsg = DirectChatMessage(
                 id = msgId,
                 senderUid = myUid,
@@ -9166,54 +9537,64 @@ internal object NovaChatEngine {
                 replyToPreview = replyToPreview,
                 replyIsQuote = replyIsQuote,
                 mediaType = "STICKER",
-                mediaUrl = cachedUrl,
-                mediaLocalPath = cachedFile.absolutePath,
-                mediaFileName = wireFileName,
+                mediaUrl = fastUrl,
+                mediaLocalPath = stickerFile.absolutePath,
+                mediaFileName = fastWireName,
                 mediaSizeBytes = fSize,
                 mediaMime = mime,
                 mediaResourceType = "image"
             )
             appendLocalMessageFast(app, fKey, instantMsg)
-            notifyChatUpdated(fKey)
-            val payload = hashMapOf<String, Any>(
-                "type" to "MSG",
-                "msgId" to msgId,
-                "fromUid" to myUid,
-                "fromName" to myName,
-                "text" to "",
-                "tsMs" to now,
-                "replyToId" to replyToId,
-                "replyToSender" to replyToSender,
-                "replyToPreview" to replyToPreview,
-                "replyIsQuote" to replyIsQuote,
-                "mediaType" to "STICKER",
-                "mediaUrl" to cachedUrl,
-                "mediaFileName" to wireFileName,
-                "mediaSizeBytes" to fSize,
-                "mediaMime" to mime,
-                "mediaPublicId" to "",
-                "mediaResourceType" to "image"
-            )
-            triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER", mediaUrl = cachedUrl, mediaFileName = wireFileName)
+            if (onInstantMsgCreated != null) onInstantMsgCreated(instantMsg)
+            if (!skipOpenChatNotify) {
+                notifyChatUpdated(fKey)
+            } else {
+                friendZonePendingRefresh = true
+            }
             ioExec.execute {
-                try { touchMyPresenceNow(app) } catch (_: Throwable) {}
-                pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
-                    if (ok) {
-                        val key = scopedChatKey(app, fKey)
-                        val mem = localChatsMem[key]
-                        if (mem != null) {
-                            val idx = mem.indexOfLast { it.id == msgId }
-                            if (idx >= 0 && !mem[idx].sentToCloud) {
-                                val patched = mem[idx].copy(sentToCloud = true)
-                                mem[idx] = patched
-                                scheduleChatFileWrite(app, key)
-                                dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
+                try {
+                    val (_, realHash) = cacheStickerFileByHash(app, stickerFile, fastHash)
+                    recordRecentStickerUsed(app, realHash)
+                    val wireName = "stkh_${realHash}.$ext"
+                    touchMyPresenceNow(app)
+                    val payload = hashMapOf<String, Any>(
+                        "type" to "MSG",
+                        "msgId" to msgId,
+                        "fromUid" to myUid,
+                        "fromName" to myName,
+                        "text" to "",
+                        "tsMs" to now,
+                        "replyToId" to replyToId,
+                        "replyToSender" to replyToSender,
+                        "replyToPreview" to replyToPreview,
+                        "replyIsQuote" to replyIsQuote,
+                        "mediaType" to "STICKER",
+                        "mediaUrl" to fastUrl,
+                        "mediaFileName" to wireName,
+                        "mediaSizeBytes" to fSize,
+                        "mediaMime" to mime,
+                        "mediaPublicId" to "",
+                        "mediaResourceType" to "image"
+                    )
+                    triggerVercelChatPushAsync(app, friend, msgId, "Sent a sticker", null, now, isAiReply = false, mediaType = "STICKER", mediaUrl = fastUrl, mediaFileName = wireName)
+                    pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                        if (ok) {
+                            val key = scopedChatKey(app, fKey)
+                            val mem = localChatsMem[key]
+                            if (mem != null) {
+                                val idx = mem.indexOfLast { it.id == msgId }
+                                if (idx >= 0 && !mem[idx].sentToCloud) {
+                                    val patched = mem[idx].copy(sentToCloud = true)
+                                    mem[idx] = patched
+                                    scheduleChatFileWrite(app, key)
+                                    dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
+                                }
                             }
+                        } else {
+                            mainHandler.post { Toast.makeText(app, "Sticker send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
                         }
-                    } else {
-                        mainHandler.post { Toast.makeText(app, "Sticker send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show() }
                     }
-                }
+                } catch (_: Throwable) {}
             }
             return
         }
@@ -9229,8 +9610,8 @@ internal object NovaChatEngine {
             replyToPreview = replyToPreview,
             replyIsQuote = replyIsQuote,
             mediaType = "STICKER",
-            mediaLocalPath = cachedFile.absolutePath,
-            mediaFileName = wireFileName,
+            mediaLocalPath = stickerFile.absolutePath,
+            mediaFileName = fastWireName,
             mediaSizeBytes = fSize,
             mediaMime = mime,
             mediaResourceType = "image"
@@ -9239,16 +9620,34 @@ internal object NovaChatEngine {
         mediaTransferLabel[msgId] = "Sticker"
         mediaTransferErrors.remove(msgId)
         appendLocalMessageFast(app, fKey, placeholder)
-        notifyChatUpdated(fKey)
+        if (onInstantMsgCreated != null) onInstantMsgCreated(placeholder)
+        if (!skipOpenChatNotify) {
+            notifyChatUpdated(fKey)
+        } else {
+            friendZonePendingRefresh = true
+        }
 
         mediaUploadExec.execute {
             try {
-                ioExec.execute { try { touchMyPresenceNow(app) } catch (_: Throwable) {} }
-                val uploaded = uploadFileToCloudinaryStreaming(cachedFile, "image", mime) { pct ->
-                    dispatchMediaProgressInPlace(msgId, pct, "Sticker")
-                } ?: throw RuntimeException("Sticker upload failed")
-                val (secureUrl, _, finalResType) = uploaded
-                saveCachedStickerCloudUrl(app, hash, secureUrl)
+                val (cachedFile, hash) = cacheStickerFileByHash(app, stickerFile, fastHash)
+                recordRecentStickerUsed(app, hash)
+                val wireFileName = "stkh_${hash}.$ext"
+                val actualSize = cachedFile.length().coerceAtLeast(0L)
+                val lateCachedUrl = getCachedStickerCloudUrl(app, hash)
+                val secureUrl: String
+                val finalResType: String
+                if (lateCachedUrl.startsWith("http")) {
+                    secureUrl = lateCachedUrl
+                    finalResType = "image"
+                } else {
+                    ioExec.execute { try { touchMyPresenceNow(app) } catch (_: Throwable) {} }
+                    val uploaded = uploadFileToCloudinaryStreaming(cachedFile, "image", mime) { pct ->
+                        dispatchMediaProgressInPlace(msgId, pct, "Sticker")
+                    } ?: throw RuntimeException("Sticker upload failed")
+                    secureUrl = uploaded.first
+                    finalResType = uploaded.third
+                    saveCachedStickerCloudUrl(app, hash, secureUrl)
+                }
                 mediaTransferProgress.remove(msgId)
                 mediaTransferLabel.remove(msgId)
 
@@ -9257,6 +9656,9 @@ internal object NovaChatEngine {
                 if (dIdx >= 0) {
                     curDone[dIdx] = curDone[dIdx].copy(
                         mediaUrl = secureUrl,
+                        mediaLocalPath = cachedFile.absolutePath,
+                        mediaFileName = wireFileName,
+                        mediaSizeBytes = actualSize,
                         mediaPublicId = "",
                         mediaResourceType = finalResType,
                         sentToCloud = true
@@ -9278,7 +9680,7 @@ internal object NovaChatEngine {
                     "mediaType" to "STICKER",
                     "mediaUrl" to secureUrl,
                     "mediaFileName" to wireFileName,
-                    "mediaSizeBytes" to fSize,
+                    "mediaSizeBytes" to actualSize,
                     "mediaMime" to mime,
                     "mediaPublicId" to "",
                     "mediaResourceType" to finalResType

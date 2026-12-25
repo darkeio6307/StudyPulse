@@ -117,6 +117,7 @@ class MainActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var uiInitialized = false
+    private var isLaunchSplashShowing = false
     private var powerReceiverRegistered = false
     private val livePowerStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -797,7 +798,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun maybeShowStartupPopupNews() {
-        if (!uiInitialized || isFinishing || isDestroyed) return
+        if (!uiInitialized || isFinishing || isDestroyed || isLaunchSplashShowing) return
         if (!prefs.termsAccepted || !NovaCloudHub.isSignedIn()) return
         NovaCloudHub.showStartupPopupNewsIfAvailable(this) { url -> openNewsAdLink(url) }
     }
@@ -1486,6 +1487,24 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        // 3.4s Animated NovaPulse Launch Splash + Full Engine Warm-up (Wallpapers, 400 Stickers, iOS Emojis, TLS)
+        // Automatically skipped if launched directly from a stacked chat notification so chat opens in 0ms!
+        if (intent?.getStringExtra("open_chat_friend_uid").isNullOrBlank()) {
+            safeRun("launchSplash") {
+                unlockHighRefreshRate()
+                isLaunchSplashShowing = true
+                NovaChatEngine.showNovaPulseLaunchSplash(this, minDurationMs = 3400L) {
+                    isLaunchSplashShowing = false
+                    if (uiInitialized && !isFinishing && !isDestroyed) {
+                        NovaPremiumSystem.checkAndShowPendingGiftCard(this)
+                        if (!isOnlyMusicModeEnabled()) {
+                            maybeShowStartupPopupNews()
+                        }
+                    }
+                }
+            }
+        }
+
         prefs = PrefsManager(this)
         weatherManager = WeatherManager(this)
         pendingExamMillis = prefs.boardExamDateMillis
@@ -1608,7 +1627,7 @@ class MainActivity : AppCompatActivity() {
                 NovaPremiumSystem.startPaymentWatchers(this)
                 NovaPremiumSystem.syncFromCloud(this) {
                     if (uiInitialized && !isFinishing && !isDestroyed) {
-                        NovaPremiumSystem.checkAndShowPendingGiftCard(this)
+                        if (!isLaunchSplashShowing) NovaPremiumSystem.checkAndShowPendingGiftCard(this)
                         if (!isOnlyMusicModeEnabled()) {
                             syncCloudAuthUiState()
                             if (widgetGalleryBuilt) {
@@ -1666,7 +1685,7 @@ class MainActivity : AppCompatActivity() {
             NovaPremiumSystem.bindActiveActivity(this)
             NovaPremiumSystem.startPaymentWatchers(this)
             NovaPremiumSystem.syncFromCloud(this)
-            NovaPremiumSystem.checkAndShowPendingGiftCard(this)
+            if (!isLaunchSplashShowing) NovaPremiumSystem.checkAndShowPendingGiftCard(this)
             if (NovaPremiumSystem.isAdminUser()) {
                 NovaPremiumSystem.refreshPaymentsNow(this)
             }

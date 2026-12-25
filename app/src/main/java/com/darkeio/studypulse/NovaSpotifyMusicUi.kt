@@ -8183,7 +8183,8 @@ class NovaSpotifyMusicUi(
                 }
                 val btnDel = makeQueueIconBtn("trash", Color.parseColor("#F87171")) {
                     NovaMotionEngine.snapDelete(activity, row, Color.parseColor("#F87171")) {
-                        NovaSpotifyTasteEngine.removeFromManualQueue(idx)
+                        NovaSpotifyTasteEngine.removeFromManualQueueById(t.id)
+                        renderEditableQueueSheetList()
                         NovaMotionEngine.showGlassToast(
                             activity = activity,
                             message = "Removed from Queue",
@@ -8192,6 +8193,7 @@ class NovaSpotifyMusicUi(
                             undoLabel = "Undo"
                         ) {
                             NovaSpotifyTasteEngine.playNextInQueue(t)
+                            renderEditableQueueSheetList()
                         }
                     }
                 }
@@ -8231,11 +8233,25 @@ class NovaSpotifyMusicUi(
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
                     setOnClickListener {
                         NovaSpotifyTasteEngine.addToQueue(t)
+                        renderEditableQueueSheetList()
                         Toast.makeText(activity, "Moved to your Priority Queue!", Toast.LENGTH_SHORT).show()
                     }
                 }
-                val btnSkipSmart = makeQueueIconBtn("trash", SP_SUB) {
-                    NovaSpotifyTasteEngine.removeFromSmartPool(t.id)
+                val btnSkipSmart = makeQueueIconBtn("trash", Color.parseColor("#F87171")) {
+                    NovaMotionEngine.snapDelete(activity, row, Color.parseColor("#F87171")) {
+                        NovaSpotifyTasteEngine.removeFromSmartUpNext(t.id)
+                        renderEditableQueueSheetList()
+                        NovaMotionEngine.showGlassToast(
+                            activity = activity,
+                            message = "Removed from Up Next",
+                            accentColor = SP_GREEN,
+                            bottomClearanceDp = 36,
+                            undoLabel = "Undo"
+                        ) {
+                            NovaSpotifyTasteEngine.restoreToSmartUpNext(t)
+                            renderEditableQueueSheetList()
+                        }
+                    }
                 }
                 row.addView(iv); row.addView(col); row.addView(btnPromote); row.addView(btnSkipSmart)
                 container.addView(row)

@@ -591,6 +591,12 @@ object NovaMusicEngine {
                 if (mp == null || cur == null) return
                 val actualPlaying = isMediaPlayerActuallyPlaying()
 
+                if (isPeeking) {
+                    if (player != null && currentTrack != null && watchedToken == playbackToken.get()) {
+                        mainHandler.postDelayed(this, 600L)
+                    }
+                    return
+                }
                 if (actualPlaying) {
                     val pos = try { mp.currentPosition } catch (_: Exception) { -1 }
                     val dur = try { mp.duration } catch (_: Exception) { -1 }
@@ -6704,6 +6710,7 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
                 return@execute
             }
             try {
+                requestAudioFocus(appCtx)
                 val pmp = MediaPlayer()
                 pmp.setAudioAttributes(
                     AudioAttributes.Builder()

@@ -1274,6 +1274,19 @@ object NovaMusicEngine {
         playTrackInternal(context.applicationContext, targetTrack, token)
     }
 
+    /**
+     * Removes a track from the upcoming portion of the active playback queue (strictly after currentIndex).
+     */
+    fun removeFromUpcomingQueue(trackId: String) {
+        synchronized(queueLock) {
+            if (queue.isEmpty() || currentIndex < -1 || currentIndex >= queue.lastIndex) return
+            val upcomingStart = (currentIndex + 1).coerceAtLeast(0)
+            if (upcomingStart < queue.size) {
+                queue.subList(upcomingStart, queue.size).removeAll { it.id == trackId }
+            }
+        }
+    }
+
     // ================= SLEEP TIMER (15 / 30 / 45 / 60 MIN) =================
 
     fun setSleepTimerMinutes(context: Context, minutes: Int) {

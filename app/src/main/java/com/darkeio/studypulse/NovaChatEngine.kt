@@ -13137,11 +13137,12 @@ internal object NovaChatEngine {
     private val swSafeImgDst = RectF()
 
     private fun isAncestorOrSelf(candidate: View, target: View): Boolean {
-        var cur: android.view.ViewParent? = target.parent
         if (candidate === target) return true
-        while (cur is View) {
-            if (cur === candidate) return true
-            cur = cur.parent
+        var cur: android.view.ViewParent? = target.parent
+        while (cur != null) {
+            val v: View = cur as? View ?: return false
+            if (v === candidate) return true
+            cur = v.parent
         }
         return false
     }

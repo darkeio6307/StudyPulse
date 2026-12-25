@@ -177,8 +177,330 @@ class NovaSpotifyMusicUi(
     private lateinit var btnLibBack: View
     private lateinit var friendBadgeDot: View
     private var friendZoneOverlay: FrameLayout? = null
+    private var friendZoneInnerOverlay: FrameLayout? = null
     private var refreshFriendZoneFn: (() -> Unit)? = null
     private var hostParentFrame: FrameLayout? = null
+    private val musicFrostedDrawables = ArrayList<NovaChatEngine.LiveFrostedGlassDrawable>()
+    private var bottomBarFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
+    private var miniBarFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
+    private var homeHeaderFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
+    private var searchHeaderFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
+    private var libHeaderFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
+
+    private fun activeMusicBackdropViews(): List<View> {
+        val active: View? = when (subPage) {
+            0 -> if (::pageHomeScroll.isInitialized) pageHomeScroll else null
+            1 -> if (::pageSearchScroll.isInitialized) pageSearchScroll else null
+            2 -> if (::pageLibraryScroll.isInitialized) pageLibraryScroll else null
+            3 -> if (::pageOwnerDetail.isInitialized) pageOwnerDetail else null
+            4 -> if (::pageProfileTaste.isInitialized) pageProfileTaste else null
+            5 -> if (::pageAlbumDetail.isInitialized) pageAlbumDetail else null
+            else -> null
+        }
+        return listOfNotNull(active)
+    }
+
+    private fun refreshMusicFrostedBlur(force: Boolean = false) {
+        if (!::rootOverlay.isInitialized || rootOverlay.visibility != View.VISIBLE) return
+        when (subPage) {
+            0 -> homeHeaderFrostedGlass?.scheduleRefresh(force)
+            1 -> searchHeaderFrostedGlass?.scheduleRefresh(force)
+            2 -> libHeaderFrostedGlass?.scheduleRefresh(force)
+        }
+        bottomBarFrostedGlass?.scheduleRefresh(force)
+        if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) {
+            miniBarFrostedGlass?.scheduleRefresh(force)
+        }
+    }
+
+    private fun attachScrollBlurHook(sv: ScrollView) {
+        sv.setOnScrollChangeListener { _, _, _, _, _ ->
+            refreshMusicFrostedBlur(false)
+        }
+    }
+
+    private fun attachUniversalSwipeToQueue(row: View, track: NovaTrack) {
+        NovaMotionEngine.attachSwipeToQueue(row) {
+            val pos = NovaSpotifyTasteEngine.addToQueue(track)
+            NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+            NovaMotionEngine.showGlassToast(
+                activity = activity,
+                message = "Queued #$pos • ${track.title}",
+                accentColor = SP_GREEN,
+                bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
+                undoLabel = "View",
+                onUndo = { showEditableQueueSheet() }
+            )
+        }
+    }
+
+    private fun buildHoldToPeekPillOverlay() {
+        peekPillHost = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        peekPillCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#F5141926"), Color.parseColor("#FA0B0E17"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#881ED760"))
+            }
+            elevation = dp(18).toFloat()
+            setPadding(dp(11), dp(9), dp(12), dp(8))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            ).apply {
+                marginStart = dp(16)
+                marginEnd = dp(16)
+                topMargin = resolveTopInsetPx() + dp(66)
+            }
+        }
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        ivPeekArt = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(11) }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        clipRounded(ivPeekArt, 9)
+
+        val txtCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        val tagRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tagRow.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(5) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_GREEN) }
+        })
+        tagRow.addView(TextView(activity).apply {
+            text = "HOLD-TO-PEEK"
+            setTextColor(SP_GREEN)
+            textSize = 9.2f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+        })
+        tvPeekTitle = TextView(activity).apply {
+            text = ""
+            setTextColor(Color.WHITE)
+            textSize = 13.6f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(1), 0, 0)
+        }
+        tvPeekStatus = TextView(activity).apply {
+            text = "Loading hook..."
+            setTextColor(SP_SUB)
+            textSize = 10.6f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        txtCol.addView(tagRow)
+        txtCol.addView(tvPeekTitle)
+        txtCol.addView(tvPeekStatus)
+
+        peekEqBars = NovaMotionEngine.LiveEqBarsView(activity, SP_GREEN).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(16))
+            isPlayingLive = false
+        }
+        topRow.addView(ivPeekArt)
+        topRow.addView(txtCol)
+        topRow.addView(peekEqBars)
+        peekPillCard.addView(topRow)
+
+        val progTrack = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)).apply {
+                topMargin = dp(8)
+            }
+            background = GradientDrawable().apply {
+                cornerRadius = dp(2).toFloat()
+                setColor(Color.parseColor("#26FFFFFF"))
+            }
+        }
+        peekProgFill = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(SP_GREEN, Color.parseColor("#38BDF8"))
+            ).apply { cornerRadius = dp(2).toFloat() }
+            pivotX = 0f
+            scaleX = 0.02f
+        }
+        progTrack.addView(peekProgFill)
+        peekPillCard.addView(progTrack)
+        peekPillHost.addView(peekPillCard)
+    }
+
+    private fun showPeekPill(track: NovaTrack) {
+        if (!::peekPillHost.isInitialized) return
+        (peekPillCard.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.topMargin = resolveTopInsetPx() + dp(66)
+            peekPillCard.layoutParams = lp
+        }
+        loadTrackThumb(ivPeekArt, track, 96, cornerDp = 9)
+        tvPeekTitle.text = track.title
+        tvPeekStatus.text = "${track.artist} • Loading 15s hook..."
+        peekEqBars.isPlayingLive = true
+        peekProgFill.pivotX = 0f
+        peekProgFill.scaleX = 0.02f
+        peekPillHost.bringToFront()
+        peekPillHost.visibility = View.VISIBLE
+        peekPillCard.animate().cancel()
+        peekPillCard.alpha = 0f
+        peekPillCard.scaleX = 0.90f
+        peekPillCard.scaleY = 0.90f
+        peekPillCard.translationY = -dp(12).toFloat()
+        peekPillCard.animate()
+            .alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+            .setDuration(175L)
+            .setInterpolator(OvershootInterpolator(1.2f))
+            .start()
+    }
+
+    private fun hidePeekPill() {
+        if (!::peekPillHost.isInitialized) return
+        peekEqBars.isPlayingLive = false
+        activePeekedCoverView?.let { cov ->
+            cov.animate().cancel()
+            cov.animate().scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(OvershootInterpolator(1.4f)).start()
+        }
+        activePeekedCoverView = null
+        if (peekPillHost.visibility != View.VISIBLE) return
+        peekPillCard.animate().cancel()
+        peekPillCard.animate()
+            .alpha(0f).scaleX(0.92f).scaleY(0.92f).translationY(-dp(8).toFloat())
+            .setDuration(130L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                peekPillHost.visibility = View.GONE
+                peekPillCard.alpha = 1f; peekPillCard.scaleX = 1f; peekPillCard.scaleY = 1f; peekPillCard.translationY = 0f
+            }
+            .start()
+    }
+
+    private fun stopAndHidePeekPreview() {
+        NovaMusicEngine.stopPeekPreview()
+        hidePeekPill()
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachHoldToPeek(
+        coverView: View,
+        trackProvider: () -> NovaTrack?,
+        onShortTap: (() -> Unit)? = null
+    ) {
+        val slop = android.view.ViewConfiguration.get(activity).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var moved = false
+        var peeking = false
+        var holdTask: Runnable? = null
+
+        coverView.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX; downY = ev.rawY
+                    moved = false
+                    peeking = false
+                    holdTask?.let { mainHandler.removeCallbacks(it) }
+                    val t = Runnable {
+                        val trk = trackProvider() ?: return@Runnable
+                        peeking = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        activePeekedCoverView = v
+                        v.animate().cancel()
+                        v.animate().scaleX(1.10f).scaleY(1.10f).setDuration(135L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                        showPeekPill(trk)
+                        NovaMusicEngine.startPeekPreview(activity, trk) { active, status, frac ->
+                            if (active && peeking) {
+                                tvPeekStatus.text = status
+                                peekProgFill.pivotX = 0f
+                                peekProgFill.scaleX = frac.coerceIn(0.02f, 1f)
+                            } else if (!active) {
+                                peeking = false
+                                hidePeekPill()
+                            }
+                        }
+                    }
+                    holdTask = t
+                    mainHandler.postDelayed(t, 285L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!peeking && !moved) {
+                        if (kotlin.math.abs(ev.rawX - downX) > slop || kotlin.math.abs(ev.rawY - downY) > slop) {
+                            moved = true
+                            holdTask?.let { mainHandler.removeCallbacks(it) }
+                            holdTask = null
+                        }
+                    }
+                    peeking
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    holdTask?.let { mainHandler.removeCallbacks(it) }
+                    holdTask = null
+                    if (peeking) {
+                        peeking = false
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        stopAndHidePeekPreview()
+                        true
+                    } else if (ev.actionMasked == MotionEvent.ACTION_UP && !moved) {
+                        onShortTap?.invoke()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun attachResolvedSwipeToQueue(
+        row: View,
+        trackId: String,
+        title: String,
+        artist: String,
+        artworkUrl: String = "",
+        streamUrl: String = ""
+    ) {
+        NovaMotionEngine.attachSwipeToQueue(row) {
+            NovaSpotifyTasteEngine.resolveAndAddToQueueAsync(
+                ctx = activity,
+                trackId = trackId,
+                title = title,
+                artist = artist,
+                artworkUrl = artworkUrl,
+                existingStreamUrl = streamUrl
+            ) { pos, resolved ->
+                NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+                NovaMotionEngine.showGlassToast(
+                    activity = activity,
+                    message = "Queued #$pos • ${resolved.title}",
+                    accentColor = SP_GREEN,
+                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
+                    undoLabel = "View",
+                    onUndo = { showEditableQueueSheet() }
+                )
+            }
+        }
+    }
 
     // Smoked-Glass Selector Sheet (for Clean Settings)
     private lateinit var selectorBackdrop: FrameLayout
@@ -279,6 +601,16 @@ class NovaSpotifyMusicUi(
     // Anchored Glassmorphism 3-Dots Popup Layer
     private lateinit var popupBackdrop: FrameLayout
     private lateinit var popupCard: LinearLayout
+
+    // Floating Hold-to-Peek 15s Hook Preview Pill Overlay
+    private lateinit var peekPillHost: FrameLayout
+    private lateinit var peekPillCard: LinearLayout
+    private lateinit var ivPeekArt: ImageView
+    private lateinit var tvPeekTitle: TextView
+    private lateinit var tvPeekStatus: TextView
+    private lateinit var peekEqBars: NovaMotionEngine.LiveEqBarsView
+    private lateinit var peekProgFill: View
+    private var activePeekedCoverView: View? = null
 
     // Editable Glass "Up Next Queue" Sheet Layer
     private lateinit var queueBackdrop: FrameLayout
@@ -726,6 +1058,12 @@ class NovaSpotifyMusicUi(
         pageHost.addView(pageOwnerDetail)
         pageHost.addView(pageProfileTaste)
         pageHost.addView(pageAlbumDetail)
+        attachScrollBlurHook(pageHomeScroll)
+        attachScrollBlurHook(pageSearchScroll)
+        attachScrollBlurHook(pageLibraryScroll)
+        attachScrollBlurHook(pageOwnerDetail)
+        attachScrollBlurHook(pageProfileTaste)
+        attachScrollBlurHook(pageAlbumDetail)
 
         val floatingDockStack = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -734,13 +1072,13 @@ class NovaSpotifyMusicUi(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
             )
-            // Soft translucent fog gradient behind floating dock so scrolling cards gently frost beneath!
+            // Subtle translucent veil so live frosted-glass blur behind footer & mini-player shines cleanly!
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
                     Color.TRANSPARENT,
-                    Color.parseColor("#8C0B0C10"),
-                    Color.parseColor("#D90B0C10")
+                    Color.parseColor("#440B0C10"),
+                    Color.parseColor("#900B0C10")
                 )
             )
             setPadding(0, dp(14), 0, 0)
@@ -763,6 +1101,7 @@ class NovaSpotifyMusicUi(
         buildAiInfoSheet()
         buildVoiceSearchSheet()
         buildAnchoredGlassPopupLayer()
+        buildHoldToPeekPillOverlay()
 
         parentFrame.addView(npOverlay)
         parentFrame.addView(queueBackdrop)
@@ -771,6 +1110,7 @@ class NovaSpotifyMusicUi(
         parentFrame.addView(aiInfoBackdrop)
         parentFrame.addView(voiceBackdrop)
         parentFrame.addView(popupBackdrop)
+        parentFrame.addView(peekPillHost)
 
         NovaSpotifyTasteEngine.addUiListener(tasteListener)
         NovaMusicEngine.addListener(playbackListener)
@@ -788,6 +1128,7 @@ class NovaSpotifyMusicUi(
         switchSubPage(initialSubPage)
         refreshHomeShelvesIfNeeded(force = false)
         updateMiniPlayer(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
+        rootOverlay.postDelayed({ refreshMusicFrostedBlur(true) }, 140L)
         if (!hasLoadedInitialFeed) {
             hasLoadedInitialFeed = true
             preWarmMusicCaches()
@@ -919,6 +1260,7 @@ class NovaSpotifyMusicUi(
     }
 
     fun hide() {
+        stopAndHidePeekPreview()
         if (!npVisible) mainHandler.removeCallbacks(progressTicker)
         if (::rootOverlay.isInitialized) rootOverlay.visibility = View.GONE
     }
@@ -953,9 +1295,86 @@ class NovaSpotifyMusicUi(
         }
         val pf = hostParentFrame ?: return
         if (friendZoneOverlay == null) {
+            val fzSwipeSlop = android.view.ViewConfiguration.get(activity).scaledTouchSlop
+            val fzSwipeWrapper = object : FrameLayout(activity) {
+                private var swDownX = 0f
+                private var swDownY = 0f
+                private var swDownMs = 0L
+                private var swDragging = false
+
+                private fun hitsHorizScroll(parent: ViewGroup, rawX: Float, rawY: Float): Boolean {
+                    val loc = IntArray(2)
+                    for (i in 0 until parent.childCount) {
+                        val ch = parent.getChildAt(i)
+                        if (ch.visibility != View.VISIBLE) continue
+                        ch.getLocationOnScreen(loc)
+                        if (rawX < loc[0] || rawX > loc[0] + ch.width || rawY < loc[1] || rawY > loc[1] + ch.height) continue
+                        if (ch is HorizontalScrollView && ch.canScrollHorizontally(-1)) return true
+                        if (ch is ViewGroup && hitsHorizScroll(ch, rawX, rawY)) return true
+                    }
+                    return false
+                }
+
+                override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            swDownX = ev.rawX; swDownY = ev.rawY
+                            swDownMs = System.currentTimeMillis()
+                            swDragging = false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = ev.rawX - swDownX
+                            val dy = ev.rawY - swDownY
+                            if (!swDragging && dx > fzSwipeSlop * 1.35f && dx > kotlin.math.abs(dy) * 1.45f) {
+                                if (!hitsHorizScroll(this, swDownX, swDownY)) {
+                                    swDragging = true
+                                    animate().cancel()
+                                    return true
+                                }
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> swDragging = false
+                    }
+                    return super.onInterceptTouchEvent(ev)
+                }
+
+                @SuppressLint("ClickableViewAccessibility")
+                override fun onTouchEvent(ev: MotionEvent): Boolean {
+                    if (!swDragging) return super.onTouchEvent(ev)
+                    val wPx = width.toFloat().coerceAtLeast(resources.displayMetrics.widthPixels.toFloat()).coerceAtLeast(1f)
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = (ev.rawX - swDownX).coerceAtLeast(0f)
+                            translationX = dx
+                            alpha = (1f - (dx / (wPx * 1.35f))).coerceIn(0.45f, 1f)
+                            return true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            val dx = ev.rawX - swDownX
+                            val dt = (System.currentTimeMillis() - swDownMs).coerceAtLeast(1L)
+                            swDragging = false
+                            val fastSwipe = dx > dp(52) && dt < 260L
+                            if (ev.actionMasked == MotionEvent.ACTION_UP && (dx > wPx * 0.22f || fastSwipe)) {
+                                closeFriendZone()
+                            } else {
+                                animate().translationX(0f).alpha(1f).setDuration(175L).setInterpolator(DecelerateInterpolator()).start()
+                            }
+                            return true
+                        }
+                    }
+                    return super.onTouchEvent(ev)
+                }
+            }.apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                visibility = View.GONE
+            }
+            pf.addView(fzSwipeWrapper)
             val (ov, refreshFn) = NovaFriendZone.buildFriendZoneOverlay(
                 activity = activity,
-                parentFrame = pf,
+                parentFrame = fzSwipeWrapper,
                 topInsetPx = resolveTopInsetPx(),
                 onJoinRoomCode = { code -> onJoinRoomCode(code) },
                 onPlayFriendSong = { friend ->
@@ -963,26 +1382,41 @@ class NovaSpotifyMusicUi(
                 },
                 onClose = { closeFriendZone() }
             )
-            friendZoneOverlay = ov
+            ov.visibility = View.VISIBLE
+            ov.alpha = 1f
+            ov.translationX = 0f
+            friendZoneInnerOverlay = ov
+            friendZoneOverlay = fzSwipeWrapper
             refreshFriendZoneFn = refreshFn
         }
         NovaFriendZone.refreshNow(activity)
         refreshFriendZoneFn?.invoke()
+        friendZoneInnerOverlay?.let { inner ->
+            inner.visibility = View.VISIBLE
+            inner.alpha = 1f
+            inner.translationX = 0f
+        }
         friendZoneOverlay?.let { ov ->
+            val wPx = activity.resources.displayMetrics.widthPixels.toFloat()
+            ov.animate().cancel()
             ov.bringToFront()
             ov.visibility = View.VISIBLE
-            ov.alpha = 0f
-            ov.translationX = dp(28).toFloat()
-            ov.animate().alpha(1f).translationX(0f).setDuration(190L).setInterpolator(DecelerateInterpolator()).start()
+            ov.alpha = 1f
+            ov.translationX = wPx * 0.24f
+            ov.animate().translationX(0f).setDuration(195L).setInterpolator(DecelerateInterpolator(1.4f)).start()
         }
     }
 
     private fun closeFriendZone() {
         val ov = friendZoneOverlay ?: return
         if (ov.visibility != View.VISIBLE) return
-        ov.animate().alpha(0f).translationX(dp(24).toFloat()).setDuration(150L).withEndAction {
+        val wPx = activity.resources.displayMetrics.widthPixels.toFloat()
+        ov.animate().cancel()
+        ov.animate().translationX(wPx).alpha(0.35f).setDuration(175L).setInterpolator(DecelerateInterpolator()).withEndAction {
             ov.visibility = View.GONE
             ov.translationX = 0f
+            ov.alpha = 1f
+            refreshMusicFrostedBlur(true)
         }.start()
     }
 
@@ -1040,6 +1474,7 @@ class NovaSpotifyMusicUi(
     }
 
     fun destroy() {
+        stopAndHidePeekPreview()
         stopAndReleaseVoiceRecognizer()
         mainHandler.removeCallbacks(progressTicker)
         pullRefreshSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -1051,11 +1486,17 @@ class NovaSpotifyMusicUi(
         NovaMusicEngine.removeListener(playbackListener)
         NovaFriendZone.removeBadgeListener(friendBadgeListener)
         NovaPremiumSystem.removePlanListener(premiumPlanListener)
+        for (fg in musicFrostedDrawables) fg.release()
+        musicFrostedDrawables.clear()
     }
 
     // ================= SUB-PAGE 0: FLAGSHIP NOVAMUSIC x SPOTIFY HOME =================
 
-    private fun createFloatingGlassHeaderDock(topSafe: Int): Pair<LinearLayout, LinearLayout> {
+    private fun createFloatingGlassHeaderDock(
+        topSafe: Int,
+        backdropProvider: () -> List<View> = { emptyList() },
+        onFrostedCreated: ((NovaChatEngine.LiveFrostedGlassDrawable) -> Unit)? = null
+    ): Pair<LinearLayout, LinearLayout> {
         val dock = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -1065,33 +1506,39 @@ class NovaSpotifyMusicUi(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP
             )
-            // Soft top translucent fade fog (exact mirror of bottom floating dock!)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.parseColor("#E60B0C10"),
-                    Color.parseColor("#9C0B0C10"),
+                    Color.parseColor("#8C0B0C10"),
+                    Color.parseColor("#380B0C10"),
                     Color.TRANSPARENT
                 )
             )
             setPadding(dp(12), topSafe, dp(12), dp(8))
         }
+        lateinit var capsuleRef: LinearLayout
+        val frosted = NovaChatEngine.LiveFrostedGlassDrawable(
+            hostProvider = { capsuleRef },
+            backdropSources = backdropProvider,
+            cornerRadiusPx = dp(27).toFloat(),
+            tintColor = Color.parseColor("#A4141824"),
+            strokeColor = Color.parseColor("#3DFFFFFF"),
+            strokeWidthPx = dp(1).toFloat(),
+            blurRadius = 7
+        )
+        musicFrostedDrawables.add(frosted)
+        onFrostedCreated?.invoke(frosted)
         val capsule = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#D91E2230"), Color.parseColor("#E611141E"))
-            ).apply {
-                cornerRadius = dp(27).toFloat()
-                setStroke(dp(1), Color.parseColor("#3BFFFFFF"))
-            }
+            background = frosted
             elevation = 0f
             setPadding(dp(10), dp(5), dp(10), dp(5))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54))
         }
+        capsuleRef = capsule
         dock.addView(capsule)
         return dock to capsule
     }
@@ -1117,8 +1564,13 @@ class NovaSpotifyMusicUi(
             setPadding(dp(14), topSafe + dp(70), dp(14), dp(156))
         }
 
-        // FLOATING ROUNDED SMOKED-GLASS HEADER CAPSULE (Exact Twin of Bottom Floating Glass Footer!)
-        val (hDock, topBar) = createFloatingGlassHeaderDock(topSafe)
+        sv.onSwipeRightToLeft = { openFriendZone() }
+
+        val (hDock, topBar) = createFloatingGlassHeaderDock(
+            topSafe = topSafe,
+            backdropProvider = { listOf(sv) },
+            onFrostedCreated = { homeHeaderFrostedGlass = it }
+        )
         homeHeaderDock = hDock
 
         val btnBack = FrameLayout(activity).apply {
@@ -2008,6 +2460,13 @@ class NovaSpotifyMusicUi(
                     }
                 })
             }
+            attachHoldToPeek(
+                artFrame,
+                {
+                    if (isReplayEditMode) null
+                    else NovaTrack(entry.id, entry.title, entry.artist, entry.streamUrl, entry.artworkUrl.ifBlank { null }, isLocal = false)
+                }
+            ) { card.performClick() }
             card.addView(artFrame)
             card.addView(TextView(activity).apply {
                 text = entry.title
@@ -2167,6 +2626,7 @@ class NovaSpotifyMusicUi(
             }
             artFrame.addView(iv)
             artFrame.addView(miniPlay)
+            attachHoldToPeek(artFrame, { trk }) { card.performClick() }
             card.addView(artFrame)
             card.addView(TextView(activity).apply {
                 text = trk.title
@@ -2222,6 +2682,7 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadTrackThumb(iv, trk, 200, cornerDp = 11)
+            attachHoldToPeek(iv, { trk }) { card.performClick() }
             card.addView(iv)
             card.addView(TextView(activity).apply {
                 text = trk.title
@@ -2284,6 +2745,10 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadThumb(iv, entry.artworkUrl.ifBlank { null }, 190, cornerDp = 11)
+            attachHoldToPeek(
+                iv,
+                { NovaTrack(entry.id, entry.title, entry.artist, "", entry.artworkUrl.ifBlank { null }, isLocal = false) }
+            ) { item.performClick() }
             item.addView(iv)
             item.addView(TextView(activity).apply {
                 text = entry.title
@@ -2557,7 +3022,11 @@ class NovaSpotifyMusicUi(
         }
         val col = searchContent
 
-        val (sDock, headRow) = createFloatingGlassHeaderDock(topSafe)
+        val (sDock, headRow) = createFloatingGlassHeaderDock(
+            topSafe = topSafe,
+            backdropProvider = { listOf(sv) },
+            onFrostedCreated = { searchHeaderFrostedGlass = it }
+        )
         searchHeaderDock = sDock
         val btnBack = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
@@ -3166,6 +3635,10 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadThumb(iv, entry.artworkUrl.ifBlank { null }, 96)
+            attachHoldToPeek(
+                iv,
+                { NovaTrack(entry.trackId.ifBlank { "sh_${entry.query}" }, entry.query, entry.artist.ifBlank { entry.subtitle }, "", entry.artworkUrl.ifBlank { null }, isLocal = false) }
+            ) { row.performClick() }
             row.addView(iv)
 
             val tCol = LinearLayout(activity).apply {
@@ -3201,6 +3674,13 @@ class NovaSpotifyMusicUi(
             }
             row.addView(tCol)
             row.addView(btnDel)
+            attachResolvedSwipeToQueue(
+                row = row,
+                trackId = entry.trackId,
+                title = entry.query,
+                artist = entry.artist.ifBlank { entry.subtitle },
+                artworkUrl = entry.artworkUrl
+            )
             searchHistoryList.addView(row)
         }
     }
@@ -3630,7 +4110,11 @@ class NovaSpotifyMusicUi(
         btnLibBack = FrameLayout(activity)
         sv.addView(libraryContent)
 
-        val (lDock, lCap) = createFloatingGlassHeaderDock(topSafe)
+        val (lDock, lCap) = createFloatingGlassHeaderDock(
+            topSafe = topSafe,
+            backdropProvider = { listOf(sv) },
+            onFrostedCreated = { libHeaderFrostedGlass = it }
+        )
         libHeaderDock = lDock
         libHeaderCapsule = lCap
 
@@ -4515,6 +4999,10 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadThumb(iv, e.artworkUrl.ifBlank { null }, 108, cornerDp = 9)
+            attachHoldToPeek(
+                iv,
+                { NovaTrack(e.id, e.title, e.artist, e.streamUrl, e.artworkUrl.ifBlank { null }, isLocal = false) }
+            ) { row.performClick() }
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
@@ -4565,6 +5053,14 @@ class NovaSpotifyMusicUi(
             }
             applySmoothSpring(btnDelReplay, 0.86f)
             row.addView(iv); row.addView(tCol); row.addView(countPill); row.addView(btnDelReplay)
+            attachResolvedSwipeToQueue(
+                row = row,
+                trackId = e.id,
+                title = e.title,
+                artist = e.artist,
+                artworkUrl = e.artworkUrl,
+                streamUrl = e.streamUrl
+            )
             container.addView(row)
         }
     }
@@ -4948,6 +5444,10 @@ class NovaSpotifyMusicUi(
             }
             clipRounded(iv, 6)
             loadThumb(iv, e.artworkUrl.ifBlank { null }, 120)
+            attachHoldToPeek(
+                iv,
+                { NovaTrack(e.id, e.title, e.artist, "", e.artworkUrl.ifBlank { null }, isLocal = false) }
+            ) { row.performClick() }
 
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -4990,6 +5490,13 @@ class NovaSpotifyMusicUi(
                     }
                 })
             }
+            attachResolvedSwipeToQueue(
+                row = row,
+                trackId = e.id,
+                title = e.title,
+                artist = e.artist,
+                artworkUrl = e.artworkUrl
+            )
             container.addView(row)
         }
     }
@@ -6759,6 +7266,7 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadTrackThumb(iv, track, 96, cornerDp = 9)
+            attachHoldToPeek(iv, { track }) { row.performClick() }
 
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -6880,18 +7388,7 @@ class NovaSpotifyMusicUi(
             }
             row.addView(btnAddQ)
             row.addView(btnMore)
-            NovaMotionEngine.attachSwipeToQueue(row) {
-                val pos = NovaSpotifyTasteEngine.addToQueue(track)
-                NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
-                NovaMotionEngine.showGlassToast(
-                    activity = activity,
-                    message = "Queued #$pos • ${track.title}",
-                    accentColor = SP_GREEN,
-                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
-                    undoLabel = "View",
-                    onUndo = { showEditableQueueSheet() }
-                )
-            }
+            attachUniversalSwipeToQueue(row, track)
             container.addView(row)
 
             holderMap[track.id] = SpRowHolder(track.id, tvTitle, eqBars, rowBg, row, isAiPick)
@@ -8254,6 +8751,16 @@ class NovaSpotifyMusicUi(
                     }
                 }
                 row.addView(iv); row.addView(col); row.addView(btnPromote); row.addView(btnSkipSmart)
+                NovaMotionEngine.attachSwipeToQueue(row) {
+                    val pos = NovaSpotifyTasteEngine.addToQueue(t)
+                    renderEditableQueueSheetList()
+                    NovaMotionEngine.showGlassToast(
+                        activity = activity,
+                        message = "Queued #$pos • ${t.title}",
+                        accentColor = SP_GREEN,
+                        bottomClearanceDp = 36
+                    )
+                }
                 container.addView(row)
             }
         }
@@ -9001,16 +9508,21 @@ class NovaSpotifyMusicUi(
     // ================= FLOATING SPOTIFY MINI-PLAYER + SPOTIFY BOTTOM BAR =================
 
     private fun buildSpotifyMiniPlayer(): LinearLayout {
+        val miniFrost = NovaChatEngine.LiveFrostedGlassDrawable(
+            hostProvider = { if (::miniBar.isInitialized) miniBar else null },
+            backdropSources = { activeMusicBackdropViews() },
+            cornerRadiusPx = dp(16).toFloat(),
+            tintColor = Color.parseColor("#AD161924"),
+            strokeColor = Color.parseColor("#34FFFFFF"),
+            strokeWidthPx = dp(1).toFloat(),
+            blurRadius = 7
+        )
+        miniBarFrostedGlass = miniFrost
+        musicFrostedDrawables.add(miniFrost)
         miniBar = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#F01D202A"), Color.parseColor("#F2171A23"))
-            ).apply {
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
-            }
+            background = miniFrost
             elevation = 0f
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(dp(12), dp(2), dp(12), dp(7))
@@ -9176,6 +9688,7 @@ class NovaSpotifyMusicUi(
         miniBar.translationX = 0f
         miniBar.alpha = 1f
         miniBar.visibility = View.VISIBLE
+        miniBar.post { miniBarFrostedGlass?.scheduleRefresh(true) }
         val loading = NovaMusicEngine.isLoading
         tvMiniTitle.text = track.title
         tvMiniArtist.text = if (loading) "Loading stream..." else track.artist
@@ -9200,16 +9713,21 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
+        val barFrost = NovaChatEngine.LiveFrostedGlassDrawable(
+            hostProvider = { spBottomBarLinear },
+            backdropSources = { activeMusicBackdropViews() },
+            cornerRadiusPx = dp(26).toFloat(),
+            tintColor = Color.parseColor("#A4141824"),
+            strokeColor = Color.parseColor("#3DFFFFFF"),
+            strokeWidthPx = dp(1).toFloat(),
+            blurRadius = 7
+        )
+        bottomBarFrostedGlass = barFrost
+        musicFrostedDrawables.add(barFrost)
         val bar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#D41E2230"), Color.parseColor("#E011141E"))
-            ).apply {
-                cornerRadius = dp(26).toFloat()
-                setStroke(dp(1), Color.parseColor("#3BFFFFFF"))
-            }
+            background = barFrost
             elevation = 0f
             setPadding(dp(10), dp(7), dp(10), dp(9))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -9339,6 +9857,7 @@ class NovaSpotifyMusicUi(
             3 -> renderOwnerPlaylistDetail()
             4 -> renderProfileTastePage()
         }
+        rootOverlay.postDelayed({ refreshMusicFrostedBlur(true) }, 170L)
     }
 
     private fun addEmptyNote(container: LinearLayout, msg: String) {
@@ -9421,9 +9940,42 @@ class NovaSpotifyMusicUi(
         private var activeWaveRow: View? = null
         private var downX = 0f
         private var downY = 0f
+        private var downRawX = 0f
+        private var downAtMs = 0L
         private var lastY = 0f
         private var horizontalLocked = false
+        private var startedInHorizScroll = false
         private var elasticPullY = 0f
+        var onSwipeRightToLeft: (() -> Unit)? = null
+
+        private fun isTouchInsideHorizScroll(parent: ViewGroup, localX: Float, localY: Float): Boolean {
+            for (i in 0 until parent.childCount) {
+                val child = parent.getChildAt(i)
+                if (child.visibility != View.VISIBLE) continue
+                val cTop = child.top.toFloat() + child.translationY
+                val cBot = child.bottom.toFloat() + child.translationY
+                if (localY < cTop || localY > cBot) continue
+                val cLeft = child.left.toFloat() + child.translationX
+                val cRight = child.right.toFloat() + child.translationX
+                if (localX < cLeft || localX > cRight) continue
+                if (child is HorizontalScrollView) return true
+                if (child is ViewGroup && isTouchInsideHorizScroll(child, localX - cLeft + child.scrollX, localY - cTop + child.scrollY)) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_MOVE) {
+                val dxAbs = kotlin.math.abs(ev.x - downX)
+                val dyAbs = kotlin.math.abs(ev.y - downY)
+                if (horizontalLocked || (dxAbs > touchSlop * 0.65f && dxAbs > dyAbs * 1.05f)) {
+                    return false
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
         private var ptrEnabled = false
         private var ptrThresholdPx = 0f
         private var ptrReadyTriggered = false
@@ -9465,15 +10017,15 @@ class NovaSpotifyMusicUi(
             }
         }
 
-        private fun releaseWaveRow() {
+        private fun releaseWaveRow(instantSnap: Boolean = false) {
             val prev = activeWaveRow ?: return
             activeWaveRow = null
             prev.animate().cancel()
             prev.animate()
                 .scaleX(1f)
                 .scaleY(1f)
-                .setDuration(210L)
-                .setInterpolator(OvershootInterpolator(1.85f))
+                .setDuration(if (instantSnap) 105L else 155L)
+                .setInterpolator(if (instantSnap) DecelerateInterpolator() else OvershootInterpolator(1.45f))
                 .start()
         }
 
@@ -9519,8 +10071,11 @@ class NovaSpotifyMusicUi(
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.x
                     downY = ev.y
+                    downRawX = ev.rawX
+                    downAtMs = System.currentTimeMillis()
                     lastY = ev.y
                     horizontalLocked = false
+                    startedInHorizScroll = isTouchInsideHorizScroll(this, ev.x + scrollX, ev.y + scrollY)
                     val child = getChildAt(0)
                     if (child != null && child.translationY != 0f) {
                         child.animate().cancel()
@@ -9584,15 +10139,30 @@ class NovaSpotifyMusicUi(
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasHoriz = horizontalLocked
                     horizontalLocked = false
+                    val dxSigned = ev.rawX - downRawX
+                    val dyAbs = kotlin.math.abs(ev.y - downY)
+                    val dtMs = (System.currentTimeMillis() - downAtMs).coerceAtLeast(1L)
                     val shouldTriggerPtr = ptrEnabled && ev.actionMasked == MotionEvent.ACTION_UP && elasticPullY >= ptrThresholdPx
                     ptrReadyTriggered = false
-                    releaseWaveRow()
+                    releaseWaveRow(instantSnap = ev.actionMasked == MotionEvent.ACTION_UP)
                     releaseElasticOverscroll()
                     if (shouldTriggerPtr) {
                         ptrOnTrigger?.invoke()
                     } else if (ptrEnabled) {
                         ptrOnCancel?.invoke()
+                    }
+                    val rtlCb = onSwipeRightToLeft
+                    if (rtlCb != null &&
+                        ev.actionMasked == MotionEvent.ACTION_UP &&
+                        !startedInHorizScroll &&
+                        (wasHoriz || kotlin.math.abs(dxSigned) > dyAbs * 1.55f) &&
+                        (dxSigned < -dp(68).toFloat() || (dxSigned < -dp(48).toFloat() && dtMs < 260L)) &&
+                        kotlin.math.abs(dxSigned) > dyAbs * 1.45f
+                    ) {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        rtlCb.invoke()
                     }
                 }
             }

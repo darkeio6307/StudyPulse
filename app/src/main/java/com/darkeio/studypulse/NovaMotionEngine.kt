@@ -5,7 +5,10 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -16,7 +19,9 @@ import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -26,6 +31,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
@@ -51,6 +58,713 @@ import kotlin.random.Random
  * - 30fps Throttled Live 3-Bar Equalizer (80% less RenderThread work at 144Hz!)
  */
 object NovaMotionEngine {
+
+    // ==================== 0. GAME-GRADE GRAPHICS & DEVICE-AWARE FPS ENGINE ====================
+
+    const val GFX_SMOOTH = 0
+    const val GFX_BALANCED = 1
+    const val GFX_HD = 2
+    const val GFX_ULTRA = 3
+    const val FPS_AUTO = 0
+
+    private const val GFX_PREFS_NAME = "novapulse_graphics_engine_v1"
+
+    // Ultra-fast volatile memory mirrors (0ns read on 144Hz render loop!)
+    @Volatile private var gfxInitialized = false
+    @Volatile private var cachedGraphicsPreset: Int = GFX_HD
+    @Volatile private var cachedTargetFps: Int = FPS_AUTO
+    @Volatile private var cachedAutoPreset: Int = GFX_HD
+    @Volatile private var cachedAutoFps: Int = FPS_AUTO
+    @Volatile private var cachedMaxHwHz: Int = 60
+    @Volatile private var cachedSupportedRates: List<Int> = listOf(60)
+
+    private fun gfxPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(GFX_PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getDeviceTotalRamGb(ctx: Context): Float {
+        return try {
+            val am = ctx.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(mi)
+            val gb = mi.totalMem.toFloat() / (1024f * 1024f * 1024f)
+            if (gb > 0.5f) gb else 6.0f
+        } catch (_: Throwable) {
+            6.0f
+        }
+    }
+
+    private fun snapStandardHz(rawHz: Float): Int {
+        return when {
+            rawHz >= 158f -> 165
+            rawHz >= 138f -> 144
+            rawHz >= 115f -> 120
+            rawHz >= 86f -> 90
+            else -> 60
+        }
+    }
+
+    /**
+     * Reads genuine hardware-supported refresh rates matching the active physical resolution.
+     * Devices without 90/120/144Hz will NEVER see unsupported FPS options enabled!
+     */
+    fun getSupportedRefreshRates(activity: Activity): List<Int> {
+        val rates = LinkedHashSet<Int>()
+        rates.add(60)
+        try {
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                activity.display
+            } else {
+                @Suppress("DEPRECATION")
+                activity.windowManager.defaultDisplay
+            }
+            if (disp != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val cur = disp.mode
+                val sameRes = disp.supportedModes.filter {
+                    it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight
+                }.ifEmpty { disp.supportedModes.toList() }
+                for (m in sameRes) {
+                    if (m.refreshRate >= 55f) {
+                        rates.add(snapStandardHz(m.refreshRate))
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        val sorted = rates.sorted()
+        cachedSupportedRates = sorted
+        cachedMaxHwHz = sorted.lastOrNull() ?: 60
+        return sorted
+    }
+
+    fun getDeviceMaxRefreshRate(activity: Activity): Int {
+        val list = getSupportedRefreshRates(activity)
+        return list.lastOrNull() ?: 60
+    }
+
+    /**
+     * First-Launch Smart Hardware Auto-Tuner:
+     * Inspects RAM, Android SDK, CPU cores & Display Max Hz once and picks the optimal Graphics + FPS combo automatically!
+     */
+    fun ensureGraphicsAutoConfigured(activity: Activity) {
+        val sp = gfxPrefs(activity)
+        val rates = getSupportedRefreshRates(activity)
+        val maxHz = rates.lastOrNull() ?: 60
+        val ramGb = getDeviceTotalRamGb(activity)
+        val sdk = Build.VERSION.SDK_INT
+        val cores = Runtime.getRuntime().availableProcessors()
+
+        val recPreset = when {
+            ramGb <= 4.3f || sdk < Build.VERSION_CODES.Q || cores <= 4 -> GFX_SMOOTH
+            ramGb <= 6.5f || sdk < Build.VERSION_CODES.S || maxHz <= 65 -> GFX_BALANCED
+            (ramGb >= 9.5f && maxHz >= 120) || (ramGb >= 7.2f && maxHz >= 144) -> GFX_ULTRA
+            else -> GFX_HD
+        }
+        val recFps = when {
+            recPreset == GFX_SMOOTH -> 60
+            maxHz <= 60 -> 60
+            else -> FPS_AUTO
+        }
+        cachedAutoPreset = recPreset
+        cachedAutoFps = recFps
+
+        if (!sp.getBoolean("gfx_auto_tuned_v1", false)) {
+            sp.edit()
+                .putBoolean("gfx_auto_tuned_v1", true)
+                .putInt("gfx_preset_v1", recPreset)
+                .putInt("gfx_fps_v1", recFps)
+                .apply()
+            cachedGraphicsPreset = recPreset
+            cachedTargetFps = recFps
+        } else {
+            cachedGraphicsPreset = sp.getInt("gfx_preset_v1", recPreset).coerceIn(GFX_SMOOTH, GFX_ULTRA)
+            val savedFps = sp.getInt("gfx_fps_v1", recFps)
+            cachedTargetFps = if (savedFps == FPS_AUTO || rates.contains(savedFps)) savedFps else FPS_AUTO
+        }
+        gfxInitialized = true
+    }
+
+    fun ensureGraphicsLoaded(ctx: Context) {
+        if (gfxInitialized) return
+        val sp = gfxPrefs(ctx)
+        cachedGraphicsPreset = sp.getInt("gfx_preset_v1", GFX_HD).coerceIn(GFX_SMOOTH, GFX_ULTRA)
+        cachedTargetFps = sp.getInt("gfx_fps_v1", FPS_AUTO)
+        gfxInitialized = true
+    }
+
+    fun getGraphicsPreset(ctx: Context? = null): Int {
+        if (!gfxInitialized && ctx != null) ensureGraphicsLoaded(ctx)
+        return cachedGraphicsPreset
+    }
+
+    fun getTargetFps(ctx: Context? = null): Int {
+        if (!gfxInitialized && ctx != null) ensureGraphicsLoaded(ctx)
+        return cachedTargetFps
+    }
+
+    fun getGraphicsPresetLabel(preset: Int = cachedGraphicsPreset): String = when (preset) {
+        GFX_SMOOTH -> "Smooth"
+        GFX_BALANCED -> "Balanced"
+        GFX_HD -> "HD"
+        else -> "Ultra"
+    }
+
+    fun getFpsLabel(fps: Int = cachedTargetFps, maxHz: Int = cachedMaxHwHz): String =
+        if (fps == FPS_AUTO) "Auto (${maxHz}Hz)" else "${fps} FPS"
+
+    fun getActiveSummaryBadge(ctx: Context? = null): String {
+        val p = getGraphicsPreset(ctx)
+        val f = getTargetFps(ctx)
+        return "${getGraphicsPresetLabel(p)} • ${getFpsLabel(f, cachedMaxHwHz)}"
+    }
+
+    fun saveGraphicsAndFpsSync(ctx: Context, preset: Int, targetFps: Int) {
+        val cleanPreset = preset.coerceIn(GFX_SMOOTH, GFX_ULTRA)
+        val cleanFps = if (targetFps == FPS_AUTO || cachedSupportedRates.contains(targetFps)) targetFps else FPS_AUTO
+        cachedGraphicsPreset = cleanPreset
+        cachedTargetFps = cleanFps
+        gfxInitialized = true
+        gfxPrefs(ctx).edit()
+            .putBoolean("gfx_auto_tuned_v1", true)
+            .putInt("gfx_preset_v1", cleanPreset)
+            .putInt("gfx_fps_v1", cleanFps)
+            .commit()
+    }
+
+    /**
+     * Applies the user's selected Refresh Rate (Auto / 60 / 90 / 120 / 144) to any Activity Window!
+     */
+    fun applyWindowRefreshRate(activity: Activity) {
+        if (!gfxInitialized) ensureGraphicsAutoConfigured(activity)
+        try {
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                activity.display
+            } else {
+                @Suppress("DEPRECATION")
+                activity.windowManager.defaultDisplay
+            } ?: return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+
+            val cur = disp.mode
+            val sameRes = disp.supportedModes.filter {
+                it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight
+            }.ifEmpty { disp.supportedModes.toList() }
+
+            val chosenMode = if (cachedTargetFps == FPS_AUTO) {
+                sameRes.maxByOrNull { it.refreshRate }
+            } else {
+                val targetF = cachedTargetFps.toFloat()
+                sameRes.minByOrNull { abs(it.refreshRate - targetF) }
+            } ?: return
+
+            val lp = activity.window.attributes
+            if (lp.preferredDisplayModeId != chosenMode.modeId || abs(lp.preferredRefreshRate - chosenMode.refreshRate) > 0.5f) {
+                lp.preferredDisplayModeId = chosenMode.modeId
+                lp.preferredRefreshRate = chosenMode.refreshRate
+                activity.window.attributes = lp
+            }
+        } catch (_: Throwable) {}
+    }
+
+    // ---- Real-Time Subsystem Hooks (0ns reads across Blur, Particles, PDF, Widgets & Music!) ----
+
+    fun isLiveBlurEnabled(): Boolean = cachedGraphicsPreset >= GFX_BALANCED
+
+    fun getBlurScale(requested: Float): Float = when (cachedGraphicsPreset) {
+        GFX_SMOOTH -> 0f
+        GFX_BALANCED -> requested.coerceAtMost(0.15f)
+        GFX_HD -> requested.coerceIn(0.18f, 0.21f)
+        else -> requested.coerceIn(0.20f, 0.25f)
+    }
+
+    fun getBlurMinIntervalMs(isGpuApi31: Boolean): Long = when (cachedGraphicsPreset) {
+        GFX_SMOOTH -> 120L
+        GFX_BALANCED -> if (isGpuApi31) 26L else 48L
+        GFX_HD -> if (isGpuApi31) 16L else 36L
+        else -> if (isGpuApi31) 12L else 30L
+    }
+
+    fun getBlurRadiusMultiplier(): Float = when (cachedGraphicsPreset) {
+        GFX_SMOOTH -> 0f
+        GFX_BALANCED -> 0.80f
+        GFX_HD -> 1.0f
+        else -> 1.15f
+    }
+
+    fun isParticlesEnabled(): Boolean = cachedGraphicsPreset >= GFX_BALANCED
+
+    fun isLiveEqEnabled(): Boolean = cachedGraphicsPreset >= GFX_BALANCED
+
+    fun getEqFrameIntervalMs(): Long = when (cachedGraphicsPreset) {
+        GFX_SMOOTH -> 120L
+        GFX_BALANCED -> 50L
+        GFX_HD -> 33L
+        else -> 24L
+    }
+
+    fun isNightTwinkleEnabled(): Boolean = cachedGraphicsPreset >= GFX_BALANCED
+
+    fun getTwinkleFrameIntervalMs(): Long = when (cachedGraphicsPreset) {
+        GFX_SMOOTH -> 250L
+        GFX_BALANCED -> 110L
+        GFX_HD -> 66L
+        else -> 45L
+    }
+
+    fun getPdfCacheBudgetKb(): Int {
+        val capKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(18 * 1024, 36 * 1024)
+        val presetMb = when (cachedGraphicsPreset) {
+            GFX_SMOOTH -> 18
+            GFX_BALANCED -> 24
+            GFX_HD -> 30
+            else -> 36
+        }
+        return min(capKb, presetMb * 1024).coerceAtLeast(16 * 1024)
+    }
+
+    fun getWidgetCacheBudgetKb(): Int = when (cachedGraphicsPreset) {
+        GFX_SMOOTH -> 6 * 1024
+        GFX_BALANCED -> 10 * 1024
+        GFX_HD -> 12 * 1024
+        else -> 14 * 1024
+    }
+
+    /**
+     * Cold-Relaunches NovaPulse cleanly so new Graphics & Refresh Rate settings apply 100% cleanly
+     * across every LruCache, Window DisplayMode, GPU Blur Pipeline & Activity!
+     */
+    fun relaunchAppCleanly(activity: Activity) {
+        try {
+            val launchIntent = activity.packageManager.getLaunchIntentForPackage(activity.packageName)
+            val cn = launchIntent?.component
+            val restartIntent = if (cn != null) {
+                Intent.makeRestartActivityTask(cn)
+            } else {
+                Intent(activity, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                }
+            }
+            activity.startActivity(restartIntent)
+            activity.finishAffinity()
+            @Suppress("DEPRECATION")
+            activity.overridePendingTransition(0, 0)
+            mainHandler.postDelayed({
+                try {
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                } catch (_: Throwable) {}
+            }, 140L)
+        } catch (_: Throwable) {
+            try { activity.recreate() } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Game-Lobby-Style Graphics & Refresh Rate (FPS) Studio Bottom Sheet:
+     * - Displays live Hardware Specs (RAM, Android version, Display Max Hz)
+     * - 4 Graphics Presets (Smooth / Balanced / HD / Ultra) with live subsystem impact readout
+     * - Strictly Device-Supported FPS / Refresh Rate chips (unsupported Hz options never shown!)
+     * - Reset to Auto-Tune + Apply & Relaunch App CTA
+     */
+    @SuppressLint("SetTextI18n")
+    fun openGraphicsAndFpsStudioDialog(
+        activity: Activity,
+        onSavedNoRelaunch: (() -> Unit)? = null
+    ) {
+        ensureGraphicsAutoConfigured(activity)
+        val supportedRates = getSupportedRefreshRates(activity)
+        val maxHz = supportedRates.lastOrNull() ?: 60
+        val ramGb = getDeviceTotalRamGb(activity)
+        val ramTxt = String.format(java.util.Locale.ENGLISH, "%.0f GB RAM", ramGb)
+
+        var pendingPreset = getGraphicsPreset(activity)
+        var pendingFps = getTargetFps(activity)
+        val origPreset = pendingPreset
+        val origFps = pendingFps
+
+        val dlg = Dialog(activity)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val d = activity.resources.displayMetrics.density
+        fun px(v: Int): Int = (v * d).toInt()
+        val sky = Color.parseColor("#38BDF8")
+        val mint = Color.parseColor("#1ED760")
+        val gold = Color.parseColor("#FACC15")
+        val sub = Color.parseColor("#9DA3B4")
+        val cardBg = Color.parseColor("#151924")
+
+        val sheet = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FC141A29"), Color.parseColor("#FE090C14"))
+            ).apply {
+                val r = px(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(px(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(px(18), px(12), px(18), px(20))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        // Top Handle Bar
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(px(44), px(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = px(12)
+            }
+            background = GradientDrawable().apply { cornerRadius = px(2).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+        })
+
+        // Header Row
+        val headRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = px(12)
+            }
+        }
+        val hCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        hCol.addView(TextView(activity).apply {
+            text = "Graphics & Refresh Rate"
+            setTextColor(Color.WHITE)
+            textSize = 19.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        hCol.addView(TextView(activity).apply {
+            text = "$ramTxt  •  Android ${Build.VERSION.RELEASE}  •  ${maxHz}Hz Display"
+            setTextColor(Color.parseColor("#BAE6FD"))
+            textSize = 11.2f
+            setPadding(0, px(2), 0, 0)
+        })
+        val btnAutoReset = TextView(activity).apply {
+            text = "Auto-Tune"
+            setTextColor(Color.parseColor("#090D16"))
+            textSize = 10.8f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = px(13).toFloat(); setColor(Color.parseColor("#BAE6FD")) }
+            setPadding(px(11), px(6), px(11), px(6))
+        }
+        headRow.addView(hCol)
+        headRow.addView(btnAutoReset)
+        sheet.addView(headRow)
+
+        // SECTION 1: GRAPHICS QUALITY (4 Game-Style Preset Cards)
+        sheet.addView(TextView(activity).apply {
+            text = "GRAPHICS QUALITY"
+            setTextColor(sub)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.13f
+            setPadding(px(2), px(2), 0, px(8))
+        })
+
+        val gfxRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = px(10)
+            }
+        }
+        data class GfxSpec(val id: Int, val name: String, val tag: String, val accent: Int)
+        val gfxSpecs = listOf(
+            GfxSpec(GFX_SMOOTH, "Smooth", "0% Blur", mint),
+            GfxSpec(GFX_BALANCED, "Balanced", "Lite", sky),
+            GfxSpec(GFX_HD, "HD", "GPU Blur", Color.parseColor("#A78BFA")),
+            GfxSpec(GFX_ULTRA, "Ultra", "Max FX", gold)
+        )
+        val gfxCards = ArrayList<Triple<GfxSpec, LinearLayout, Pair<TextView, TextView>>>()
+
+        // Live Spec Breakdown Card
+        val specCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = px(16).toFloat()
+                setColor(cardBg)
+                setStroke(px(1), Color.parseColor("#24FFFFFF"))
+            }
+            setPadding(px(13), px(10), px(13), px(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = px(14)
+            }
+        }
+        val tvSpecLine1 = TextView(activity).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val tvSpecLine2 = TextView(activity).apply {
+            setTextColor(sub)
+            textSize = 10.8f
+            setPadding(0, px(3), 0, 0)
+        }
+        specCard.addView(tvSpecLine1)
+        specCard.addView(tvSpecLine2)
+
+        // SECTION 2: FRAME RATE / REFRESH RATE (STRICTLY DEVICE-SUPPORTED MODES ONLY!)
+        val fpsHeaderRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = px(8)
+            }
+        }
+        fpsHeaderRow.addView(TextView(activity).apply {
+            text = "FRAME RATE (FPS)"
+            setTextColor(sub)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.13f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        fpsHeaderRow.addView(TextView(activity).apply {
+            text = "Hardware Max: ${maxHz}Hz"
+            setTextColor(mint)
+            textSize = 10.2f
+            setTypeface(null, Typeface.BOLD)
+        })
+
+        val fpsRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = px(8)
+            }
+        }
+        val fpsOptions = ArrayList<Pair<Int, String>>()
+        if (supportedRates.size > 1) {
+            fpsOptions.add(FPS_AUTO to "Auto")
+        }
+        for (hz in supportedRates) {
+            fpsOptions.add(hz to "$hz")
+        }
+        val fpsPills = ArrayList<Triple<Int, LinearLayout, Pair<TextView, TextView>>>()
+
+        // Action Buttons Row (Close + Apply & Relaunch App)
+        val btnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = px(12)
+            }
+        }
+        val btnCancel = TextView(activity).apply {
+            text = "Close"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = px(16).toFloat()
+                setColor(Color.parseColor("#1DFFFFFF"))
+                setStroke(px(1), Color.parseColor("#2AFFFFFF"))
+            }
+            setPadding(px(12), px(12), px(12), px(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = px(8) }
+            setOnClickListener { dlg.dismiss() }
+        }
+        val btnApplyRelaunch = TextView(activity).apply {
+            text = "Apply & Relaunch App"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#080B12"))
+            textSize = 13.2f
+            setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(mint, sky)
+            ).apply { cornerRadius = px(16).toFloat() }
+            setPadding(px(14), px(12), px(14), px(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.55f)
+        }
+
+        fun refreshVisualSelection() {
+            for ((spec, card, tvs) in gfxCards) {
+                val sel = spec.id == pendingPreset
+                val isRec = spec.id == cachedAutoPreset
+                card.background = GradientDrawable().apply {
+                    cornerRadius = px(15).toFloat()
+                    setColor(
+                        if (sel) Color.argb(46, Color.red(spec.accent), Color.green(spec.accent), Color.blue(spec.accent))
+                        else cardBg
+                    )
+                    setStroke(
+                        px(if (sel) 2 else 1),
+                        if (sel) spec.accent else Color.parseColor("#22FFFFFF")
+                    )
+                }
+                tvs.first.setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                tvs.second.text = if (isRec) "REC" else spec.tag
+                tvs.second.setTextColor(if (sel) spec.accent else if (isRec) mint else sub)
+            }
+
+            for ((hzVal, pill, tvs) in fpsPills) {
+                val sel = hzVal == pendingFps
+                val pillAccent = when {
+                    hzVal >= 144 -> gold
+                    hzVal >= 120 -> sky
+                    hzVal == FPS_AUTO -> mint
+                    else -> Color.parseColor("#BAE6FD")
+                }
+                pill.background = GradientDrawable().apply {
+                    cornerRadius = px(14).toFloat()
+                    setColor(
+                        if (sel) Color.argb(46, Color.red(pillAccent), Color.green(pillAccent), Color.blue(pillAccent))
+                        else cardBg
+                    )
+                    setStroke(px(if (sel) 2 else 1), if (sel) pillAccent else Color.parseColor("#22FFFFFF"))
+                }
+                tvs.first.setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                tvs.second.setTextColor(if (sel) pillAccent else sub)
+            }
+
+            when (pendingPreset) {
+                GFX_SMOOTH -> {
+                    tvSpecLine1.text = "Smooth Mode  •  Maximum Speed & Battery"
+                    tvSpecLine2.text = "Live Blur: OFF  •  Particles & EQ: OFF  •  PDF RAM: 18 MB  •  Zero Stutter"
+                }
+                GFX_BALANCED -> {
+                    tvSpecLine1.text = "Balanced Mode  •  Daily Driver Smoothness"
+                    tvSpecLine2.text = "Live Blur: Lite (0.15x)  •  Particles: 55%  •  PDF RAM: 24 MB  •  Cool Thermals"
+                }
+                GFX_HD -> {
+                    tvSpecLine1.text = "HD Mode  •  Crisp GPU Frosted Glass"
+                    tvSpecLine2.text = "Live Blur: GPU RenderNode  •  Particles: 85%  •  PDF RAM: 30 MB  •  Fluid Motion"
+                }
+                else -> {
+                    tvSpecLine1.text = "Ultra Mode  •  Flagship Studio Visuals"
+                    tvSpecLine2.text = "Live Blur: Max GPU HD  •  Particles: 100%  •  PDF RAM: 36 MB  •  Night Sky Full FX"
+                }
+            }
+
+            val changed = (pendingPreset != origPreset) || (pendingFps != origFps)
+            btnApplyRelaunch.text = if (changed) "Apply & Relaunch App" else "Relaunch Now"
+        }
+
+        gfxSpecs.forEachIndexed { idx, spec ->
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(px(6), px(12), px(6), px(11))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < gfxSpecs.lastIndex) marginEnd = px(7)
+                }
+                setOnClickListener { v ->
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    pendingPreset = spec.id
+                    refreshVisualSelection()
+                }
+            }
+            val tvName = TextView(activity).apply {
+                text = spec.name
+                textSize = 12.2f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                maxLines = 1
+            }
+            val tvSub = TextView(activity).apply {
+                text = spec.tag
+                textSize = 9.2f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(0, px(3), 0, 0)
+                maxLines = 1
+            }
+            card.addView(tvName)
+            card.addView(tvSub)
+            gfxCards.add(Triple(spec, card, tvName to tvSub))
+            gfxRow.addView(card)
+        }
+
+        fpsOptions.forEachIndexed { idx, (hzVal, lbl) ->
+            val pill = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(px(6), px(10), px(6), px(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < fpsOptions.lastIndex) marginEnd = px(7)
+                }
+                setOnClickListener { v ->
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    pendingFps = hzVal
+                    refreshVisualSelection()
+                }
+            }
+            val tvTop = TextView(activity).apply {
+                text = lbl
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                maxLines = 1
+            }
+            val tvBot = TextView(activity).apply {
+                text = if (hzVal == FPS_AUTO) "${maxHz}Hz" else "FPS"
+                textSize = 9f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(0, px(2), 0, 0)
+            }
+            pill.addView(tvTop)
+            pill.addView(tvBot)
+            fpsPills.add(Triple(hzVal, pill, tvTop to tvBot))
+            fpsRow.addView(pill)
+        }
+
+        btnAutoReset.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            pendingPreset = cachedAutoPreset
+            pendingFps = cachedAutoFps
+            refreshVisualSelection()
+            showGlassToast(
+                activity,
+                "Auto-tuned: ${getGraphicsPresetLabel(pendingPreset)} • ${getFpsLabel(pendingFps, maxHz)}",
+                accentColor = sky,
+                bottomClearanceDp = 90
+            )
+        }
+
+        btnApplyRelaunch.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            saveGraphicsAndFpsSync(activity, pendingPreset, pendingFps)
+            applyWindowRefreshRate(activity)
+            onSavedNoRelaunch?.invoke()
+            dlg.dismiss()
+            android.widget.Toast.makeText(
+                activity,
+                "Applying ${getGraphicsPresetLabel(pendingPreset)} • ${getFpsLabel(pendingFps, maxHz)} — Relaunching...",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            mainHandler.postDelayed({ relaunchAppCleanly(activity) }, 220L)
+        }
+
+        sheet.addView(gfxRow)
+        sheet.addView(specCard)
+        sheet.addView(fpsHeaderRow)
+        sheet.addView(fpsRow)
+        sheet.addView(TextView(activity).apply {
+            text = if (supportedRates.size == 1) {
+                "Your screen supports 60Hz max — higher FPS options are automatically hidden. Relaunch applies RAM & blur budgets cleanly."
+            } else {
+                "Only refresh rates supported by your screen (${supportedRates.joinToString(" / ")}Hz) are enabled. Relaunch applies RAM & blur cleanly."
+            }
+            setTextColor(sub)
+            textSize = 10.2f
+            setPadding(px(2), px(2), px(2), 0)
+        })
+        btnRow.addView(btnCancel)
+        btnRow.addView(btnApplyRelaunch)
+        sheet.addView(btnRow)
+
+        refreshVisualSelection()
+
+        dlg.setContentView(sheet)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.72f)
+        }
+        dlg.show()
+        sheet.translationY = px(220).toFloat()
+        sheet.alpha = 0f
+        sheet.animate().translationY(0f).alpha(1f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeToastRef: WeakReference<View>? = null
@@ -127,7 +841,7 @@ object NovaMotionEngine {
         accentColor: Int = Color.parseColor("#38BDF8"),
         onComplete: () -> Unit
     ) {
-        if (activity.isFinishing || activity.isDestroyed) {
+        if (activity.isFinishing || activity.isDestroyed || !isParticlesEnabled()) {
             onComplete()
             return
         }
@@ -322,6 +1036,14 @@ object NovaMotionEngine {
         targetView: View?,
         accentColor: Int = Color.parseColor("#1ED760")
     ) {
+        if (!isParticlesEnabled()) {
+            sourceCardView.animate().cancel()
+            sourceCardView.animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(110L).start()
+            targetView?.let { tgt ->
+                if (tgt.visibility == View.VISIBLE) tgt.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+            return
+        }
         val ctx = sourceCardView.context
         val host = findOverlayHost(sourceCardView) ?: return
         val w = sourceCardView.width
@@ -597,6 +1319,11 @@ object NovaMotionEngine {
     private fun dissolveToastToDust(activity: Activity, targetView: View, accentColor: Int, onRemoved: () -> Unit) {
         val parent = targetView.parent as? ViewGroup
         if (parent == null || activity.isFinishing || activity.isDestroyed) {
+            onRemoved()
+            return
+        }
+        if (!isParticlesEnabled()) {
+            try { parent.removeView(targetView) } catch (_: Throwable) {}
             onRemoved()
             return
         }
@@ -1111,6 +1838,7 @@ object NovaMotionEngine {
     // ==================== 4. PIXEL-LOCKED HEART / STAR REACTION SPARK BURST ====================
 
     fun burstSparks(anchorView: View, color: Int, count: Int = 10) {
+        if (!isParticlesEnabled()) return
         val ctx = anchorView.context
         val host = findOverlayHost(anchorView) ?: return
 
@@ -1248,7 +1976,7 @@ object NovaMotionEngine {
             }
 
         private fun syncState() {
-            val run = isAttachedToWindow && isShown && windowVisibility == VISIBLE && isPlayingLive
+            val run = isAttachedToWindow && isShown && windowVisibility == VISIBLE && isPlayingLive && isLiveEqEnabled()
             if (run) {
                 if (anim == null) {
                     anim = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
@@ -1257,7 +1985,7 @@ object NovaMotionEngine {
                         interpolator = LinearInterpolator()
                         addUpdateListener {
                             val now = System.currentTimeMillis()
-                            if (now - lastFrameMs >= 33L) { // ~30fps cap -> 80% less ScrollView re-composite at 144Hz!
+                            if (now - lastFrameMs >= getEqFrameIntervalMs()) {
                                 lastFrameMs = now
                                 phase = it.animatedValue as Float
                                 invalidate()
@@ -1634,6 +2362,7 @@ object NovaMotionEngine {
     // ==================== 11. LIGHTWEIGHT STAGGERED ENTRANCE ====================
 
     fun staggerReveal(container: ViewGroup, maxItems: Int = 7) {
+        if (!isParticlesEnabled()) return
         val limit = min(container.childCount, maxItems)
         for (i in 0 until limit) {
             val child = container.getChildAt(i)

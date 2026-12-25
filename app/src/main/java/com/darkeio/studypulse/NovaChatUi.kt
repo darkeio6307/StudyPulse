@@ -120,7 +120,10 @@ import com.darkeio.studypulse.NovaChatEngine.openImageDrawEditorDialog
 import com.darkeio.studypulse.NovaChatEngine.prepareChatWallpaperPhotoFile
 import com.darkeio.studypulse.NovaChatEngine.CHAT_MEDIA_MAX_SELECT
 import com.darkeio.studypulse.NovaChatEngine.CHAT_RAW_FILE_MAX_BYTES
-import com.darkeio.studypulse.NovaChatEngine.CUSTOM_EMOJI_REGISTRY
+import com.darkeio.studypulse.NovaChatEngine.EMOJI_CATEGORIES
+import com.darkeio.studypulse.NovaChatEngine.getRecentEmojis
+import com.darkeio.studypulse.NovaChatEngine.prewarmStickerThumbsAsync
+import com.darkeio.studypulse.NovaChatEngine.recordRecentEmoji
 import com.darkeio.studypulse.NovaChatEngine.ChatQuoteFlashSpan
 import com.darkeio.studypulse.NovaChatEngine.ChatVoiceRecorder
 import com.darkeio.studypulse.NovaChatEngine.ChatWallpaperView
@@ -143,7 +146,6 @@ import com.darkeio.studypulse.NovaChatEngine.activeVoicePosMs
 import com.darkeio.studypulse.NovaChatEngine.activeVoiceSpeed
 import com.darkeio.studypulse.NovaChatEngine.applyCustomEmojisToEditable
 import com.darkeio.studypulse.NovaChatEngine.attachEphemeralChatBridgeListener
-import com.darkeio.studypulse.NovaChatEngine.availableCustomEmojiAssets
 import com.darkeio.studypulse.NovaChatEngine.buildRichChatTextWithCustomEmojis
 import com.darkeio.studypulse.NovaChatEngine.canDeleteMessageForEveryone
 import com.darkeio.studypulse.NovaChatEngine.cancelledMediaTransfers
@@ -164,7 +166,6 @@ import com.darkeio.studypulse.NovaChatEngine.downloadAlbumLocallyAsync
 import com.darkeio.studypulse.NovaChatEngine.downloadMediaMessageLocallyAsync
 import com.darkeio.studypulse.NovaChatEngine.editLocalAndBridgeMessage
 import com.darkeio.studypulse.NovaChatEngine.TelegramReactionBurstView
-import com.darkeio.studypulse.NovaChatEngine.ensureCustomEmojisScanned
 import com.darkeio.studypulse.NovaChatEngine.ensureIosEmojiFontReadyAsync
 import com.darkeio.studypulse.NovaChatEngine.getIosEmojiTypeface
 import com.darkeio.studypulse.NovaChatEngine.iosEmojiReadyListeners
@@ -205,7 +206,6 @@ import com.darkeio.studypulse.NovaChatEngine.isFriendChatLocked
 import com.darkeio.studypulse.NovaChatEngine.isFriendChatMuted
 import com.darkeio.studypulse.NovaChatEngine.isPureShortEmojiMessage
 import com.darkeio.studypulse.NovaChatEngine.loadAvailableChatFonts
-import com.darkeio.studypulse.NovaChatEngine.loadCustomEmojiBitmap
 import com.darkeio.studypulse.NovaChatEngine.markChatReadWith
 import com.darkeio.studypulse.NovaChatEngine.mediaPickerLauncherHook
 import com.darkeio.studypulse.NovaChatEngine.mediaProgressListeners
@@ -272,6 +272,8 @@ import com.darkeio.studypulse.NovaChatEngine.openEditStickerPackDialog
 import com.darkeio.studypulse.NovaChatEngine.openPickPackForStickerDialog
 import com.darkeio.studypulse.NovaChatEngine.openSharedStickerPackPreviewDialog
 import com.darkeio.studypulse.NovaChatEngine.openStickerPacksManagerSheet
+import com.darkeio.studypulse.NovaChatEngine.importStickerPackFromZipUri
+import com.darkeio.studypulse.NovaChatEngine.openImportStickerZipDialog
 import com.darkeio.studypulse.NovaChatEngine.removeStickerPackChangeListener
 import com.darkeio.studypulse.NovaChatEngine.toggleFavoriteSticker
 import com.darkeio.studypulse.NovaChatEngine.uploadAndSendStickerFileToFriend
@@ -329,6 +331,112 @@ internal object NovaChatUi {
         data class MsgRow(val msg: DirectChatMessage, val sameSenderAsPrev: Boolean, val sameSenderAsNext: Boolean) : ChatListRow()
     }
 
+    private sealed class EmojiListItem {
+        data class Header(val catId: String, val title: String) : EmojiListItem()
+        data class Row(val catId: String, val emojis: List<String>) : EmojiListItem()
+    }
+
+    private class EmojiGridRowView(ctx: Context, private val cols: Int = 8) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = 25.5f * d
+            color = Color.WHITE
+            typeface = getIosEmojiTypeface(ctx) ?: Typeface.DEFAULT
+        }
+        private val pressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#2A60A5FA")
+        }
+        var rowEmojis: List<String> = emptyList()
+            set(value) {
+                if (field !== value) {
+                    field = value
+                    invalidate()
+                }
+            }
+        var onEmojiTap: ((String) -> Unit)? = null
+        private var pressedIdx = -1
+        private var downX = 0f
+        private var downY = 0f
+
+        fun syncEmojiTypeface(ctx: Context) {
+            val tf = getIosEmojiTypeface(ctx) ?: Typeface.DEFAULT
+            if (textPaint.typeface !== tf) {
+                textPaint.typeface = tf
+                invalidate()
+            }
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val h = (44f * d).toInt()
+            setMeasuredDimension(w, h)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val list = rowEmojis
+            if (list.isEmpty() || width <= 0 || height <= 0) return
+            val cellW = width.toFloat() / cols.toFloat()
+            val cy = height.toFloat() * 0.5f
+            val fm = textPaint.fontMetrics
+            val baselineY = cy - (fm.ascent + fm.descent) * 0.5f
+            val maxI = minOf(list.size, cols)
+            for (i in 0 until maxI) {
+                val cx = cellW * (i + 0.5f)
+                if (i == pressedIdx) {
+                    canvas.drawCircle(cx, cy, minOf(cellW, height.toFloat()) * 0.44f, pressPaint)
+                }
+                canvas.drawText(list[i], cx, baselineY, textPaint)
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (rowEmojis.isEmpty() || width <= 0) return false
+            val cellW = width.toFloat() / cols.toFloat()
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x; downY = ev.y
+                    val idx = (ev.x / cellW).toInt()
+                    if (idx in rowEmojis.indices) {
+                        pressedIdx = idx
+                        invalidate()
+                        return true
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (pressedIdx >= 0) {
+                        val slop = 14f * d
+                        if (kotlin.math.abs(ev.x - downX) > slop || kotlin.math.abs(ev.y - downY) > slop) {
+                            pressedIdx = -1
+                            invalidate()
+                        }
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_UP -> {
+                    val idx = pressedIdx
+                    pressedIdx = -1
+                    invalidate()
+                    if (idx in rowEmojis.indices) {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        onEmojiTap?.invoke(rowEmojis[idx])
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (pressedIdx >= 0) {
+                        pressedIdx = -1
+                        invalidate()
+                    }
+                }
+            }
+            return super.onTouchEvent(ev)
+        }
+    }
+
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     fun openFriendChatDialog(
         activity: Activity,
@@ -359,11 +467,11 @@ internal object NovaChatUi {
         onViewProfile: (() -> Unit)? = null,
         onJoinRoomCode: ((String) -> Unit)? = null
     ) {
-        ensureCustomEmojisScanned(activity)
         ensureIosEmojiFontReadyAsync(activity)
         ensureTgsPackExtractedAsync(activity)
         attachGifApiConfigSync(activity)
         syncStickerPacksFromCloudAsync(activity)
+        prewarmStickerThumbsAsync(activity, 144)
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
         fun springTap(v: View, down: Float = 0.92f) {
@@ -505,17 +613,21 @@ internal object NovaChatUi {
         // 2. PRO FULL-SCREEN WHATSAPP-STYLE FRIEND PROFILE PAGE (Wired below after theme/chat hooks)
         lateinit var openInChatFriendProfileInfo: () -> Unit
 
-        // 3. FLOATING HEADER CAPSULE
+        // 3. FLOATING UNIFIED HEADER + MERGED PIN CARD (TG STYLE — ZERO GAP!)
         val headerDock = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false; clipToPadding = false
             setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
         }
+        val headerMergedCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            elevation = dp(8).toFloat()
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            elevation = dp(8).toFloat()
             setPadding(dp(9), dp(7), dp(9), dp(7))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(58))
         }
@@ -602,7 +714,8 @@ internal object NovaChatUi {
         springTap(btnMenu, 0.88f)
 
         header.addView(btnBack); header.addView(profileTapArea); header.addView(btnSearchChat); header.addView(btnMenu)
-        headerDock.addView(header)
+        headerMergedCard.addView(header)
+        headerDock.addView(headerMergedCard)
 
         // TELEGRAM-EXACT IN-CHAT SEARCH (Top Clean Pill + Full-Screen List View + Bottom Date Filter & Show as List Dock!)
         var chatSearchActive = false
@@ -722,15 +835,18 @@ internal object NovaChatUi {
         var activePinnedIds: List<String> = getPinnedMessageIdsFor(activity, friend.uid)
         var activePinnedCursor = -1
         var activePinnedMsgId = activePinnedIds.lastOrNull().orEmpty()
+        val headerPinDivider = View(activity).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                marginStart = dp(14); marginEnd = dp(14)
+            }
+        }
         val pinnedBanner = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            elevation = dp(7).toFloat()
-            setPadding(dp(11), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(7)
-            }
+            setPadding(dp(12), dp(7), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val pinSegmentsCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -799,7 +915,20 @@ internal object NovaChatUi {
         pinnedBanner.addView(pinThumbFrame)
         pinnedBanner.addView(pinTextCol)
         pinnedBanner.addView(btnUnpinBanner)
-        headerDock.addView(pinnedBanner)
+        headerMergedCard.addView(headerPinDivider)
+        headerMergedCard.addView(pinnedBanner)
+
+        fun syncHeaderMergedChrome() {
+            val pinVis = pinnedBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
+            headerPinDivider.visibility = if (pinVis) View.VISIBLE else View.GONE
+            headerPinDivider.setBackgroundColor(if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF"))
+            headerMergedCard.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
+                cornerRadius = dp(if (pinVis) 22 else 29).toFloat()
+                setStroke(dp(1), if (pinVis) Color.parseColor("#4438BDF8") else colHeaderStroke())
+            }
+            header.background = null
+            pinnedBanner.background = null
+        }
 
         // TELEGRAM "SHOW AS LIST" FULL-SCREEN SEARCH RESULTS OVERLAY (144Hz Virtualized ListView!)
         val searchListOverlay = FrameLayout(activity).apply {
@@ -1020,53 +1149,71 @@ internal object NovaChatUi {
         var activeChatFontKey = getChatFontKeyLocal(activity, myUid, friend.uid)
         var activeChatTypeface: Typeface = resolveChatTypeface(activity, activeChatFontKey)
 
-        // Swipe-to-Reply / TG Partial-Quote Live Preview Bar above Composer
+        // Unified TG-Style Merged Footer Card (Reply / Quote / Inline Edit Message + Input Pill in ONE seamless glass card!)
         var activeReplyTarget: DirectChatMessage? = null
         var activeReplyCustomQuote: String? = null
+        var activeEditTarget: DirectChatMessage? = null
+        var preEditSavedDraft: String = ""
+
+        val composerUnifiedCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            elevation = dp(8).toFloat()
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
         val replyPreviewBar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(10), dp(7), dp(8), dp(7))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(7)
-            }
+            setPadding(dp(13), dp(9), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val replyAccentStrip = View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(3), dp(28)).apply { marginEnd = dp(9) }
+            layoutParams = LinearLayout.LayoutParams(dp(3), dp(30)).apply { marginEnd = dp(10) }
             background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(ACCENT_SKY) }
+        }
+        val ivEditBannerGlyph = ImageView(activity).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(21), dp(21)).apply { marginEnd = dp(11) }
+            setImageDrawable(FzGlyph("edit_pen", ACCENT_SKY))
         }
         val replyTextCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
         val tvReplyTitle = TextView(activity).apply {
-            text = "Replying"; textSize = 11f; setTypeface(null, Typeface.BOLD)
+            text = "Replying"; textSize = 12.2f; setTypeface(null, Typeface.BOLD)
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
         val tvReplySub = TextView(activity).apply {
-            text = ""; textSize = 11.4f
+            text = ""; textSize = 12f
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
         replyTextCol.addView(tvReplyTitle); replyTextCol.addView(tvReplySub)
         val ivReplyCancel = ImageView(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
         }
         val btnReplyCancel = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
             isFocusable = false
             addView(ivReplyCancel)
         }
         springTap(btnReplyCancel, 0.86f)
         replyPreviewBar.addView(replyAccentStrip)
+        replyPreviewBar.addView(ivEditBannerGlyph)
         replyPreviewBar.addView(replyTextCol)
         replyPreviewBar.addView(btnReplyCancel)
-        composerDock.addView(replyPreviewBar)
+
+        val composerStripDivider = View(activity).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                marginStart = dp(14); marginEnd = dp(14)
+            }
+        }
 
         val composerPill = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            elevation = dp(8).toFloat()
             setPadding(dp(7), dp(5), dp(5), dp(5))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -1116,12 +1263,37 @@ internal object NovaChatUi {
             ).apply { shape = GradientDrawable.OVAL }
             addView(ivSendOrMic)
         }
+        fun syncComposerMergedChrome(focusedStroke: Boolean = false) {
+            val stripVis = replyPreviewBar.visibility == View.VISIBLE
+            composerStripDivider.visibility = if (stripVis) View.VISIBLE else View.GONE
+            composerStripDivider.setBackgroundColor(if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF"))
+            val hasTxt = etMsg.text?.toString()?.isNotBlank() == true
+            val strokeCol = when {
+                activeEditTarget != null -> Color.parseColor("#7738BDF8")
+                focusedStroke || hasTxt -> Color.parseColor("#663B82F6")
+                else -> colHeaderStroke()
+            }
+            composerUnifiedCard.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colComposerBg()).apply {
+                cornerRadius = dp(if (stripVis) 22 else 28).toFloat()
+                setStroke(dp(1), strokeCol)
+            }
+            composerPill.background = null
+            replyPreviewBar.background = null
+        }
+
         fun syncComposerActionGlyph() {
+            if (activeEditTarget != null) {
+                ivSendOrMic.setImageDrawable(FzGlyph("check", Color.WHITE))
+                return
+            }
             val hasText = etMsg.text?.toString()?.trim()?.isNotEmpty() == true
             ivSendOrMic.setImageDrawable(FzGlyph(if (hasText) "send" else "mic", Color.WHITE))
         }
         composerPill.addView(btnEmojiToggle); composerPill.addView(btnAttachMedia); composerPill.addView(etMsg); composerPill.addView(btnSend)
-        composerDock.addView(composerPill)
+        composerUnifiedCard.addView(replyPreviewBar)
+        composerUnifiedCard.addView(composerStripDivider)
+        composerUnifiedCard.addView(composerPill)
+        composerDock.addView(composerUnifiedCard)
 
         // PHASE 4A: INLINE VOICE RECORDING HUD BAR (LIVE WAVEFORM + TIMER + CANCEL / SEND)
         val voiceRecorder = ChatVoiceRecorder(activity)
@@ -1187,6 +1359,11 @@ internal object NovaChatUi {
 
         val tgTrayBaseH = (activity.resources.displayMetrics.heightPixels * 0.44f).toInt().coerceIn(dp(348), dp(436))
         var lastNavBottom = 0
+        var lastKeyboardH = 0
+        var appendSentMsgHook: ((DirectChatMessage) -> Unit)? = null
+        var refreshPinnedBannerCb: ((Boolean) -> Unit)? = null
+        fun resolveTrayHeight(): Int =
+            if (lastKeyboardH > dp(180)) lastKeyboardH else (tgTrayBaseH + lastNavBottom)
         val emojiTrayCard = FrameLayout(activity).apply {
             visibility = View.GONE
             elevation = dp(10).toFloat()
@@ -1266,7 +1443,7 @@ internal object NovaChatUi {
         fun syncBottomDockInsets() {
             if (emojiTrayOpen) {
                 floatingBottomWrap.setPadding(0, 0, 0, 0)
-                val targetTrayH = tgTrayBaseH + lastNavBottom
+                val targetTrayH = resolveTrayHeight()
                 val lp = emojiTrayCard.layoutParams as LinearLayout.LayoutParams
                 if (lp.height != targetTrayH) {
                     lp.height = targetTrayH
@@ -1287,7 +1464,7 @@ internal object NovaChatUi {
             searchResultsListView.setPadding(dp(12), dp(80) + lastSysTop + dateChipExtra, dp(12), dp(78) + lastEffBottom)
         }
         fun updateMsgListBottomPadding() {
-            val trayH = if (emojiTrayOpen) (tgTrayBaseH + lastNavBottom + dp(2)) else 0
+            val trayH = if (emojiTrayOpen) (resolveTrayHeight() + dp(2)) else 0
             val replyH = if (replyPreviewBar.visibility == View.VISIBLE) dp(46) else 0
             val measuredWrapH = if (chatSearchActive) dp(70) + lastEffBottom else floatingBottomWrap.height
             val targetBottom = if (measuredWrapH > dp(44)) {
@@ -1295,7 +1472,7 @@ internal object NovaChatUi {
             } else {
                 dp(68) + lastEffBottom + trayH + replyH
             }
-            val pinExtra = if (pinnedBanner.visibility == View.VISIBLE) dp(52) else 0
+            val pinExtra = if (!chatSearchActive && !multiSelectActive && pinnedBanner.visibility == View.VISIBLE) dp(52) else 0
             val dateChipExtra = if (chatSearchActive && searchDateChipRow.visibility == View.VISIBLE) dp(36) else 0
             val targetTop = dp(80) + lastSysTop + pinExtra + dateChipExtra
             if (chatList.paddingTop != targetTop || chatList.paddingBottom != targetBottom) {
@@ -1338,18 +1515,91 @@ internal object NovaChatUi {
             else -> "Message"
         }
 
+        fun cancelInlineEditMessage(restoreDraft: Boolean = true) {
+            if (activeEditTarget == null) return
+            activeEditTarget = null
+            btnAttachMedia.visibility = View.VISIBLE
+            ivEditBannerGlyph.visibility = View.GONE
+            replyAccentStrip.visibility = View.VISIBLE
+            replyPreviewBar.visibility = View.GONE
+            if (restoreDraft) {
+                val saved = preEditSavedDraft
+                preEditSavedDraft = ""
+                suppressTypingWatcher = true
+                try {
+                    etMsg.setText(saved)
+                    etMsg.setSelection(etMsg.text?.length ?: 0)
+                } finally {
+                    suppressTypingWatcher = false
+                }
+            } else {
+                preEditSavedDraft = ""
+            }
+            syncComposerActionGlyph()
+            syncComposerMergedChrome()
+            updateMsgListBottomPadding()
+        }
+
+        fun startInlineEditMessage(target: DirectChatMessage) {
+            if (activeEditTarget == null) {
+                preEditSavedDraft = etMsg.text?.toString().orEmpty()
+            }
+            activeReplyTarget = null
+            activeReplyCustomQuote = null
+            activeEditTarget = target
+            replyAccentStrip.visibility = View.GONE
+            ivEditBannerGlyph.visibility = View.VISIBLE
+            ivEditBannerGlyph.setImageDrawable(FzGlyph("edit_pen", ACCENT_SKY))
+            tvReplyTitle.text = "Edit Message"
+            tvReplySub.text = target.text.replace('\n', ' ').trim().ifBlank { "Tap to edit text" }
+            btnAttachMedia.visibility = View.GONE
+            if (replyPreviewBar.visibility != View.VISIBLE) {
+                replyPreviewBar.visibility = View.VISIBLE
+                replyPreviewBar.alpha = 0f
+                replyPreviewBar.translationY = dp(8).toFloat()
+                replyPreviewBar.animate().alpha(1f).translationY(0f).setDuration(145L).setInterpolator(DecelerateInterpolator()).start()
+            }
+            suppressTypingWatcher = true
+            try {
+                etMsg.setText(target.text)
+                etMsg.text?.let { applyCustomEmojisToEditable(activity, it, dp(24), dp(1)) }
+                etMsg.setSelection(etMsg.text?.length ?: 0)
+            } finally {
+                suppressTypingWatcher = false
+            }
+            if (emojiTrayOpen) {
+                emojiTrayOpen = false
+                emojiTrayCard.visibility = View.GONE
+            }
+            syncComposerActionGlyph()
+            syncComposerMergedChrome(focusedStroke = true)
+            updateMsgListBottomPadding()
+            etMsg.requestFocus()
+            try {
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(etMsg, InputMethodManager.SHOW_IMPLICIT)
+            } catch (_: Throwable) {}
+        }
+
         fun setReplyTarget(target: DirectChatMessage?, openKeyboard: Boolean = true, customQuote: String? = null) {
+            if (target != null && activeEditTarget != null) {
+                cancelInlineEditMessage(restoreDraft = true)
+            }
             activeReplyTarget = target
             activeReplyCustomQuote = customQuote?.trim()?.takeIf { it.isNotBlank() }
             if (target == null) {
-                replyPreviewBar.visibility = View.GONE
+                if (activeEditTarget == null) {
+                    replyPreviewBar.visibility = View.GONE
+                }
             } else {
+                replyAccentStrip.visibility = View.VISIBLE
+                ivEditBannerGlyph.visibility = View.GONE
                 val isPartial = activeReplyCustomQuote != null
                 tvReplyTitle.text = if (isPartial) "Quoting ${resolveReplySenderLabel(target)}" else "Replying to ${resolveReplySenderLabel(target)}"
                 tvReplySub.text = activeReplyCustomQuote?.let { "\"$it\"" } ?: resolveReplyPreviewLine(target)
                 replyPreviewBar.visibility = View.VISIBLE
                 replyPreviewBar.alpha = 0f
-                replyPreviewBar.translationY = dp(10).toFloat()
+                replyPreviewBar.translationY = dp(8).toFloat()
                 replyPreviewBar.animate().alpha(1f).translationY(0f).setDuration(145L).setInterpolator(DecelerateInterpolator()).start()
                 if (openKeyboard) {
                     if (emojiTrayOpen) {
@@ -1363,9 +1613,13 @@ internal object NovaChatUi {
                     } catch (_: Throwable) {}
                 }
             }
+            syncComposerMergedChrome()
             updateMsgListBottomPadding()
         }
-        btnReplyCancel.setOnClickListener { setReplyTarget(null, openKeyboard = false) }
+        btnReplyCancel.setOnClickListener {
+            if (activeEditTarget != null) cancelInlineEditMessage(restoreDraft = true)
+            else setReplyTarget(null, openKeyboard = false)
+        }
 
         var lastStickerSuggestKey = ""
         fun hideEmojiStickerSuggestions() {
@@ -1438,7 +1692,11 @@ internal object NovaChatUi {
                             replyToId = rRef?.id.orEmpty(),
                             replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
                             replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
-                            replyIsQuote = rQ != null
+                            replyIsQuote = rQ != null,
+                            knownHash = item.hash,
+                            knownCloudUrl = item.cloudUrl,
+                            skipOpenChatNotify = true,
+                            onInstantMsgCreated = { sentMsg -> appendSentMsgHook?.invoke(sentMsg) }
                         )
                     }
                 }
@@ -2089,50 +2347,1045 @@ internal object NovaChatUi {
 
         var activeTrayMode = "EMOJI" // EMOJI | GIF | STICKER
         var activeEmojiSearchQ = ""
-        fun populateEmojiTray() {
-            emojiTrayCard.removeAllViews()
-            val topRad = dp(22).toFloat()
-            emojiTrayCard.background = GradientDrawable().apply {
-                cornerRadii = floatArrayOf(topRad, topRad, topRad, topRad, 0f, 0f, 0f, 0f)
-                setColor(if (isLight) Color.parseColor("#FAFFFFFF") else Color.parseColor("#FA151C2B"))
-                setStroke(dp(1), colHeaderStroke())
-            }
+        var cachedTrayLight: Boolean? = null
+        var stickerTabDirty = true
+        var emojiTabBuilt = false
+        var gifTabBuilt = false
+        var stickerTabBuilt = false
+        var emojiRecentDirty = false
+        var trayShellBuilt = false
 
-            fun launchAddStickerPhotoPicker(targetPackId: String = "") {
-                val trigger = mediaPickerLauncherHook
-                if (trigger == null) {
-                    Toast.makeText(activity, "Photo picker ready after reopening app", Toast.LENGTH_SHORT).show()
-                    return
+        val trayContentHost = FrameLayout(activity).apply {
+            setPadding(dp(8), dp(6), dp(8), 0)
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val emojiTabWrap = FrameLayout(activity).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val gifTabWrap = FrameLayout(activity).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val stickerTabWrap = FrameLayout(activity).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val traySegBtns = LinkedHashMap<String, TextView>()
+        val trayRightBtnSlots = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.END)
+        }
+        var trayBackspaceBtn: View? = null
+        var trayGifGearBtn: View? = null
+        var trayPackGearBtn: View? = null
+        var refreshEmojiListCb: (() -> Unit)? = null
+
+        fun launchAddStickerPhotoPicker(targetPackId: String = "") {
+            val trigger = mediaPickerLauncherHook
+            if (trigger == null) {
+                Toast.makeText(activity, "Photo picker ready after reopening app", Toast.LENGTH_SHORT).show()
+                return
+            }
+            prewarmCloudinaryUploadConnectionAsync()
+            pendingMediaPickerTarget = friend to { uris ->
+                val firstU = uris.firstOrNull() ?: return@to
+                openStickerCreatorDialog(activity, firstU, defaultPackId = targetPackId) { outStk, sendNow ->
+                    stickerTabDirty = true
+                    prewarmStickerThumbsAsync(activity, 144)
+                    if (activeTrayMode == "STICKER" && emojiTrayOpen) {
+                        stickerTabBuilt = false
+                    }
+                    if (sendNow) {
+                        val rRef = activeReplyTarget
+                        val rQ = activeReplyCustomQuote
+                        if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
+                        playChatSoundFx(activity, isSend = true)
+                        uploadAndSendStickerFileToFriend(
+                            activity = activity,
+                            friend = friend,
+                            stickerFile = outStk,
+                            replyToId = rRef?.id.orEmpty(),
+                            replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
+                            replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
+                            replyIsQuote = rQ != null,
+                            skipOpenChatNotify = true,
+                            onInstantMsgCreated = { sentMsg -> appendSentMsgHook?.invoke(sentMsg) }
+                        )
+                    } else {
+                        Toast.makeText(activity, "Sticker saved to your pack!", Toast.LENGTH_SHORT).show()
+                    }
                 }
-                prewarmCloudinaryUploadConnectionAsync()
+            }
+            trigger.invoke(arrayOf("image/*", "video/*"))
+        }
+
+        fun launchImportStickerZipFlow() {
+            val trigger = mediaPickerLauncherHook
+            if (trigger == null) {
+                Toast.makeText(activity, "File picker ready after reopening app", Toast.LENGTH_SHORT).show()
+                return
+            }
+            openImportStickerZipDialog(activity, isLight) { autoCropWatermark ->
                 pendingMediaPickerTarget = friend to { uris ->
-                    val firstU = uris.firstOrNull() ?: return@to
-                    openStickerCreatorDialog(activity, firstU, defaultPackId = targetPackId) { outStk, sendNow ->
-                        if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTray()
-                        if (sendNow) {
-                            val rRef = activeReplyTarget
-                            val rQ = activeReplyCustomQuote
-                            if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
-                            playChatSoundFx(activity, isSend = true)
-                            uploadAndSendStickerFileToFriend(
-                                activity = activity,
-                                friend = friend,
-                                stickerFile = outStk,
-                                replyToId = rRef?.id.orEmpty(),
-                                replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
-                                replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
-                                replyIsQuote = rQ != null
-                            )
+                    val zipUri = uris.firstOrNull() ?: return@to
+                    Toast.makeText(activity, "Extracting sticker pack ZIP...", Toast.LENGTH_SHORT).show()
+                    importStickerPackFromZipUri(
+                        ctx = activity,
+                        zipUri = zipUri,
+                        autoCropAiWatermark = autoCropWatermark,
+                        onProgress = null
+                    ) { pack, count, err ->
+                        if (pack != null && count > 0) {
+                            stickerTabDirty = true
+                            stickerTabBuilt = false
+                            if (activeTrayMode == "STICKER" && emojiTrayOpen) {
+                                populateEmojiTray()
+                            }
+                            Toast.makeText(activity, "Imported '${pack.name}' ($count stickers)", Toast.LENGTH_LONG).show()
                         } else {
-                            Toast.makeText(activity, "Sticker saved to your pack!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(activity, err ?: "Failed to import ZIP pack", Toast.LENGTH_LONG).show()
                         }
                     }
                 }
-                trigger.invoke(arrayOf("image/*", "video/*"))
+                trigger.invoke(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+            }
+        }
+
+        fun styleTraySwitcherBar() {
+            for ((k, tv) in traySegBtns) {
+                val sel = activeTrayMode == k
+                tv.setTextColor(if (sel) Color.WHITE else colTextSub())
+                tv.setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
+                tv.background = if (sel) GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(if (isLight) ACCENT_BLUE else Color.parseColor("#33415C"))
+                } else null
+            }
+            trayBackspaceBtn?.visibility = if (activeTrayMode == "EMOJI") View.VISIBLE else View.GONE
+            trayGifGearBtn?.visibility = if (activeTrayMode == "GIF") View.VISIBLE else View.GONE
+            trayPackGearBtn?.visibility = if (activeTrayMode == "STICKER") View.VISIBLE else View.GONE
+        }
+
+        fun buildEmojiTabOnce() {
+            emojiTabWrap.removeAllViews()
+            emojiTabBuilt = true
+            emojiRecentDirty = false
+
+            val emRoot = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
 
-            fun buildTgBottomSwitcherBar(rightBtn: View?): FrameLayout {
-                val dock = FrameLayout(activity).apply {
+            val railRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(2), dp(2), dp(4))
+            }
+            val railScroll = HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)).apply {
+                    bottomMargin = dp(4)
+                }
+                addView(railRow)
+            }
+            emRoot.addView(railScroll)
+
+            val srBox = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(colIconPillBg())
+                }
+                setPadding(dp(11), dp(5), dp(10), dp(5))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(5)
+                }
+            }
+            srBox.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(8) }
+                setImageDrawable(FzGlyph("search", colTextSub()))
+            })
+            val etEmSearch = EditText(activity).apply {
+                setText(activeEmojiSearchQ)
+                hint = "Search 1,290+ emojis..."
+                setHintTextColor(colTextSub()); setTextColor(colTextPrimary())
+                textSize = 12.8f; setSingleLine(true); background = null
+                setPadding(0, dp(2), 0, dp(2))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val btnEmClear = TextView(activity).apply {
+                text = "✕"; setTextColor(colTextSub()); textSize = 12f
+                visibility = if (activeEmojiSearchQ.isNotEmpty()) View.VISIBLE else View.GONE
+                setPadding(dp(6), dp(2), dp(4), dp(2))
+                setOnClickListener { etEmSearch.setText("") }
+            }
+            srBox.addView(etEmSearch)
+            srBox.addView(btnEmClear)
+            emRoot.addView(srBox)
+
+            val cols = 8
+            val emojiRows = ArrayList<EmojiListItem>(240)
+            val catStartPos = LinkedHashMap<String, Int>()
+            val railBtns = LinkedHashMap<String, FrameLayout>()
+            var activeCatId = "RECENT"
+
+            fun highlightEmojiRail(cid: String, scrollRail: Boolean = true) {
+                if (cid == activeCatId) return
+                activeCatId = cid
+                for ((k, box) in railBtns) {
+                    val sel = k == cid
+                    box.background = if (sel) GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(Color.argb(42, 59, 130, 246))
+                    } else null
+                    if (sel && scrollRail) {
+                        railScroll.post {
+                            val tx = (box.left - (railScroll.width / 2) + (box.width / 2)).coerceAtLeast(0)
+                            railScroll.smoothScrollTo(tx, 0)
+                        }
+                    }
+                }
+            }
+
+            fun rebuildEmojiRowsData() {
+                emojiRows.clear()
+                catStartPos.clear()
+                val q = activeEmojiSearchQ.trim().lowercase(Locale.ENGLISH)
+                if (q.isNotEmpty()) {
+                    val hits = ArrayList<String>()
+                    val seen = HashSet<String>()
+                    for (cat in EMOJI_CATEGORIES) {
+                        for ((em, kw) in cat.emojis) {
+                            if ((kw.contains(q) || em.contains(q)) && seen.add(em)) hits.add(em)
+                        }
+                    }
+                    if (hits.isNotEmpty()) {
+                        emojiRows.add(EmojiListItem.Header("SEARCH", "Results (${hits.size})"))
+                        var i = 0
+                        while (i < hits.size) {
+                            emojiRows.add(EmojiListItem.Row("SEARCH", hits.subList(i, minOf(i + cols, hits.size)).toList()))
+                            i += cols
+                        }
+                    }
+                    return
+                }
+                val recents = getRecentEmojis(activity, 32)
+                if (recents.isNotEmpty()) {
+                    catStartPos["RECENT"] = emojiRows.size
+                    emojiRows.add(EmojiListItem.Header("RECENT", "Recently Used"))
+                    var i = 0
+                    while (i < recents.size) {
+                        emojiRows.add(EmojiListItem.Row("RECENT", recents.subList(i, minOf(i + cols, recents.size)).toList()))
+                        i += cols
+                    }
+                }
+                for (cat in EMOJI_CATEGORIES) {
+                    catStartPos[cat.id] = emojiRows.size
+                    emojiRows.add(EmojiListItem.Header(cat.id, cat.title))
+                    val emList = cat.emojis.map { it.first }
+                    var i = 0
+                    while (i < emList.size) {
+                        emojiRows.add(EmojiListItem.Row(cat.id, emList.subList(i, minOf(i + cols, emList.size)).toList()))
+                        i += cols
+                    }
+                }
+            }
+
+            val emojiListView = android.widget.ListView(activity).apply {
+                divider = null
+                dividerHeight = 0
+                selector = ColorDrawable(Color.TRANSPARENT)
+                cacheColorHint = Color.TRANSPARENT
+                isVerticalScrollBarEnabled = false
+                clipToPadding = false
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                setPadding(0, dp(2), 0, dp(64) + lastNavBottom)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            val tvEmEmpty = TextView(activity).apply {
+                text = "No matching emojis"
+                setTextColor(colTextSub()); textSize = 12.6f; gravity = Gravity.CENTER
+                visibility = View.GONE
+                setPadding(0, dp(36), 0, dp(36))
+            }
+
+            val emojiAdapter = object : android.widget.BaseAdapter() {
+                override fun getCount(): Int = emojiRows.size
+                override fun getItem(position: Int): Any = emojiRows[position]
+                override fun getItemId(position: Int): Long = position.toLong()
+                override fun getViewTypeCount(): Int = 2
+                override fun getItemViewType(position: Int): Int = if (emojiRows[position] is EmojiListItem.Header) 0 else 1
+                override fun isEnabled(position: Int): Boolean = false
+
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                    return when (val item = emojiRows[position]) {
+                        is EmojiListItem.Header -> {
+                            val tv = (convertView as? TextView) ?: TextView(activity).apply {
+                                textSize = 11.4f
+                                setTypeface(null, Typeface.BOLD)
+                                setPadding(dp(6), dp(9), dp(6), dp(4))
+                                layoutParams = android.widget.AbsListView.LayoutParams(
+                                    android.widget.AbsListView.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT
+                                )
+                            }
+                            tv.text = item.title
+                            tv.setTextColor(colTextSub())
+                            tv
+                        }
+                        is EmojiListItem.Row -> {
+                            val rv = (convertView as? EmojiGridRowView) ?: EmojiGridRowView(activity, cols).apply {
+                                layoutParams = android.widget.AbsListView.LayoutParams(
+                                    android.widget.AbsListView.LayoutParams.MATCH_PARENT,
+                                    dp(44)
+                                )
+                                onEmojiTap = { uni ->
+                                    val ed = etMsg.text
+                                    if (ed != null) {
+                                        val st = etMsg.selectionStart
+                                        val en = etMsg.selectionEnd
+                                        if (st < 0 || en < 0) ed.append(uni)
+                                        else ed.replace(minOf(st, en), maxOf(st, en), uni)
+                                    }
+                                    recordRecentEmoji(activity, uni)
+                                    emojiRecentDirty = true
+                                }
+                            }
+                            rv.syncEmojiTypeface(activity)
+                            rv.rowEmojis = item.emojis
+                            rv
+                        }
+                    }
+                }
+            }
+            emojiListView.adapter = emojiAdapter
+
+            fun buildRailIcon(catId: String, iconEmoji: String?, glyphKind: String?) {
+                val box = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(34)).apply { marginEnd = dp(3) }
+                    setOnClickListener {
+                        if (etEmSearch.text.isNotEmpty()) etEmSearch.setText("")
+                        val pos = catStartPos[catId] ?: return@setOnClickListener
+                        highlightEmojiRail(catId, scrollRail = true)
+                        emojiListView.setSelectionFromTop(pos, 0)
+                    }
+                }
+                if (glyphKind != null) {
+                    box.addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                        setImageDrawable(FzGlyph(glyphKind, ACCENT_SKY))
+                    })
+                } else if (iconEmoji != null) {
+                    box.addView(TextView(activity).apply {
+                        text = iconEmoji; textSize = 18.5f; gravity = Gravity.CENTER; includeFontPadding = false
+                        typeface = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    })
+                }
+                springTap(box, 0.86f)
+                railBtns[catId] = box
+                railRow.addView(box)
+            }
+            buildRailIcon("RECENT", null, "clock")
+            for (cat in EMOJI_CATEGORIES) {
+                buildRailIcon(cat.id, cat.iconEmoji, null)
+            }
+
+            emojiListView.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {}
+                override fun onScroll(view: android.widget.AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {
+                    if (activeEmojiSearchQ.isNotBlank() || firstVisibleItem !in emojiRows.indices) return
+                    val cid = when (val item = emojiRows[firstVisibleItem]) {
+                        is EmojiListItem.Header -> item.catId
+                        is EmojiListItem.Row -> item.catId
+                    }
+                    if (cid in railBtns) highlightEmojiRail(cid, scrollRail = true)
+                }
+            })
+
+            refreshEmojiListCb = {
+                rebuildEmojiRowsData()
+                emojiAdapter.notifyDataSetChanged()
+                tvEmEmpty.visibility = if (emojiRows.isEmpty()) View.VISIBLE else View.GONE
+                emojiListView.visibility = if (emojiRows.isEmpty()) View.GONE else View.VISIBLE
+            }
+            refreshEmojiListCb?.invoke()
+            activeCatId = ""
+            highlightEmojiRail("RECENT", scrollRail = false)
+
+            etEmSearch.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                    activeEmojiSearchQ = s?.toString().orEmpty()
+                    btnEmClear.visibility = if (activeEmojiSearchQ.isNotEmpty()) View.VISIBLE else View.GONE
+                    refreshEmojiListCb?.invoke()
+                    if (emojiRows.isNotEmpty()) emojiListView.setSelection(0)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+
+            emRoot.addView(tvEmEmpty)
+            emRoot.addView(emojiListView)
+            emojiTabWrap.addView(emRoot)
+        }
+
+        fun buildStickerTabOnce() {
+            stickerTabWrap.removeAllViews()
+            stickerTabBuilt = true
+            stickerTabDirty = false
+
+            val stkRoot = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            val allPacks = getAllStickerPacks(activity)
+            val favItems = getFavoriteStickerItems(activity)
+            val recentItems = getRecentStickerItems(activity, 20)
+
+            val packRailRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(1), dp(2), dp(4))
+            }
+            val packRailScroll = HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
+                    bottomMargin = dp(4)
+                }
+                addView(packRailRow)
+            }
+            stkRoot.addView(packRailScroll)
+
+            val scStk = ScrollView(activity).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            val gCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(2), dp(2), dp(2), dp(66) + lastNavBottom)
+            }
+            scStk.addView(gCol)
+            stkRoot.addView(scStk)
+
+            val sectionTargets = ArrayList<Pair<String, View>>()
+            val railIndicators = LinkedHashMap<String, FrameLayout>()
+            var activeRailKey = ""
+
+            fun highlightRailKey(key: String, scrollRail: Boolean = true) {
+                if (key == activeRailKey) return
+                activeRailKey = key
+                for ((k, box) in railIndicators) {
+                    val isAct = k == key
+                    box.background = GradientDrawable().apply {
+                        cornerRadius = dp(11).toFloat()
+                        setColor(if (isAct) Color.argb(44, 59, 130, 246) else Color.TRANSPARENT)
+                        if (isAct) setStroke(dp(1), Color.parseColor("#883B82F6"))
+                    }
+                    if (isAct && scrollRail) {
+                        packRailScroll.post {
+                            val targetX = (box.left - (packRailScroll.width / 2) + (box.width / 2)).coerceAtLeast(0)
+                            packRailScroll.smoothScrollTo(targetX, 0)
+                        }
+                    }
+                }
+            }
+
+            fun jumpToStickerSection(key: String) {
+                val targetV = sectionTargets.firstOrNull { it.first == key }?.second ?: return
+                highlightRailKey(key, scrollRail = true)
+                scStk.smoothScrollTo(0, (targetV.top - dp(4)).coerceAtLeast(0))
+            }
+
+            fun addRailGlyphBtn(key: String, glyph: String, tint: Int, onClick: () -> Unit) {
+                val box = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(4) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                        setImageDrawable(FzGlyph(glyph, tint))
+                    })
+                    setOnClickListener { onClick() }
+                }
+                springTap(box, 0.86f)
+                if (key.isNotBlank()) railIndicators[key] = box
+                packRailRow.addView(box)
+            }
+
+            addRailGlyphBtn("", "plus", GREEN) {
+                openStickerPacksManagerSheet(
+                    activity = activity,
+                    lightMode = isLight,
+                    onSharePack = { pk ->
+                        playChatSoundFx(activity, isSend = true)
+                        uploadAndSendStickerPackToFriend(activity, friend, pk)
+                    },
+                    onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
+                    onImportZip = { launchImportStickerZipFlow() },
+                    onChanged = {
+                        stickerTabDirty = true
+                        prewarmStickerThumbsAsync(activity, 144)
+                        if (activeTrayMode == "STICKER" && emojiTrayOpen) buildStickerTabOnce()
+                    }
+                )
+            }
+            val zipRailBtn = TextView(activity).apply {
+                text = "ZIP"
+                setTextColor(Color.WHITE); textSize = 10.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(36)).apply { marginEnd = dp(4) }
+                background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#8B5CF6")) }
+                setOnClickListener { launchImportStickerZipFlow() }
+            }.also { springTap(it, 0.88f) }
+            packRailRow.addView(zipRailBtn)
+            if (favItems.isNotEmpty()) {
+                addRailGlyphBtn("SEC_FAV", "star_filled", Color.parseColor("#F59E0B")) { jumpToStickerSection("SEC_FAV") }
+            }
+            if (recentItems.isNotEmpty()) {
+                addRailGlyphBtn("SEC_REC", "clock", ACCENT_SKY) { jumpToStickerSection("SEC_REC") }
+            }
+
+            for (pk in allPacks) {
+                if (pk.items.isEmpty()) continue
+                val coverFile = pk.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
+                val box = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(4) }
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    setOnClickListener { jumpToStickerSection("PACK_${pk.id}") }
+                }
+                val ivCov = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat()) }
+                    }
+                    clipToOutline = true
+                }
+                if (coverFile != null) loadStickerIntoImageView(activity, coverFile, ivCov, 144)
+                else ivCov.setImageDrawable(FzGlyph("sticker_add", colIconTint()))
+                box.addView(ivCov)
+                springTap(box, 0.86f)
+                railIndicators["PACK_${pk.id}"] = box
+                packRailRow.addView(box)
+            }
+
+            fun sendStickerItemFast(item: StickerPackItem) {
+                val sf = java.io.File(item.filePath)
+                if (!sf.exists()) return
+                val rRef = activeReplyTarget
+                val rQ = activeReplyCustomQuote
+                if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
+                uploadAndSendStickerFileToFriend(
+                    activity = activity,
+                    friend = friend,
+                    stickerFile = sf,
+                    replyToId = rRef?.id.orEmpty(),
+                    replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
+                    replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
+                    replyIsQuote = rQ != null,
+                    knownHash = item.hash,
+                    knownCloudUrl = item.cloudUrl,
+                    skipOpenChatNotify = true,
+                    onInstantMsgCreated = { sentMsg -> appendSentMsgHook?.invoke(sentMsg) }
+                )
+                rootFrame.post { playChatSoundFx(activity, isSend = true) }
+            }
+
+            fun makeStickerCell(item: StickerPackItem, ownerPackId: String?): FrameLayout {
+                val sf = java.io.File(item.filePath)
+                val cell = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(3); marginStart = dp(3) }
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (isLight) Color.parseColor("#F1F5F9") else Color.parseColor("#161E2F"))
+                    }
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                    setOnClickListener { sendStickerItemFast(item) }
+                    setOnLongClickListener {
+                        if (ownerPackId != null) {
+                            openEditStickerPackDialog(
+                                activity = activity,
+                                packId = ownerPackId,
+                                lightMode = isLight,
+                                onSharePack = { pk ->
+                                    playChatSoundFx(activity, isSend = true)
+                                    uploadAndSendStickerPackToFriend(activity, friend, pk)
+                                },
+                                onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
+                                onChanged = {
+                                    stickerTabDirty = true
+                                    prewarmStickerThumbsAsync(activity, 144)
+                                    if (activeTrayMode == "STICKER" && emojiTrayOpen) buildStickerTabOnce()
+                                }
+                            )
+                        } else {
+                            val nowFav = toggleFavoriteSticker(activity, item.hash)
+                            Toast.makeText(activity, if (nowFav) "Added to Favorite Stickers ★" else "Removed from Favorites", Toast.LENGTH_SHORT).show()
+                            buildStickerTabOnce()
+                        }
+                        true
+                    }
+                }
+                val ivS = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                loadStickerIntoImageView(activity, sf, ivS, 144)
+                cell.addView(ivS)
+                springTap(cell, 0.88f)
+                return cell
+            }
+
+            fun makeCreateStickerTile(targetPackId: String = ""): LinearLayout {
+                return LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(3); marginStart = dp(3) }
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (isLight) Color.parseColor("#E6F0FF") else Color.parseColor("#1A2640"))
+                        setStroke(dp(1), Color.parseColor("#553B82F6"))
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
+                            gravity = Gravity.CENTER_HORIZONTAL
+                            bottomMargin = dp(4)
+                        }
+                        setImageDrawable(FzGlyph("plus", ACCENT_SKY))
+                    })
+                    addView(TextView(activity).apply {
+                        text = "Create"
+                        setTextColor(ACCENT_SKY)
+                        textSize = 10.5f
+                        setTypeface(null, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        textAlignment = View.TEXT_ALIGNMENT_CENTER
+                        maxLines = 1
+                        includeFontPadding = false
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+                    })
+                    setOnClickListener { launchAddStickerPhotoPicker(targetPackId) }
+                }.also { springTap(it, 0.88f) }
+            }
+
+            val cols = 5
+            fun appendStickerGrid(items: List<StickerPackItem>, ownerPackId: String?, includeCreateFirst: Boolean) {
+                val totalSlots = items.size + (if (includeCreateFirst) 1 else 0)
+                var slot = 0
+                while (slot < totalSlots) {
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                    }
+                    for (c in 0 until cols) {
+                        val idx = slot + c
+                        if (idx == 0 && includeCreateFirst) {
+                            row.addView(makeCreateStickerTile(ownerPackId.orEmpty()))
+                        } else {
+                            val itemIdx = if (includeCreateFirst) idx - 1 else idx
+                            if (itemIdx in items.indices) {
+                                row.addView(makeStickerCell(items[itemIdx], ownerPackId))
+                            } else {
+                                row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(3); marginStart = dp(3) } })
+                            }
+                        }
+                    }
+                    gCol.addView(row)
+                    slot += cols
+                }
+            }
+
+            var placedCreateTile = false
+            if (favItems.isNotEmpty()) {
+                val hFav = TextView(activity).apply {
+                    text = "Favorites ★ (${favItems.size})"
+                    setTextColor(Color.parseColor("#F59E0B")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(4), dp(2), dp(4), dp(5))
+                }
+                gCol.addView(hFav)
+                sectionTargets.add("SEC_FAV" to hFav)
+                appendStickerGrid(favItems, ownerPackId = null, includeCreateFirst = !placedCreateTile)
+                placedCreateTile = true
+            }
+            if (recentItems.isNotEmpty()) {
+                val hRec = TextView(activity).apply {
+                    text = "Recently Used"
+                    setTextColor(colTextSub()); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(4), dp(4), dp(4), dp(5))
+                }
+                gCol.addView(hRec)
+                sectionTargets.add("SEC_REC" to hRec)
+                appendStickerGrid(recentItems, ownerPackId = null, includeCreateFirst = !placedCreateTile)
+                placedCreateTile = true
+            }
+
+            var anyPackItems = false
+            for (pack in allPacks) {
+                if (pack.items.isEmpty()) continue
+                anyPackItems = true
+                val pHead = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), dp(6), dp(4), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                pHead.addView(TextView(activity).apply {
+                    text = if (pack.authorName.isNotBlank() && pack.id != "pack_default") "${pack.name}  •  ${pack.authorName}" else pack.name
+                    setTextColor(colTextPrimary()); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                pHead.addView(TextView(activity).apply {
+                    text = "Edit"
+                    setTextColor(ACCENT_SKY); textSize = 10.4f; setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    setOnClickListener {
+                        openEditStickerPackDialog(
+                            activity = activity,
+                            packId = pack.id,
+                            lightMode = isLight,
+                            onSharePack = { pk ->
+                                playChatSoundFx(activity, isSend = true)
+                                uploadAndSendStickerPackToFriend(activity, friend, pk)
+                            },
+                            onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
+                            onChanged = {
+                                stickerTabDirty = true
+                                prewarmStickerThumbsAsync(activity, 144)
+                                if (activeTrayMode == "STICKER" && emojiTrayOpen) buildStickerTabOnce()
+                            }
+                        )
+                    }
+                })
+                pHead.addView(TextView(activity).apply {
+                    text = "Share"
+                    setTextColor(GREEN); textSize = 10.4f; setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(6), dp(2), dp(4), dp(2))
+                    setOnClickListener {
+                        playChatSoundFx(activity, isSend = true)
+                        uploadAndSendStickerPackToFriend(activity, friend, pack)
+                    }
+                })
+                gCol.addView(pHead)
+                sectionTargets.add("PACK_${pack.id}" to pHead)
+                appendStickerGrid(pack.items, ownerPackId = pack.id, includeCreateFirst = !placedCreateTile)
+                placedCreateTile = true
+            }
+
+            if (!anyPackItems && favItems.isEmpty() && recentItems.isEmpty()) {
+                val emptyCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                    setPadding(dp(16), dp(26), dp(16), dp(26))
+                }
+                emptyCol.addView(TextView(activity).apply {
+                    text = "Create Your First Sticker Pack"
+                    setTextColor(colTextPrimary()); textSize = 14f; setTypeface(null, Typeface.BOLD)
+                })
+                emptyCol.addView(TextView(activity).apply {
+                    text = "Turn any photo, GIF or video (max 6s silent) into lightweight stickers — synced to cloud!"
+                    setTextColor(colTextSub()); textSize = 11.4f; gravity = Gravity.CENTER; setPadding(dp(10), dp(5), dp(10), dp(12))
+                })
+                val btnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                btnRow.addView(TextView(activity).apply {
+                    text = "+ Create Sticker"
+                    setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(ACCENT_BLUE) }
+                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                    setOnClickListener { launchAddStickerPhotoPicker("") }
+                })
+                btnRow.addView(TextView(activity).apply {
+                    text = "+ Import ZIP"
+                    setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#8B5CF6")) }
+                    setPadding(dp(12), dp(9), dp(12), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                    setOnClickListener { launchImportStickerZipFlow() }
+                })
+                btnRow.addView(TextView(activity).apply {
+                    text = "+ New Pack"
+                    setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(GREEN) }
+                    setPadding(dp(12), dp(9), dp(12), dp(9))
+                    setOnClickListener {
+                        openCreateStickerPackDialog(activity, isLight) { buildStickerTabOnce() }
+                    }
+                })
+                emptyCol.addView(btnRow)
+                gCol.addView(emptyCol)
+            }
+
+            if (sectionTargets.isNotEmpty()) {
+                highlightRailKey(sectionTargets.first().first, scrollRail = false)
+                scStk.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                    var currentKey = sectionTargets.first().first
+                    val probeY = scrollY + dp(24)
+                    for ((k, v) in sectionTargets) {
+                        if (v.top <= probeY) currentKey = k else break
+                    }
+                    highlightRailKey(currentKey, scrollRail = true)
+                }
+            }
+            stickerTabWrap.addView(stkRoot)
+        }
+
+        fun buildGifTabOnce() {
+            gifTabWrap.removeAllViews()
+            gifTabBuilt = true
+
+            val gifRoot = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            var activeGifFilter = "TRENDING"
+            var activeGifSearchText = ""
+            var gifSearchTask: Runnable? = null
+            var gifRequestSeq = 0
+
+            val gSearchBox = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colIconPillBg()) }
+                setPadding(dp(10), dp(5), dp(8), dp(5))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6)
+                }
+            }
+            gSearchBox.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(7) }
+                setImageDrawable(FzGlyph("search", colTextSub()))
+            })
+            val etGifSearch = EditText(activity).apply {
+                hint = "Search GIFs (funny, cat, anime, love...)"
+                setHintTextColor(colTextSub()); setTextColor(colTextPrimary())
+                textSize = 12.4f; setSingleLine(true); background = null
+                setPadding(0, dp(2), 0, dp(2))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val btnClearGifSr = TextView(activity).apply {
+                text = "✕"; setTextColor(colTextSub()); textSize = 12f; gravity = Gravity.CENTER
+                visibility = View.GONE
+                setPadding(dp(6), dp(2), dp(4), dp(2))
+                setOnClickListener { etGifSearch.setText("") }
+            }
+            gSearchBox.addView(etGifSearch)
+            gSearchBox.addView(btnClearGifSr)
+            gifRoot.addView(gSearchBox)
+
+            val gifChips = listOf(
+                "TRENDING" to "Trending", "SAVED" to "Saved ★", "RECENT" to "Recent",
+                "funny" to "Funny", "love" to "Love", "anime" to "Anime",
+                "cat" to "Cats", "clap" to "Clap", "cry" to "Sad", "fire" to "Fire"
+            )
+            val gChipRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val gChipViews = LinkedHashMap<String, TextView>()
+            val gGridCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(1), dp(2), dp(1), dp(66) + lastNavBottom)
+            }
+            val gScroll = ScrollView(activity).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                addView(gGridCol)
+            }
+
+            fun styleGifChips() {
+                for ((k, tv) in gChipViews) {
+                    val sel = activeGifSearchText.isBlank() && k == activeGifFilter
+                    tv.setTextColor(if (sel) Color.WHITE else colTextSub())
+                    tv.background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (sel) ACCENT_BLUE else colIconPillBg())
+                    }
+                }
+            }
+
+            fun renderGifItemsGrid(items: List<GifItem>, emptyTitle: String, emptySub: String, showConfigCta: Boolean = false) {
+                gGridCol.removeAllViews()
+                if (items.isEmpty()) {
+                    val eCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                        setPadding(dp(14), dp(26), dp(14), dp(22))
+                    }
+                    eCol.addView(TextView(activity).apply {
+                        text = emptyTitle
+                        setTextColor(colTextPrimary()); textSize = 13.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    })
+                    eCol.addView(TextView(activity).apply {
+                        text = emptySub
+                        setTextColor(colTextSub()); textSize = 11.2f; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(10))
+                    })
+                    if (showConfigCta) {
+                        eCol.addView(TextView(activity).apply {
+                            text = "Configure GIF API"
+                            setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+                            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(ACCENT_BLUE) }
+                            setPadding(dp(14), dp(8), dp(14), dp(8))
+                            setOnClickListener {
+                                openGifApiConfigEditorDialog(activity, isLight) { buildGifTabOnce() }
+                            }
+                        })
+                    }
+                    gGridCol.addView(eCol)
+                    return
+                }
+                val cols = 3
+                var i = 0
+                while (i < items.size) {
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
+                    }
+                    for (c in 0 until cols) {
+                        val idx = i + c
+                        if (idx < items.size) {
+                            val gif = items[idx]
+                            val cell = FrameLayout(activity).apply {
+                                layoutParams = LinearLayout.LayoutParams(0, dp(84), 1f).apply { if (c < cols - 1) marginEnd = dp(5) }
+                                background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(colIconPillBg()) }
+                                outlineProvider = object : ViewOutlineProvider() {
+                                    override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(11).toFloat()) }
+                                }
+                                clipToOutline = true
+                                setOnClickListener {
+                                    val rRef = activeReplyTarget
+                                    val rQ = activeReplyCustomQuote
+                                    if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
+                                    playChatSoundFx(activity, isSend = true)
+                                    sendGifMessageToFriend(
+                                        activity = activity,
+                                        friend = friend,
+                                        gif = gif,
+                                        replyToId = rRef?.id.orEmpty(),
+                                        replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
+                                        replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
+                                        replyIsQuote = rQ != null
+                                    )
+                                }
+                                setOnLongClickListener {
+                                    val nowFav = toggleFavoriteGif(activity, gif)
+                                    Toast.makeText(activity, if (nowFav) "Saved to Favorite GIFs ★" else "Removed from Favorite GIFs", Toast.LENGTH_SHORT).show()
+                                    if (activeGifFilter == "SAVED" && activeGifSearchText.isBlank()) {
+                                        renderGifItemsGrid(getFavoriteGifItems(activity), "No Saved GIFs Yet", "Long-press any GIF to save it to Favorites ★")
+                                    }
+                                    true
+                                }
+                            }
+                            val ivG = ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                                scaleType = ImageView.ScaleType.CENTER_CROP
+                            }
+                            try {
+                                Glide.with(activity).asGif().load(gif.previewUrl)
+                                    .diskCacheStrategy(DiskCacheStrategy.ALL).override(220, 220).centerCrop().into(ivG)
+                            } catch (_: Throwable) {}
+                            cell.addView(ivG)
+                            springTap(cell, 0.90f)
+                            row.addView(cell)
+                        } else {
+                            row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(84), 1f) })
+                        }
+                    }
+                    gGridCol.addView(row)
+                    i += cols
+                }
+            }
+
+            fun loadCurrentGifView() {
+                val q = activeGifSearchText.trim()
+                if (q.isEmpty() && activeGifFilter == "SAVED") {
+                    renderGifItemsGrid(getFavoriteGifItems(activity), "No Saved GIFs Yet", "Long-press any GIF to star it for instant access ★")
+                    return
+                }
+                if (q.isEmpty() && activeGifFilter == "RECENT") {
+                    renderGifItemsGrid(getRecentGifItems(activity), "No Recent GIFs", "GIFs you send will show up right here!")
+                    return
+                }
+                val apiQuery = if (q.isNotEmpty()) q else if (activeGifFilter == "TRENDING") "" else activeGifFilter
+                val reqId = ++gifRequestSeq
+                gGridCol.removeAllViews()
+                gGridCol.addView(LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                    setPadding(0, dp(42), 0, dp(42))
+                    addView(ProgressBar(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) } })
+                    addView(TextView(activity).apply {
+                        text = if (apiQuery.isEmpty()) "Loading trending GIFs..." else "Searching "$apiQuery"..."
+                        setTextColor(colTextSub()); textSize = 12f
+                    })
+                })
+                fetchGifsAsync(activity, apiQuery, 24) { items, err ->
+                    if (!dlg.isShowing || activeTrayMode != "GIF" || reqId != gifRequestSeq) return@fetchGifsAsync
+                    if (items.isNotEmpty()) renderGifItemsGrid(items, "", "")
+                    else renderGifItemsGrid(emptyList(), "Couldn't Load GIFs", err ?: "Check internet or update GIF API key in Settings", showConfigCta = true)
+                }
+            }
+
+            for ((gk, glbl) in gifChips) {
+                val tv = TextView(activity).apply {
+                    text = glbl; textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(11), dp(5), dp(11), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        activeGifFilter = gk
+                        if (etGifSearch.text.isNotEmpty()) etGifSearch.setText("")
+                        styleGifChips()
+                        loadCurrentGifView()
+                    }
+                }
+                gChipViews[gk] = tv; gChipRow.addView(tv)
+            }
+            styleGifChips()
+            gifRoot.addView(HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                addView(gChipRow)
+            })
+            gifRoot.addView(gScroll)
+            etGifSearch.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                    activeGifSearchText = s?.toString().orEmpty()
+                    btnClearGifSr.visibility = if (activeGifSearchText.isNotEmpty()) View.VISIBLE else View.GONE
+                    styleGifChips()
+                    gifSearchTask?.let { mainHandler.removeCallbacks(it) }
+                    val t = Runnable { if (dlg.isShowing && activeTrayMode == "GIF") loadCurrentGifView() }
+                    gifSearchTask = t
+                    mainHandler.postDelayed(t, 320L)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+            loadCurrentGifView()
+            gifTabWrap.addView(gifRoot)
+        }
+
+        fun populateEmojiTray() {
+            val topRad = dp(22).toFloat()
+            if (cachedTrayLight != isLight) {
+                cachedTrayLight = isLight
+                emojiTrayCard.background = GradientDrawable().apply {
+                    cornerRadii = floatArrayOf(topRad, topRad, topRad, topRad, 0f, 0f, 0f, 0f)
+                    setColor(if (isLight) Color.parseColor("#FAFFFFFF") else Color.parseColor("#FA151C2B"))
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                emojiTabBuilt = false
+                gifTabBuilt = false
+                stickerTabBuilt = false
+                trayShellBuilt = false
+            }
+            if (!trayShellBuilt) {
+                trayShellBuilt = true
+                emojiTrayCard.removeAllViews()
+                (trayContentHost.parent as? ViewGroup)?.removeView(trayContentHost)
+                trayContentHost.removeAllViews()
+                trayContentHost.addView(emojiTabWrap)
+                trayContentHost.addView(gifTabWrap)
+                trayContentHost.addView(stickerTabWrap)
+                emojiTrayCard.addView(trayContentHost)
+
+                val bottomDock = FrameLayout(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2146,8 +3399,7 @@ internal object NovaChatUi {
                     setPadding(dp(12), dp(10), dp(12), dp(10) + lastNavBottom)
                 }
                 val segPill = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     elevation = dp(6).toFloat()
                     background = GradientDrawable().apply {
                         cornerRadius = dp(22).toFloat()
@@ -2157,18 +3409,10 @@ internal object NovaChatUi {
                     setPadding(dp(4), dp(4), dp(4), dp(4))
                     layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.CENTER)
                 }
+                traySegBtns.clear()
                 fun addSeg(modeKey: String, label: String) {
-                    val sel = activeTrayMode == modeKey
                     val tv = TextView(activity).apply {
-                        text = label
-                        setTextColor(if (sel) Color.WHITE else colTextSub())
-                        textSize = 12.6f
-                        setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
-                        gravity = Gravity.CENTER
-                        background = if (sel) GradientDrawable().apply {
-                            cornerRadius = dp(18).toFloat()
-                            setColor(if (isLight) ACCENT_BLUE else Color.parseColor("#33415C"))
-                        } else null
+                        text = label; textSize = 12.6f; gravity = Gravity.CENTER
                         setPadding(dp(16), dp(6), dp(16), dp(6))
                         setOnClickListener {
                             if (activeTrayMode != modeKey) {
@@ -2178,390 +3422,49 @@ internal object NovaChatUi {
                         }
                     }
                     springTap(tv, 0.92f)
+                    traySegBtns[modeKey] = tv
                     segPill.addView(tv)
                 }
                 addSeg("EMOJI", "Emoji")
                 addSeg("GIF", "GIFs")
                 addSeg("STICKER", "Stickers")
-                dock.addView(segPill)
-                if (rightBtn != null) {
-                    dock.addView(rightBtn)
-                }
-                return dock
-            }
+                bottomDock.addView(segPill)
 
-            val contentHost = FrameLayout(activity).apply {
-                setPadding(dp(10), dp(10), dp(10), 0)
-                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            }
-            emojiTrayCard.addView(contentHost)
-
-            if (activeTrayMode == "STICKER") {
-                val stkRoot = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                }
-                val allPacks = getAllStickerPacks(activity)
-                val favItems = getFavoriteStickerItems(activity)
-                val recentItems = getRecentStickerItems(activity, 20)
-
-                // 1. Sticky Top Horizontal Pack Icon Rail (+ | ★ | 🕒 | Pack Cover Thumbnails)
-                val packRailRow = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(2), dp(1), dp(2), dp(4))
-                }
-                val packRailScroll = HorizontalScrollView(activity).apply {
-                    isHorizontalScrollBarEnabled = false
-                    overScrollMode = View.OVER_SCROLL_NEVER
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
-                        bottomMargin = dp(4)
+                trayRightBtnSlots.removeAllViews()
+                trayBackspaceBtn = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(40), dp(40))
+                    elevation = dp(6).toFloat()
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(if (isLight) Color.parseColor("#F4FFFFFF") else Color.parseColor("#F01F273B"))
+                        setStroke(dp(1), colHeaderStroke())
                     }
-                    addView(packRailRow)
-                }
-                stkRoot.addView(packRailScroll)
-
-                val scStk = ScrollView(activity).apply {
-                    isVerticalScrollBarEnabled = false
-                    overScrollMode = View.OVER_SCROLL_NEVER
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-                }
-                val gCol = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(2), dp(2), dp(2), dp(66) + lastNavBottom)
-                }
-                scStk.addView(gCol)
-                stkRoot.addView(scStk)
-
-                // Track section keys -> (headerView, railIconView) for live Scroll-Spy & Tap-to-Jump!
-                val sectionTargets = ArrayList<Pair<String, View>>()
-                val railIndicators = LinkedHashMap<String, FrameLayout>()
-                var activeRailKey = ""
-
-                fun highlightRailKey(key: String, scrollRail: Boolean = true) {
-                    if (key == activeRailKey) return
-                    activeRailKey = key
-                    for ((k, box) in railIndicators) {
-                        val isAct = k == key
-                        box.background = GradientDrawable().apply {
-                            cornerRadius = dp(11).toFloat()
-                            setColor(if (isAct) Color.argb(44, 59, 130, 246) else Color.TRANSPARENT)
-                            if (isAct) setStroke(dp(1), Color.parseColor("#883B82F6"))
-                        }
-                        if (isAct && scrollRail) {
-                            packRailScroll.post {
-                                val targetX = (box.left - (packRailScroll.width / 2) + (box.width / 2)).coerceAtLeast(0)
-                                packRailScroll.smoothScrollTo(targetX, 0)
-                            }
-                        }
-                    }
-                }
-
-                fun jumpToStickerSection(key: String) {
-                    val targetV = sectionTargets.firstOrNull { it.first == key }?.second ?: return
-                    highlightRailKey(key, scrollRail = true)
-                    scStk.smoothScrollTo(0, (targetV.top - dp(4)).coerceAtLeast(0))
-                }
-
-                fun addRailGlyphBtn(key: String, glyph: String, tint: Int, onClick: () -> Unit) {
-                    val box = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(4) }
-                        addView(ImageView(activity).apply {
-                            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
-                            setImageDrawable(FzGlyph(glyph, tint))
-                        })
-                        setOnClickListener { onClick() }
-                    }
-                    springTap(box, 0.86f)
-                    if (key.isNotBlank()) railIndicators[key] = box
-                    packRailRow.addView(box)
-                }
-
-                // '+' Create New Pack or Sticker quick menu
-                addRailGlyphBtn("", "plus", GREEN) {
-                    openStickerPacksManagerSheet(
-                        activity = activity,
-                        lightMode = isLight,
-                        onSharePack = { pk ->
-                            playChatSoundFx(activity, isSend = true)
-                            uploadAndSendStickerPackToFriend(activity, friend, pk)
-                        },
-                        onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
-                        onChanged = { if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTray() }
-                    )
-                }
-                if (favItems.isNotEmpty()) {
-                    addRailGlyphBtn("SEC_FAV", "star_filled", Color.parseColor("#F59E0B")) { jumpToStickerSection("SEC_FAV") }
-                }
-                if (recentItems.isNotEmpty()) {
-                    addRailGlyphBtn("SEC_REC", "clock", ACCENT_SKY) { jumpToStickerSection("SEC_REC") }
-                }
-
-                for (pk in allPacks) {
-                    if (pk.items.isEmpty()) continue
-                    val coverFile = pk.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
-                    val box = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(4) }
-                        setPadding(dp(3), dp(3), dp(3), dp(3))
-                        setOnClickListener { jumpToStickerSection("PACK_${pk.id}") }
-                    }
-                    val ivCov = ImageView(activity).apply {
+                    addView(TextView(activity).apply {
+                        text = "⌫"; setTextColor(colTextPrimary()); textSize = 15.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                         layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        outlineProvider = object : ViewOutlineProvider() {
-                            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat()) }
-                        }
-                        clipToOutline = true
-                    }
-                    if (coverFile != null) loadStickerIntoImageView(activity, coverFile, ivCov, 84)
-                    else ivCov.setImageDrawable(FzGlyph("sticker_add", colIconTint()))
-                    box.addView(ivCov)
-                    springTap(box, 0.86f)
-                    railIndicators["PACK_${pk.id}"] = box
-                    packRailRow.addView(box)
-                }
-
-                fun sendStickerItem(sf: java.io.File) {
-                    val rRef = activeReplyTarget
-                    val rQ = activeReplyCustomQuote
-                    if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
-                    playChatSoundFx(activity, isSend = true)
-                    uploadAndSendStickerFileToFriend(
-                        activity = activity,
-                        friend = friend,
-                        stickerFile = sf,
-                        replyToId = rRef?.id.orEmpty(),
-                        replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
-                        replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
-                        replyIsQuote = rQ != null
-                    )
-                }
-
-                fun makeStickerCell(item: StickerPackItem, ownerPackId: String?): FrameLayout {
-                    val sf = java.io.File(item.filePath)
-                    val cell = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(3); marginStart = dp(3) }
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(12).toFloat()
-                            setColor(if (isLight) Color.parseColor("#F1F5F9") else Color.parseColor("#161E2F"))
-                        }
-                        setPadding(dp(4), dp(4), dp(4), dp(4))
-                        setOnClickListener { sendStickerItem(sf) }
-                        setOnLongClickListener {
-                            if (ownerPackId != null) {
-                                openEditStickerPackDialog(
-                                    activity = activity,
-                                    packId = ownerPackId,
-                                    lightMode = isLight,
-                                    onSharePack = { pk ->
-                                        playChatSoundFx(activity, isSend = true)
-                                        uploadAndSendStickerPackToFriend(activity, friend, pk)
-                                    },
-                                    onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
-                                    onChanged = { if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTray() }
-                                )
-                            } else {
-                                val nowFav = toggleFavoriteSticker(activity, item.hash)
-                                Toast.makeText(activity, if (nowFav) "Added to Favorite Stickers ★" else "Removed from Favorites", Toast.LENGTH_SHORT).show()
-                                populateEmojiTray()
-                            }
-                            true
-                        }
-                    }
-                    val ivS = ImageView(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                    }
-                    loadStickerIntoImageView(activity, sf, ivS, 144)
-                    cell.addView(ivS)
-                    springTap(cell, 0.88f)
-                    return cell
-                }
-
-                fun makeCreateStickerTile(targetPackId: String = ""): LinearLayout {
-                    return LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER
-                        layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(3); marginStart = dp(3) }
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(12).toFloat()
-                            setColor(if (isLight) Color.parseColor("#E6F0FF") else Color.parseColor("#1A2640"))
-                            setStroke(dp(1), Color.parseColor("#553B82F6"))
-                        }
-                        addView(ImageView(activity).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply {
-                                gravity = Gravity.CENTER_HORIZONTAL
-                                bottomMargin = dp(4)
-                            }
-                            setImageDrawable(FzGlyph("plus", ACCENT_SKY))
-                        })
-                        addView(TextView(activity).apply {
-                            text = "Create"
-                            setTextColor(ACCENT_SKY)
-                            textSize = 10.5f
-                            setTypeface(null, Typeface.BOLD)
-                            gravity = Gravity.CENTER
-                            textAlignment = View.TEXT_ALIGNMENT_CENTER
-                            maxLines = 1
-                            includeFontPadding = false
-                            layoutParams = LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT
-                            ).apply { gravity = Gravity.CENTER_HORIZONTAL }
-                        })
-                        setOnClickListener { launchAddStickerPhotoPicker(targetPackId) }
-                    }.also { springTap(it, 0.88f) }
-                }
-
-                val cols = 5
-                fun appendStickerGrid(items: List<StickerPackItem>, ownerPackId: String?, includeCreateFirst: Boolean) {
-                    val totalSlots = items.size + (if (includeCreateFirst) 1 else 0)
-                    var slot = 0
-                    while (slot < totalSlots) {
-                        val row = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
-                        }
-                        for (c in 0 until cols) {
-                            val idx = slot + c
-                            if (idx == 0 && includeCreateFirst) {
-                                row.addView(makeCreateStickerTile(ownerPackId.orEmpty()))
-                            } else {
-                                val itemIdx = if (includeCreateFirst) idx - 1 else idx
-                                if (itemIdx in items.indices) {
-                                    row.addView(makeStickerCell(items[itemIdx], ownerPackId))
-                                } else {
-                                    row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginEnd = dp(3); marginStart = dp(3) } })
-                                }
-                            }
-                        }
-                        gCol.addView(row)
-                        slot += cols
-                    }
-                }
-
-                var placedCreateTile = false
-                if (favItems.isNotEmpty()) {
-                    val hFav = TextView(activity).apply {
-                        text = "Favorites ★ (${favItems.size})"
-                        setTextColor(Color.parseColor("#F59E0B")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
-                        setPadding(dp(4), dp(2), dp(4), dp(5))
-                    }
-                    gCol.addView(hFav)
-                    sectionTargets.add("SEC_FAV" to hFav)
-                    appendStickerGrid(favItems, ownerPackId = null, includeCreateFirst = !placedCreateTile)
-                    placedCreateTile = true
-                }
-                if (recentItems.isNotEmpty()) {
-                    val hRec = TextView(activity).apply {
-                        text = "Recently Used"
-                        setTextColor(colTextSub()); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
-                        setPadding(dp(4), dp(4), dp(4), dp(5))
-                    }
-                    gCol.addView(hRec)
-                    sectionTargets.add("SEC_REC" to hRec)
-                    appendStickerGrid(recentItems, ownerPackId = null, includeCreateFirst = !placedCreateTile)
-                    placedCreateTile = true
-                }
-
-                var anyPackItems = false
-                for (pack in allPacks) {
-                    if (pack.items.isEmpty()) continue
-                    anyPackItems = true
-                    val pHead = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(4), dp(6), dp(4), dp(5))
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    }
-                    pHead.addView(TextView(activity).apply {
-                        text = if (pack.authorName.isNotBlank() && pack.id != "pack_default") "${pack.name}  •  ${pack.authorName}" else pack.name
-                        setTextColor(colTextPrimary()); textSize = 12f; setTypeface(null, Typeface.BOLD)
-                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
-                    pHead.addView(TextView(activity).apply {
-                        text = "Edit"
-                        setTextColor(ACCENT_SKY); textSize = 10.4f; setTypeface(null, Typeface.BOLD)
-                        setPadding(dp(8), dp(2), dp(8), dp(2))
-                        setOnClickListener {
-                            openEditStickerPackDialog(
-                                activity = activity,
-                                packId = pack.id,
-                                lightMode = isLight,
-                                onSharePack = { pk ->
-                                    playChatSoundFx(activity, isSend = true)
-                                    uploadAndSendStickerPackToFriend(activity, friend, pk)
-                                },
-                                onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
-                                onChanged = { if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTray() }
-                            )
+                    setOnClickListener {
+                        val cur = etMsg.text ?: return@setOnClickListener
+                        val selStart = etMsg.selectionStart.coerceAtLeast(0)
+                        if (selStart > 0) {
+                            val delStart = Character.offsetByCodePoints(cur, selStart, -1).coerceAtLeast(0)
+                            cur.delete(delStart, selStart)
                         }
-                    })
-                    pHead.addView(TextView(activity).apply {
-                        text = "Share"
-                        setTextColor(GREEN); textSize = 10.4f; setTypeface(null, Typeface.BOLD)
-                        setPadding(dp(6), dp(2), dp(4), dp(2))
-                        setOnClickListener {
-                            playChatSoundFx(activity, isSend = true)
-                            uploadAndSendStickerPackToFriend(activity, friend, pack)
-                        }
-                    })
-                    gCol.addView(pHead)
-                    sectionTargets.add("PACK_${pack.id}" to pHead)
-                    appendStickerGrid(pack.items, ownerPackId = pack.id, includeCreateFirst = !placedCreateTile)
-                    placedCreateTile = true
-                }
-
-                if (!anyPackItems && favItems.isEmpty() && recentItems.isEmpty()) {
-                    val emptyCol = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                        setPadding(dp(16), dp(26), dp(16), dp(26))
                     }
-                    emptyCol.addView(TextView(activity).apply {
-                        text = "Create Your First Sticker Pack"
-                        setTextColor(colTextPrimary()); textSize = 14f; setTypeface(null, Typeface.BOLD)
+                }.also { springTap(it, 0.86f) }
+                trayGifGearBtn = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(36), dp(36))
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("settings_gear", colIconTint()))
                     })
-                    emptyCol.addView(TextView(activity).apply {
-                        text = "Turn any photo, GIF or video (max 6s silent) into lightweight stickers — synced to cloud!"
-                        setTextColor(colTextSub()); textSize = 11.4f; gravity = Gravity.CENTER; setPadding(dp(10), dp(5), dp(10), dp(12))
-                    })
-                    val btnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                    btnRow.addView(TextView(activity).apply {
-                        text = "+ Create Sticker"
-                        setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
-                        background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(ACCENT_BLUE) }
-                        setPadding(dp(14), dp(9), dp(14), dp(9))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
-                        setOnClickListener { launchAddStickerPhotoPicker("") }
-                    })
-                    btnRow.addView(TextView(activity).apply {
-                        text = "+ New Pack"
-                        setTextColor(Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
-                        background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(GREEN) }
-                        setPadding(dp(14), dp(9), dp(14), dp(9))
-                        setOnClickListener { openCreateStickerPackDialog(activity, isLight) { populateEmojiTray() } }
-                    })
-                    emptyCol.addView(btnRow)
-                    gCol.addView(emptyCol)
-                }
-
-                // Live Scroll-Spy: highlight the exact pack currently visible as you scroll down!
-                if (sectionTargets.isNotEmpty()) {
-                    highlightRailKey(sectionTargets.first().first, scrollRail = false)
-                    scStk.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                        var currentKey = sectionTargets.first().first
-                        val probeY = scrollY + dp(24)
-                        for ((k, v) in sectionTargets) {
-                            if (v.top <= probeY) currentKey = k else break
-                        }
-                        highlightRailKey(currentKey, scrollRail = true)
+                    setOnClickListener {
+                        openGifApiConfigEditorDialog(activity, isLight) { buildGifTabOnce() }
                     }
-                }
-
-                contentHost.addView(stkRoot)
-
-                val btnPackGear = FrameLayout(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(2) }
+                }.also { springTap(it, 0.86f) }
+                trayPackGearBtn = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(36), dp(36))
                     background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
                     addView(ImageView(activity).apply {
                         layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
@@ -2576,419 +3479,86 @@ internal object NovaChatUi {
                                 uploadAndSendStickerPackToFriend(activity, friend, pk)
                             },
                             onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
-                            onChanged = { if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTray() }
+                            onImportZip = { launchImportStickerZipFlow() },
+                            onChanged = {
+                                stickerTabDirty = true
+                                prewarmStickerThumbsAsync(activity, 144)
+                                if (activeTrayMode == "STICKER" && emojiTrayOpen) buildStickerTabOnce()
+                            }
                         )
                     }
-                }
-                springTap(btnPackGear, 0.86f)
-                emojiTrayCard.addView(buildTgBottomSwitcherBar(btnPackGear))
-                return
+                }.also { springTap(it, 0.86f) }
+                trayRightBtnSlots.addView(trayBackspaceBtn)
+                trayRightBtnSlots.addView(trayGifGearBtn)
+                trayRightBtnSlots.addView(trayPackGearBtn)
+                bottomDock.addView(trayRightBtnSlots)
+                emojiTrayCard.addView(bottomDock)
             }
 
-            if (activeTrayMode == "GIF") {
-                val gifRoot = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                }
-                var activeGifFilter = "TRENDING" // TRENDING | SAVED | RECENT | <keyword>
-                var activeGifSearchText = ""
-                var gifSearchTask: Runnable? = null
-                var gifRequestSeq = 0
+            val modeIdxNow = when (activeTrayMode) { "GIF" -> 1; "STICKER" -> 2; else -> 0 }
+            val prevModeIdx = (trayHost.tag as? Int) ?: modeIdxNow
+            trayHost.tag = modeIdxNow
 
-                // 1. Live GIF Search Bar
-                val gSearchBox = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(14).toFloat()
-                        setColor(colIconPillBg())
-                    }
-                    setPadding(dp(10), dp(5), dp(8), dp(5))
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(6)
+            when (activeTrayMode) {
+                "EMOJI" -> {
+                    if (!emojiTabBuilt) buildEmojiTabOnce()
+                    else if (emojiRecentDirty && activeEmojiSearchQ.isBlank()) {
+                        emojiRecentDirty = false
+                        refreshEmojiListCb?.invoke()
                     }
                 }
-                gSearchBox.addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(7) }
-                    setImageDrawable(FzGlyph("search", colTextSub()))
-                })
-                val etGifSearch = EditText(activity).apply {
-                    hint = "Search GIFs (funny, cat, anime, love...)"
-                    setHintTextColor(colTextSub()); setTextColor(colTextPrimary())
-                    textSize = 12.4f; setSingleLine(true); background = null
-                    setPadding(0, dp(2), 0, dp(2))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                val btnClearGifSr = TextView(activity).apply {
-                    text = "✕"; setTextColor(colTextSub()); textSize = 12f; gravity = Gravity.CENTER
-                    visibility = View.GONE
-                    setPadding(dp(6), dp(2), dp(4), dp(2))
-                    setOnClickListener { etGifSearch.setText("") }
-                }
-                gSearchBox.addView(etGifSearch)
-                gSearchBox.addView(btnClearGifSr)
-                gifRoot.addView(gSearchBox)
-
-                // 2. Quick Category / Trending / Saved / Recent Chips
-                val gifChips = listOf(
-                    "TRENDING" to "Trending",
-                    "SAVED" to "Saved ★",
-                    "RECENT" to "Recent",
-                    "funny" to "Funny",
-                    "love" to "Love",
-                    "anime" to "Anime",
-                    "cat" to "Cats",
-                    "clap" to "Clap",
-                    "cry" to "Sad",
-                    "fire" to "Fire"
-                )
-                val gChipRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                val gChipViews = LinkedHashMap<String, TextView>()
-                val gGridCol = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(1), dp(2), dp(1), dp(66) + lastNavBottom)
-                }
-                val gScroll = ScrollView(activity).apply {
-                    isVerticalScrollBarEnabled = false
-                    overScrollMode = View.OVER_SCROLL_NEVER
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-                    addView(gGridCol)
-                }
-
-                fun styleGifChips() {
-                    for ((k, tv) in gChipViews) {
-                        val sel = activeGifSearchText.isBlank() && k == activeGifFilter
-                        tv.setTextColor(if (sel) Color.WHITE else colTextSub())
-                        tv.background = GradientDrawable().apply {
-                            cornerRadius = dp(12).toFloat()
-                            setColor(if (sel) ACCENT_BLUE else colIconPillBg())
-                        }
-                    }
-                }
-
-                fun renderGifItemsGrid(items: List<GifItem>, emptyTitle: String, emptySub: String, showConfigCta: Boolean = false) {
-                    gGridCol.removeAllViews()
-                    if (items.isEmpty()) {
-                        val eCol = LinearLayout(activity).apply {
-                            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                            setPadding(dp(14), dp(26), dp(14), dp(22))
-                        }
-                        eCol.addView(TextView(activity).apply {
-                            text = emptyTitle
-                            setTextColor(colTextPrimary()); textSize = 13.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                        })
-                        eCol.addView(TextView(activity).apply {
-                            text = emptySub
-                            setTextColor(colTextSub()); textSize = 11.2f; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(10))
-                        })
-                        if (showConfigCta) {
-                            eCol.addView(TextView(activity).apply {
-                                text = "Configure GIF API"
-                                setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
-                                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(ACCENT_BLUE) }
-                                setPadding(dp(14), dp(8), dp(14), dp(8))
-                                setOnClickListener {
-                                    openGifApiConfigEditorDialog(activity, isLight) {
-                                        if (activeTrayMode == "GIF" && emojiTrayOpen) populateEmojiTray()
-                                    }
-                                }
-                            })
-                        }
-                        gGridCol.addView(eCol)
-                        return
-                    }
-                    val cols = 3
-                    var i = 0
-                    while (i < items.size) {
-                        val row = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
-                        }
-                        for (c in 0 until cols) {
-                            val idx = i + c
-                            if (idx < items.size) {
-                                val gif = items[idx]
-                                val cell = FrameLayout(activity).apply {
-                                    layoutParams = LinearLayout.LayoutParams(0, dp(84), 1f).apply { if (c < cols - 1) marginEnd = dp(5) }
-                                    background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(colIconPillBg()) }
-                                    outlineProvider = object : ViewOutlineProvider() {
-                                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(11).toFloat()) }
-                                    }
-                                    clipToOutline = true
-                                    setOnClickListener {
-                                        val rRef = activeReplyTarget
-                                        val rQ = activeReplyCustomQuote
-                                        if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
-                                        playChatSoundFx(activity, isSend = true)
-                                        sendGifMessageToFriend(
-                                            activity = activity,
-                                            friend = friend,
-                                            gif = gif,
-                                            replyToId = rRef?.id.orEmpty(),
-                                            replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
-                                            replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
-                                            replyIsQuote = rQ != null
-                                        )
-                                    }
-                                    setOnLongClickListener {
-                                        val nowFav = toggleFavoriteGif(activity, gif)
-                                        Toast.makeText(activity, if (nowFav) "Saved to Favorite GIFs ★" else "Removed from Favorite GIFs", Toast.LENGTH_SHORT).show()
-                                        if (activeGifFilter == "SAVED" && activeGifSearchText.isBlank()) {
-                                            renderGifItemsGrid(getFavoriteGifItems(activity), "No Saved GIFs Yet", "Long-press any GIF to save it to Favorites ★")
-                                        }
-                                        true
-                                    }
-                                }
-                                val ivG = ImageView(activity).apply {
-                                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                                    scaleType = ImageView.ScaleType.CENTER_CROP
-                                }
-                                try {
-                                    Glide.with(activity)
-                                        .asGif()
-                                        .load(gif.previewUrl)
-                                        .diskCacheStrategy(DiskCacheStrategy.ALL)
-                                        .override(220, 220)
-                                        .centerCrop()
-                                        .into(ivG)
-                                } catch (_: Throwable) {}
-                                cell.addView(ivG)
-                                springTap(cell, 0.90f)
-                                row.addView(cell)
-                            } else {
-                                row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(84), 1f) })
-                            }
-                        }
-                        gGridCol.addView(row)
-                        i += cols
-                    }
-                }
-
-                fun loadCurrentGifView() {
-                    val q = activeGifSearchText.trim()
-                    if (q.isEmpty() && activeGifFilter == "SAVED") {
-                        renderGifItemsGrid(getFavoriteGifItems(activity), "No Saved GIFs Yet", "Long-press any GIF to star it for instant access ★")
-                        return
-                    }
-                    if (q.isEmpty() && activeGifFilter == "RECENT") {
-                        renderGifItemsGrid(getRecentGifItems(activity), "No Recent GIFs", "GIFs you send will show up right here!")
-                        return
-                    }
-                    val apiQuery = if (q.isNotEmpty()) q else if (activeGifFilter == "TRENDING") "" else activeGifFilter
-                    val reqId = ++gifRequestSeq
-                    gGridCol.removeAllViews()
-                    gGridCol.addView(LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-                        setPadding(0, dp(42), 0, dp(42))
-                        addView(ProgressBar(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) } })
-                        addView(TextView(activity).apply {
-                            text = if (apiQuery.isEmpty()) "Loading trending GIFs..." else "Searching \"$apiQuery\"..."
-                            setTextColor(colTextSub()); textSize = 12f
-                        })
-                    })
-                    fetchGifsAsync(activity, apiQuery, 24) { items, err ->
-                        if (!dlg.isShowing || activeTrayMode != "GIF" || reqId != gifRequestSeq) return@fetchGifsAsync
-                        if (items.isNotEmpty()) {
-                            renderGifItemsGrid(items, "", "")
-                        } else {
-                            renderGifItemsGrid(
-                                emptyList(),
-                                "Couldn't Load GIFs",
-                                err ?: "Check internet or update GIF API key in Settings",
-                                showConfigCta = true
-                            )
-                        }
-                    }
-                }
-
-                for ((gk, glbl) in gifChips) {
-                    val tv = TextView(activity).apply {
-                        text = glbl; textSize = 10.6f; setTypeface(null, Typeface.BOLD)
-                        setPadding(dp(11), dp(5), dp(11), dp(5))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
-                        setOnClickListener {
-                            activeGifFilter = gk
-                            if (etGifSearch.text.isNotEmpty()) etGifSearch.setText("")
-                            styleGifChips()
-                            loadCurrentGifView()
-                        }
-                    }
-                    gChipViews[gk] = tv; gChipRow.addView(tv)
-                }
-                styleGifChips()
-                gifRoot.addView(HorizontalScrollView(activity).apply {
-                    isHorizontalScrollBarEnabled = false
-                    overScrollMode = View.OVER_SCROLL_NEVER
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
-                    addView(gChipRow)
-                })
-                gifRoot.addView(gScroll)
-
-                etGifSearch.addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-                    override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
-                        activeGifSearchText = s?.toString().orEmpty()
-                        btnClearGifSr.visibility = if (activeGifSearchText.isNotEmpty()) View.VISIBLE else View.GONE
-                        styleGifChips()
-                        gifSearchTask?.let { mainHandler.removeCallbacks(it) }
-                        val t = Runnable { if (dlg.isShowing && activeTrayMode == "GIF") loadCurrentGifView() }
-                        gifSearchTask = t
-                        mainHandler.postDelayed(t, 320L)
-                    }
-                    override fun afterTextChanged(s: Editable?) {}
-                })
-
-                loadCurrentGifView()
-                contentHost.addView(gifRoot)
-
-                val btnGifGear = FrameLayout(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(2) }
-                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
-                    addView(ImageView(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
-                        setImageDrawable(FzGlyph("settings_gear", colIconTint()))
-                    })
-                    setOnClickListener {
-                        openGifApiConfigEditorDialog(activity, isLight) {
-                            if (activeTrayMode == "GIF" && emojiTrayOpen) populateEmojiTray()
-                        }
-                    }
-                }
-                springTap(btnGifGear, 0.86f)
-                emojiTrayCard.addView(buildTgBottomSwitcherBar(btnGifGear))
-                return
+                "GIF" -> if (!gifTabBuilt) buildGifTabOnce()
+                "STICKER" -> if (!stickerTabBuilt || stickerTabDirty) buildStickerTabOnce()
             }
 
-            // ================= EMOJI TAB (CLEAN LIVE SEARCH + 7-COLUMN iOS EMOJI GRID + BACKSPACE) =================
-            val emRoot = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            }
+            val tabs = arrayOf<View>(emojiTabWrap, gifTabWrap, stickerTabWrap)
+            val incoming = tabs[modeIdxNow]
+            val outgoing = if (prevModeIdx != modeIdxNow) tabs[prevModeIdx] else null
+            val slideDist = dp(44).toFloat()
 
-            val gridCol = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(2), 0, dp(68) + lastNavBottom)
-            }
-
-            fun renderEmojiGrid() {
-                gridCol.removeAllViews()
-                val q = activeEmojiSearchQ.trim().lowercase(Locale.ENGLISH)
-                val filtered = CUSTOM_EMOJI_REGISTRY.filter { (uni, slug, _) ->
-                    q.isEmpty() || slug.replace('_', ' ').contains(q) || uni.contains(q)
-                }
-                if (filtered.isEmpty()) {
-                    gridCol.addView(TextView(activity).apply {
-                        text = "No matching emojis"
-                        setTextColor(colTextSub()); textSize = 12.6f; gravity = Gravity.CENTER; setPadding(0, dp(42), 0, dp(42))
-                    })
-                    return
-                }
-                val cols = 8
-                var r = 0
-                while (r < filtered.size) {
-                    val row = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            bottomMargin = dp(4)
-                        }
-                    }
-                    for (c in 0 until cols) {
-                        val idx = r + c
-                        if (idx < filtered.size) {
-                            val (uni, _, _) = filtered[idx]
-                            val cell = FrameLayout(activity).apply {
-                                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
-                                setOnClickListener {
-                                    val st = etMsg.selectionStart.coerceAtLeast(0)
-                                    val ed = etMsg.selectionEnd.coerceAtLeast(0)
-                                    etMsg.text.replace(minOf(st, ed), maxOf(st, ed), uni)
-                                }
-                            }
-                            cell.addView(TextView(activity).apply {
-                                text = uni; textSize = 25.5f; gravity = Gravity.CENTER
-                                typeface = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
-                                includeFontPadding = false
-                                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                            })
-                            springTap(cell, 0.84f)
-                            row.addView(cell)
-                        } else {
-                            row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f) })
-                        }
-                    }
-                    gridCol.addView(row)
-                    r += cols
+            for ((ti, v) in tabs.withIndex()) {
+                v.animate().cancel()
+                if (ti != modeIdxNow && ti != prevModeIdx) {
+                    v.visibility = View.GONE
+                    v.translationX = 0f
+                    v.alpha = 1f
                 }
             }
 
-            // 1. Clean Telegram-Style Rounded Search Bar inside Emoji Tab
-            val srBox = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(18).toFloat()
-                    setColor(colIconPillBg())
-                }
-                setPadding(dp(12), dp(7), dp(12), dp(7))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8)
-                }
-            }
-            srBox.addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(9) }
-                setImageDrawable(FzGlyph("search", colTextSub()))
-            })
-            val etEmSearch = EditText(activity).apply {
-                setText(activeEmojiSearchQ)
-                hint = "Search"
-                setHintTextColor(colTextSub()); setTextColor(colTextPrimary())
-                textSize = 13.4f; setSingleLine(true); background = null
-                setPadding(0, dp(2), 0, dp(2))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-                    override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
-                        activeEmojiSearchQ = s?.toString().orEmpty()
-                        renderEmojiGrid()
+            if (outgoing != null && emojiTrayOpen) {
+                val dir = if (modeIdxNow > prevModeIdx) 1f else -1f
+                outgoing.visibility = View.VISIBLE
+                outgoing.alpha = 1f
+                outgoing.translationX = 0f
+                outgoing.animate()
+                    .translationX(-dir * slideDist * 0.65f)
+                    .alpha(0f)
+                    .setDuration(145L)
+                    .setInterpolator(DecelerateInterpolator(1.3f))
+                    .withEndAction {
+                        outgoing.visibility = View.GONE
+                        outgoing.translationX = 0f
+                        outgoing.alpha = 1f
                     }
-                    override fun afterTextChanged(s: Editable?) {}
-                })
-            }
-            srBox.addView(etEmSearch)
-            emRoot.addView(srBox)
+                    .start()
 
-            val sc = ScrollView(activity).apply {
-                isVerticalScrollBarEnabled = false
-                overScrollMode = View.OVER_SCROLL_NEVER
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-                addView(gridCol)
-            }
-            emRoot.addView(sc)
-            renderEmojiGrid()
-            contentHost.addView(emRoot)
-
-            val btnBackspace = FrameLayout(activity).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER_VERTICAL or Gravity.END)
-                elevation = dp(6).toFloat()
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (isLight) Color.parseColor("#F4FFFFFF") else Color.parseColor("#F01F273B"))
-                    setStroke(dp(1), colHeaderStroke())
-                }
-                addView(TextView(activity).apply {
-                    text = "⌫"; setTextColor(colTextPrimary()); textSize = 15.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                })
-                setOnClickListener {
-                    val cur = etMsg.text ?: return@setOnClickListener
-                    val selStart = etMsg.selectionStart.coerceAtLeast(0)
-                    if (selStart > 0) {
-                        val delStart = Character.offsetByCodePoints(cur, selStart, -1).coerceAtLeast(0)
-                        cur.delete(delStart, selStart)
-                    }
+                incoming.visibility = View.VISIBLE
+                incoming.alpha = 0.25f
+                incoming.translationX = dir * slideDist
+                incoming.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(180L)
+                    .setInterpolator(DecelerateInterpolator(1.5f))
+                    .start()
+            } else {
+                for ((ti, v) in tabs.withIndex()) {
+                    v.visibility = if (ti == modeIdxNow) View.VISIBLE else View.GONE
+                    v.translationX = 0f
+                    v.alpha = 1f
                 }
             }
-            springTap(btnBackspace, 0.86f)
-            emojiTrayCard.addView(buildTgBottomSwitcherBar(btnBackspace))
+            styleTraySwitcherBar()
         }
 
         fun setEmojiTrayVisible(show: Boolean) {
@@ -3000,13 +3570,23 @@ internal object NovaChatUi {
                     val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                     imm?.hideSoftInputFromWindow(etMsg.windowToken, 0)
                 } catch (_: Throwable) {}
+                val targetH = resolveTrayHeight()
+                (emojiTrayCard.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    if (lp.height != targetH) {
+                        lp.height = targetH
+                        emojiTrayCard.layoutParams = lp
+                    }
+                }
                 populateEmojiTray()
                 emojiTrayCard.visibility = View.VISIBLE
-                emojiTrayCard.alpha = 0f
-                emojiTrayCard.translationY = dp(24).toFloat()
-                emojiTrayCard.animate().alpha(1f).translationY(0f).setDuration(165L).setInterpolator(DecelerateInterpolator()).start()
+                emojiTrayCard.alpha = 1f
+                emojiTrayCard.translationY = dp(26).toFloat()
+                emojiTrayCard.animate().cancel()
+                emojiTrayCard.animate().translationY(0f).setDuration(145L).setInterpolator(DecelerateInterpolator()).start()
             } else {
+                emojiTrayCard.animate().cancel()
                 emojiTrayCard.visibility = View.GONE
+                emojiTrayCard.translationY = 0f
             }
             syncBottomDockInsets()
             syncEmojiToggleIcon()
@@ -3035,110 +3615,43 @@ internal object NovaChatUi {
             if (hasFocus) scrollChatToBottom(false)
         }
 
-        // 5. TOP-RIGHT 3-DOT GLASS OVERFLOW MENU
+        // 5. TOP-RIGHT 3-DOT TG-STYLE BIG FROSTED GLASS BLURRY OVERFLOW MENU
         val menuBackdrop = FrameLayout(activity).apply {
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#44000000"))
+            setBackgroundColor(Color.parseColor("#3304070E"))
             isClickable = true; isFocusable = true
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
         val menuCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            elevation = dp(12).toFloat()
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = FrameLayout.LayoutParams(dp(220), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(74); marginEnd = dp(12)
+            elevation = dp(18).toFloat()
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            layoutParams = FrameLayout.LayoutParams(dp(258), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(58); marginEnd = dp(12)
             }
         }
         menuBackdrop.addView(menuCard)
         rootFrame.addView(menuBackdrop)
 
-        fun closeMenu() {
-            menuBackdrop.visibility = View.GONE
-            menuBackdrop.isClickable = false; menuBackdrop.isFocusable = false
+        fun setChatBackdropBlur(enabled: Boolean) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val fx = if (enabled) {
+                    android.graphics.RenderEffect.createBlurEffect(18f, 18f, android.graphics.Shader.TileMode.CLAMP)
+                } else null
+                try {
+                    wallpaperView.setRenderEffect(fx)
+                    chatList.setRenderEffect(fx)
+                    headerDock.setRenderEffect(fx)
+                    floatingBottomWrap.setRenderEffect(fx)
+                } catch (_: Throwable) {}
+            }
         }
 
-        fun showGlassEditMessageSheet(m: DirectChatMessage) {
-            val eDlg = Dialog(activity)
-            eDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
-            val card = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    if (isLight) intArrayOf(Color.parseColor("#FCFFFFFF"), Color.parseColor("#FCF4F7FC"))
-                    else intArrayOf(Color.parseColor("#FA141B2B"), Color.parseColor("#FC090D16"))
-                ).apply {
-                    val r = dp(24).toFloat()
-                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                    setStroke(dp(1), colHeaderStroke())
-                }
-                setPadding(dp(18), dp(12), dp(18), dp(18))
-            }
-            card.addView(View(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
-                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(ACCENT_BLUE) }
-            })
-            card.addView(TextView(activity).apply { text = "Edit Message"; setTextColor(ACCENT_SKY); textSize = 14.5f; setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, dp(10)) })
-            val etEd = EditText(activity).apply {
-                setText(m.text); setSelection(m.text.length)
-                setTextColor(colTextPrimary()); setHintTextColor(colTextSub()); textSize = 14f; maxLines = 4
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(colIconPillBg())
-                    setStroke(dp(1), Color.parseColor("#553B82F6"))
-                }
-                setPadding(dp(13), dp(11), dp(13), dp(11))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
-            }
-            var editingEmojisNow = false
-            etEd.text?.let { applyCustomEmojisToEditable(activity, it, dp(24), dp(1)) }
-            etEd.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    if (s == null || editingEmojisNow) return
-                    editingEmojisNow = true
-                    try { applyCustomEmojisToEditable(activity, s, dp(24), dp(1)) } catch (_: Throwable) {} finally { editingEmojisNow = false }
-                }
-            })
-            card.addView(etEd)
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            val btnCan = TextView(activity).apply {
-                text = "Cancel"; gravity = Gravity.CENTER; setTextColor(colTextPrimary()); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colIconPillBg()) }
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
-                setOnClickListener { eDlg.dismiss() }
-            }
-            val btnSave = TextView(activity).apply {
-                text = "Save"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 12.8f; setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(ACCENT_SKY, ACCENT_BLUE)
-                ).apply { cornerRadius = dp(14).toFloat() }
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener {
-                    val updated = etEd.text.toString().trim()
-                    if (updated.isNotBlank() && updated != m.text) {
-                        editLocalAndBridgeMessage(activity, friend.uid, m.id, updated)
-                    }
-                    eDlg.dismiss()
-                }
-            }
-            springTap(btnCan, 0.94f); springTap(btnSave, 0.94f)
-            row.addView(btnCan); row.addView(btnSave)
-            card.addView(row)
-            eDlg.setContentView(card)
-            eDlg.window?.apply {
-                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-                setGravity(Gravity.BOTTOM)
-                setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                setDimAmount(0.55f)
-                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            }
-            eDlg.show()
-            etEd.requestFocus()
+        fun closeMenu() {
+            setChatBackdropBlur(false)
+            menuCard.animate().cancel()
+            menuBackdrop.visibility = View.GONE
+            menuBackdrop.isClickable = false; menuBackdrop.isFocusable = false
         }
 
         // 6. COMPACT ANCHORED LIQUID-GLASS MESSAGE ACTION BOX
@@ -3184,6 +3697,9 @@ internal object NovaChatUi {
             lastSysTop = sysTop
             lastNavBottom = navBottom
             lastEffBottom = effBottom
+            if (imeBottom > dp(120)) {
+                lastKeyboardH = imeBottom
+            }
             if (imeBottom > 0 && emojiTrayOpen) {
                 emojiTrayOpen = false
                 emojiTrayCard.visibility = View.GONE
@@ -3415,65 +3931,47 @@ internal object NovaChatUi {
 
         fun rebuildOverflowMenu() {
             menuCard.removeAllViews()
-            menuCard.background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(colMenuBg())
-                setStroke(dp(1), colHeaderStroke())
+            menuCard.background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                if (isLight) intArrayOf(Color.parseColor("#E8FFFFFF"), Color.parseColor("#DCF1F5FD"))
+                else intArrayOf(Color.parseColor("#D41A2236"), Color.parseColor("#CC111726"))
+            ).apply {
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), if (isLight) Color.parseColor("#260F172A") else Color.parseColor("#38FFFFFF"))
             }
-            fun addMenuRow(iconKind: String, title: String, tint: Int, onClick: () -> Unit) {
+            fun addMenuRow(iconKind: String, title: String, iconTint: Int, textTint: Int = colTextPrimary(), onClick: () -> Unit) {
                 val item = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(11), dp(10), dp(11), dp(10))
+                    setPadding(dp(16), dp(14), dp(16), dp(14))
                     setOnClickListener { closeMenu(); onClick() }
                 }
                 item.addView(ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(10) }
-                    setImageDrawable(FzGlyph(iconKind, tint))
+                    layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(16) }
+                    setImageDrawable(FzGlyph(iconKind, iconTint))
                 })
                 item.addView(TextView(activity).apply {
-                    text = title; setTextColor(tint); textSize = 13.2f; setTypeface(null, Typeface.BOLD)
+                    text = title
+                    setTextColor(textTint)
+                    textSize = 15.6f
+                    setTypeface(null, Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 })
-                springTap(item, 0.94f)
+                springTap(item, 0.95f)
                 menuCard.addView(item)
             }
-            addMenuRow("user_avatar", "View Profile", colTextPrimary()) { openInChatFriendProfileInfo() }
-            addMenuRow("search", "Search Chat", colTextPrimary()) { enterChatSearchMode() }
-            if (activePinnedIds.isNotEmpty()) {
-                addMenuRow("pin_list", "Pinned Messages (${activePinnedIds.size})", Color.parseColor("#F59E0B")) { openPinnedMessagesViewerDialog() }
-            }
-            addMenuRow("font", "Chat Font (Both Sides)", Color.parseColor("#8B5CF6")) { openChatFontPickerSheet() }
-            addMenuRow("wallpaper", "Chat Wallpaper", Color.parseColor("#EC4899")) { openChatWallpaperPickerSheet() }
-            if (getChatLockPin(activity).length == 4) {
-                addMenuRow("key_pin", "Change Lock PIN", Color.parseColor("#F59E0B")) {
-                    showChangeChatLockPinFlow(activity, isLight)
-                }
-            }
-            addMenuRow(
-                if (isLight) "moon" else "sun",
-                if (isLight) "Obsidian Dark Theme" else "Aero Frost Light Theme",
-                ACCENT_SKY
-            ) {
-                isLight = !isLight
-                setChatLightTheme(activity, isLight)
-                applyThemeChrome()
-                if (emojiTrayOpen) populateEmojiTray()
-                renderChatMessages(false)
-            }
-            val sndOn = isChatSoundEnabled(activity)
-            addMenuRow(
-                if (sndOn) "volume" else "volume_off",
-                if (sndOn) "Chat Sounds: ON" else "Chat Sounds: OFF",
-                if (sndOn) GREEN else colTextSub()
-            ) {
-                val next = !isChatSoundEnabled(activity)
-                setChatSoundEnabled(activity, next)
-                rebuildOverflowMenu()
-                Toast.makeText(activity, if (next) "Chat sounds turned ON" else "Chat sounds turned OFF", Toast.LENGTH_SHORT).show()
-            }
-            addMenuRow("room_invite", "Invite to Live Room", if (isLight) Color.parseColor("#059669") else GREEN) {
+            val fgCol = colTextPrimary()
+            val redCol = Color.parseColor("#F87171")
+            // 1. Search (TOP)
+            addMenuRow("search", "Search", fgCol, fgCol) { enterChatSearchMode() }
+            // 2. Change Wallpaper
+            addMenuRow("wallpaper", "Change Wallpaper", fgCol, fgCol) { openChatWallpaperPickerSheet() }
+            // 3. Invite to Live Room
+            addMenuRow("room_invite", "Invite to Live Room", if (isLight) Color.parseColor("#059669") else GREEN, fgCol) {
                 inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
             }
-            addMenuRow("trash", "Clear All Chat", colTextSub()) {
+            // 4. Clear All Chat
+            addMenuRow("trash", "Clear All Chat", fgCol, fgCol) {
                 showGlassConfirmSheet(
                     title = "Clear All Chat?",
                     subtitle = "Remove all local chat messages with ${friend.name}?",
@@ -3485,7 +3983,8 @@ internal object NovaChatUi {
                     Toast.makeText(activity, "Chat cleared", Toast.LENGTH_SHORT).show()
                 }
             }
-            addMenuRow("block", "Block ${friend.name}", Color.parseColor("#EF4444")) {
+            // 5. Block Friend
+            addMenuRow("block", "Block ${friend.name}", redCol, redCol) {
                 showGlassConfirmSheet(
                     title = "Block ${friend.name}?",
                     subtitle = "Block ${friend.name} and stop receiving messages?",
@@ -3510,10 +4009,7 @@ internal object NovaChatUi {
                 if (isLight) intArrayOf(Color.parseColor("#EEF5F8FD"), Color.parseColor("#88F5F8FD"), Color.TRANSPARENT)
                 else intArrayOf(Color.parseColor("#F0070A10"), Color.parseColor("#99070A10"), Color.TRANSPARENT)
             )
-            header.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
-                cornerRadius = dp(29).toFloat()
-                setStroke(dp(1), colHeaderStroke())
-            }
+            syncHeaderMergedChrome()
             multiSelectHeader.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
                 cornerRadius = dp(29).toFloat()
                 setStroke(dp(1), Color.parseColor("#663B82F6"))
@@ -3527,10 +4023,7 @@ internal object NovaChatUi {
             ivSelCopy.setImageDrawable(FzGlyph("copy", ACCENT_SKY))
             btnSelDelete.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22EF4444")) }
             ivSelDelete.setImageDrawable(FzGlyph("trash", Color.parseColor("#EF4444")))
-            pinnedBanner.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#4438BDF8"))
-            }
+            syncHeaderMergedChrome()
             tvPinnedTitle.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
             tvPinnedSub.setTextColor(colTextSub())
             tvPinnedCountBadge.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
@@ -3636,19 +4129,11 @@ internal object NovaChatUi {
             }
             tvAiSuggestLbl.setTextColor(if (isLight) ACCENT_BLUE else GOLD_BRIGHT)
             styleMarkdownTogglePill()
-            replyPreviewBar.background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
-                setColor(if (isLight) Color.parseColor("#FAFFFFFF") else Color.parseColor("#F0141B2B"))
-                setStroke(dp(1), colHeaderStroke())
-            }
             tvReplyTitle.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
             tvReplySub.setTextColor(colTextSub())
             btnReplyCancel.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
             ivReplyCancel.setImageDrawable(FzGlyph("close", colIconTint()))
-            composerPill.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colComposerBg()).apply {
-                cornerRadius = dp(28).toFloat()
-                setStroke(dp(1), colHeaderStroke())
-            }
+            syncComposerMergedChrome()
             etMsg.setTextColor(colTextPrimary())
             etMsg.setHintTextColor(if (isLight) Color.parseColor("#94A3B8") else Color.parseColor("#64748B"))
             emptyStateOverlay.background = GradientDrawable().apply {
@@ -3667,9 +4152,11 @@ internal object NovaChatUi {
         btnMenu.setOnClickListener {
             if (menuBackdrop.visibility == View.VISIBLE) closeMenu()
             else {
+                setChatBackdropBlur(true)
                 menuBackdrop.visibility = View.VISIBLE; menuBackdrop.isClickable = true; menuBackdrop.isFocusable = true
-                menuCard.alpha = 0f; menuCard.scaleX = 0.90f; menuCard.scaleY = 0.90f
-                menuCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(DecelerateInterpolator()).start()
+                menuCard.pivotX = dp(258).toFloat(); menuCard.pivotY = 0f
+                menuCard.alpha = 0f; menuCard.scaleX = 0.88f; menuCard.scaleY = 0.88f
+                menuCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(170L).setInterpolator(DecelerateInterpolator(1.4f)).start()
             }
         }
 
@@ -3727,12 +4214,15 @@ internal object NovaChatUi {
                 multiSelectActive = false
             }
             if (multiSelectActive) {
-                header.visibility = View.GONE
+                headerMergedCard.visibility = View.GONE
+                pinnedBanner.visibility = View.GONE
+                headerPinDivider.visibility = View.GONE
                 multiSelectHeader.visibility = View.VISIBLE
                 tvSelCount.text = "${selectedMsgIds.size} selected"
             } else {
                 multiSelectHeader.visibility = View.GONE
-                header.visibility = View.VISIBLE
+                headerMergedCard.visibility = if (chatSearchActive) View.GONE else View.VISIBLE
+                if (!chatSearchActive) refreshPinnedBannerCb?.invoke(true)
             }
             val singleSelId = if (multiSelectActive && selectedMsgIds.size == 1) selectedMsgIds.first() else null
             for (id in renderedRowWraps.keys) updateSelectionVisualForId(id)
@@ -4206,7 +4696,7 @@ internal object NovaChatUi {
         // FULL NATIVE EMOJI REACTION PICKER SHEET (All System Emojis — 0ms lag!)
         fun openVipReactionPickerSheet(msgId: String) {
             val freqMap = readVipReactionFreqMap(activity)
-            val allEmojis = CUSTOM_EMOJI_REGISTRY.map { it.first }
+            val allEmojis = EMOJI_CATEGORIES.flatMap { cat -> cat.emojis.map { it.first } }
                 .distinct()
                 .sortedByDescending { freqMap[it] ?: 0 }
             val rDlg = Dialog(activity)
@@ -4723,7 +5213,7 @@ internal object NovaChatUi {
                     iconTint = ACCENT_SKY,
                     rightBadge = if (m.editedAtMs > 0L) "Edited" else "",
                     rightBadgeTint = ACCENT_SKY
-                ) { showGlassEditMessageSheet(m) }
+                ) { startInlineEditMessage(m) }
             }
             if (m.songTitle.isNotBlank()) {
                 addCompactAction("play", "Play Song", iconTint = GREEN) {
@@ -5080,6 +5570,15 @@ internal object NovaChatUi {
         }
 
         fun refreshPinnedBanner(keepCursor: Boolean = false) {
+            if (chatSearchActive || multiSelectActive) {
+                if (pinnedBanner.visibility != View.GONE || headerPinDivider.visibility != View.GONE) {
+                    pinnedBanner.visibility = View.GONE
+                    headerPinDivider.visibility = View.GONE
+                    syncHeaderMergedChrome()
+                    updateMsgListBottomPadding()
+                }
+                return
+            }
             val pinnedList = resolveActivePinnedMessagesOrdered()
             activePinnedIds = pinnedList.map { it.id }
             rebuildOverflowMenu()
@@ -5088,6 +5587,7 @@ internal object NovaChatUi {
                 activePinnedMsgId = ""
                 if (pinnedBanner.visibility != View.GONE) {
                     pinnedBanner.visibility = View.GONE
+                    syncHeaderMergedChrome()
                     updateMsgListBottomPadding()
                 }
                 return
@@ -5167,13 +5667,17 @@ internal object NovaChatUi {
 
             if (pinnedBanner.visibility != View.VISIBLE) {
                 pinnedBanner.visibility = View.VISIBLE
+                syncHeaderMergedChrome()
                 pinnedBanner.alpha = 0f
-                pinnedBanner.translationY = -dp(8).toFloat()
-                pinnedBanner.animate().alpha(1f).translationY(0f).setDuration(170L).setInterpolator(DecelerateInterpolator()).start()
+                pinnedBanner.translationY = -dp(6).toFloat()
+                pinnedBanner.animate().alpha(1f).translationY(0f).setDuration(165L).setInterpolator(DecelerateInterpolator()).start()
                 updateMsgListBottomPadding()
+            } else {
+                syncHeaderMergedChrome()
             }
         }
 
+        refreshPinnedBannerCb = { keep -> refreshPinnedBanner(keep) }
         pinnedBanner.setOnClickListener {
             val pinnedList = resolveActivePinnedMessagesOrdered()
             if (pinnedList.isEmpty()) { refreshPinnedBanner(); return@setOnClickListener }
@@ -8659,6 +9163,7 @@ internal object NovaChatUi {
             chatAdapter.notifyDataSetChanged()
             chatList.setSelection((chatList.count - 1).coerceAtLeast(0))
         }
+        appendSentMsgHook = { sm -> appendSentRowDirectO1(sm) }
 
         // ZERO-JUMP INFINITE HISTORY PREPEND ON SCROLL-TO-TOP
         var lastScrollFirstVis = -1
@@ -9219,6 +9724,9 @@ internal object NovaChatUi {
                 return
             }
 
+            headerMergedCard.visibility = View.GONE
+            pinnedBanner.visibility = View.GONE
+            headerPinDivider.visibility = View.GONE
             floatingBottomWrap.visibility = View.GONE
             searchBottomDock.visibility = View.VISIBLE
             btnSrToggleView.text = if (chatSearchListMode) "Show as Chat" else "Show as List"
@@ -9512,7 +10020,9 @@ internal object NovaChatUi {
             activeSearchDateBucket = null
             activeSearchDateLabel = ""
             if (emojiTrayOpen) setEmojiTrayVisible(false)
-            header.visibility = View.GONE
+            headerMergedCard.visibility = View.GONE
+            pinnedBanner.visibility = View.GONE
+            headerPinDivider.visibility = View.GONE
             multiSelectHeader.visibility = View.GONE
             chatSearchHeader.visibility = View.VISIBLE
             etChatSearch.setText("")
@@ -9540,8 +10050,9 @@ internal object NovaChatUi {
                 searchListAdapter.notifyDataSetChanged()
                 searchMatchCursor = -1
                 chatSearchHeader.visibility = View.GONE
-                header.visibility = if (multiSelectActive) View.GONE else View.VISIBLE
+                headerMergedCard.visibility = if (multiSelectActive) View.GONE else View.VISIBLE
                 syncSearchChromeUi()
+                refreshPinnedBanner(keepCursor = true)
                 if (hadQuery) renderChatMessages(false)
                 try {
                     val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -10702,9 +11213,13 @@ internal object NovaChatUi {
                 mainHandler.postDelayed(dTask, 350L)
 
                 val hasTxt = !s.isNullOrBlank()
-                (composerPill.background as? GradientDrawable)?.setStroke(
+                (composerUnifiedCard.background as? GradientDrawable)?.setStroke(
                     dp(1),
-                    if (hasTxt) Color.parseColor("#663B82F6") else colHeaderStroke()
+                    when {
+                        activeEditTarget != null -> Color.parseColor("#7738BDF8")
+                        hasTxt -> Color.parseColor("#663B82F6")
+                        else -> colHeaderStroke()
+                    }
                 )
                 val rawStr = s?.toString().orEmpty()
                 val selIdx = etMsg.selectionStart.coerceIn(0, rawStr.length)
@@ -10783,7 +11298,7 @@ internal object NovaChatUi {
             voiceRecLocked = false
             voiceRecBar.visibility = View.GONE
             voiceRecBar.translationX = 0f
-            composerPill.visibility = View.VISIBLE
+            composerUnifiedCard.visibility = View.VISIBLE
             updateMsgListBottomPadding()
         }
         fun finishAndSendVoiceRec() {
@@ -10830,7 +11345,7 @@ internal object NovaChatUi {
             tvRecHint.visibility = View.VISIBLE
             btnRecSend.visibility = View.GONE
             liveRecWaveform.bars = IntArray(26) { 16 }
-            composerPill.visibility = View.GONE
+            composerUnifiedCard.visibility = View.GONE
             voiceRecBar.visibility = View.VISIBLE
             voiceRecBar.translationX = 0f
             updateMsgListBottomPadding()
@@ -10846,7 +11361,7 @@ internal object NovaChatUi {
         btnRecSend.setOnClickListener { finishAndSendVoiceRec() }
 
         btnSend.setOnTouchListener { v, ev ->
-            val hasTxt = etMsg.text?.toString()?.trim()?.isNotEmpty() == true
+            val hasTxt = activeEditTarget != null || etMsg.text?.toString()?.trim()?.isNotEmpty() == true
             if (hasTxt) {
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
@@ -10913,6 +11428,16 @@ internal object NovaChatUi {
         btnSend.setOnClickListener {
             val txt = etMsg.text.toString().trim()
             if (txt.isEmpty()) return@setOnClickListener
+            val editTarget = activeEditTarget
+            if (editTarget != null) {
+                val origText = editTarget.text
+                cancelInlineEditMessage(restoreDraft = true)
+                if (txt != origText) {
+                    editLocalAndBridgeMessage(activity, friend.uid, editTarget.id, txt)
+                    playChatSoundFx(activity, isSend = true)
+                }
+                return@setOnClickListener
+            }
             val replyRef = activeReplyTarget
             val replyQuoteOnly = activeReplyCustomQuote
             if (replyRef != null || activeReplyCustomQuote != null) {
@@ -10932,7 +11457,7 @@ internal object NovaChatUi {
             suppressTypingWatcher = true
             try {
                 etMsg.text?.clear()
-                (composerPill.background as? GradientDrawable)?.setStroke(dp(1), colHeaderStroke())
+                syncComposerMergedChrome(focusedStroke = false)
                 syncComposerActionGlyph()
             } finally {
                 suppressTypingWatcher = false
@@ -11161,6 +11686,7 @@ internal object NovaChatUi {
             if (isClosingChat) return
             if (msgPopupBackdrop.visibility == View.VISIBLE) { closeMsgPopup(); return }
             if (menuBackdrop.visibility == View.VISIBLE) { closeMenu(); return }
+            if (activeEditTarget != null) { cancelInlineEditMessage(restoreDraft = true); return }
             if (chatSearchActive) { exitChatSearchMode(); return }
             if (multiSelectActive) { exitMultiSelectMode(); return }
             if (emojiTrayOpen) { setEmojiTrayVisible(false); return }
@@ -11199,13 +11725,16 @@ internal object NovaChatUi {
         btnBack.setOnClickListener { closeChatSmoothly() }
 
         val stickerPackWatcher: () -> Unit = {
+            stickerTabDirty = true
             if (dlg.isShowing && !isClosingChat) {
+                prewarmStickerThumbsAsync(activity, 144)
                 if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTray()
             }
         }
         addStickerPackChangeListener(stickerPackWatcher)
 
         dlg.setOnDismissListener {
+            setChatBackdropBlur(false)
             removeStickerPackChangeListener(stickerPackWatcher)
             rowViewCache.evictAll()
             dayViewCache.evictAll()

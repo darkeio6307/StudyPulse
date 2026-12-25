@@ -5261,6 +5261,10 @@ internal object NovaChatEngine {
         }
 
         fun startAndCleanup(parent: ViewGroup) {
+            if (!NovaMotionEngine.isParticlesEnabled()) {
+                try { parent.removeView(this) } catch (_: Throwable) {}
+                return
+            }
             ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 560L
                 interpolator = android.view.animation.LinearInterpolator()
@@ -13468,9 +13472,14 @@ internal object NovaChatEngine {
 
         fun scheduleRefresh(force: Boolean = false) {
             if (released || isCapturing) return
+            if (!NovaMotionEngine.isLiveBlurEnabled()) {
+                if (cachedBmp != null || hwBlurNodeObj != null) pauseAndTrim()
+                return
+            }
             val now = android.os.SystemClock.uptimeMillis()
-            val minIntervalMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 16L else 36L
-            val settleDelayMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 28L else 52L
+            val isGpu = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val minIntervalMs = NovaMotionEngine.getBlurMinIntervalMs(isGpu)
+            val settleDelayMs = if (isGpu) (minIntervalMs + 14L) else (minIntervalMs + 18L)
             if (!force && (now - lastRefreshMs) < minIntervalMs) {
                 if (pendingSettleTask == null) {
                     val r = Runnable {
@@ -13558,7 +13567,8 @@ internal object NovaChatEngine {
 
         @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
         private fun captureGpuRenderNodeApi31(host: View, sources: List<View>, vw: Int, vh: Int) {
-            val effScale = downscale.coerceIn(0.18f, 0.24f)
+            if (!NovaMotionEngine.isLiveBlurEnabled()) return
+            val effScale = NovaMotionEngine.getBlurScale(downscale).coerceIn(0.14f, 0.25f)
             val bw = (vw * effScale).toInt().coerceIn(40, 220)
             val bh = (vh * effScale).toInt().coerceIn(18, 72)
             isCapturing = true
@@ -13672,12 +13682,14 @@ internal object NovaChatEngine {
 
             val saveC = canvas.save()
             canvas.clipPath(clipPath)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canvas.isHardwareAccelerated) {
-                drawGpuRenderNodeApi31(canvas, bwBounds, bhBounds)
-            } else {
-                val bmp = cachedBmp
-                if (bmp != null && !bmp.isRecycled) {
-                    canvas.drawBitmap(bmp, null, dstF, bmpPaint)
+            if (NovaMotionEngine.isLiveBlurEnabled()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canvas.isHardwareAccelerated) {
+                    drawGpuRenderNodeApi31(canvas, bwBounds, bhBounds)
+                } else {
+                    val bmp = cachedBmp
+                    if (bmp != null && !bmp.isRecycled) {
+                        canvas.drawBitmap(bmp, null, dstF, bmpPaint)
+                    }
                 }
             }
             canvas.drawRect(dstF, tintPaint)

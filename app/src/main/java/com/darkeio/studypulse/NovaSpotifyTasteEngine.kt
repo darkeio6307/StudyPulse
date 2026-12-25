@@ -154,6 +154,7 @@ object NovaSpotifyTasteEngine {
     private val blockedArtistsMem = ConcurrentHashMap<String, BlockedArtistEntry>()
     private val frequentSongsMem = ConcurrentHashMap<String, ReplaySongEntry>()
     private val excludedReplayIdsMem = ConcurrentHashMap.newKeySet<String>()
+    private val sessionDismissedIds = ConcurrentHashMap.newKeySet<String>()
     private val langCountsMem = ConcurrentHashMap<String, Int>()
 
     // Strict Session Anti-Repeat Guard (ID + Normalized Title + Remix/Version Variant Detection)
@@ -1709,6 +1710,7 @@ object NovaSpotifyTasteEngine {
         blockedArtistsMem.clear()
         frequentSongsMem.clear()
         excludedReplayIdsMem.clear()
+        sessionDismissedIds.clear()
         langCountsMem.clear()
         synchronized(sessionMoodsMem) { sessionMoodsMem.clear() }
         synchronized(sessionPlayedLock) {
@@ -1736,6 +1738,7 @@ object NovaSpotifyTasteEngine {
         blockedArtistsMem.clear()
         frequentSongsMem.clear()
         excludedReplayIdsMem.clear()
+        sessionDismissedIds.clear()
         langCountsMem.clear()
         synchronized(sessionMoodsMem) { sessionMoodsMem.clear() }
         synchronized(sessionPlayedLock) {
@@ -1774,6 +1777,7 @@ object NovaSpotifyTasteEngine {
         appCtx = app
         hydrateMemoryFromPrefs(app)
         hydrateSavedArtMap(app)
+        sessionDismissedIds.clear()
         smartPool.clear()
         ytAutoplayQueue.clear()
         manualQueue.clear()
@@ -2311,8 +2315,31 @@ object NovaSpotifyTasteEngine {
         }
     }
 
+    fun removeFromManualQueueById(trackId: String) {
+        manualQueue.removeAll { it.id == trackId }
+        NovaMusicEngine.removeFromUpcomingQueue(trackId)
+        notifyUiChanged()
+    }
+
+    fun removeFromSmartUpNext(trackId: String) {
+        sessionDismissedIds.add(trackId)
+        activeContextQueue.removeAll { it.id == trackId }
+        ytAutoplayQueue.removeAll { it.id == trackId }
+        smartPool.removeAll { it.id == trackId }
+        NovaMusicEngine.removeFromUpcomingQueue(trackId)
+        notifyUiChanged()
+    }
+
+    fun restoreToSmartUpNext(track: NovaTrack) {
+        sessionDismissedIds.remove(track.id)
+        if (ytAutoplayQueue.none { it.id == track.id }) {
+            ytAutoplayQueue.add(0, track)
+        }
+        notifyUiChanged()
+    }
+
     fun removeFromSmartPool(trackId: String) {
-        smartPool.removeAll { it.id == trackId }; notifyUiChanged()
+        removeFromSmartUpNext(trackId)
     }
 
     fun clearManualQueue() { manualQueue.clear(); notifyUiChanged() }
@@ -2342,19 +2369,19 @@ object NovaSpotifyTasteEngine {
         val manualIds = manualQueue.map { it.id }.toSet()
         val out = LinkedHashMap<String, NovaTrack>()
         for (t in activeContextQueue) {
-            if (t.id != curId && t.id !in manualIds && !isTrackBlocked(t.id) && !isArtistBlocked(t.artist)) {
+            if (t.id != curId && t.id !in manualIds && !sessionDismissedIds.contains(t.id) && !isTrackBlocked(t.id) && !isArtistBlocked(t.artist)) {
                 out[t.id] = t
             }
             if (out.size >= 14) return out.values.toList()
         }
         for (t in ytAutoplayQueue) {
-            if (t.id != curId && t.id !in manualIds && !out.containsKey(t.id) && !isPlayedInSession(t) && !isTrackBlocked(t.id) && !isArtistBlocked(t.artist)) {
+            if (t.id != curId && t.id !in manualIds && !sessionDismissedIds.contains(t.id) && !out.containsKey(t.id) && !isPlayedInSession(t) && !isTrackBlocked(t.id) && !isArtistBlocked(t.artist)) {
                 out[t.id] = t
             }
             if (out.size >= 14) return out.values.toList()
         }
         for (t in smartPool) {
-            if (t.id != curId && t.id !in manualIds && !out.containsKey(t.id) && !isPlayedInSession(t) && !isTrackBlocked(t.id) && !isArtistBlocked(t.artist)) {
+            if (t.id != curId && t.id !in manualIds && !sessionDismissedIds.contains(t.id) && !out.containsKey(t.id) && !isPlayedInSession(t) && !isTrackBlocked(t.id) && !isArtistBlocked(t.artist)) {
                 out[t.id] = t
             }
             if (out.size >= 14) break
@@ -2397,7 +2424,7 @@ object NovaSpotifyTasteEngine {
 
         fun isFreshAndUnique(cand: NovaTrack): Boolean {
             if (cand.id in seenIds) return false
-            if (isTrackBlocked(cand.id) || isArtistBlocked(cand.artist) || isJunkOrPoetryTrack(cand)) return false
+            if (sessionDismissedIds.contains(cand.id) || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist) || isJunkOrPoetryTrack(cand)) return false
             if (isPlayedInSession(cand)) return false
             if (seenTitles.any { isSameSongVariant(it, cand.title) }) return false
             return true
@@ -2523,6 +2550,7 @@ object NovaSpotifyTasteEngine {
             val freshNew = raw.filter { cand ->
                 cand.id !in existingIds &&
                     cand.id !in freqIds &&
+                    !sessionDismissedIds.contains(cand.id) &&
                     isTrackAllowedByLanguageAndQuality(ctx, cand) &&
                     !isPlayedInSession(cand) &&
                     existingTitles.none { isSameSongVariant(it, cand.title) }

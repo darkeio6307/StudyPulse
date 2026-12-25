@@ -1991,9 +1991,9 @@ internal object NovaChatEngine {
                 if (out.size >= limit) break
             }
         }
-        // 3. Fallback to full emoji registry
+        // 3. Fallback to full iOS emoji library
         if (out.size < limit) {
-            for ((uni, _, _) in CUSTOM_EMOJI_REGISTRY) {
+            for ((uni, _) in EMOJI_CATEGORIES.first().emojis) {
                 out.add(uni)
                 if (out.size >= limit) break
             }
@@ -2089,236 +2089,9 @@ internal object NovaChatEngine {
     }
 
 
-    // ================= AUTO-DETECT FULL CUSTOM EMOJI ENGINE (209 EMOJIS — assets/emojis/) =================
+    // ================= iOS 26.4 UNICODE EMOJI ENGINE (1,290+ CATEGORIZED EMOJIS) =================
 
-    internal val CUSTOM_EMOJI_REGISTRY: List<Triple<String, String, String>> = listOf(
-        Triple("😊", "face_smile", "FACE"),
-        Triple("😄", "face_grin", "FACE"),
-        Triple("😂", "face_laugh_tears", "FACE"),
-        Triple("🤣", "face_rofl", "FACE"),
-        Triple("🙂", "face_slightly_smile", "FACE"),
-        Triple("😉", "face_wink", "FACE"),
-        Triple("🥰", "face_blush_hearts", "FACE"),
-        Triple("😍", "face_heart_eyes", "FACE"),
-        Triple("😘", "face_kiss_heart", "FACE"),
-        Triple("🤩", "face_star_struck", "FACE"),
-        Triple("😎", "face_sunglasses", "FACE"),
-        Triple("😏", "face_smirk", "FACE"),
-        Triple("😋", "face_yum", "FACE"),
-        Triple("😜", "face_tongue_wink", "FACE"),
-        Triple("🤗", "face_hug", "FACE"),
-        Triple("🫡", "face_salute", "FACE"),
-        Triple("😔", "face_sad", "FACE"),
-        Triple("😞", "face_disappointed", "FACE"),
-        Triple("😢", "face_cry", "FACE"),
-        Triple("😭", "face_loud_cry", "FACE"),
-        Triple("🥺", "face_pleading", "FACE"),
-        Triple("🥹", "face_holding_tears", "FACE"),
-        Triple("😠", "face_angry", "FACE"),
-        Triple("😡", "face_rage", "FACE"),
-        Triple("😤", "face_triumph", "FACE"),
-        Triple("🙄", "face_eye_roll", "FACE"),
-        Triple("😒", "face_unamused", "FACE"),
-        Triple("🤔", "face_thinking", "FACE"),
-        Triple("🤨", "face_raised_eyebrow", "FACE"),
-        Triple("🧐", "face_monocle", "FACE"),
-        Triple("😳", "face_flushed", "FACE"),
-        Triple("😅", "face_sweat_smile", "FACE"),
-        Triple("😱", "face_shocked", "FACE"),
-        Triple("🤯", "face_mind_blown", "FACE"),
-        Triple("🫠", "face_melting", "FACE"),
-        Triple("💀", "face_skull", "FACE"),
-        Triple("🤡", "face_clown", "FACE"),
-        Triple("😴", "face_sleep", "FACE"),
-        Triple("🤐", "face_zipper", "FACE"),
-        Triple("🤫", "face_shush", "FACE"),
-        Triple("😀", "face_grinning", "FACE"),
-        Triple("😁", "face_beaming", "FACE"),
-        Triple("😆", "face_squint_laugh", "FACE"),
-        Triple("🙃", "face_upside_down", "FACE"),
-        Triple("😇", "face_angel", "FACE"),
-        Triple("😌", "face_relieved", "FACE"),
-        Triple("🥳", "face_party", "FACE"),
-        Triple("🤪", "face_zany", "FACE"),
-        Triple("😝", "face_squint_tongue", "FACE"),
-        Triple("🤑", "face_money_mouth", "FACE"),
-        Triple("🤓", "face_nerd", "FACE"),
-        Triple("😈", "face_devil_smile", "FACE"),
-        Triple("👿", "face_devil_angry", "FACE"),
-        Triple("🤬", "face_cursing", "FACE"),
-        Triple("😶", "face_no_mouth", "FACE"),
-        Triple("😐", "face_neutral", "FACE"),
-        Triple("😑", "face_expressionless", "FACE"),
-        Triple("😬", "face_grimace", "FACE"),
-        Triple("😮‍💨", "face_exhale", "FACE"),
-        Triple("😪", "face_sleepy", "FACE"),
-        Triple("🥱", "face_yawn", "FACE"),
-        Triple("😵", "face_dizzy", "FACE"),
-        Triple("🤢", "face_nauseated", "FACE"),
-        Triple("🤮", "face_vomit", "FACE"),
-        Triple("🤧", "face_sneeze", "FACE"),
-        Triple("🤒", "face_sick", "FACE"),
-        Triple("🤕", "face_bandage", "FACE"),
-        Triple("🥶", "face_cold", "FACE"),
-        Triple("🥵", "face_hot", "FACE"),
-        Triple("👻", "face_ghost", "FACE"),
-        Triple("😃", "face_big_smile", "FACE"),
-        Triple("🥲", "face_smile_tear", "FACE"),
-        Triple("🤭", "face_giggle", "FACE"),
-        Triple("🫢", "face_gasp", "FACE"),
-        Triple("🫣", "face_peeking", "FACE"),
-        Triple("😮", "face_open_mouth", "FACE"),
-        Triple("😲", "face_astonished", "FACE"),
-        Triple("😨", "face_fearful", "FACE"),
-        Triple("😰", "face_anxious_sweat", "FACE"),
-        Triple("😥", "face_sad_relieved", "FACE"),
-        Triple("😓", "face_downcast_sweat", "FACE"),
-        Triple("😩", "face_weary", "FACE"),
-        Triple("😫", "face_tired", "FACE"),
-        Triple("🫤", "face_diagonal_mouth", "FACE"),
-        Triple("😕", "face_confused", "FACE"),
-        Triple("😟", "face_worried", "FACE"),
-        Triple("🙁", "face_frown", "FACE"),
-        Triple("🥸", "face_disguise", "FACE"),
-        Triple("🤠", "face_cowboy", "FACE"),
-        Triple("🤥", "face_lying", "FACE"),
-        Triple("🤤", "face_drooling", "FACE"),
-        Triple("🥴", "face_woozy", "FACE"),
-        Triple("😵‍💫", "face_spiral_eyes", "FACE"),
-        Triple("😶‍🌫️", "face_in_clouds", "FACE"),
-        Triple("🫨", "face_shaking", "FACE"),
-        Triple("😛", "face_tongue", "FACE"),
-        Triple("😖", "face_confounded", "FACE"),
-        Triple("☠️", "face_skull_crossbones", "FACE"),
-        Triple("☺️", "face_warm_smile", "FACE"),
-        Triple("😗", "face_kissing", "FACE"),
-        Triple("😚", "face_kissing_closed_eyes", "FACE"),
-        Triple("😙", "face_kissing_smiling_eyes", "FACE"),
-        Triple("🫥", "face_dotted_line", "FACE"),
-        Triple("😷", "face_medical_mask", "FACE"),
-        Triple("☹️", "face_big_frown", "FACE"),
-        Triple("😯", "face_hushed", "FACE"),
-        Triple("😦", "face_frown_open_mouth", "FACE"),
-        Triple("😧", "face_anguished", "FACE"),
-        Triple("😣", "face_persevering", "FACE"),
-        Triple("🙂‍↔️", "face_head_shake_no", "FACE"),
-        Triple("🙂‍↕️", "face_head_nod_yes", "FACE"),
-        Triple("🫩", "face_bags_under_eyes", "FACE"),
-        Triple("👺", "char_goblin", "FACE"),
-        Triple("👾", "char_alien_monster", "FACE"),
-        Triple("😺", "cat_grinning", "FACE"),
-        Triple("😸", "cat_grin_eyes", "FACE"),
-        Triple("😹", "cat_joy_tears", "FACE"),
-        Triple("😻", "cat_heart_eyes", "FACE"),
-        Triple("😼", "cat_smirk", "FACE"),
-        Triple("😽", "cat_kissing", "FACE"),
-        Triple("🙀", "cat_weary", "FACE"),
-        Triple("😿", "cat_crying", "FACE"),
-        Triple("😾", "cat_pouting", "FACE"),
-        Triple("❤️", "heart_red", "HEART"),
-        Triple("🖤", "heart_black", "HEART"),
-        Triple("🤍", "heart_white", "HEART"),
-        Triple("💙", "heart_blue", "HEART"),
-        Triple("💜", "heart_purple", "HEART"),
-        Triple("🩷", "heart_pink", "HEART"),
-        Triple("🧡", "heart_orange", "HEART"),
-        Triple("💛", "heart_yellow", "HEART"),
-        Triple("💚", "heart_green", "HEART"),
-        Triple("🩵", "heart_light_blue", "HEART"),
-        Triple("💔", "heart_broken", "HEART"),
-        Triple("❤️‍🔥", "heart_fire", "HEART"),
-        Triple("❤️‍🩹", "heart_mending", "HEART"),
-        Triple("❣️", "heart_exclamation", "HEART"),
-        Triple("💕", "heart_two", "HEART"),
-        Triple("💖", "heart_sparkle", "HEART"),
-        Triple("💘", "heart_arrow", "HEART"),
-        Triple("💝", "heart_ribbon", "HEART"),
-        Triple("💋", "symbol_kiss_mark", "HEART"),
-        Triple("💌", "symbol_love_letter", "HEART"),
-        Triple("🫶", "hand_heart", "HAND"),
-        Triple("🫰", "hand_finger_heart", "HAND"),
-        Triple("👍", "hand_thumbs_up", "HAND"),
-        Triple("👎", "hand_thumbs_down", "HAND"),
-        Triple("👌", "hand_ok", "HAND"),
-        Triple("✌️", "hand_peace", "HAND"),
-        Triple("🤞", "hand_fingers_crossed", "HAND"),
-        Triple("🤟", "hand_love_you", "HAND"),
-        Triple("🙏", "hand_pray", "HAND"),
-        Triple("👏", "hand_clap", "HAND"),
-        Triple("🙌", "hand_raised", "HAND"),
-        Triple("🤝", "hand_shake", "HAND"),
-        Triple("💪", "hand_muscle", "HAND"),
-        Triple("👋", "hand_wave", "HAND"),
-        Triple("🤙", "hand_call_me", "HAND"),
-        Triple("👊", "hand_fist_bump", "HAND"),
-        Triple("✊", "hand_raised_fist", "HAND"),
-        Triple("🤘", "hand_rock_on", "HAND"),
-        Triple("🫵", "hand_pointing_you", "HAND"),
-        Triple("💅", "hand_nail_polish", "HAND"),
-        Triple("🤦", "person_facepalm", "HAND"),
-        Triple("🤷", "person_shrug", "HAND"),
-        Triple("🫂", "person_hug_people", "HAND"),
-        Triple("🔥", "react_fire", "VIBE"),
-        Triple("✨", "react_sparkles", "VIBE"),
-        Triple("💯", "react_hundred", "VIBE"),
-        Triple("💥", "react_boom", "VIBE"),
-        Triple("⚡", "react_bolt", "VIBE"),
-        Triple("👑", "react_crown", "VIBE"),
-        Triple("🎉", "react_party_popper", "VIBE"),
-        Triple("🌹", "react_rose", "VIBE"),
-        Triple("🥀", "react_wilted_rose", "VIBE"),
-        Triple("🎵", "react_music", "VIBE"),
-        Triple("👀", "react_eyes", "VIBE"),
-        Triple("🎧", "vibe_headphones", "VIBE"),
-        Triple("🎤", "vibe_mic", "VIBE"),
-        Triple("🎸", "vibe_guitar", "VIBE"),
-        Triple("📚", "study_books", "VIBE"),
-        Triple("💻", "tech_laptop", "VIBE"),
-        Triple("🎮", "game_controller", "VIBE"),
-        Triple("🏆", "react_trophy", "VIBE"),
-        Triple("🎯", "react_bullseye", "VIBE"),
-        Triple("🚀", "react_rocket", "VIBE"),
-        Triple("🌙", "nature_moon", "VIBE"),
-        Triple("⭐", "nature_star", "VIBE"),
-        Triple("🌈", "nature_rainbow", "VIBE"),
-        Triple("☕", "food_coffee", "VIBE"),
-        Triple("🍕", "food_pizza", "VIBE"),
-        Triple("🎂", "party_cake", "VIBE"),
-        Triple("🍿", "food_popcorn", "VIBE"),
-        Triple("✅", "symbol_check", "VIBE"),
-        Triple("❌", "symbol_cross", "VIBE"),
-        Triple("💤", "symbol_zzz", "VIBE"),
-        Triple("💢", "symbol_anger", "VIBE"),
-        Triple("🗿", "meme_moai", "MEME"),
-        Triple("🗣️", "meme_speaking", "MEME"),
-        Triple("👽", "char_alien", "MEME"),
-        Triple("🤖", "char_robot", "MEME"),
-        Triple("💩", "char_poop", "MEME"),
-        Triple("👹", "char_oni", "MEME"),
-        Triple("🙈", "animal_see_no_evil", "MEME"),
-        Triple("🙉", "animal_hear_no_evil", "MEME"),
-        Triple("🙊", "animal_speak_no_evil", "MEME"),
-        Triple("🐱", "animal_cat", "MEME"),
-        Triple("🐶", "animal_dog", "MEME"),
-        Triple("🦋", "animal_butterfly", "MEME")
-    )
-
-    @Volatile internal var customEmojiScanned = false
-    internal val availableCustomEmojiAssets = ConcurrentHashMap<String, String>()
-    // Sorted longest-first (with & without \uFE0F variants) so ZWJ emojis like ❤️‍🔥 or 😮‍💨 NEVER collide with ❤️ or 😮!
-    @Volatile internal var sortedActiveEmojiMatchers: List<Pair<String, String>> = emptyList()
-    @Volatile internal var emojiMatchersByFirstChar: Map<Char, List<Pair<String, String>>> = emptyMap()
-    internal val customEmojiBitmapCache = LruCache<String, Bitmap>(240)
     internal val NOVA_AI_MENTION_RX = Regex("""(?i)@nova\s*ai\b""")
-    internal val SORTED_EMOJI_TOKENS: List<String> by lazy {
-        val set = LinkedHashSet<String>()
-        for ((uni, _, _) in CUSTOM_EMOJI_REGISTRY) {
-            set.add(uni)
-            val noFe0f = uni.replace("\uFE0F", "")
-            if (noFe0f != uni && noFe0f.isNotEmpty()) set.add(noFe0f)
-        }
-        set.sortedByDescending { it.length }
-    }
 
     internal fun containsPossibleEmojiChar(s: CharSequence): Boolean {
         for (i in 0 until s.length) {
@@ -5049,398 +4822,55 @@ internal object NovaChatEngine {
         etPin.requestFocus()
     }
 
-    internal fun ensureCustomEmojisScanned(ctx: Context) {
-        // Native system emojis are used everywhere; assets/emojis/ folder is no longer required!
-        customEmojiScanned = true
-    }
-
-    /**
-     * Automatic In-App Emoji Cleaner & Tight-Cropper (runs ONCE per emoji & caches in LruCache!):
-     * 1. Removes opaque solid black or white matte borders via edge BFS flood-fill + 1px anti-alias feathering.
-     * 2. Detects & erases tiny disconnected bottom-right corner watermarks (e.g. sparkle icons) without touching emoji details.
-     * 3. Tightly crops all empty/transparent outer padding into a crisp centered square so every emoji fits edge-to-edge!
-     */
-    internal fun trimAndCleanEmojiBitmap(src: Bitmap): Bitmap {
-        val w = src.width
-        val h = src.height
-        if (w < 16 || h < 16 || w > 1024 || h > 1024) return src
-        return try {
-            val n = w * h
-            val pixels = IntArray(n)
-            src.getPixels(pixels, 0, w, 0, 0, w, h)
-
-            fun maxCh(c: Int): Int {
-                val r = (c ushr 16) and 0xFF
-                val g = (c ushr 8) and 0xFF
-                val b = c and 0xFF
-                return maxOf(r, maxOf(g, b))
-            }
-            fun minCh(c: Int): Int {
-                val r = (c ushr 16) and 0xFF
-                val g = (c ushr 8) and 0xFF
-                val b = c and 0xFF
-                return minOf(r, minOf(g, b))
-            }
-
-            val c0 = pixels[0]
-            val c1 = pixels[w - 1]
-            val c2 = pixels[(h - 1) * w]
-            val c3 = pixels[n - 1]
-            val opaqueDarkBg = ((c0 ushr 24) >= 240 && maxCh(c0) <= 32) &&
-                ((c1 ushr 24) >= 240 && maxCh(c1) <= 32) &&
-                ((c2 ushr 24) >= 240 && maxCh(c2) <= 32) &&
-                ((c3 ushr 24) >= 240 && maxCh(c3) <= 32)
-            val opaqueLightBg = !opaqueDarkBg &&
-                ((c0 ushr 24) >= 240 && minCh(c0) >= 235) &&
-                ((c1 ushr 24) >= 240 && minCh(c1) >= 235) &&
-                ((c2 ushr 24) >= 240 && minCh(c2) >= 235) &&
-                ((c3 ushr 24) >= 240 && minCh(c3) >= 235)
-
-            if (opaqueDarkBg || opaqueLightBg) {
-                val bg = BooleanArray(n)
-                val queue = IntArray(n)
-                var head = 0
-                var tail = 0
-                fun isBgColor(c: Int): Boolean =
-                    if (opaqueDarkBg) maxCh(c) <= 34 else minCh(c) >= 228
-
-                for (x in 0 until w) {
-                    val topIdx = x
-                    if (!bg[topIdx] && isBgColor(pixels[topIdx])) { bg[topIdx] = true; queue[tail++] = topIdx }
-                    val botIdx = (h - 1) * w + x
-                    if (!bg[botIdx] && isBgColor(pixels[botIdx])) { bg[botIdx] = true; queue[tail++] = botIdx }
-                }
-                for (y in 0 until h) {
-                    val lIdx = y * w
-                    if (!bg[lIdx] && isBgColor(pixels[lIdx])) { bg[lIdx] = true; queue[tail++] = lIdx }
-                    val rIdx = y * w + (w - 1)
-                    if (!bg[rIdx] && isBgColor(pixels[rIdx])) { bg[rIdx] = true; queue[tail++] = rIdx }
-                }
-                while (head < tail) {
-                    val idx = queue[head++]
-                    val cx = idx % w
-                    val cy = idx / w
-                    if (cx > 0) {
-                        val ni = idx - 1
-                        if (!bg[ni] && isBgColor(pixels[ni])) { bg[ni] = true; queue[tail++] = ni }
-                    }
-                    if (cx + 1 < w) {
-                        val ni = idx + 1
-                        if (!bg[ni] && isBgColor(pixels[ni])) { bg[ni] = true; queue[tail++] = ni }
-                    }
-                    if (cy > 0) {
-                        val ni = idx - w
-                        if (!bg[ni] && isBgColor(pixels[ni])) { bg[ni] = true; queue[tail++] = ni }
-                    }
-                    if (cy + 1 < h) {
-                        val ni = idx + w
-                        if (!bg[ni] && isBgColor(pixels[ni])) { bg[ni] = true; queue[tail++] = ni }
-                    }
-                }
-                for (i in 0 until n) {
-                    if (bg[i]) pixels[i] = 0
-                }
-                // Soft 1px edge anti-aliasing so zero jagged black/white halo remains
-                for (y in 1 until h - 1) {
-                    val rowOff = y * w
-                    for (x in 1 until w - 1) {
-                        val i = rowOff + x
-                        if (!bg[i] && (bg[i - 1] || bg[i + 1] || bg[i - w] || bg[i + w])) {
-                            val c = pixels[i]
-                            val a = (c ushr 24) and 0xFF
-                            if (opaqueDarkBg) {
-                                val lum = maxCh(c)
-                                if (lum < 72) {
-                                    val na = ((a * lum) / 72).coerceIn(0, 255)
-                                    pixels[i] = (na shl 24) or (c and 0x00FFFFFF)
-                                }
-                            } else {
-                                val inv = 255 - minCh(c)
-                                if (inv < 52) {
-                                    val na = ((a * inv) / 52).coerceIn(0, 255)
-                                    pixels[i] = (na shl 24) or (c and 0x00FFFFFF)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Remove small disconnected corner watermark (e.g. tiny bottom-right sparkle in generated PNGs)
-            val vis = BooleanArray(n) { ((pixels[it] ushr 24) and 0xFF) > 24 }
-            val seen = BooleanArray(n)
-            val compQueue = IntArray(n)
-            val compPts = IntArray(n)
-            val brMinX = (w * 0.72f).toInt()
-            val brMinY = (h * 0.72f).toInt()
-            val smallThresh = (n * 0.015f).toInt().coerceAtLeast(180)
-            for (y in brMinY until h) {
-                val rowOff = y * w
-                for (x in brMinX until w) {
-                    val start = rowOff + x
-                    if (vis[start] && !seen[start]) {
-                        var qh = 0; var qt = 0; var cnt = 0
-                        var cMinX = x; var cMinY = y
-                        seen[start] = true
-                        compQueue[qt++] = start
-                        while (qh < qt) {
-                            val idx = compQueue[qh++]
-                            if (cnt < compPts.size) compPts[cnt++] = idx
-                            val cx = idx % w; val cy = idx / w
-                            if (cx < cMinX) cMinX = cx
-                            if (cy < cMinY) cMinY = cy
-                            if (cx > 0) { val ni = idx - 1; if (vis[ni] && !seen[ni]) { seen[ni] = true; compQueue[qt++] = ni } }
-                            if (cx + 1 < w) { val ni = idx + 1; if (vis[ni] && !seen[ni]) { seen[ni] = true; compQueue[qt++] = ni } }
-                            if (cy > 0) { val ni = idx - w; if (vis[ni] && !seen[ni]) { seen[ni] = true; compQueue[qt++] = ni } }
-                            if (cy + 1 < h) { val ni = idx + w; if (vis[ni] && !seen[ni]) { seen[ni] = true; compQueue[qt++] = ni } }
-                        }
-                        if (cnt < smallThresh && cMinX >= brMinX && cMinY >= brMinY) {
-                            for (k in 0 until cnt) {
-                                pixels[compPts[k]] = 0
-                                vis[compPts[k]] = false
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Tight Bounding Box Crop + Centered Square Padding (2.5% breathing margin!)
-            var minX = w; var minY = h; var maxX = -1; var maxY = -1
-            for (y in 0 until h) {
-                val rowOff = y * w
-                for (x in 0 until w) {
-                    if (((pixels[rowOff + x] ushr 24) and 0xFF) > 24) {
-                        if (x < minX) minX = x
-                        if (x > maxX) maxX = x
-                        if (y < minY) minY = y
-                        if (y > maxY) maxY = y
-                    }
-                }
-            }
-            if (maxX <= minX || maxY <= minY) return src
-
-            val cleanedFull = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            cleanedFull.setPixels(pixels, 0, w, 0, 0, w, h)
-
-            val cw = maxX - minX + 1
-            val ch = maxY - minY + 1
-            val side = maxOf(cw, ch)
-            val pad = (side * 0.055f).toInt().coerceAtLeast(4)
-            val outSide = side + pad * 2
-            val outBmp = Bitmap.createBitmap(outSide, outSide, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(outBmp)
-            val dstLeft = (outSide - cw) / 2
-            val dstTop = (outSide - ch) / 2
-            val srcRect = android.graphics.Rect(minX, minY, maxX + 1, maxY + 1)
-            val dstRect = android.graphics.Rect(dstLeft, dstTop, dstLeft + cw, dstTop + ch)
-            canvas.drawBitmap(cleanedFull, srcRect, dstRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-            if (cleanedFull !== src) cleanedFull.recycle()
-            outBmp
-        } catch (_: Throwable) {
-            src
-        }
-    }
-
-    internal fun getCleanEmojiCacheFile(ctx: Context, assetPath: String): java.io.File {
-        val dir = java.io.File(ctx.applicationContext.cacheDir, "nova_clean_emojis_v2")
-        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
-        val safeName = assetPath.replace('/', '_').replace('.', '_') + ".png"
-        return java.io.File(dir, safeName)
-    }
-
-    internal fun loadCustomEmojiBitmap(ctx: Context, assetPath: String): Bitmap? {
-        customEmojiBitmapCache.get(assetPath)?.let { return it }
-        return try {
-            val app = ctx.applicationContext
-            val diskFile = getCleanEmojiCacheFile(app, assetPath)
-            if (diskFile.exists() && diskFile.length() > 120L) {
-                val cachedBmp = BitmapFactory.decodeFile(diskFile.absolutePath)
-                if (cachedBmp != null) {
-                    customEmojiBitmapCache.put(assetPath, cachedBmp)
-                    return cachedBmp
-                }
-            }
-            app.assets.open(assetPath).use { stream ->
-                val rawBmp = BitmapFactory.decodeStream(stream) ?: return null
-                val cleanBmp = trimAndCleanEmojiBitmap(rawBmp)
-                if (cleanBmp !== rawBmp) {
-                    try { rawBmp.recycle() } catch (_: Throwable) {}
-                }
-                val finalBmp = if (cleanBmp.width > 128 || cleanBmp.height > 128) {
-                    val scaled = Bitmap.createScaledBitmap(cleanBmp, 128, 128, true)
-                    if (scaled !== cleanBmp) try { cleanBmp.recycle() } catch (_: Throwable) {}
-                    scaled
-                } else cleanBmp
-                customEmojiBitmapCache.put(assetPath, finalBmp)
-                // Persist trimmed PNG asynchronously so future app launches load in <0.5ms with ZERO BFS loops!
-                ioExec.execute {
-                    try {
-                        java.io.FileOutputStream(diskFile).use { fos ->
-                            finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
-                        }
-                    } catch (_: Throwable) {}
-                }
-                finalBmp
-            }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    internal class CenteredEmojiSpan(
-        drawable: Drawable,
-        internal val liftPx: Int = 0,
-        val assetKey: String = ""
-    ) : ImageSpan(drawable, ALIGN_BASELINE) {
-        private val padH: Int = (drawable.bounds.width() * 0.08f).toInt().coerceIn(2, 6)
-
-        override fun getSize(
-            paint: Paint,
-            text: CharSequence?,
-            start: Int,
-            end: Int,
-            fm: Paint.FontMetricsInt?
-        ): Int {
-            val rect = drawable.bounds
-            if (fm != null) {
-                val pfm = paint.fontMetricsInt
-                val center = (pfm.ascent + pfm.descent) / 2 - liftPx
-                val halfH = (rect.height() + 6) / 2
-                val reqAsc = center - halfH
-                val reqDesc = center + halfH
-                fm.ascent = minOf(pfm.ascent, reqAsc)
-                fm.top = minOf(pfm.top, fm.ascent)
-                fm.descent = maxOf(pfm.descent, reqDesc)
-                fm.bottom = maxOf(pfm.bottom, fm.descent)
-            }
-            return rect.width() + padH * 2
-        }
-
-        override fun draw(
-            canvas: Canvas,
-            text: CharSequence,
-            start: Int,
-            end: Int,
-            x: Float,
-            top: Int,
-            y: Int,
-            bottom: Int,
-            paint: Paint
-        ) {
-            val d = drawable
-            canvas.save()
-            val fm = paint.fontMetricsInt
-            val centerY = y + (fm.descent + fm.ascent) / 2 - liftPx
-            val transY = centerY - d.bounds.height() / 2
-            canvas.translate(x + padH, transY.toFloat())
-            d.draw(canvas)
-            canvas.restore()
-        }
-    }
-
-    internal fun countPureShortEmojiMessage(raw: String): Int {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.length > 22) return 0
-        // 0.001ms fast-path for normal text (English / Hinglish / Devanagari)
-        if (!containsPossibleEmojiChar(trimmed)) return 0
-        var i = 0
-        var count = 0
-        val n = trimmed.length
-        while (i < n) {
-            val ch = trimmed[i]
-            if (ch == ' ' || ch == '\uFE0F') { i++; continue }
-            var matchedLen = 0
-            for (tok in SORTED_EMOJI_TOKENS) {
-                if (trimmed.startsWith(tok, i)) {
-                    matchedLen = tok.length
-                    break
-                }
-            }
-            if (matchedLen == 0) return 0
-            count++
-            if (count > 3) return 0
-            i += matchedLen
-        }
-        return if (count in 1..3) count else 0
-    }
-
     internal fun extractPureShortEmojiTokens(raw: String): List<String> {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.length > 26 || !containsPossibleEmojiChar(trimmed)) return emptyList()
+        if (trimmed.isEmpty() || trimmed.length > 32 || !containsPossibleEmojiChar(trimmed)) return emptyList()
+        val ranges = findEmojiRangesFast(trimmed)
+        if (ranges.isEmpty()) return emptyList()
         val out = ArrayList<String>(3)
-        var i = 0
-        val n = trimmed.length
-        while (i < n) {
-            val ch = trimmed[i]
-            if (ch == ' ' || ch == '\uFE0F' || ch == '\u200A' || ch == '\u200B') { i++; continue }
-            var matchedTok: String? = null
-            for (tok in SORTED_EMOJI_TOKENS) {
-                if (trimmed.startsWith(tok, i)) {
-                    matchedTok = tok
-                    break
-                }
+        var cursor = 0
+        for ((rs, re) in ranges) {
+            for (k in cursor until rs) {
+                val ch = trimmed[k]
+                if (ch != ' ' && ch != '\uFE0F' && ch != '\u200A' && ch != '\u200B') return emptyList()
             }
-            if (matchedTok != null) {
-                out.add(matchedTok)
-                i += matchedTok.length
-            } else {
-                // Support any valid Unicode emoji grapheme even if outside the 209 registry
-                val cp = trimmed.codePointAt(i)
-                val isEmo = (cp in 0x1F000..0x1FAFF) || (cp in 0x2600..0x27BF) || (cp in 0x2300..0x23FF) || cp == 0x2B50
-                if (!isEmo) return emptyList()
-                var endI = i + Character.charCount(cp)
-                while (endI < n) {
-                    val nxt = trimmed.codePointAt(endI)
-                    if (nxt == 0xFE0F || nxt == 0x200D || (nxt in 0x1F3FB..0x1F3FF)) {
-                        endI += Character.charCount(nxt)
-                        if (nxt == 0x200D && endI < n) {
-                            endI += Character.charCount(trimmed.codePointAt(endI))
+            var idx = rs
+            while (idx < re) {
+                val cp = Character.codePointAt(trimmed, idx)
+                var endI = idx + Character.charCount(cp)
+                if (cp in 0x1F1E6..0x1F1FF && endI < re) {
+                    val nxtF = Character.codePointAt(trimmed, endI)
+                    if (nxtF in 0x1F1E6..0x1F1FF) endI += Character.charCount(nxtF)
+                }
+                while (endI < re) {
+                    val nxt = Character.codePointAt(trimmed, endI)
+                    val nLen = Character.charCount(nxt)
+                    when {
+                        nxt == 0xFE0F || nxt == 0x20E3 || (nxt in 0x1F3FB..0x1F3FF) || (nxt in 0xE0020..0xE007F) -> endI += nLen
+                        nxt == 0x200D && endI + nLen < re -> {
+                            val after = Character.codePointAt(trimmed, endI + nLen)
+                            endI += nLen + Character.charCount(after)
                         }
-                    } else break
+                        else -> break
+                    }
                 }
-                out.add(trimmed.substring(i, endI))
-                i = endI
+                out.add(trimmed.substring(idx, endI))
+                if (out.size > 3) return emptyList()
+                idx = endI
             }
-            if (out.size > 3) return emptyList()
+            cursor = re
+        }
+        for (k in cursor until trimmed.length) {
+            val ch = trimmed[k]
+            if (ch != ' ' && ch != '\uFE0F' && ch != '\u200A' && ch != '\u200B') return emptyList()
         }
         return if (out.size in 1..3) out else emptyList()
     }
 
+    internal fun countPureShortEmojiMessage(raw: String): Int = extractPureShortEmojiTokens(raw).size
+
     internal fun isPureShortEmojiMessage(raw: String): Boolean = extractPureShortEmojiTokens(raw).size == 1
 
-    internal fun scanEmojiMatchesFast(raw: String): ArrayList<Triple<Int, Int, String>> {
-        val out = ArrayList<Triple<Int, Int, String>>()
-        val byFirst = emojiMatchersByFirstChar
-        if (raw.isEmpty() || byFirst.isEmpty() || !containsPossibleEmojiChar(raw)) return out
-        var i = 0
-        val n = raw.length
-        while (i < n) {
-            val bucket = byFirst[raw[i]]
-            if (bucket != null) {
-                var matched: Pair<String, String>? = null
-                for (cand in bucket) {
-                    if (raw.startsWith(cand.first, i)) {
-                        matched = cand
-                        break
-                    }
-                }
-                if (matched != null) {
-                    out.add(Triple(i, i + matched.first.length, matched.second))
-                    i += matched.first.length
-                    continue
-                }
-            }
-            i++
-        }
-        return out
-    }
-
-    /**
-     * 144Hz Zero-Lag Live VIP Emoji renderer for typing boxes (etMsg & etEd):
-     * - 0.001ms instant return for plain English / Hinglish / Hindi typing!
-     * - O(len) first-char bucket scan when emojis are present!
-     * - Non-blocking async decode if an uncached emoji is typed (never stalls a keystroke!).
-     */
     // ================= iOS 26.4 EMOJI AUTO-DOWNLOADER & SEAMLESS FALLBACK FONT ENGINE =================
 
     internal const val IOS_EMOJI_ZIP_URL =
@@ -10489,12 +9919,375 @@ internal object NovaChatEngine {
         eDlg.show()
     }
 
+    // ================= STICKER PACK .ZIP IMPORTER (AUTO-CROP AI WATERMARK + SMART BG TRIM) =================
+
+    internal fun extractStickerEmojisFromFileName(rawEntryName: String): String {
+        val base = rawEntryName.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.')
+        if (base.isBlank() || !containsPossibleEmojiChar(base)) return "✨"
+        val ranges = findEmojiRangesFast(base)
+        if (ranges.isEmpty()) return "✨"
+        val sb = StringBuilder()
+        for ((s, e) in ranges) {
+            if (s < e && e <= base.length) sb.append(base.substring(s, e))
+            if (sb.length >= 12) break
+        }
+        return sb.toString().trim().take(12).ifBlank { "✨" }
+    }
+
+    internal fun cleanAndCropStickerBitmapForZip(src: Bitmap, autoCropAiWatermark: Boolean): Bitmap {
+        val origW = src.width
+        val origH = src.height
+        if (origW < 16 || origH < 16) return src
+        return try {
+            val workBmp = if (autoCropAiWatermark && origH >= 80) {
+                val keepH = (origH * 0.82f).toInt().coerceAtLeast(origH / 2)
+                Bitmap.createBitmap(src, 0, 0, origW, keepH)
+            } else src
+
+            val w = workBmp.width
+            val h = workBmp.height
+            val n = w * h
+            val pixels = IntArray(n)
+            workBmp.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            fun rgbDist(c1: Int, c2: Int): Int {
+                val dr = kotlin.math.abs(((c1 ushr 16) and 0xFF) - ((c2 ushr 16) and 0xFF))
+                val dg = kotlin.math.abs(((c1 ushr 8) and 0xFF) - ((c2 ushr 8) and 0xFF))
+                val db = kotlin.math.abs((c1 and 0xFF) - (c2 and 0xFF))
+                return maxOf(dr, maxOf(dg, db))
+            }
+
+            val c0 = pixels[0]
+            val c1 = pixels[w - 1]
+            val c2 = pixels[(h - 1) * w]
+            val c3 = pixels[n - 1]
+            val cornersOpaque = ((c0 ushr 24) >= 235) && ((c1 ushr 24) >= 235) && ((c2 ushr 24) >= 235) && ((c3 ushr 24) >= 235)
+            val cornersUniform = cornersOpaque && rgbDist(c0, c1) <= 26 && rgbDist(c0, c2) <= 26 && rgbDist(c0, c3) <= 26
+
+            if (cornersUniform) {
+                val bgRef = c0
+                val bg = BooleanArray(n)
+                val queue = IntArray(n)
+                var head = 0
+                var tail = 0
+                val tol = 34
+                for (x in 0 until w) {
+                    if (!bg[x] && rgbDist(pixels[x], bgRef) <= tol) { bg[x] = true; queue[tail++] = x }
+                    val bIdx = (h - 1) * w + x
+                    if (!bg[bIdx] && rgbDist(pixels[bIdx], bgRef) <= tol) { bg[bIdx] = true; queue[tail++] = bIdx }
+                }
+                for (y in 0 until h) {
+                    val lIdx = y * w
+                    if (!bg[lIdx] && rgbDist(pixels[lIdx], bgRef) <= tol) { bg[lIdx] = true; queue[tail++] = lIdx }
+                    val rIdx = y * w + (w - 1)
+                    if (!bg[rIdx] && rgbDist(pixels[rIdx], bgRef) <= tol) { bg[rIdx] = true; queue[tail++] = rIdx }
+                }
+                while (head < tail) {
+                    val idx = queue[head++]
+                    val cx = idx % w
+                    val cy = idx / w
+                    if (cx > 0) { val ni = idx - 1; if (!bg[ni] && rgbDist(pixels[ni], bgRef) <= tol) { bg[ni] = true; queue[tail++] = ni } }
+                    if (cx + 1 < w) { val ni = idx + 1; if (!bg[ni] && rgbDist(pixels[ni], bgRef) <= tol) { bg[ni] = true; queue[tail++] = ni } }
+                    if (cy > 0) { val ni = idx - w; if (!bg[ni] && rgbDist(pixels[ni], bgRef) <= tol) { bg[ni] = true; queue[tail++] = ni } }
+                    if (cy + 1 < h) { val ni = idx + w; if (!bg[ni] && rgbDist(pixels[ni], bgRef) <= tol) { bg[ni] = true; queue[tail++] = ni } }
+                }
+                for (k in 0 until n) if (bg[k]) pixels[k] = 0
+                for (y in 1 until h - 1) {
+                    val ro = y * w
+                    for (x in 1 until w - 1) {
+                        val idx = ro + x
+                        if (!bg[idx] && (bg[idx - 1] || bg[idx + 1] || bg[idx - w] || bg[idx + w])) {
+                            val dist = rgbDist(pixels[idx], bgRef)
+                            if (dist < 64) {
+                                val a = (pixels[idx] ushr 24) and 0xFF
+                                val na = ((a * dist) / 64).coerceIn(0, 255)
+                                pixels[idx] = (na shl 24) or (pixels[idx] and 0x00FFFFFF)
+                            }
+                        }
+                    }
+                }
+            }
+
+            var minX = w; var minY = h; var maxX = -1; var maxY = -1
+            for (y in 0 until h) {
+                val ro = y * w
+                for (x in 0 until w) {
+                    if (((pixels[ro + x] ushr 24) and 0xFF) > 22) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            if (maxX <= minX || maxY <= minY) {
+                if (workBmp !== src) try { workBmp.recycle() } catch (_: Throwable) {}
+                return src
+            }
+            val cleaned = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            cleaned.setPixels(pixels, 0, w, 0, 0, w, h)
+            if (workBmp !== src) try { workBmp.recycle() } catch (_: Throwable) {}
+
+            val cw = maxX - minX + 1
+            val ch = maxY - minY + 1
+            val outSide = 512
+            val pad = 20
+            val avail = (outSide - pad * 2).toFloat()
+            val sc = minOf(avail / cw.toFloat(), avail / ch.toFloat())
+            val dw = (cw * sc).toInt().coerceAtLeast(16)
+            val dh = (ch * sc).toInt().coerceAtLeast(16)
+            val dl = (outSide - dw) / 2
+            val dt = (outSide - dh) / 2
+            val outBmp = Bitmap.createBitmap(outSide, outSide, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(outBmp)
+            canvas.drawBitmap(
+                cleaned,
+                android.graphics.Rect(minX, minY, maxX + 1, maxY + 1),
+                android.graphics.Rect(dl, dt, dl + dw, dt + dh),
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            )
+            try { cleaned.recycle() } catch (_: Throwable) {}
+            outBmp
+        } catch (_: Throwable) {
+            src
+        }
+    }
+
+    internal fun importStickerPackFromZipUri(
+        ctx: Context,
+        zipUri: Uri,
+        autoCropAiWatermark: Boolean = true,
+        onProgress: ((Int, String) -> Unit)? = null,
+        onDone: (StickerPack?, Int, String?) -> Unit
+    ) {
+        val app = ctx.applicationContext
+        mediaIoExec.execute {
+            val tempDir = java.io.File(app.cacheDir, "zip_stk_imp_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                val (rawZipName, _, _) = queryUriMeta(app, zipUri)
+                val packName = rawZipName
+                    .substringAfterLast('/')
+                    .substringBeforeLast('.')
+                    .replace('_', ' ')
+                    .replace('-', ' ')
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+                    .take(32)
+                    .ifBlank { "Imported Pack" }
+
+                val extracted = ArrayList<Pair<java.io.File, String>>()
+                val allowedExts = setOf("webp", "png", "jpg", "jpeg", "gif")
+                app.contentResolver.openInputStream(zipUri)?.use { rawIn ->
+                    ZipInputStream(java.io.BufferedInputStream(rawIn, 64 * 1024)).use { zis ->
+                        val buf = ByteArray(32 * 1024)
+                        var idx = 0
+                        while (extracted.size < 60) {
+                            val entry = zis.nextEntry ?: break
+                            val eName = entry.name.orEmpty()
+                            val leaf = eName.substringAfterLast('/').substringAfterLast('\\')
+                            val ext = leaf.substringAfterLast('.', "").lowercase(Locale.ENGLISH)
+                            val skip = entry.isDirectory || eName.contains("__MACOSX", true) ||
+                                leaf.startsWith(".") || leaf.isBlank() || ext !in allowedExts
+                            if (!skip) {
+                                val outF = java.io.File(tempDir, "entry_${idx++}.$ext")
+                                var totalB = 0L
+                                java.io.BufferedOutputStream(java.io.FileOutputStream(outF), 32 * 1024).use { bos ->
+                                    while (true) {
+                                        val r = zis.read(buf)
+                                        if (r <= 0) break
+                                        totalB += r
+                                        if (totalB > 8L * 1024L * 1024L) break
+                                        bos.write(buf, 0, r)
+                                    }
+                                }
+                                if (outF.exists() && outF.length() in 120L..(8L * 1024L * 1024L)) {
+                                    extracted.add(outF to leaf)
+                                } else {
+                                    try { outF.delete() } catch (_: Throwable) {}
+                                }
+                            }
+                            try { zis.closeEntry() } catch (_: Throwable) {}
+                        }
+                    }
+                } ?: run {
+                    mainHandler.post { onDone(null, 0, "Could not open ZIP file") }
+                    return@execute
+                }
+
+                if (extracted.isEmpty()) {
+                    mainHandler.post { onDone(null, 0, "No sticker images found inside ZIP") }
+                    return@execute
+                }
+
+                val newPack = createStickerPack(app, packName)
+                var importedCount = 0
+                val totalN = extracted.size
+                for ((i, pair) in extracted.withIndex()) {
+                    val (rawFile, origLeaf) = pair
+                    val emojiTag = extractStickerEmojisFromFileName(origLeaf)
+                    mainHandler.post { onProgress?.invoke(((i + 1) * 100) / totalN, "Importing ${i + 1}/$totalN ($emojiTag)") }
+
+                    val isAnim = rawFile.name.endsWith(".gif", true) ||
+                        (rawFile.name.endsWith(".webp", true) && isAnimatedWebpFile(rawFile))
+                    val finalStickerFile: java.io.File = if (isAnim) {
+                        rawFile
+                    } else {
+                        val decoded = try {
+                            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeFile(rawFile.absolutePath, opts)
+                            var sample = 1
+                            val maxS = maxOf(opts.outWidth, opts.outHeight)
+                            while (maxS / sample > 1200) sample *= 2
+                            BitmapFactory.decodeFile(rawFile.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                        } catch (_: Throwable) { null }
+                        if (decoded != null) {
+                            val processed = cleanAndCropStickerBitmapForZip(decoded, autoCropAiWatermark)
+                            if (processed !== decoded) try { decoded.recycle() } catch (_: Throwable) {}
+                            val webpOut = java.io.File(tempDir, "clean_$i.webp")
+                            java.io.FileOutputStream(webpOut).use { fos ->
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    processed.compress(Bitmap.CompressFormat.WEBP_LOSSY, 86, fos)
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    processed.compress(Bitmap.CompressFormat.WEBP, 86, fos)
+                                }
+                            }
+                            try { processed.recycle() } catch (_: Throwable) {}
+                            if (webpOut.exists() && webpOut.length() > 100L) webpOut else rawFile
+                        } else rawFile
+                    }
+                    val added = addStickerFileToPack(app, newPack.id, finalStickerFile, emojiTag = emojiTag, syncCloud = false)
+                    if (added != null) importedCount++
+                }
+
+                if (importedCount > 0) {
+                    prewarmStickerThumbsAsync(app, 144)
+                    notifyStickerPacksChanged()
+                    pushStickerPacksToCloudAsync(app)
+                    val refreshedPack = getAllStickerPacks(app).firstOrNull { it.id == newPack.id } ?: newPack
+                    mainHandler.post { onDone(refreshedPack, importedCount, null) }
+                } else {
+                    deleteStickerPack(app, newPack.id)
+                    mainHandler.post { onDone(null, 0, "Could not process images in ZIP") }
+                }
+            } catch (e: Throwable) {
+                mainHandler.post { onDone(null, 0, e.message ?: "Invalid ZIP file") }
+            } finally {
+                try { tempDir.deleteRecursively() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    internal fun openImportStickerZipDialog(
+        activity: Activity,
+        lightMode: Boolean = isChatLightTheme(activity),
+        onPickZip: (Boolean) -> Unit
+    ) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val textP = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
+        val textS = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
+        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1C2436")
+        val strokeCol = if (lightMode) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF")
+        val accent = Color.parseColor("#2563EB")
+
+        var autoCropOn = true
+        val zDlg = Dialog(activity)
+        zDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val sheet = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+            ).apply {
+                val r = dp(24).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), strokeCol)
+            }
+            setPadding(dp(18), dp(12), dp(18), dp(22))
+        }
+        sheet.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(textS) }
+        })
+        sheet.addView(TextView(activity).apply {
+            text = "Import Sticker Pack (.zip)"
+            setTextColor(textP); textSize = 17f; setTypeface(null, Typeface.BOLD)
+        })
+        sheet.addView(TextView(activity).apply {
+            text = "ZIP filename becomes Pack Name • Emojis in image names auto-map to stickers (.webp, .png, .jpg, .gif)"
+            setTextColor(textS); textSize = 11.8f; setPadding(0, dp(5), 0, dp(14))
+        })
+
+        val toggleRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+        }
+        val tCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+        }
+        tCol.addView(TextView(activity).apply {
+            text = "Auto-Crop AI Watermark & Clean BG"
+            setTextColor(textP); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
+        })
+        tCol.addView(TextView(activity).apply {
+            text = "Crops bottom 18% watermark strip, removes solid background & centers to 512px"
+            setTextColor(textS); textSize = 11f; setPadding(0, dp(2), 0, 0)
+        })
+        val tvTogglePill = TextView(activity).apply {
+            text = "ON"
+            setTextColor(Color.WHITE); textSize = 11.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#10B981")) }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        toggleRow.addView(tCol); toggleRow.addView(tvTogglePill)
+        toggleRow.setOnClickListener {
+            autoCropOn = !autoCropOn
+            tvTogglePill.text = if (autoCropOn) "ON" else "OFF"
+            tvTogglePill.setTextColor(if (autoCropOn) Color.WHITE else textS)
+            tvTogglePill.background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(if (autoCropOn) Color.parseColor("#10B981") else Color.parseColor("#3364748B"))
+            }
+        }
+        sheet.addView(toggleRow)
+
+        val btnPick = TextView(activity).apply {
+            text = "Choose .zip File"
+            gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#3B82F6"), accent)
+            ).apply { cornerRadius = dp(16).toFloat() }
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            setOnClickListener {
+                zDlg.dismiss()
+                onPickZip(autoCropOn)
+            }
+        }
+        sheet.addView(btnPick)
+        zDlg.setContentView(sheet)
+        zDlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.55f)
+        }
+        zDlg.show()
+    }
+
     @SuppressLint("SetTextI18n")
     internal fun openStickerPacksManagerSheet(
         activity: Activity,
         lightMode: Boolean = isChatLightTheme(activity),
         onSharePack: ((StickerPack) -> Unit)? = null,
         onAddStickerToPack: ((StickerPack) -> Unit)? = null,
+        onImportZip: (() -> Unit)? = null,
         onChanged: (() -> Unit)? = null
     ) {
         val d = activity.resources.displayMetrics.density
@@ -10535,6 +10328,20 @@ internal object NovaChatEngine {
             setTextColor(textP); textSize = 17f; setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
+        if (onImportZip != null) {
+            val btnZip = TextView(activity).apply {
+                text = "Import ZIP"
+                setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(accent) }
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    mDlg.dismiss()
+                    onImportZip()
+                }
+            }
+            headR.addView(btnZip)
+        }
         val btnNew = TextView(activity).apply {
             text = "+ New Pack"
             setTextColor(Color.WHITE); textSize = 11.8f; setTypeface(null, Typeface.BOLD)

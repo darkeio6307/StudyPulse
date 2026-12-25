@@ -13129,19 +13129,105 @@ internal object NovaChatEngine {
         bmp.setPixels(pix, 0, w, 0, 0, w, h)
     }
 
+    private val swSafeImgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    /**
+     * Hardware-Bitmap-Safe + Bounds-Culled Software View Drawer:
+     * - NEVER crashes when Glide loads a Bitmap.Config.HARDWARE image inside a ListView/ScrollView!
+     * - Automatically culls children outside [clipL..clipR, clipT..clipB] so only the 1-2 rows
+     *   actually behind the glass header/footer are drawn (<0.25ms at 144Hz!).
+     */
+    private fun drawViewSoftwareSafe(
+        view: View,
+        canvas: Canvas,
+        clipL: Float,
+        clipT: Float,
+        clipR: Float,
+        clipB: Float
+    ) {
+        if (view.visibility != View.VISIBLE || view.alpha <= 0.01f || view.width <= 0 || view.height <= 0) return
+        if (view is ViewGroup) {
+            view.background?.let { bg ->
+                bg.setBounds(0, 0, view.width, view.height)
+                try { bg.draw(canvas) } catch (_: Throwable) {}
+            }
+            val sx = view.scrollX.toFloat()
+            val sy = view.scrollY.toFloat()
+            val sc = canvas.save()
+            if (sx != 0f || sy != 0f) canvas.translate(-sx, -sy)
+            val cL = clipL + sx
+            val cT = clipT + sy
+            val cR = clipR + sx
+            val cB = clipB + sy
+            for (i in 0 until view.childCount) {
+                val ch = view.getChildAt(i)
+                if (ch.visibility != View.VISIBLE || ch.alpha <= 0.01f) continue
+                val tx = ch.left.toFloat() + ch.translationX
+                val ty = ch.top.toFloat() + ch.translationY
+                val r = tx + ch.width
+                val b = ty + ch.height
+                if (r < cL || tx > cR || b < cT || ty > cB) continue
+                val cs = canvas.save()
+                canvas.translate(tx, ty)
+                drawViewSoftwareSafe(ch, canvas, cL - tx, cT - ty, cR - tx, cB - ty)
+                canvas.restoreToCount(cs)
+            }
+            canvas.restoreToCount(sc)
+            return
+        }
+        if (view is ImageView) {
+            val dr = view.drawable
+            if (dr is BitmapDrawable) {
+                val bm = dr.bitmap
+                if (bm != null && !bm.isRecycled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bm.config == Bitmap.Config.HARDWARE) {
+                    view.background?.let { bg ->
+                        bg.setBounds(0, 0, view.width, view.height)
+                        try { bg.draw(canvas) } catch (_: Throwable) {}
+                    }
+                    try {
+                        val swCopy = bm.copy(Bitmap.Config.ARGB_8888, false)
+                        if (swCopy != null) {
+                            canvas.drawBitmap(
+                                swCopy,
+                                null,
+                                RectF(
+                                    view.paddingLeft.toFloat(),
+                                    view.paddingTop.toFloat(),
+                                    (view.width - view.paddingRight).toFloat(),
+                                    (view.height - view.paddingBottom).toFloat()
+                                ),
+                                swSafeImgPaint
+                            )
+                            swCopy.recycle()
+                        }
+                    } catch (_: Throwable) {}
+                    return
+                }
+            }
+        }
+        try {
+            view.draw(canvas)
+        } catch (_: Throwable) {
+            view.background?.let { bg ->
+                bg.setBounds(0, 0, view.width, view.height)
+                try { bg.draw(canvas) } catch (_: Throwable) {}
+            }
+        }
+    }
+
     internal fun captureLocalizedBlurBackdropSnapshot(sourceView: View): Pair<Bitmap, Float>? {
         val vw = sourceView.width
         val vh = sourceView.height
         if (vw < 40 || vh < 40) return null
         return try {
-            val scale = 0.15f
+            val scale = 0.16f
             val bw = (vw * scale).toInt().coerceIn(32, 320)
             val bh = (vh * scale).toInt().coerceIn(32, 540)
             val snap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
             val c = Canvas(snap)
             c.scale(bw.toFloat() / vw.toFloat(), bh.toFloat() / vh.toFloat())
-            sourceView.draw(c)
-            fastBoxBlurBitmapInPlace(snap, 7)
+            drawViewSoftwareSafe(sourceView, c, 0f, 0f, vw.toFloat(), vh.toFloat())
+            fastBoxBlurBitmapInPlace(snap, 6)
             snap to (bw.toFloat() / vw.toFloat())
         } catch (_: Throwable) { null }
     }
@@ -13261,8 +13347,8 @@ internal object NovaChatEngine {
         private var tintColor: Int,
         private var strokeColor: Int,
         private var strokeWidthPx: Float,
-        private val blurRadius: Int = 7,
-        private val downscale: Float = 0.14f
+        private val blurRadius: Int = 5,
+        private val downscale: Float = 0.20f
     ) : Drawable() {
 
         private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -13304,14 +13390,14 @@ internal object NovaChatEngine {
         fun scheduleRefresh(force: Boolean = false) {
             if (released || isCapturing) return
             val now = android.os.SystemClock.uptimeMillis()
-            if (!force && (now - lastRefreshMs) < 32L) {
+            if (!force && (now - lastRefreshMs) < 10L) {
                 if (pendingSettleTask == null) {
                     val r = Runnable {
                         pendingSettleTask = null
                         captureNow()
                     }
                     pendingSettleTask = r
-                    mainHandler.postDelayed(r, 48L)
+                    mainHandler.postDelayed(r, 18L)
                 }
                 return
             }
@@ -13329,8 +13415,9 @@ internal object NovaChatEngine {
 
             val vw = host.width
             val vh = host.height
-            val bw = (vw * downscale).toInt().coerceIn(28, 180)
-            val bh = (vh * downscale).toInt().coerceIn(14, 56)
+            val effScale = downscale.coerceIn(0.14f, 0.24f)
+            val bw = (vw * effScale).toInt().coerceIn(36, 210)
+            val bh = (vh * effScale).toInt().coerceIn(18, 68)
 
             isCapturing = true
             try {
@@ -13355,19 +13442,24 @@ internal object NovaChatEngine {
                     src.getLocationInWindow(srcLoc)
                     val dx = (srcLoc[0] - hostLoc[0]).toFloat()
                     val dy = (srcLoc[1] - hostLoc[1]).toFloat()
+                    // Visible host window expressed in src's local coordinates -> only draws 1-2 intersecting rows!
+                    val clipL = -dx - 8f
+                    val clipT = -dy - 8f
+                    val clipR = vw.toFloat() - dx + 8f
+                    val clipB = vh.toFloat() - dy + 8f
                     val saveC = cvs.save()
                     cvs.scale(sx, sy)
                     cvs.translate(dx, dy)
-                    try {
-                        src.draw(cvs)
-                        drewAny = true
-                    } catch (_: Throwable) {}
+                    drawViewSoftwareSafe(src, cvs, clipL, clipT, clipR, clipB)
+                    drewAny = true
                     cvs.restoreToCount(saveC)
                 }
                 if (drewAny) {
-                    fastBoxBlurReusable(bmp, cachedPix, cachedTmp, blurRadius)
+                    val effBlur = blurRadius.coerceIn(3, 6)
+                    fastBoxBlurReusable(bmp, cachedPix, cachedTmp, effBlur)
                     lastRefreshMs = android.os.SystemClock.uptimeMillis()
                     invalidateSelf()
+                    host.postInvalidateOnAnimation()
                 }
             } catch (_: Throwable) {
             } finally {

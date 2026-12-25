@@ -189,9 +189,25 @@ object NovaMusicEngine {
     private val executor = Executors.newSingleThreadExecutor()
     private val aiExecutor = Executors.newSingleThreadExecutor()
     private val webEvidenceExecutor = Executors.newFixedThreadPool(4)
-    private val playbackExecutor = Executors.newSingleThreadExecutor()
+    private val playbackExecutor = Executors.newFixedThreadPool(4)
+    private val playerReleaseExecutor = Executors.newFixedThreadPool(2)
+    private val peekExecutor = Executors.newSingleThreadExecutor()
+    private val peekToken = AtomicLong(0L)
+    private val peekLock = Any()
+    @Volatile private var peekPlayer: MediaPlayer? = null
+    @Volatile var isPeeking: Boolean = false
+        private set
+    @Volatile var peekingTrack: NovaTrack? = null
+        private set
+    @Volatile private var mainPausedForPeek: Boolean = false
+    private var peekAutoStopRunnable: Runnable? = null
+    private var peekProgressRunnable: Runnable? = null
     private val radioExecutor = Executors.newSingleThreadExecutor()
     private val downloadExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var lastTrackTapAtMs: Long = 0L
+    private var pendingPlaybackLaunchTask: Runnable? = null
+    private var pendingServiceSyncTask: Runnable? = null
+    private var pendingWidgetSyncTask: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<(NovaTrack?, Boolean) -> Unit>()
 
@@ -743,43 +759,70 @@ object NovaMusicEngine {
         }
     }
 
-    private fun notifyState(context: Context? = null) {
-        // Always reconcile boolean flag with the real hardware MediaPlayer state first!
-        val mpPlaying = isMediaPlayerActuallyPlaying()
-        if (mpPlaying && !isPlaying) {
-            isPlaying = true
-            isLoading = false
+    private fun notifyState(context: Context? = null, coalesceHeavySync: Boolean = false) {
+        // Reconcile boolean flag ONLY when not actively loading a newly-tapped track!
+        if (!isLoading) {
+            val mpPlaying = isMediaPlayerActuallyPlaying()
+            if (mpPlaying && !isPlaying) {
+                isPlaying = true
+            }
         }
         val appCtx = context?.applicationContext ?: focusAppContext
-        mainHandler.post {
+        val dispatchUi = {
             val latestTrack = currentTrack
-            val latestPlaying = if (isMediaPlayerActuallyPlaying()) {
+            val latestPlaying = if (!isLoading && isMediaPlayerActuallyPlaying()) {
                 isPlaying = true
                 true
             } else {
                 isPlaying
             }
+            for (l in listeners) {
+                try { l(latestTrack, latestPlaying) } catch (_: Throwable) {}
+            }
             if (appCtx != null) {
-                try {
-                    MusicPlaybackService.syncService(appCtx)
-                } catch (_: Throwable) {
-                }
-                val nowMs = System.currentTimeMillis()
-                val curId = latestTrack?.id ?: ""
-                if (curId != lastWidgetTrackId || (nowMs - lastWidgetSyncMs) > 1100L) {
-                    lastWidgetTrackId = curId
-                    lastWidgetSyncMs = nowMs
-                    downloadExecutor.execute {
-                        try {
-                            WidgetRefreshHelper.refreshAllWidgets(appCtx)
-                        } catch (_: Throwable) {
+                if (coalesceHeavySync) {
+                    pendingServiceSyncTask?.let { mainHandler.removeCallbacks(it) }
+                    val svcTask = Runnable {
+                        pendingServiceSyncTask = null
+                        try { MusicPlaybackService.syncService(appCtx) } catch (_: Throwable) {}
+                    }
+                    pendingServiceSyncTask = svcTask
+                    mainHandler.postDelayed(svcTask, 140L)
+
+                    pendingWidgetSyncTask?.let { mainHandler.removeCallbacks(it) }
+                    val wdgTask = Runnable {
+                        pendingWidgetSyncTask = null
+                        val curId = currentTrack?.id ?: ""
+                        lastWidgetTrackId = curId
+                        lastWidgetSyncMs = System.currentTimeMillis()
+                        downloadExecutor.execute {
+                            try { WidgetRefreshHelper.refreshAllWidgets(appCtx) } catch (_: Throwable) {}
+                        }
+                    }
+                    pendingWidgetSyncTask = wdgTask
+                    mainHandler.postDelayed(wdgTask, 650L)
+                } else {
+                    pendingServiceSyncTask?.let { mainHandler.removeCallbacks(it) }
+                    pendingServiceSyncTask = null
+                    try { MusicPlaybackService.syncService(appCtx) } catch (_: Throwable) {}
+                    val nowMs = System.currentTimeMillis()
+                    val curId = latestTrack?.id ?: ""
+                    if (curId != lastWidgetTrackId || (nowMs - lastWidgetSyncMs) > 1100L) {
+                        lastWidgetTrackId = curId
+                        lastWidgetSyncMs = nowMs
+                        pendingWidgetSyncTask?.let { mainHandler.removeCallbacks(it) }
+                        pendingWidgetSyncTask = null
+                        downloadExecutor.execute {
+                            try { WidgetRefreshHelper.refreshAllWidgets(appCtx) } catch (_: Throwable) {}
                         }
                     }
                 }
             }
-            for (l in listeners) {
-                l(latestTrack, latestPlaying)
-            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dispatchUi()
+        } else {
+            mainHandler.post { dispatchUi() }
         }
     }
 
@@ -5731,6 +5774,21 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
 
     // ================= PLAYBACK ENGINE (SPOTIFY / YT MUSIC AUTOPLAY) =================
 
+    fun replaceUpcomingQueueKeepingCurrent(expectedTrackId: String, upcoming: List<NovaTrack>) {
+        synchronized(queueLock) {
+            val cur = currentTrack
+            if (cur == null || cur.id != expectedTrackId) return
+            val nextQ = ArrayList<NovaTrack>(upcoming.size + 1)
+            nextQ.add(cur)
+            val seen = hashSetOf(cur.id)
+            for (t in upcoming) {
+                if (seen.add(t.id)) nextQ.add(t)
+            }
+            queue = nextQ
+            currentIndex = 0
+        }
+    }
+
     fun playFromQueue(context: Context, tracks: List<NovaTrack>, index: Int) {
         if (tracks.isEmpty() || index !in tracks.indices) return
         pendingSeekOnPreparedMs = 0
@@ -5775,13 +5833,42 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
         playTrackInternal(context.applicationContext, track, token)
     }
 
+    private fun detachAndReleaseOldPlayerAsync() {
+        val oldMp = synchronized(playerLock) {
+            val ref = player
+            player = null
+            ref
+        }
+        if (oldMp != null) {
+            playerReleaseExecutor.execute {
+                releaseAudioFx()
+                try { oldMp.setOnPreparedListener(null) } catch (_: Exception) {}
+                try { oldMp.setOnCompletionListener(null) } catch (_: Exception) {}
+                try { oldMp.setOnErrorListener(null) } catch (_: Exception) {}
+                try { oldMp.setOnSeekCompleteListener(null) } catch (_: Exception) {}
+                try { if (oldMp.isPlaying) oldMp.stop() } catch (_: Exception) {}
+                try { oldMp.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
     private fun playTrackInternal(appContext: Context, track: NovaTrack, token: Long) {
         if (token != playbackToken.get()) return
-        // Instant 0ms UI feedback on tap — zero blocking on Main Thread!
+        stopPeekPreview()
+        val nowMs = System.currentTimeMillis()
+        val isRapidTapBurst = (nowMs - lastTrackTapAtMs) < 280L
+        lastTrackTapAtMs = nowMs
+
+        // Detach old player IMMEDIATELY (0.01ms) and release on separate executor so old stall NEVER blocks new tap!
+        detachAndReleaseOldPlayerAsync()
+        cancelPrepareTimeout()
+        stopStateSyncWatchdog()
+
+        // Instant 0ms synchronous UI feedback on the EXACT frame of tap!
         currentTrack = track
         isPlaying = false
         isLoading = true
-        loadingStartedAtMs = System.currentTimeMillis()
+        loadingStartedAtMs = nowMs
         pausedByTransientFocus = false
         userExplicitlyPaused = false
         currentTrackStartedPlaying = false
@@ -5790,31 +5877,42 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
         lastKnownDurationMs = 0
         userSeekedNearEnd = false
         markTrackPlayed(track)
-        notifyState(appContext)
+        notifyState(appContext, coalesceHeavySync = true)
 
-        // Offload MediaPlayer release, Prefs JSON save, AudioFocus & setDataSource to dedicated background thread
-        playbackExecutor.execute {
-            if (token != playbackToken.get()) return@execute
-            cleanupExpiredCacheAsync(appContext)
-            releasePlayerOnly()
-
-            try {
-                val prefs = PrefsManager(appContext)
-                prefs.addRecentTrack(track)
-                val cleanArtist = extractPrimaryArtist(track.artist)
-                val tasteSeed = if (cleanArtist.isNotBlank() && cleanArtist != "Local Audio" && cleanArtist != "JioSaavn Stream") {
-                    cleanArtist
-                } else {
-                    track.title
+        val launchWork = Runnable {
+            if (token != playbackToken.get()) return@Runnable
+            playbackExecutor.execute {
+                if (token != playbackToken.get()) return@execute
+                prepareMediaPlayerOnWorker(appContext, track, token)
+                if (token != playbackToken.get()) return@execute
+                // Persist recent track & radio prefetch OFF the critical playback-start path!
+                radioExecutor.execute {
+                    if (token != playbackToken.get()) return@execute
+                    cleanupExpiredCacheAsync(appContext)
+                    try {
+                        val prefs = PrefsManager(appContext)
+                        prefs.addRecentTrack(track)
+                        val cleanArtist = extractPrimaryArtist(track.artist)
+                        val tasteSeed = if (cleanArtist.isNotBlank() && cleanArtist != "Local Audio" && cleanArtist != "JioSaavn Stream") {
+                            cleanArtist
+                        } else {
+                            track.title
+                        }
+                        prefs.recentMusicSeed = tasteSeed
+                    } catch (_: Throwable) {}
+                    prefetchSmartRadioIfNeeded(appContext, track)
                 }
-                prefs.recentMusicSeed = tasteSeed
-            } catch (_: Throwable) {
             }
+        }
 
-            prefetchSmartRadioIfNeeded(appContext, track)
-            if (token != playbackToken.get()) return@execute
-
-            prepareMediaPlayerOnWorker(appContext, track, token)
+        pendingPlaybackLaunchTask?.let { mainHandler.removeCallbacks(it) }
+        if (isRapidTapBurst) {
+            // Machine-gun tapping top-to-bottom: coalesce intermediate songs so ONLY the latest settled song connects!
+            pendingPlaybackLaunchTask = launchWork
+            mainHandler.postDelayed(launchWork, 95L)
+        } else {
+            pendingPlaybackLaunchTask = null
+            launchWork.run()
         }
     }
 
@@ -6390,6 +6488,7 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
     }
 
     fun togglePlayPause(context: Context) {
+        stopPeekPreview()
         val appCtx = context.applicationContext
         focusAppContext = appCtx
         val mp = synchronized(playerLock) { player }
@@ -6505,6 +6604,7 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
     }
 
     fun stopAndRelease(context: Context? = null) {
+        stopPeekPreview()
         playbackToken.incrementAndGet()
         sleepTimerRunnable?.let { mainHandler.removeCallbacks(it) }
         sleepTimerRunnable = null
@@ -6521,6 +6621,235 @@ Output ONLY one compact valid JSON object with NO markdown and NO extra text:
             abandonAudioFocus()
             releasePlaybackWakeLock()
             releasePlayerOnly()
+        }
+    }
+
+    private fun releasePeekPlayerAsync() {
+        val oldPeek = synchronized(peekLock) {
+            val ref = peekPlayer
+            peekPlayer = null
+            ref
+        }
+        if (oldPeek != null) {
+            playerReleaseExecutor.execute {
+                try { oldPeek.setOnPreparedListener(null) } catch (_: Exception) {}
+                try { oldPeek.setOnCompletionListener(null) } catch (_: Exception) {}
+                try { oldPeek.setOnErrorListener(null) } catch (_: Exception) {}
+                try { if (oldPeek.isPlaying) oldPeek.stop() } catch (_: Exception) {}
+                try { oldPeek.release() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    /**
+     * Hold-to-Peek 15s Hook Preview:
+     * - Smoothly ducks & pauses the main song WITHOUT changing currentTrack, queue, history or notification!
+     * - Plays the middle hook (~34%) of any hovered song for up to 15 seconds while finger is held.
+     * - Releasing finger immediately cancels preview and smoothly fades the main song right back in!
+     */
+    fun startPeekPreview(
+        context: Context,
+        track: NovaTrack,
+        onState: ((active: Boolean, statusText: String, progress: Float) -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        val tok = peekToken.incrementAndGet()
+        peekAutoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        peekAutoStopRunnable = null
+        peekProgressRunnable?.let { mainHandler.removeCallbacks(it) }
+        peekProgressRunnable = null
+        releasePeekPlayerAsync()
+
+        isPeeking = true
+        peekingTrack = track
+
+        // Gently duck & silently pause main player without touching UI isPlaying/notification!
+        val mainMp = synchronized(playerLock) { player }
+        if (mainMp != null) {
+            val mainActivelyPlaying = try { mainMp.isPlaying } catch (_: Exception) { false }
+            if (mainActivelyPlaying) {
+                mainPausedForPeek = true
+                try { mainMp.setVolume(0.28f, 0.28f) } catch (_: Throwable) {}
+                mainHandler.postDelayed({
+                    if (tok == peekToken.get() && isPeeking) {
+                        try { mainMp.setVolume(0.06f, 0.06f) } catch (_: Throwable) {}
+                        try { if (mainMp.isPlaying) mainMp.pause() } catch (_: Throwable) {}
+                    }
+                }, 95L)
+            }
+        }
+
+        mainHandler.post {
+            if (tok == peekToken.get() && isPeeking) {
+                onState?.invoke(true, "Loading hook...", 0f)
+            }
+        }
+
+        peekExecutor.execute {
+            if (tok != peekToken.get() || !isPeeking) return@execute
+            val resolved = if (track.isLocal || track.streamUrl.startsWith("http")) {
+                track
+            } else {
+                val q = "${track.title} ${extractPrimaryArtist(track.artist)}".trim()
+                searchCatalogTrackSync(appCtx, q) ?: track
+            }
+            if (tok != peekToken.get() || !isPeeking) return@execute
+            if (!resolved.isLocal && !resolved.streamUrl.startsWith("http")) {
+                mainHandler.post {
+                    if (tok == peekToken.get()) {
+                        onState?.invoke(false, "Preview unavailable", 0f)
+                        stopPeekPreview()
+                    }
+                }
+                return@execute
+            }
+            try {
+                val pmp = MediaPlayer()
+                pmp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                setMediaPlayerSourceSafely(pmp, appCtx, resolved)
+                pmp.setOnPreparedListener { ready ->
+                    val stillValid = synchronized(peekLock) {
+                        tok == peekToken.get() && isPeeking && ready === peekPlayer
+                    }
+                    if (!stillValid) {
+                        try { ready.stop() } catch (_: Exception) {}
+                        try { ready.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    try {
+                        val dur = try { ready.duration } catch (_: Exception) { 0 }
+                        val hookSeekMs = when {
+                            dur > 36_000 -> (dur * 0.34f).toInt().coerceIn(22_000, (dur - 17_000).coerceAtLeast(22_000))
+                            dur > 18_000 -> (dur * 0.25f).toInt()
+                            else -> 0
+                        }
+                        if (hookSeekMs > 1500) {
+                            try { ready.seekTo(hookSeekMs) } catch (_: Throwable) {}
+                        }
+                        ready.setVolume(0.08f, 0.08f)
+                        ready.start()
+                        // Silky 180ms fade-in
+                        for (s in 1..5) {
+                            val vol = (0.08f + 0.92f * s / 5f).coerceAtMost(1.0f)
+                            mainHandler.postDelayed({
+                                if (tok == peekToken.get() && isPeeking && peekPlayer === ready) {
+                                    try { ready.setVolume(vol, vol) } catch (_: Throwable) {}
+                                }
+                            }, s * 36L)
+                        }
+                        val peekDurationMs = 15_000L
+                        val startAt = System.currentTimeMillis()
+                        val autoStop = Runnable {
+                            if (tok == peekToken.get()) {
+                                onState?.invoke(false, "Preview ended", 1f)
+                                stopPeekPreview()
+                            }
+                        }
+                        peekAutoStopRunnable = autoStop
+                        mainHandler.postDelayed(autoStop, peekDurationMs)
+
+                        val progTick = object : Runnable {
+                            override fun run() {
+                                if (tok != peekToken.get() || !isPeeking) return
+                                val elapsed = System.currentTimeMillis() - startAt
+                                val frac = (elapsed.toFloat() / peekDurationMs.toFloat()).coerceIn(0f, 1f)
+                                val remSec = (((peekDurationMs - elapsed) / 1000L) + 1L).coerceIn(1L, 15L)
+                                onState?.invoke(true, "15s Hook • ${remSec}s left • Release to return", frac)
+                                if (frac < 1f) {
+                                    mainHandler.postDelayed(this, 85L)
+                                }
+                            }
+                        }
+                        peekProgressRunnable = progTick
+                        mainHandler.post(progTick)
+                    } catch (_: Throwable) {
+                        mainHandler.post {
+                            if (tok == peekToken.get()) {
+                                onState?.invoke(false, "Preview failed", 0f)
+                                stopPeekPreview()
+                            }
+                        }
+                    }
+                }
+                pmp.setOnCompletionListener {
+                    if (tok == peekToken.get()) {
+                        mainHandler.post {
+                            onState?.invoke(false, "Preview ended", 1f)
+                            stopPeekPreview()
+                        }
+                    }
+                }
+                pmp.setOnErrorListener { _, _, _ ->
+                    if (tok == peekToken.get()) {
+                        mainHandler.post {
+                            onState?.invoke(false, "Preview unavailable", 0f)
+                            stopPeekPreview()
+                        }
+                    }
+                    true
+                }
+                val accepted = synchronized(peekLock) {
+                    if (tok != peekToken.get() || !isPeeking) {
+                        false
+                    } else {
+                        peekPlayer = pmp
+                        true
+                    }
+                }
+                if (!accepted) {
+                    try { pmp.release() } catch (_: Exception) {}
+                    return@execute
+                }
+                pmp.prepareAsync()
+            } catch (_: Throwable) {
+                mainHandler.post {
+                    if (tok == peekToken.get()) {
+                        onState?.invoke(false, "Preview unavailable", 0f)
+                        stopPeekPreview()
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopPeekPreview() {
+        val tok = peekToken.incrementAndGet()
+        peekAutoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        peekAutoStopRunnable = null
+        peekProgressRunnable?.let { mainHandler.removeCallbacks(it) }
+        peekProgressRunnable = null
+
+        val wasActive = isPeeking || peekPlayer != null || mainPausedForPeek
+        isPeeking = false
+        peekingTrack = null
+        releasePeekPlayerAsync()
+        if (!wasActive) return
+
+        val shouldResumeMain = mainPausedForPeek
+        mainPausedForPeek = false
+        val mainMp = synchronized(playerLock) { player }
+        if (mainMp != null) {
+            try {
+                if (shouldResumeMain && !userExplicitlyPaused && isPlaying) {
+                    mainMp.setVolume(0.08f, 0.08f)
+                    if (!mainMp.isPlaying) mainMp.start()
+                    for (s in 1..5) {
+                        val vol = (0.08f + 0.92f * s / 5f).coerceAtMost(1.0f)
+                        mainHandler.postDelayed({
+                            if (!isPeeking && tok == peekToken.get() && player === mainMp) {
+                                try { mainMp.setVolume(vol, vol) } catch (_: Throwable) {}
+                            }
+                        }, s * 42L)
+                    }
+                } else {
+                    mainMp.setVolume(1.0f, 1.0f)
+                }
+            } catch (_: Throwable) {}
         }
     }
 

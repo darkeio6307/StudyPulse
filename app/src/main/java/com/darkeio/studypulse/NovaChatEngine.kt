@@ -13258,7 +13258,7 @@ internal object NovaChatEngine {
                 for (c in 0 until cols) {
                     val idx = i + c
                     if (idx < packView.items.size) {
-                        val it = packView.items[idx]
+                        val entry = packView.items[idx]
                         val cell = FrameLayout(activity).apply {
                             layoutParams = LinearLayout.LayoutParams(0, dp(68), 1f).apply {
                                 marginStart = dp(3); marginEnd = dp(3)
@@ -13266,27 +13266,28 @@ internal object NovaChatEngine {
                             background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(cellBg) }
                             setPadding(dp(4), dp(4), dp(4), dp(4))
                             setOnClickListener {
-                                val lf = it.localFile ?: findCachedStickerByHash(app, it.hash)
+                                val lf = entry.localFile ?: findCachedStickerByHash(app, entry.hash)
                                 if (lf != null && lf.exists() && onSendStickerFile != null) {
                                     pDlg.dismiss()
-                                    onSendStickerFile(lf, it.hash, it.cloudUrl)
-                                } else if (it.cloudUrl.startsWith("http") && onSendStickerFile != null) {
+                                    onSendStickerFile(lf, entry.hash, entry.cloudUrl)
+                                } else if (entry.cloudUrl.startsWith("http") && onSendStickerFile != null) {
                                     Toast.makeText(activity, "Fetching sticker...", Toast.LENGTH_SHORT).show()
                                     stickerDecodeExec.execute {
-                                        val dst = java.io.File(getStickerCacheDir(app), "stkh_${it.hash.ifBlank { computeStringHash16(it.cloudUrl) }}.${it.ext}")
+                                        val dst = java.io.File(getStickerCacheDir(app), "stkh_${entry.hash.ifBlank { computeStringHash16(entry.cloudUrl) }}.${entry.ext}")
                                         var conn: HttpURLConnection? = null
                                         try {
-                                            conn = (URL(it.cloudUrl).openConnection() as HttpURLConnection).apply {
+                                            val httpConn = (URL(entry.cloudUrl).openConnection() as HttpURLConnection).apply {
                                                 connectTimeout = 10_000; readTimeout = 20_000; instanceFollowRedirects = true
                                             }
-                                            if (conn.responseCode in 200..299) {
-                                                conn.inputStream.use { ins -> java.io.FileOutputStream(dst).use { ins.copyTo(it) } }
+                                            conn = httpConn
+                                            if (httpConn.responseCode in 200..299) {
+                                                httpConn.inputStream.use { ins -> java.io.FileOutputStream(dst).use { fos -> ins.copyTo(fos) } }
                                             }
                                         } catch (_: Throwable) {} finally { try { conn?.disconnect() } catch (_: Throwable) {} }
                                         mainHandler.post {
                                             if (dst.exists() && dst.length() > 80L) {
                                                 try { pDlg.dismiss() } catch (_: Throwable) {}
-                                                onSendStickerFile(dst, it.hash, it.cloudUrl)
+                                                onSendStickerFile(dst, entry.hash, entry.cloudUrl)
                                             }
                                         }
                                     }
@@ -13297,7 +13298,7 @@ internal object NovaChatEngine {
                             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                             scaleType = ImageView.ScaleType.FIT_CENTER
                         }
-                        val srcAny: Any? = it.localFile ?: it.cloudUrl.takeIf { u -> u.startsWith("http") }
+                        val srcAny: Any? = entry.localFile ?: entry.cloudUrl.takeIf { u -> u.startsWith("http") }
                         if (srcAny != null) loadStickerIntoImageView(activity, srcAny, iv, 220)
                         cell.addView(iv)
                         row.addView(cell)
@@ -13329,19 +13330,20 @@ internal object NovaChatEngine {
                         try {
                             val createdPack = createStickerPack(app, packView.name, packView.author, explicitId = packView.id)
                             var addedN = 0
-                            for ((idxIt, it) in packView.items.withIndex()) {
-                                var readyF = it.localFile ?: if (it.hash.isNotBlank()) findCachedStickerByHash(app, it.hash) else null
-                                if (readyF == null && it.cloudUrl.startsWith("http")) {
-                                    val keyH = it.hash.ifBlank { computeStringHash16(it.cloudUrl) }
-                                    val dst = java.io.File(getStickerCacheDir(app), "stkh_${keyH}.${it.ext}")
-                                    val tmp = java.io.File(getStickerCacheDir(app), "tmp_addpk_${keyH}.${it.ext}")
+                            for ((idxIt, entry) in packView.items.withIndex()) {
+                                var readyF = entry.localFile ?: if (entry.hash.isNotBlank()) findCachedStickerByHash(app, entry.hash) else null
+                                if (readyF == null && entry.cloudUrl.startsWith("http")) {
+                                    val keyH = entry.hash.ifBlank { computeStringHash16(entry.cloudUrl) }
+                                    val dst = java.io.File(getStickerCacheDir(app), "stkh_${keyH}.${entry.ext}")
+                                    val tmp = java.io.File(getStickerCacheDir(app), "tmp_addpk_${keyH}.${entry.ext}")
                                     var conn: HttpURLConnection? = null
                                     try {
-                                        conn = (URL(it.cloudUrl).openConnection() as HttpURLConnection).apply {
+                                        val httpConn = (URL(entry.cloudUrl).openConnection() as HttpURLConnection).apply {
                                             connectTimeout = 10_000; readTimeout = 25_000; instanceFollowRedirects = true
                                         }
-                                        if (conn.responseCode in 200..299) {
-                                            conn.inputStream.use { ins -> java.io.FileOutputStream(tmp).use { ins.copyTo(it) } }
+                                        conn = httpConn
+                                        if (httpConn.responseCode in 200..299) {
+                                            httpConn.inputStream.use { ins -> java.io.FileOutputStream(tmp).use { fos -> ins.copyTo(fos) } }
                                             if (tmp.exists() && tmp.length() > 80L) {
                                                 if (dst.exists()) dst.delete()
                                                 tmp.renameTo(dst)
@@ -13352,7 +13354,7 @@ internal object NovaChatEngine {
                                     finally { try { conn?.disconnect() } catch (_: Throwable) {} }
                                 }
                                 if (readyF != null && readyF.exists() && readyF.length() > 80L) {
-                                    addStickerFileToPack(app, createdPack.id, readyF, emojiTag = it.emoji, cloudUrl = it.cloudUrl, syncCloud = false, notifyChange = false)
+                                    addStickerFileToPack(app, createdPack.id, readyF, emojiTag = entry.emoji, cloudUrl = entry.cloudUrl, syncCloud = false, notifyChange = false)
                                     addedN++
                                 }
                                 val progDone = idxIt + 1
@@ -13455,7 +13457,7 @@ internal object NovaChatEngine {
         launchSplashShownThisProcess = true
         val app = activity.applicationContext
         val startAtMs = System.currentTimeMillis()
-        @Volatile var warmupDone = false
+        val warmupDone = java.util.concurrent.atomic.AtomicBoolean(false)
 
         stickerDecodeExec.execute {
             try {
@@ -13465,7 +13467,7 @@ internal object NovaChatEngine {
                 prewarmCloudinaryUploadConnectionAsync()
                 getAllStickerPacks(app)
             } catch (_: Throwable) {}
-            warmupDone = true
+            warmupDone.set(true)
         }
 
         val splashDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
@@ -13624,7 +13626,7 @@ internal object NovaChatEngine {
             override fun run() {
                 if (!splashDlg.isShowing) { onFinished?.invoke(); return }
                 val elapsed = System.currentTimeMillis() - startAtMs
-                if (elapsed >= minDurationMs && (warmupDone || elapsed >= 4500L)) {
+                if (elapsed >= minDurationMs && (warmupDone.get() || elapsed >= 4500L)) {
                     animator.cancel()
                     splashCanvas.animate()
                         .alpha(0f).scaleX(1.06f).scaleY(1.06f)

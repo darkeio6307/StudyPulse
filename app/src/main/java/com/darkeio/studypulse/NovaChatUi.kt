@@ -277,6 +277,7 @@ import com.darkeio.studypulse.NovaChatEngine.openImportStickerZipDialog
 import com.darkeio.studypulse.NovaChatEngine.openTelegramStickerPackSheet
 import com.darkeio.studypulse.NovaChatEngine.captureLocalizedBlurBackdropSnapshot
 import com.darkeio.studypulse.NovaChatEngine.createLocalizedFrostedGlassDrawable
+import com.darkeio.studypulse.NovaChatEngine.LiveFrostedGlassDrawable
 import com.darkeio.studypulse.NovaChatEngine.prewarmAllChatWallpapersAsync
 import com.darkeio.studypulse.NovaChatEngine.removeStickerPackChangeListener
 import com.darkeio.studypulse.NovaChatEngine.toggleFavoriteSticker
@@ -329,6 +330,185 @@ import com.darkeio.studypulse.NovaFriendZone.scheduleUiNotify
  * - Telegram-exact Quote Highlight + Side-Tap Action Menu on Media/File/Song/Text rows
  */
 internal object NovaChatUi {
+
+    // Strictly local (one-sided) set of dismissed live-room lyrics bars for this session
+    private val locallyDismissedRoomLyricsKeys = HashSet<String>()
+
+    /**
+     * 144Hz Universal Multilingual Word-by-Word Kinetic Lyrics View:
+     * - Outgoing line rises smoothly upward & fades out
+     * - Incoming line rises smoothly from below in a word-by-word wave across ALL scripts
+     *   (Hindi Devanagari, Punjabi Gurmukhi, English, Hinglish, Bengali, Tamil, Telugu, Korean, etc.)
+     *   preserving 100% native matra/conjunct shaping; RTL (Urdu/Arabic) animates as a single natively-shaped line!
+     * - Zero idle CPU: stops animation frames the moment the incoming wave settles.
+     */
+    private class RoomKineticLyricsView(ctx: Context) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 12.4f * d
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        private var currentText = ""
+        private var outgoingText = ""
+        private var wordChunks: List<String> = emptyList()
+        private var wordXs: FloatArray = FloatArray(0)
+        private var isRtlLine = false
+        private var animStartMs = 0L
+        private var isAnimating = false
+        private val riseDistPx = 14.5f * d
+        private val wordAnimDurMs = 255f
+        private val maxTotalWaveMs = 215f
+
+        fun setTextColor(col: Int) {
+            if (paint.color != col) {
+                paint.color = col
+                invalidate()
+            }
+        }
+
+        fun setTypeface(tf: Typeface?) {
+            val boldTf = Typeface.create(tf ?: Typeface.DEFAULT, Typeface.BOLD)
+            if (paint.typeface !== boldTf) {
+                paint.typeface = boldTf
+                rebuildWordChunks(width)
+                invalidate()
+            }
+        }
+
+        fun setLyricLine(newText: String, animate: Boolean) {
+            val clean = newText.replace(Regex("\\s+"), " ").trim()
+            if (clean == currentText) return
+            outgoingText = if (animate) currentText else ""
+            currentText = clean
+            rebuildWordChunks(width)
+            if (animate && clean.isNotEmpty()) {
+                animStartMs = android.os.SystemClock.uptimeMillis()
+                isAnimating = true
+                postInvalidateOnAnimation()
+            } else {
+                isAnimating = false
+                outgoingText = ""
+                invalidate()
+            }
+        }
+
+        private fun hasRtlChars(s: String): Boolean {
+            for (ch in s) {
+                val cp = ch.code
+                if (cp in 0x0590..0x08FF || cp in 0xFB1D..0xFDFF || cp in 0xFE70..0xFEFF) return true
+            }
+            return false
+        }
+
+        private fun rebuildWordChunks(availW: Int) {
+            if (currentText.isEmpty()) {
+                wordChunks = emptyList()
+                wordXs = FloatArray(0)
+                isRtlLine = false
+                return
+            }
+            val maxW = if (availW > 0) availW.toFloat() else (260f * d)
+            val ell = TextUtils.ellipsize(currentText, android.text.TextPaint(paint), maxW, TextUtils.TruncateAt.END).toString()
+            isRtlLine = hasRtlChars(ell)
+            if (isRtlLine) {
+                wordChunks = listOf(ell)
+                wordXs = floatArrayOf(0f)
+                return
+            }
+
+            val parts = ArrayList<String>()
+            val rawWords = ell.split(" ").filter { it.isNotEmpty() }
+            if (rawWords.size >= 2) {
+                for ((idx, w) in rawWords.withIndex()) {
+                    parts.add(if (idx < rawWords.lastIndex) "$w " else w)
+                }
+            } else {
+                val hasNoSpaceCjk = ell.any { it.code in 0x3040..0x30FF || it.code in 0x4E00..0x9FFF }
+                if (hasNoSpaceCjk && ell.length > 3) {
+                    var i = 0
+                    while (i < ell.length) {
+                        var end = (i + 2).coerceAtMost(ell.length)
+                        if (end < ell.length && Character.isLowSurrogate(ell[end])) end++
+                        parts.add(ell.substring(i, end))
+                        i = end
+                    }
+                } else {
+                    parts.add(ell)
+                }
+            }
+
+            wordChunks = parts
+            wordXs = FloatArray(parts.size)
+            var xAcc = 0f
+            for (i in parts.indices) {
+                wordXs[i] = xAcc
+                xAcc += paint.measureText(parts[i])
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w != oldw) rebuildWordChunks(w)
+        }
+
+        private fun easeOutCubic(t: Float): Float {
+            val inv = 1f - t
+            return 1f - inv * inv * inv
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (width <= 0 || height <= 0) return
+            val fm = paint.fontMetrics
+            val baseY = (height * 0.5f) - (fm.ascent + fm.descent) * 0.5f
+            val baseColor = paint.color
+            val baseAlpha = Color.alpha(baseColor)
+
+            if (!isAnimating) {
+                paint.alpha = baseAlpha
+                if (currentText.isNotEmpty()) {
+                    val ell = TextUtils.ellipsize(currentText, android.text.TextPaint(paint), width.toFloat(), TextUtils.TruncateAt.END).toString()
+                    canvas.drawText(ell, 0f, baseY, paint)
+                }
+                return
+            }
+
+            val elapsed = (android.os.SystemClock.uptimeMillis() - animStartMs).toFloat()
+
+            // 1. Outgoing line smoothly lifts up & fades out
+            if (outgoingText.isNotEmpty()) {
+                val outT = (elapsed / 205f).coerceIn(0f, 1f)
+                if (outT < 1f) {
+                    val eOut = easeOutCubic(outT)
+                    paint.alpha = ((1f - eOut) * baseAlpha).toInt().coerceIn(0, 255)
+                    val ellOut = TextUtils.ellipsize(outgoingText, android.text.TextPaint(paint), width.toFloat(), TextUtils.TruncateAt.END).toString()
+                    canvas.drawText(ellOut, 0f, baseY - riseDistPx * 0.90f * eOut, paint)
+                }
+            }
+
+            // 2. Incoming words rise smoothly from bottom in a crisp left-to-right wave
+            val n = wordChunks.size
+            val stepMs = if (n > 1) (maxTotalWaveMs / (n - 1).toFloat()).coerceAtMost(48f) else 0f
+            var anyPending = false
+            for (i in 0 until n) {
+                val localT = ((elapsed - i * stepMs) / wordAnimDurMs).coerceIn(0f, 1f)
+                if (localT < 1f) anyPending = true
+                if (localT <= 0f) continue
+                val eased = easeOutCubic(localT)
+                paint.alpha = (eased * baseAlpha).toInt().coerceIn(0, 255)
+                val yOff = riseDistPx * (1f - eased)
+                canvas.drawText(wordChunks[i], wordXs[i], baseY + yOff, paint)
+            }
+            paint.alpha = baseAlpha
+
+            if (anyPending || (outgoingText.isNotEmpty() && elapsed < 210f)) {
+                postInvalidateOnAnimation()
+            } else {
+                isAnimating = false
+                outgoingText = ""
+            }
+        }
+    }
 
     private sealed class ChatListRow {
         data class DayRow(val dayBucket: Int, val label: String) : ChatListRow()
@@ -541,7 +721,86 @@ internal object NovaChatUi {
             alpha = 0f
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
-        val rootFrame = FrameLayout(activity).apply {
+        var canChatSwipeBackCb: (() -> Boolean)? = null
+        var onChatSwipeBackCommitCb: (() -> Unit)? = null
+        val chatSwipeSlop = android.view.ViewConfiguration.get(activity).scaledTouchSlop
+        val rootFrame = object : FrameLayout(activity) {
+            private var swDownX = 0f
+            private var swDownY = 0f
+            private var swDownMs = 0L
+            private var swDragging = false
+
+            private fun hitsHorizScroll(parent: ViewGroup, rawX: Float, rawY: Float): Boolean {
+                val loc = IntArray(2)
+                for (i in 0 until parent.childCount) {
+                    val ch = parent.getChildAt(i)
+                    if (ch.visibility != View.VISIBLE) continue
+                    ch.getLocationOnScreen(loc)
+                    if (rawX < loc[0] || rawX > loc[0] + ch.width || rawY < loc[1] || rawY > loc[1] + ch.height) continue
+                    if (ch is HorizontalScrollView && ch.canScrollHorizontally(-1)) return true
+                    if (ch is ViewGroup && hitsHorizScroll(ch, rawX, rawY)) return true
+                }
+                return false
+            }
+
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                if (canChatSwipeBackCb?.invoke() != true) {
+                    swDragging = false
+                    return super.onInterceptTouchEvent(ev)
+                }
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        swDownX = ev.rawX
+                        swDownY = ev.rawY
+                        swDownMs = System.currentTimeMillis()
+                        swDragging = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - swDownX
+                        val dy = ev.rawY - swDownY
+                        val isEdgeStart = swDownX <= dp(46).toFloat()
+                        val minDx = if (isEdgeStart) chatSwipeSlop.toFloat() else (chatSwipeSlop * 1.65f)
+                        if (!swDragging && dx > minDx && dx > kotlin.math.abs(dy) * 1.55f) {
+                            if (isEdgeStart || !hitsHorizScroll(this, swDownX, swDownY)) {
+                                swDragging = true
+                                animate().cancel()
+                                return true
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> swDragging = false
+                }
+                return super.onInterceptTouchEvent(ev)
+            }
+
+            @SuppressLint("ClickableViewAccessibility")
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                if (!swDragging) return super.onTouchEvent(ev)
+                val wPx = width.toFloat().coerceAtLeast(resources.displayMetrics.widthPixels.toFloat()).coerceAtLeast(1f)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (ev.rawX - swDownX).coerceAtLeast(0f)
+                        translationX = dx
+                        scrimView.alpha = (0.32f * (1f - (dx / wPx))).coerceIn(0f, 0.32f)
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val dx = ev.rawX - swDownX
+                        val dt = (System.currentTimeMillis() - swDownMs).coerceAtLeast(1L)
+                        swDragging = false
+                        val fastSwipe = dx > dp(48) && dt < 260L
+                        if (ev.actionMasked == MotionEvent.ACTION_UP && (dx > wPx * 0.22f || fastSwipe)) {
+                            onChatSwipeBackCommitCb?.invoke()
+                        } else {
+                            animate().translationX(0f).setDuration(175L).setInterpolator(DecelerateInterpolator()).start()
+                            scrimView.animate().alpha(0.32f).setDuration(175L).start()
+                        }
+                        return true
+                    }
+                }
+                return super.onTouchEvent(ev)
+            }
+        }.apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
         dialogHost.addView(scrimView)
@@ -921,19 +1180,154 @@ internal object NovaChatUi {
         pinnedBanner.addView(pinThumbFrame)
         pinnedBanner.addView(pinTextCol)
         pinnedBanner.addView(btnUnpinBanner)
+        // LIVE ROOM SYNCED LYRICS BANNER — EXACT TWIN OF MERGED PINNED MESSAGE UI (Slides in ONLY when Same Room + Same Song!)
+        var roomLyricsActive = false
+        var activeRoomLyricsSessionKey = ""
+        var activeRoomLyricsTrackId = ""
+        var activeRoomSyncedLines: List<NovaSpotifyTasteEngine.LrcLine> = emptyList()
+        var activeRoomLyricIdx = -1
+
+        val roomLyricsBanner = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(7), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val roomLyricsAccentRail = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(4), dp(36)).apply { marginEnd = dp(10) }
+            addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(3), LinearLayout.LayoutParams.MATCH_PARENT)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(GREEN, ACCENT_SKY)
+                ).apply { cornerRadius = dp(2).toFloat() }
+            })
+        }
+        val roomLyricsArtWrap = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat()) }
+            }
+            clipToOutline = true
+        }
+        val ivRoomLyricsArt = ImageView(activity).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        roomLyricsArtWrap.addView(ivRoomLyricsArt)
+
+        val roomLyricsTextCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = true
+            clipToPadding = true
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        val roomLyricsMetaRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tvRoomLyricsSongTitle = TextView(activity).apply {
+            text = "Live Room"
+            textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        val tvRoomLyricsTag = TextView(activity).apply {
+            text = "LYRICS"
+            textSize = 9.2f; setTypeface(null, Typeface.BOLD)
+            setPadding(dp(6), dp(1), dp(6), dp(1))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6)
+            }
+        }
+        roomLyricsMetaRow.addView(tvRoomLyricsSongTitle)
+        roomLyricsMetaRow.addView(tvRoomLyricsTag)
+
+        val roomLyricsKineticView = RoomKineticLyricsView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(21)).apply {
+                topMargin = dp(1)
+            }
+        }
+        roomLyricsTextCol.addView(roomLyricsMetaRow)
+        roomLyricsTextCol.addView(roomLyricsKineticView)
+
+        val roomLyricsEq = NovaMotionEngine.LiveEqBarsView(activity, ACCENT_SKY).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(16), dp(15), Gravity.CENTER)
+            isPlayingLive = false
+        }
+        val btnRoomLyricsRight = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+            addView(roomLyricsEq)
+        }
+        springTap(btnRoomLyricsRight, 0.86f)
+
+        roomLyricsBanner.addView(roomLyricsAccentRail)
+        roomLyricsBanner.addView(roomLyricsArtWrap)
+        roomLyricsBanner.addView(roomLyricsTextCol)
+        roomLyricsBanner.addView(btnRoomLyricsRight)
+
         headerMergedCard.addView(headerPinDivider)
         headerMergedCard.addView(pinnedBanner)
+        headerMergedCard.addView(roomLyricsBanner)
+
+        val chatFrostedHeader = LiveFrostedGlassDrawable(
+            hostProvider = { headerMergedCard },
+            backdropSources = { listOf(wallpaperView, chatList) },
+            cornerRadiusPx = dp(29).toFloat(),
+            tintColor = if (isLight) Color.parseColor("#A6FFFFFF") else Color.parseColor("#9C141B2D"),
+            strokeColor = colHeaderStroke(),
+            strokeWidthPx = dp(1).toFloat(),
+            blurRadius = 7
+        )
+        val chatFrostedSearchHeader = LiveFrostedGlassDrawable(
+            hostProvider = { chatSearchHeader },
+            backdropSources = { listOf(wallpaperView, chatList) },
+            cornerRadiusPx = dp(29).toFloat(),
+            tintColor = if (isLight) Color.parseColor("#A6FFFFFF") else Color.parseColor("#9C141B2D"),
+            strokeColor = Color.parseColor("#663B82F6"),
+            strokeWidthPx = dp(1).toFloat(),
+            blurRadius = 7
+        )
+        val chatFrostedMultiHeader = LiveFrostedGlassDrawable(
+            hostProvider = { multiSelectHeader },
+            backdropSources = { listOf(wallpaperView, chatList) },
+            cornerRadiusPx = dp(29).toFloat(),
+            tintColor = if (isLight) Color.parseColor("#A6FFFFFF") else Color.parseColor("#9C141B2D"),
+            strokeColor = Color.parseColor("#663B82F6"),
+            strokeWidthPx = dp(1).toFloat(),
+            blurRadius = 7
+        )
+        var chatFrostedComposerRef: LiveFrostedGlassDrawable? = null
+        var chatFrostedSearchBottomRef: LiveFrostedGlassDrawable? = null
+
+        fun refreshChatChromeBlur(force: Boolean = false) {
+            if (isClosingChat || !dlg.isShowing) return
+            if (headerMergedCard.visibility == View.VISIBLE) chatFrostedHeader.scheduleRefresh(force)
+            if (chatSearchHeader.visibility == View.VISIBLE) chatFrostedSearchHeader.scheduleRefresh(force)
+            if (multiSelectHeader.visibility == View.VISIBLE) chatFrostedMultiHeader.scheduleRefresh(force)
+            chatFrostedComposerRef?.scheduleRefresh(force)
+            chatFrostedSearchBottomRef?.scheduleRefresh(force)
+        }
 
         fun syncHeaderMergedChrome() {
-            val pinVis = pinnedBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
-            headerPinDivider.visibility = if (pinVis) View.VISIBLE else View.GONE
+            val lyricsVis = roomLyricsBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
+            val pinVis = !lyricsVis && pinnedBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
+            val anySubVis = lyricsVis || pinVis
+            headerPinDivider.visibility = if (anySubVis) View.VISIBLE else View.GONE
             headerPinDivider.setBackgroundColor(if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF"))
-            headerMergedCard.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
-                cornerRadius = dp(if (pinVis) 22 else 29).toFloat()
-                setStroke(dp(1), if (pinVis) Color.parseColor("#4438BDF8") else colHeaderStroke())
-            }
+            chatFrostedHeader.updateStyle(
+                newCornerRadiusPx = dp(if (anySubVis) 22 else 29).toFloat(),
+                newTintColor = if (isLight) Color.parseColor("#A8FFFFFF") else Color.parseColor("#9E12192A"),
+                newStrokeColor = if (anySubVis) Color.parseColor("#4438BDF8") else colHeaderStroke(),
+                newStrokeWidthPx = dp(1).toFloat()
+            )
+            headerMergedCard.background = chatFrostedHeader
             header.background = null
             pinnedBanner.background = null
+            roomLyricsBanner.background = null
+            chatFrostedHeader.scheduleRefresh(true)
         }
 
         // TELEGRAM "SHOW AS LIST" FULL-SCREEN SEARCH RESULTS OVERLAY (144Hz Virtualized ListView!)
@@ -1270,6 +1664,16 @@ internal object NovaChatUi {
             ).apply { shape = GradientDrawable.OVAL }
             addView(ivSendOrMic)
         }
+        val chatFrostedComposer = LiveFrostedGlassDrawable(
+            hostProvider = { composerUnifiedCard },
+            backdropSources = { listOf(wallpaperView, chatList) },
+            cornerRadiusPx = dp(28).toFloat(),
+            tintColor = if (isLight) Color.parseColor("#AEFFFFFF") else Color.parseColor("#A212192A"),
+            strokeColor = colHeaderStroke(),
+            strokeWidthPx = dp(1).toFloat(),
+            blurRadius = 7
+        ).also { chatFrostedComposerRef = it }
+
         fun syncComposerMergedChrome(focusedStroke: Boolean = false) {
             val stripVis = replyPreviewBar.visibility == View.VISIBLE
             composerStripDivider.visibility = if (stripVis) View.VISIBLE else View.GONE
@@ -1280,12 +1684,16 @@ internal object NovaChatUi {
                 focusedStroke || hasTxt -> Color.parseColor("#663B82F6")
                 else -> colHeaderStroke()
             }
-            composerUnifiedCard.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colComposerBg()).apply {
-                cornerRadius = dp(if (stripVis) 22 else 28).toFloat()
-                setStroke(dp(1), strokeCol)
-            }
+            chatFrostedComposer.updateStyle(
+                newCornerRadiusPx = dp(if (stripVis) 22 else 28).toFloat(),
+                newTintColor = if (isLight) Color.parseColor("#AEFFFFFF") else Color.parseColor("#A212192A"),
+                newStrokeColor = strokeCol,
+                newStrokeWidthPx = dp(1).toFloat()
+            )
+            composerUnifiedCard.background = chatFrostedComposer
             composerPill.background = null
             replyPreviewBar.background = null
+            chatFrostedComposer.scheduleRefresh(true)
         }
 
         fun syncComposerActionGlyph() {
@@ -1479,7 +1887,7 @@ internal object NovaChatUi {
             } else {
                 dp(68) + lastEffBottom + trayH + replyH
             }
-            val pinExtra = if (!chatSearchActive && !multiSelectActive && pinnedBanner.visibility == View.VISIBLE) dp(52) else 0
+            val pinExtra = if (!chatSearchActive && !multiSelectActive && (pinnedBanner.visibility == View.VISIBLE || roomLyricsBanner.visibility == View.VISIBLE)) dp(52) else 0
             val dateChipExtra = if (chatSearchActive && searchDateChipRow.visibility == View.VISIBLE) dp(36) else 0
             val targetTop = dp(80) + lastSysTop + pinExtra + dateChipExtra
             if (chatList.paddingTop != targetTop || chatList.paddingBottom != targetBottom) {
@@ -3595,15 +4003,14 @@ internal object NovaChatUi {
         }
         populateEmojiTrayCb = { populateEmojiTray() }
 
+        var ignoreImeCloseTrayUntilMs = 0L
+
         fun setEmojiTrayVisible(show: Boolean) {
             if (emojiTrayOpen == show) return
             emojiTrayOpen = show
             if (show) {
+                ignoreImeCloseTrayUntilMs = System.currentTimeMillis() + 460L
                 hideEmojiStickerSuggestions()
-                try {
-                    val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.hideSoftInputFromWindow(etMsg.windowToken, 0)
-                } catch (_: Throwable) {}
                 val targetH = resolveTrayHeight()
                 (emojiTrayCard.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
                     if (lp.height != targetH) {
@@ -3612,20 +4019,47 @@ internal object NovaChatUi {
                     }
                 }
                 populateEmojiTray()
+                emojiTrayCard.animate().cancel()
                 emojiTrayCard.visibility = View.VISIBLE
                 emojiTrayCard.alpha = 1f
-                emojiTrayCard.translationY = dp(26).toFloat()
-                emojiTrayCard.animate().cancel()
-                emojiTrayCard.animate().translationY(0f).setDuration(145L).setInterpolator(DecelerateInterpolator()).start()
+                val wasKeyboardUp = lastEffBottom > dp(120)
+                if (wasKeyboardUp) {
+                    emojiTrayCard.translationY = dp(10).toFloat()
+                    emojiTrayCard.animate()
+                        .translationY(0f)
+                        .setDuration(130L)
+                        .setInterpolator(PathInterpolator(0.18f, 0.96f, 0.22f, 1f))
+                        .start()
+                } else {
+                    emojiTrayCard.translationY = dp(64).toFloat()
+                    emojiTrayCard.alpha = 0.72f
+                    emojiTrayCard.animate()
+                        .translationY(0f)
+                        .alpha(1f)
+                        .setDuration(185L)
+                        .setInterpolator(PathInterpolator(0.18f, 0.96f, 0.22f, 1f))
+                        .start()
+                }
+                syncBottomDockInsets()
+                syncEmojiToggleIcon()
+                updateMsgListBottomPadding()
+                scrollChatToBottom(false)
+                try {
+                    val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.hideSoftInputFromWindow(etMsg.windowToken, 0)
+                } catch (_: Throwable) {}
+                emojiTrayCard.postDelayed({ refreshChatChromeBlur(true) }, 160L)
             } else {
                 emojiTrayCard.animate().cancel()
                 emojiTrayCard.visibility = View.GONE
                 emojiTrayCard.translationY = 0f
+                emojiTrayCard.alpha = 1f
+                syncBottomDockInsets()
+                syncEmojiToggleIcon()
+                updateMsgListBottomPadding()
+                scrollChatToBottom(false)
+                rootFrame.postDelayed({ refreshChatChromeBlur(true) }, 60L)
             }
-            syncBottomDockInsets()
-            syncEmojiToggleIcon()
-            updateMsgListBottomPadding()
-            scrollChatToBottom(false)
         }
 
         btnEmojiToggle.setOnClickListener {
@@ -3734,7 +4168,7 @@ internal object NovaChatUi {
             if (imeBottom > dp(120)) {
                 lastKeyboardH = imeBottom
             }
-            if (imeBottom > 0 && emojiTrayOpen) {
+            if (imeBottom > 0 && emojiTrayOpen && System.currentTimeMillis() >= ignoreImeCloseTrayUntilMs) {
                 emojiTrayOpen = false
                 emojiTrayCard.visibility = View.GONE
                 syncEmojiToggleIcon()
@@ -3831,6 +4265,7 @@ internal object NovaChatUi {
             }
         }
 
+        var syncLiveRoomLyricsCb: (() -> Unit)? = null
         val fcMusicListener: (NovaTrack?, Boolean) -> Unit = { trk, playing ->
             mainHandler.post {
                 if (!dlg.isShowing) return@post
@@ -3841,6 +4276,7 @@ internal object NovaChatUi {
                     }
                 }
                 syncFriendChatPlayIcons()
+                syncLiveRoomLyricsCb?.invoke()
             }
         }
         NovaMusicEngine.addListener(fcMusicListener)
@@ -3850,6 +4286,7 @@ internal object NovaChatUi {
         fun refreshFriendHeaderStatus() {
             if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
             val freshFriend = friendProfiles[friend.uid] ?: friend
+            syncLiveRoomLyricsCb?.invoke()
             if (!isLoadingEarlierMsgs) {
                 tvFriendName.text = freshFriend.name
                 tvFriendName.setTextColor(colTextPrimary())
@@ -4040,14 +4477,16 @@ internal object NovaChatUi {
 
             headerDock.background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                if (isLight) intArrayOf(Color.parseColor("#EEF5F8FD"), Color.parseColor("#88F5F8FD"), Color.TRANSPARENT)
-                else intArrayOf(Color.parseColor("#F0070A10"), Color.parseColor("#99070A10"), Color.TRANSPARENT)
+                if (isLight) intArrayOf(Color.parseColor("#78F5F8FD"), Color.parseColor("#32F5F8FD"), Color.TRANSPARENT)
+                else intArrayOf(Color.parseColor("#88070A10"), Color.parseColor("#36070A10"), Color.TRANSPARENT)
             )
             syncHeaderMergedChrome()
-            multiSelectHeader.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
-                cornerRadius = dp(29).toFloat()
-                setStroke(dp(1), Color.parseColor("#663B82F6"))
-            }
+            chatFrostedMultiHeader.updateStyle(
+                newCornerRadiusPx = dp(29).toFloat(),
+                newTintColor = if (isLight) Color.parseColor("#A8FFFFFF") else Color.parseColor("#9E12192A"),
+                newStrokeColor = Color.parseColor("#663B82F6")
+            )
+            multiSelectHeader.background = chatFrostedMultiHeader
             btnSelClose.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
             ivSelClose.setImageDrawable(FzGlyph("close", colIconTint()))
             tvSelCount.setTextColor(colTextPrimary())
@@ -4058,6 +4497,18 @@ internal object NovaChatUi {
             btnSelDelete.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22EF4444")) }
             ivSelDelete.setImageDrawable(FzGlyph("trash", Color.parseColor("#EF4444")))
             syncHeaderMergedChrome()
+            tvRoomLyricsSongTitle.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
+            tvRoomLyricsTag.setTextColor(if (isLight) Color.parseColor("#047857") else Color.parseColor("#6EE7B7"))
+            tvRoomLyricsTag.background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(if (isLight) Color.parseColor("#1A10B981") else Color.parseColor("#2910B981"))
+            }
+            roomLyricsKineticView.setTextColor(colTextPrimary())
+            roomLyricsKineticView.setTypeface(activeChatTypeface)
+            btnRoomLyricsRight.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(if (isLight) 24 else 38, 59, 130, 246))
+            }
             tvPinnedTitle.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
             tvPinnedSub.setTextColor(colTextSub())
             tvPinnedCountBadge.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
@@ -4089,10 +4540,12 @@ internal object NovaChatUi {
             ivSearchGlyph.setImageDrawable(FzGlyph("search", colIconTint()))
             btnMenu.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
             ivMenuGlyph.setImageDrawable(FzGlyph("more_dots", colIconTint()))
-            chatSearchHeader.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
-                cornerRadius = dp(29).toFloat()
-                setStroke(dp(1), Color.parseColor("#663B82F6"))
-            }
+            chatFrostedSearchHeader.updateStyle(
+                newCornerRadiusPx = dp(29).toFloat(),
+                newTintColor = if (isLight) Color.parseColor("#A8FFFFFF") else Color.parseColor("#9E12192A"),
+                newStrokeColor = Color.parseColor("#663B82F6")
+            )
+            chatSearchHeader.background = chatFrostedSearchHeader
             btnSrClose.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
             ivSrClose.setImageDrawable(FzGlyph("back", colIconTint()))
             btnSrClear.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
@@ -4114,10 +4567,21 @@ internal object NovaChatUi {
                 if (isLight) intArrayOf(Color.TRANSPARENT, Color.parseColor("#E0EDF3FB"), Color.parseColor("#FAEDF3FB"))
                 else intArrayOf(Color.TRANSPARENT, Color.parseColor("#D9070A10"), Color.parseColor("#FA070A10"))
             )
-            searchBottomCapsule.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colHeaderBg()).apply {
-                cornerRadius = dp(26).toFloat()
-                setStroke(dp(1), colHeaderStroke())
-            }
+            val sbFrost = chatFrostedSearchBottomRef ?: LiveFrostedGlassDrawable(
+                hostProvider = { searchBottomCapsule },
+                backdropSources = { listOf(wallpaperView, chatList) },
+                cornerRadiusPx = dp(26).toFloat(),
+                tintColor = if (isLight) Color.parseColor("#AEFFFFFF") else Color.parseColor("#A212192A"),
+                strokeColor = colHeaderStroke(),
+                strokeWidthPx = dp(1).toFloat(),
+                blurRadius = 7
+            ).also { chatFrostedSearchBottomRef = it }
+            sbFrost.updateStyle(
+                newCornerRadiusPx = dp(26).toFloat(),
+                newTintColor = if (isLight) Color.parseColor("#AEFFFFFF") else Color.parseColor("#A212192A"),
+                newStrokeColor = colHeaderStroke()
+            )
+            searchBottomCapsule.background = sbFrost
             val hasDateF = activeSearchDateBucket != null
             btnSrCalendar.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -4141,9 +4605,10 @@ internal object NovaChatUi {
 
             floatingBottomWrap.background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                if (isLight) intArrayOf(Color.TRANSPARENT, Color.parseColor("#D8EDF3FB"), Color.parseColor("#FAEDF3FB"))
-                else intArrayOf(Color.TRANSPARENT, Color.parseColor("#D4070A10"), Color.parseColor("#FA070A10"))
+                if (isLight) intArrayOf(Color.TRANSPARENT, Color.parseColor("#42EDF3FB"), Color.parseColor("#92EDF3FB"))
+                else intArrayOf(Color.TRANSPARENT, Color.parseColor("#48070A10"), Color.parseColor("#99070A10"))
             )
+            refreshChatChromeBlur(true)
             typingRow.background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
                 setColor(if (isLight) Color.parseColor("#CCFFFFFF") else Color.parseColor("#8C0E1422"))
@@ -4273,13 +4738,17 @@ internal object NovaChatUi {
             if (multiSelectActive) {
                 headerMergedCard.visibility = View.GONE
                 pinnedBanner.visibility = View.GONE
+                roomLyricsBanner.visibility = View.GONE
                 headerPinDivider.visibility = View.GONE
                 multiSelectHeader.visibility = View.VISIBLE
                 tvSelCount.text = "${selectedMsgIds.size} selected"
             } else {
                 multiSelectHeader.visibility = View.GONE
                 headerMergedCard.visibility = if (chatSearchActive) View.GONE else View.VISIBLE
-                if (!chatSearchActive) refreshPinnedBannerCb?.invoke(true)
+                if (!chatSearchActive) {
+                    syncLiveRoomLyricsCb?.invoke()
+                    if (!roomLyricsActive) refreshPinnedBannerCb?.invoke(true)
+                }
             }
             val singleSelId = if (multiSelectActive && selectedMsgIds.size == 1) selectedMsgIds.first() else null
             for (id in renderedRowWraps.keys) updateSelectionVisualForId(id)
@@ -5662,12 +6131,15 @@ internal object NovaChatUi {
         }
 
         fun refreshPinnedBanner(keepCursor: Boolean = false) {
-            if (chatSearchActive || multiSelectActive) {
-                if (pinnedBanner.visibility != View.GONE || headerPinDivider.visibility != View.GONE) {
+            if (chatSearchActive || multiSelectActive || roomLyricsActive) {
+                if (pinnedBanner.visibility != View.GONE) {
                     pinnedBanner.visibility = View.GONE
-                    headerPinDivider.visibility = View.GONE
                     syncHeaderMergedChrome()
                     updateMsgListBottomPadding()
+                }
+                if (chatSearchActive || multiSelectActive) {
+                    roomLyricsBanner.visibility = View.GONE
+                    headerPinDivider.visibility = View.GONE
                 }
                 return
             }
@@ -5770,6 +6242,296 @@ internal object NovaChatUi {
         }
 
         refreshPinnedBannerCb = { keep -> refreshPinnedBanner(keep) }
+
+        fun readRoomPropSafe(obj: Any, vararg getters: String): String {
+            for (g in getters) {
+                try {
+                    val v = obj.javaClass.getMethod(g).invoke(obj)?.toString()?.trim().orEmpty()
+                    if (v.isNotBlank()) return v
+                } catch (_: Throwable) {}
+            }
+            return ""
+        }
+
+        val roomLyricsSyncTicker = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing || isClosingChat || !roomLyricsActive) return
+                roomLyricsEq.isPlayingLive = NovaMusicEngine.isPlaying
+                val lines = activeRoomSyncedLines
+                if (lines.isNotEmpty()) {
+                    val posMs = NovaMusicEngine.getCurrentPositionMs()
+                    var idx = -1
+                    for (i in lines.indices) {
+                        if (posMs + 180 >= lines[i].timeMs) idx = i else break
+                    }
+                    val targetIdx = if (idx >= 0) idx else 0
+                    if (targetIdx != activeRoomLyricIdx && targetIdx in lines.indices) {
+                        val shouldAnim = activeRoomLyricIdx >= 0
+                        activeRoomLyricIdx = targetIdx
+                        roomLyricsKineticView.setLyricLine(lines[targetIdx].text, animate = shouldAnim)
+                    }
+                    mainHandler.postDelayed(this, 240L)
+                } else {
+                    mainHandler.postDelayed(this, 900L)
+                }
+            }
+        }
+
+        fun showRemoveRoomLyricsMenu(anchor: View) {
+            val dismissKey = activeRoomLyricsSessionKey
+            if (dismissKey.isBlank()) return
+            anchor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            vipReactionBar.visibility = View.GONE
+            msgPopupCard.removeAllViews()
+            msgPopupCard.setPadding(dp(8), dp(8), dp(8), dp(8))
+
+            val headStrip = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(colIconPillBg()) }
+                setPadding(dp(11), dp(7), dp(11), dp(7))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) }
+            }
+            headStrip.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(7) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+            })
+            headStrip.addView(TextView(activity).apply {
+                text = "Live Room Lyrics"
+                setTextColor(colTextSub()); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            })
+            msgPopupCard.addView(headStrip)
+
+            val rmRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    closeMsgPopup()
+                    locallyDismissedRoomLyricsKeys.add(dismissKey)
+                    syncLiveRoomLyricsCb?.invoke()
+                    Toast.makeText(activity, "Lyrics bar removed for you", Toast.LENGTH_SHORT).show()
+                }
+            }
+            rmRow.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) }
+                setImageDrawable(FzGlyph("trash", Color.parseColor("#EF4444")))
+            })
+            val rmTxtCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            rmTxtCol.addView(TextView(activity).apply {
+                text = "Remove Lyrics Bar"
+                setTextColor(Color.parseColor("#EF4444")); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+            })
+            rmTxtCol.addView(TextView(activity).apply {
+                text = "Hide on your side only"
+                setTextColor(colTextSub()); textSize = 10.6f
+            })
+            rmRow.addView(rmTxtCol)
+            springTap(rmRow, 0.96f)
+            msgPopupCard.addView(rmRow)
+
+            val rootLoc = IntArray(2); val ancLoc = IntArray(2)
+            rootFrame.getLocationOnScreen(rootLoc)
+            anchor.getLocationOnScreen(ancLoc)
+            val rootW = rootFrame.width.coerceAtLeast(dp(340))
+            val popW = dp(236)
+            val targetX = ((rootW - popW) * 0.5f).toInt().coerceIn(dp(16), (rootW - popW - dp(16)).coerceAtLeast(dp(16)))
+            val targetY = (ancLoc[1] - rootLoc[1] + anchor.height + dp(8)).coerceAtLeast(dp(80) + lastSysTop)
+
+            releaseMenuBlurSnap()
+            val blurPair = captureLocalizedBlurBackdropSnapshot(rootFrame)
+            activeMenuBlurSnap = blurPair?.first
+            msgPopupCard.measure(
+                View.MeasureSpec.makeMeasureSpec(popW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val popH = msgPopupCard.measuredHeight.coerceAtLeast(dp(96))
+            msgPopupCard.background = createLocalizedFrostedGlassDrawable(
+                blurredSnap = blurPair?.first,
+                snapScale = blurPair?.second ?: 0.15f,
+                regionLeftPx = targetX,
+                regionTopPx = targetY,
+                regionWidthPx = popW,
+                regionHeightPx = popH,
+                cornerRadiusPx = dp(20).toFloat(),
+                tintColor = if (isLight) Color.parseColor("#CCFFFFFF") else Color.parseColor("#BE131A2C"),
+                strokeColor = if (isLight) Color.parseColor("#2A0F172A") else Color.parseColor("#3AFFFFFF"),
+                strokeWidthPx = dp(1).toFloat()
+            )
+            msgPopupCard.layoutParams = FrameLayout.LayoutParams(popW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                leftMargin = targetX; topMargin = targetY
+            }
+            msgPopupBackdrop.visibility = View.VISIBLE
+            msgPopupBackdrop.isClickable = true; msgPopupBackdrop.isFocusable = true
+            msgPopupCard.pivotX = popW * 0.5f; msgPopupCard.pivotY = 0f
+            msgPopupCard.alpha = 0f; msgPopupCard.scaleX = 0.88f; msgPopupCard.scaleY = 0.88f
+            msgPopupCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(OvershootInterpolator(1.15f)).start()
+        }
+
+        roomLyricsBanner.setOnLongClickListener { v ->
+            showRemoveRoomLyricsMenu(v)
+            true
+        }
+        btnRoomLyricsRight.setOnLongClickListener {
+            showRemoveRoomLyricsMenu(roomLyricsBanner)
+            true
+        }
+        btnRoomLyricsRight.setOnClickListener {
+            Toast.makeText(activity, "Live Room Sync • Long-press to remove", Toast.LENGTH_SHORT).show()
+        }
+
+        fun evaluateAndSyncLiveRoomLyricsBar() {
+            if (!dlg.isShowing || isClosingChat) return
+            if (chatSearchActive || multiSelectActive) {
+                if (roomLyricsBanner.visibility != View.GONE) {
+                    roomLyricsBanner.visibility = View.GONE
+                    roomLyricsEq.isPlayingLive = false
+                    mainHandler.removeCallbacks(roomLyricsSyncTicker)
+                }
+                return
+            }
+
+            val activeRoom = try { NovaLiveHub.getActiveRoom() } catch (_: Throwable) { null }
+            val myTrack = NovaMusicEngine.currentTrack
+            val freshFriend = friendProfiles[friend.uid] ?: friend
+
+            var matchedRoomKey = ""
+            var matchedTrack: NovaTrack? = null
+
+            if (activeRoom != null && myTrack != null) {
+                val myRoomCode = readRoomPropSafe(activeRoom, "getCode", "getRoomCode", "getId").uppercase(Locale.ENGLISH)
+                val myRoomName = try { activeRoom.name.trim() } catch (_: Throwable) { "" }
+                val fRoomCode = freshFriend.roomCode.trim().uppercase(Locale.ENGLISH)
+                val fRoomName = freshFriend.roomName.trim()
+
+                val sameRoom = (myRoomCode.isNotBlank() && fRoomCode.isNotBlank() && myRoomCode == fRoomCode) ||
+                    (myRoomName.isNotBlank() && fRoomName.isNotBlank() && myRoomName.equals(fRoomName, ignoreCase = true))
+
+                val fSongId = freshFriend.nowPlayingId.trim()
+                val fSongTitle = freshFriend.nowPlayingTitle.trim()
+                val sameSong = (fSongId.isNotBlank() && myTrack.id == fSongId) ||
+                    (fSongTitle.isNotBlank() && (
+                        myTrack.title.equals(fSongTitle, ignoreCase = true) ||
+                            cleanProfileSongTitle(myTrack.title).equals(cleanProfileSongTitle(fSongTitle), ignoreCase = true)
+                        ))
+
+                if (sameRoom && sameSong) {
+                    val rKey = "$fKey|${myRoomCode.ifBlank { myRoomName.lowercase(Locale.ENGLISH) }}"
+                    if (!locallyDismissedRoomLyricsKeys.contains(rKey)) {
+                        matchedRoomKey = rKey
+                        matchedTrack = myTrack
+                    }
+                }
+            }
+
+            val shouldShow = matchedTrack != null && matchedRoomKey.isNotBlank()
+            if (!shouldShow) {
+                if (roomLyricsActive || roomLyricsBanner.visibility == View.VISIBLE) {
+                    roomLyricsActive = false
+                    activeRoomLyricsSessionKey = ""
+                    activeRoomLyricsTrackId = ""
+                    activeRoomSyncedLines = emptyList()
+                    activeRoomLyricIdx = -1
+                    roomLyricsEq.isPlayingLive = false
+                    mainHandler.removeCallbacks(roomLyricsSyncTicker)
+
+                    roomLyricsBanner.animate().cancel()
+                    roomLyricsBanner.animate()
+                        .alpha(0f).translationY(-dp(8).toFloat())
+                        .setDuration(145L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction {
+                            roomLyricsBanner.visibility = View.GONE
+                            roomLyricsBanner.alpha = 1f; roomLyricsBanner.translationY = 0f
+                            syncHeaderMergedChrome()
+                            refreshPinnedBanner(keepCursor = true)
+                            updateMsgListBottomPadding()
+                        }
+                        .start()
+                }
+                return
+            }
+
+            val trackNow = matchedTrack!!
+            val wasActive = roomLyricsActive && roomLyricsBanner.visibility == View.VISIBLE
+            roomLyricsActive = true
+            activeRoomLyricsSessionKey = matchedRoomKey
+            roomLyricsEq.isPlayingLive = NovaMusicEngine.isPlaying
+
+            val roomDispName = try { activeRoom?.name?.trim().orEmpty() } catch (_: Throwable) { "" }
+            tvRoomLyricsSongTitle.text = if (roomDispName.isNotBlank()) "Live Room • $roomDispName" else "Live Room Sync"
+
+            if (activeRoomLyricsTrackId != trackNow.id) {
+                activeRoomLyricsTrackId = trackNow.id
+                activeRoomSyncedLines = emptyList()
+                activeRoomLyricIdx = -1
+                tvRoomLyricsTag.text = "SONG"
+                val fallbackSongLine = if (trackNow.artist.isNotBlank()) "♪ ${trackNow.title} — ${trackNow.artist}" else "♪ ${trackNow.title}"
+                roomLyricsKineticView.setLyricLine(fallbackSongLine, animate = wasActive)
+
+                if (!trackNow.artworkUrl.isNullOrBlank()) {
+                    try { Glide.with(activity).load(trackNow.artworkUrl).override(96, 96).centerCrop().into(ivRoomLyricsArt) } catch (_: Throwable) {}
+                } else {
+                    ivRoomLyricsArt.setBackgroundColor(ACCENT_BLUE)
+                    ivRoomLyricsArt.setImageDrawable(FzGlyph("headphones", Color.WHITE))
+                }
+
+                val requestedId = trackNow.id
+                val durSec = (trackNow.durationMs / 1000L).toInt().coerceAtLeast(0)
+                NovaSpotifyTasteEngine.fetchSyncedLyricsForTrack(trackNow.title, trackNow.artist, durSec) { payload ->
+                    if (!dlg.isShowing || !roomLyricsActive || activeRoomLyricsTrackId != requestedId) return@fetchSyncedLyricsForTrack
+                    if (payload != null && payload.synced.isNotEmpty()) {
+                        activeRoomSyncedLines = payload.synced
+                        activeRoomLyricIdx = -1
+                        tvRoomLyricsTag.text = "LYRICS"
+                        mainHandler.removeCallbacks(roomLyricsSyncTicker)
+                        mainHandler.post(roomLyricsSyncTicker)
+                    } else {
+                        activeRoomSyncedLines = emptyList()
+                        tvRoomLyricsTag.text = "SONG"
+                        roomLyricsKineticView.setLyricLine(fallbackSongLine, animate = false)
+                    }
+                }
+            }
+
+            if (!wasActive) {
+                if (pinnedBanner.visibility == View.VISIBLE) {
+                    pinnedBanner.animate().cancel()
+                    pinnedBanner.animate()
+                        .alpha(0f).translationY(-dp(8).toFloat())
+                        .setDuration(135L)
+                        .withEndAction {
+                            pinnedBanner.visibility = View.GONE
+                            pinnedBanner.alpha = 1f; pinnedBanner.translationY = 0f
+                            roomLyricsBanner.visibility = View.VISIBLE
+                            roomLyricsBanner.alpha = 0f; roomLyricsBanner.translationY = dp(8).toFloat()
+                            syncHeaderMergedChrome()
+                            updateMsgListBottomPadding()
+                            roomLyricsBanner.animate()
+                                .alpha(1f).translationY(0f)
+                                .setDuration(185L)
+                                .setInterpolator(PathInterpolator(0.18f, 0.96f, 0.22f, 1f))
+                                .start()
+                        }
+                        .start()
+                } else {
+                    roomLyricsBanner.visibility = View.VISIBLE
+                    roomLyricsBanner.alpha = 0f; roomLyricsBanner.translationY = dp(8).toFloat()
+                    syncHeaderMergedChrome()
+                    updateMsgListBottomPadding()
+                    roomLyricsBanner.animate()
+                        .alpha(1f).translationY(0f)
+                        .setDuration(185L)
+                        .setInterpolator(PathInterpolator(0.18f, 0.96f, 0.22f, 1f))
+                        .start()
+                }
+            } else {
+                syncHeaderMergedChrome()
+            }
+            mainHandler.removeCallbacks(roomLyricsSyncTicker)
+            mainHandler.post(roomLyricsSyncTicker)
+        }
+
+        syncLiveRoomLyricsCb = { evaluateAndSyncLiveRoomLyricsBar() }
         pinnedBanner.setOnClickListener {
             val pinnedList = resolveActivePinnedMessagesOrdered()
             if (pinnedList.isEmpty()) { refreshPinnedBanner(); return@setOnClickListener }
@@ -9295,9 +10057,12 @@ internal object NovaChatUi {
         chatList.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
             override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {
                 isUserActivelyScrolling = scrollState != android.widget.AbsListView.OnScrollListener.SCROLL_STATE_IDLE
-                if (!isUserActivelyScrolling && floatingDateVisible) {
-                    mainHandler.removeCallbacks(hideFloatingDateTask)
-                    mainHandler.postDelayed(hideFloatingDateTask, 950L)
+                if (!isUserActivelyScrolling) {
+                    refreshChatChromeBlur(true)
+                    if (floatingDateVisible) {
+                        mainHandler.removeCallbacks(hideFloatingDateTask)
+                        mainHandler.postDelayed(hideFloatingDateTask, 950L)
+                    }
                 }
             }
             override fun onScroll(
@@ -9307,6 +10072,7 @@ internal object NovaChatUi {
                 totalItemCount: Int
             ) {
                 if (!dlg.isShowing || !hasCompletedInitialRender || totalItemCount <= 0) return
+                refreshChatChromeBlur(false)
                 // PHASE 3: Floating Telegram Date Pill tracks top visible row smoothly
                 if (firstVisibleItem in displayRows.indices) {
                     val topDateLbl = when (val topRow = displayRows[firstVisibleItem]) {
@@ -10146,6 +10912,7 @@ internal object NovaChatUi {
             if (emojiTrayOpen) setEmojiTrayVisible(false)
             headerMergedCard.visibility = View.GONE
             pinnedBanner.visibility = View.GONE
+            roomLyricsBanner.visibility = View.GONE
             headerPinDivider.visibility = View.GONE
             multiSelectHeader.visibility = View.GONE
             chatSearchHeader.visibility = View.VISIBLE
@@ -10176,7 +10943,8 @@ internal object NovaChatUi {
                 chatSearchHeader.visibility = View.GONE
                 headerMergedCard.visibility = if (multiSelectActive) View.GONE else View.VISIBLE
                 syncSearchChromeUi()
-                refreshPinnedBanner(keepCursor = true)
+                syncLiveRoomLyricsCb?.invoke()
+                if (!roomLyricsActive) refreshPinnedBanner(keepCursor = true)
                 if (hadQuery) renderChatMessages(false)
                 try {
                     val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -11673,6 +12441,15 @@ internal object NovaChatUi {
         }
         mainHandler.postDelayed(presenceHeartbeat, 25_000L)
 
+        val liveRoomLyricsPoll = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing || isClosingChat) return
+                syncLiveRoomLyricsCb?.invoke()
+                mainHandler.postDelayed(this, 2400L)
+            }
+        }
+        mainHandler.postDelayed(liveRoomLyricsPoll, 380L)
+
         val mediaProgListener: (String, Int, String) -> Unit = { mid, pct, lbl ->
             renderedProgressRings[mid]?.let { (box, ring, tv) ->
                 ring.progress = pct
@@ -11694,6 +12471,7 @@ internal object NovaChatUi {
                 activeChatFontKey = newFontKey
                 activeChatTypeface = resolveChatTypeface(activity, newFontKey)
                 etMsg.typeface = activeChatTypeface
+                roomLyricsKineticView.setTypeface(activeChatTypeface)
                 hasCompletedInitialRender = false
                 renderChatMessages(false)
             }
@@ -11827,6 +12605,9 @@ internal object NovaChatUi {
             mainHandler.removeCallbacks(deferredNetSync)
             mainHandler.removeCallbacks(typingDotsAnim)
             mainHandler.removeCallbacks(presenceHeartbeat)
+            mainHandler.removeCallbacks(roomLyricsSyncTicker)
+            mainHandler.removeCallbacks(liveRoomLyricsPoll)
+            roomLyricsEq.isPlayingLive = false
             try {
                 val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.hideSoftInputFromWindow(etMsg.windowToken, 0)
@@ -11846,6 +12627,16 @@ internal object NovaChatUi {
         }
         closeChatAction = { closeChatSmoothly() }
         btnBack.setOnClickListener { closeChatSmoothly() }
+        canChatSwipeBackCb = {
+            dlg.isShowing &&
+                !isClosingChat &&
+                !multiSelectActive &&
+                !chatSearchActive &&
+                menuBackdrop.visibility != View.VISIBLE &&
+                msgPopupBackdrop.visibility != View.VISIBLE &&
+                !voiceRecorder.isRecording
+        }
+        onChatSwipeBackCommitCb = { closeChatSmoothly() }
 
         var stickerTrayRebuildTask: Runnable? = null
         val stickerPackWatcher: () -> Unit = {
@@ -11867,6 +12658,11 @@ internal object NovaChatUi {
 
         dlg.setOnDismissListener {
             setChatBackdropBlur(false)
+            chatFrostedHeader.release()
+            chatFrostedSearchHeader.release()
+            chatFrostedMultiHeader.release()
+            chatFrostedComposer.release()
+            chatFrostedSearchBottomRef?.release()
             removeStickerPackChangeListener(stickerPackWatcher)
             rowViewCache.evictAll()
             dayViewCache.evictAll()
@@ -11898,6 +12694,9 @@ internal object NovaChatUi {
             mainHandler.removeCallbacks(deferredNetSync)
             mainHandler.removeCallbacks(typingDotsAnim)
             mainHandler.removeCallbacks(presenceHeartbeat)
+            mainHandler.removeCallbacks(roomLyricsSyncTicker)
+            mainHandler.removeCallbacks(liveRoomLyricsPoll)
+            roomLyricsEq.isPlayingLive = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 (backInvokedCb as? android.window.OnBackInvokedCallback)?.let { cb ->
                     try { dlg.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) } catch (_: Throwable) {}
@@ -11958,6 +12757,7 @@ internal object NovaChatUi {
                 if (dlg.isShowing && !isClosingChat && !activity.isFinishing && !activity.isDestroyed) {
                     renderChatMessages(true)
                     refreshPinnedBanner()
+                    rootFrame.postDelayed({ refreshChatChromeBlur(true) }, 220L)
                 }
             }, 18L)
         } else {
@@ -11967,10 +12767,16 @@ internal object NovaChatUi {
                     if (dlg.isShowing && !isClosingChat && !activity.isFinishing && !activity.isDestroyed) {
                         renderChatMessages(true)
                         refreshPinnedBanner()
+                        rootFrame.postDelayed({ refreshChatChromeBlur(true) }, 220L)
                     }
                 }
             }
         }
+        rootFrame.postDelayed({
+            if (dlg.isShowing && !isClosingChat && !emojiTrayOpen && !trayShellBuilt) {
+                try { populateEmojiTray() } catch (_: Throwable) {}
+            }
+        }, 380L)
     }
 
 }

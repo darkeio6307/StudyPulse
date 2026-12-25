@@ -1276,28 +1276,31 @@ internal object NovaChatUi {
             hostProvider = { headerMergedCard },
             backdropSources = { listOf(wallpaperView, chatList) },
             cornerRadiusPx = dp(29).toFloat(),
-            tintColor = if (isLight) Color.parseColor("#A6FFFFFF") else Color.parseColor("#9C141B2D"),
+            tintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
             strokeColor = colHeaderStroke(),
             strokeWidthPx = dp(1).toFloat(),
-            blurRadius = 7
+            blurRadius = 4,
+            downscale = 0.20f
         )
         val chatFrostedSearchHeader = LiveFrostedGlassDrawable(
             hostProvider = { chatSearchHeader },
             backdropSources = { listOf(wallpaperView, chatList) },
             cornerRadiusPx = dp(29).toFloat(),
-            tintColor = if (isLight) Color.parseColor("#A6FFFFFF") else Color.parseColor("#9C141B2D"),
+            tintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
             strokeColor = Color.parseColor("#663B82F6"),
             strokeWidthPx = dp(1).toFloat(),
-            blurRadius = 7
+            blurRadius = 4,
+            downscale = 0.20f
         )
         val chatFrostedMultiHeader = LiveFrostedGlassDrawable(
             hostProvider = { multiSelectHeader },
             backdropSources = { listOf(wallpaperView, chatList) },
             cornerRadiusPx = dp(29).toFloat(),
-            tintColor = if (isLight) Color.parseColor("#A6FFFFFF") else Color.parseColor("#9C141B2D"),
+            tintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
             strokeColor = Color.parseColor("#663B82F6"),
             strokeWidthPx = dp(1).toFloat(),
-            blurRadius = 7
+            blurRadius = 4,
+            downscale = 0.20f
         )
         var chatFrostedComposerRef: LiveFrostedGlassDrawable? = null
         var chatFrostedSearchBottomRef: LiveFrostedGlassDrawable? = null
@@ -1319,7 +1322,7 @@ internal object NovaChatUi {
             headerPinDivider.setBackgroundColor(if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF"))
             chatFrostedHeader.updateStyle(
                 newCornerRadiusPx = dp(if (anySubVis) 22 else 29).toFloat(),
-                newTintColor = if (isLight) Color.parseColor("#A8FFFFFF") else Color.parseColor("#9E12192A"),
+                newTintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
                 newStrokeColor = if (anySubVis) Color.parseColor("#4438BDF8") else colHeaderStroke(),
                 newStrokeWidthPx = dp(1).toFloat()
             )
@@ -1668,10 +1671,11 @@ internal object NovaChatUi {
             hostProvider = { composerUnifiedCard },
             backdropSources = { listOf(wallpaperView, chatList) },
             cornerRadiusPx = dp(28).toFloat(),
-            tintColor = if (isLight) Color.parseColor("#AEFFFFFF") else Color.parseColor("#A212192A"),
+            tintColor = if (isLight) Color.parseColor("#84FFFFFF") else Color.parseColor("#7812192A"),
             strokeColor = colHeaderStroke(),
             strokeWidthPx = dp(1).toFloat(),
-            blurRadius = 7
+            blurRadius = 4,
+            downscale = 0.20f
         ).also { chatFrostedComposerRef = it }
 
         fun syncComposerMergedChrome(focusedStroke: Boolean = false) {
@@ -1686,7 +1690,7 @@ internal object NovaChatUi {
             }
             chatFrostedComposer.updateStyle(
                 newCornerRadiusPx = dp(if (stripVis) 22 else 28).toFloat(),
-                newTintColor = if (isLight) Color.parseColor("#AEFFFFFF") else Color.parseColor("#A212192A"),
+                newTintColor = if (isLight) Color.parseColor("#84FFFFFF") else Color.parseColor("#7812192A"),
                 newStrokeColor = strokeCol,
                 newStrokeWidthPx = dp(1).toFloat()
             )
@@ -4483,7 +4487,7 @@ internal object NovaChatUi {
             syncHeaderMergedChrome()
             chatFrostedMultiHeader.updateStyle(
                 newCornerRadiusPx = dp(29).toFloat(),
-                newTintColor = if (isLight) Color.parseColor("#A8FFFFFF") else Color.parseColor("#9E12192A"),
+                newTintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
                 newStrokeColor = Color.parseColor("#663B82F6")
             )
             multiSelectHeader.background = chatFrostedMultiHeader
@@ -4542,7 +4546,7 @@ internal object NovaChatUi {
             ivMenuGlyph.setImageDrawable(FzGlyph("more_dots", colIconTint()))
             chatFrostedSearchHeader.updateStyle(
                 newCornerRadiusPx = dp(29).toFloat(),
-                newTintColor = if (isLight) Color.parseColor("#A8FFFFFF") else Color.parseColor("#9E12192A"),
+                newTintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
                 newStrokeColor = Color.parseColor("#663B82F6")
             )
             chatSearchHeader.background = chatFrostedSearchHeader
@@ -4571,14 +4575,15 @@ internal object NovaChatUi {
                 hostProvider = { searchBottomCapsule },
                 backdropSources = { listOf(wallpaperView, chatList) },
                 cornerRadiusPx = dp(26).toFloat(),
-                tintColor = if (isLight) Color.parseColor("#AEFFFFFF") else Color.parseColor("#A212192A"),
+                tintColor = if (isLight) Color.parseColor("#84FFFFFF") else Color.parseColor("#7812192A"),
                 strokeColor = colHeaderStroke(),
                 strokeWidthPx = dp(1).toFloat(),
-                blurRadius = 7
+                blurRadius = 4,
+                downscale = 0.20f
             ).also { chatFrostedSearchBottomRef = it }
             sbFrost.updateStyle(
                 newCornerRadiusPx = dp(26).toFloat(),
-                newTintColor = if (isLight) Color.parseColor("#AEFFFFFF") else Color.parseColor("#A212192A"),
+                newTintColor = if (isLight) Color.parseColor("#84FFFFFF") else Color.parseColor("#7812192A"),
                 newStrokeColor = colHeaderStroke()
             )
             searchBottomCapsule.background = sbFrost
@@ -7409,7 +7414,38 @@ internal object NovaChatUi {
             val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
             val isMine = !isAi && m.senderUid == myUid
 
-            val rowWrap = LinearLayout(activity).apply {
+            var swipeReplyProgress = 0f
+            var swipeReplyArmed = false
+            val replyBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            val replyIconDrawable = FzGlyph("reply_arrow", Color.WHITE)
+            val rowWrap = object : LinearLayout(activity) {
+                override fun dispatchDraw(canvas: Canvas) {
+                    super.dispatchDraw(canvas)
+                    val p = swipeReplyProgress
+                    if (p > 0.04f && width > dp(60) && height > dp(24)) {
+                        val r = dp(16).toFloat()
+                        val scale = (0.45f + 0.55f * p) * (if (swipeReplyArmed) 1.12f else 1f)
+                        val cx = width - dp(24).toFloat() + (1f - p) * dp(16)
+                        val cy = height * 0.5f
+                        replyBgPaint.color = if (swipeReplyArmed) {
+                            Color.argb((235 * p).toInt().coerceIn(0, 235), 37, 99, 235)
+                        } else {
+                            Color.argb((195 * p).toInt().coerceIn(0, 195), 24, 34, 54)
+                        }
+                        val sv = canvas.save()
+                        canvas.scale(scale, scale, cx, cy)
+                        canvas.drawCircle(cx, cy, r, replyBgPaint)
+                        val halfIc = dp(8)
+                        replyIconDrawable.alpha = (255 * p).toInt().coerceIn(0, 255)
+                        replyIconDrawable.setBounds(
+                            (cx - halfIc).toInt(), (cy - halfIc).toInt(),
+                            (cx + halfIc).toInt(), (cy + halfIc).toInt()
+                        )
+                        replyIconDrawable.draw(canvas)
+                        canvas.restoreToCount(sv)
+                    }
+                }
+            }.apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = if (isMine) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
                 clipChildren = false; clipToPadding = false
@@ -7647,8 +7683,8 @@ internal object NovaChatUi {
                 var isSwipingReply = false
                 var swipeTriggeredHaptic = false
                 var suppressLongPressUntilMs = 0L
-                val swipeThreshold = dp(42).toFloat()
-                val swipeMaxPx = dp(58).toFloat()
+                val swipeThreshold = dp(44).toFloat()
+                val swipeMaxPx = dp(64).toFloat()
                 val touchSlop = dp(10).toFloat()
 
                 target.setOnTouchListener { v, ev ->
@@ -7668,7 +7704,8 @@ internal object NovaChatUi {
                                 v.cancelLongPress()
                                 v.isPressed = false
                             }
-                            if (!isSwipingReply && dx > touchSlop && dx > kotlin.math.abs(dy) * 1.25f) {
+                            // Telegram-exact Right-to-Left (R->L) swipe-to-reply — ZERO conflict with L->R swipe-back!
+                            if (!isSwipingReply && dx < -touchSlop && (-dx) > kotlin.math.abs(dy) * 1.15f) {
                                 isSwipingReply = true
                                 suppressLongPressUntilMs = System.currentTimeMillis() + 600L
                                 v.cancelLongPress()
@@ -7678,11 +7715,16 @@ internal object NovaChatUi {
                                 v.parent?.requestDisallowInterceptTouchEvent(true)
                             }
                             if (isSwipingReply) {
-                                val clamped = (dx * 0.62f).coerceIn(0f, swipeMaxPx)
-                                bubbleStack.translationX = clamped
-                                if (clamped >= swipeThreshold && !swipeTriggeredHaptic) {
+                                val pulled = (-dx * 0.64f).coerceIn(0f, swipeMaxPx)
+                                bubbleStack.translationX = -pulled
+                                swipeReplyProgress = (pulled / swipeThreshold).coerceIn(0f, 1f)
+                                swipeReplyArmed = pulled >= swipeThreshold
+                                rowWrap.invalidate()
+                                if (swipeReplyArmed && !swipeTriggeredHaptic) {
                                     swipeTriggeredHaptic = true
                                     v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                } else if (!swipeReplyArmed) {
+                                    swipeTriggeredHaptic = false
                                 }
                                 true
                             } else false
@@ -7693,11 +7735,22 @@ internal object NovaChatUi {
                                 v.isPressed = false
                                 suppressLongPressUntilMs = System.currentTimeMillis() + 450L
                                 v.parent?.requestDisallowInterceptTouchEvent(false)
-                                val shouldReply = bubbleStack.translationX >= swipeThreshold && ev.actionMasked == MotionEvent.ACTION_UP
+                                val shouldReply = (-bubbleStack.translationX) >= swipeThreshold && ev.actionMasked == MotionEvent.ACTION_UP
+                                bubbleStack.animate().cancel()
                                 bubbleStack.animate()
                                     .translationX(0f)
-                                    .setDuration(180L)
-                                    .setInterpolator(OvershootInterpolator(1.25f))
+                                    .setDuration(175L)
+                                    .setInterpolator(OvershootInterpolator(1.22f))
+                                    .setUpdateListener {
+                                        val curPull = (-bubbleStack.translationX).coerceAtLeast(0f)
+                                        swipeReplyProgress = (curPull / swipeThreshold).coerceIn(0f, 1f)
+                                        rowWrap.invalidate()
+                                    }
+                                    .withEndAction {
+                                        swipeReplyProgress = 0f
+                                        swipeReplyArmed = false
+                                        rowWrap.invalidate()
+                                    }
                                     .start()
                                 isSwipingReply = false
                                 if (shouldReply) {
@@ -7746,7 +7799,7 @@ internal object NovaChatUi {
                     }
                 }
                 target.setOnLongClickListener {
-                    if (isSwipingReply || System.currentTimeMillis() < suppressLongPressUntilMs || bubbleStack.translationX > dp(2)) {
+                    if (isSwipingReply || System.currentTimeMillis() < suppressLongPressUntilMs || kotlin.math.abs(bubbleStack.translationX) > dp(2)) {
                         return@setOnLongClickListener false
                     }
                     pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
@@ -7756,13 +7809,9 @@ internal object NovaChatUi {
                 }
             }
 
-            rowWrap.setOnClickListener {
-                if (multiSelectActive) toggleMessageSelection(m.id)
-                else showMessageTapPopup(m.id, bubbleStack)
-            }
-            rowWrap.setOnLongClickListener {
-                toggleMessageSelection(m.id)
-                true
+            // Wire R->L Telegram reply swipe on empty row background too!
+            wireBubbleTapAndLongPress(rowWrap) {
+                showMessageTapPopup(m.id, bubbleStack)
             }
 
             if (isAi) {

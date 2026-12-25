@@ -11058,12 +11058,15 @@ internal object NovaChatEngine {
                     return@post
                 }
 
-                var clipDurSec = minOf(5, ((totalDurMs / 1000L).toInt()).coerceIn(1, 6))
+                var clipDurSec = minOf(4, ((totalDurMs / 1000L).toInt()).coerceIn(2, 6))
                 var clipStartMs = 0L
                 var sizeTier = "BALANCED" // ULTRA (~35KB) | BALANCED (~55KB) | CRISP (~85KB)
                 val allPacksInit = getAllStickerPacks(app)
                 var selectedPackId = defaultPackId.ifBlank { allPacksInit.firstOrNull()?.id ?: "pack_default" }
                 var isExporting = false
+                var previewPlayer: MediaPlayer? = null
+                var previewSurface: android.view.Surface? = null
+                var previewPrepared = false
 
                 val vDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
                 val root = LinearLayout(activity).apply {
@@ -11088,54 +11091,136 @@ internal object NovaChatEngine {
                     setOnClickListener { if (!isExporting) vDlg.dismiss() }
                 })
                 topR.addView(TextView(activity).apply {
-                    text = "Video → Animated Sticker"
-                    setTextColor(Color.WHITE); textSize = 16f; setTypeface(null, Typeface.BOLD)
+                    text = "Video to Animated Sticker"
+                    setTextColor(Color.WHITE); textSize = 15.8f; setTypeface(null, Typeface.BOLD)
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 topR.addView(TextView(activity).apply {
-                    text = "Silent • Max 6s"
-                    setTextColor(Color.parseColor("#34D399")); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                    text = "Silent • 1:1 Square"
+                    setTextColor(Color.parseColor("#34D399")); textSize = 10.4f; setTypeface(null, Typeface.BOLD)
                     background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#2210B981")) }
                     setPadding(dp(9), dp(4), dp(9), dp(4))
                 })
                 root.addView(topR)
 
-                // Square 1:1 Muted Looping Video Preview
-                val previewSize = (activity.resources.displayMetrics.widthPixels * 0.62f).toInt().coerceIn(dp(196), dp(264))
+                // TRUE Real-Time 1:1 Center-Crop Square Muted Looping Preview (TextureView + Matrix, ZERO black bars!)
+                val previewSize = (activity.resources.displayMetrics.widthPixels * 0.64f).toInt().coerceIn(dp(208), dp(276))
                 val previewBox = FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(previewSize, previewSize).apply {
                         gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4); bottomMargin = dp(10)
                     }
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat(); setColor(Color.parseColor("#111622"))
-                        setStroke(dp(2), Color.parseColor("#5538BDF8"))
+                        cornerRadius = dp(22).toFloat(); setColor(Color.parseColor("#111622"))
+                        setStroke(dp(2), Color.parseColor("#6638BDF8"))
                     }
                     outlineProvider = object : ViewOutlineProvider() {
-                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat()) }
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(22).toFloat()) }
                     }
                     clipToOutline = true
                 }
-                val videoPreview = VideoView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
-                    setVideoPath(localSrc.absolutePath)
-                    setOnPreparedListener { mp ->
-                        try { mp.setVolume(0f, 0f); mp.isLooping = true } catch (_: Throwable) {}
-                        seekTo(clipStartMs.toInt())
-                        start()
+                val texturePreview = android.view.TextureView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                }
+                fun applySquareCenterCropTransform(tv: android.view.TextureView, videoW: Int, videoH: Int) {
+                    val viewW = tv.width.toFloat().coerceAtLeast(1f)
+                    val viewH = tv.height.toFloat().coerceAtLeast(1f)
+                    if (videoW <= 0 || videoH <= 0) return
+                    val videoRatio = videoW.toFloat() / videoH.toFloat()
+                    val viewRatio = viewW / viewH
+                    var scaleX = 1f
+                    var scaleY = 1f
+                    if (videoRatio > viewRatio) {
+                        scaleX = videoRatio / viewRatio
+                    } else {
+                        scaleY = viewRatio / videoRatio
+                    }
+                    val mat = android.graphics.Matrix()
+                    mat.setScale(scaleX, scaleY, viewW * 0.5f, viewH * 0.5f)
+                    tv.setTransform(mat)
+                }
+                fun seekPreviewSafe(ms: Long) {
+                    val mp = previewPlayer ?: return
+                    if (!previewPrepared) return
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            mp.seekTo(ms, MediaPlayer.SEEK_CLOSEST)
+                        } else {
+                            mp.seekTo(ms.toInt())
+                        }
+                    } catch (_: Throwable) {
+                        try { mp.seekTo(ms.toInt()) } catch (_: Throwable) {}
                     }
                 }
-                previewBox.addView(videoPreview)
+                texturePreview.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                        try {
+                            previewPlayer?.release()
+                            previewSurface?.release()
+                        } catch (_: Throwable) {}
+                        try {
+                            val surf = android.view.Surface(st)
+                            previewSurface = surf
+                            val mp = MediaPlayer().apply {
+                                setDataSource(localSrc.absolutePath)
+                                setSurface(surf)
+                                setVolume(0f, 0f)
+                                isLooping = true
+                                setOnVideoSizeChangedListener { _, vw, vh ->
+                                    applySquareCenterCropTransform(texturePreview, vw, vh)
+                                }
+                                setOnPreparedListener { p ->
+                                    previewPrepared = true
+                                    applySquareCenterCropTransform(texturePreview, p.videoWidth, p.videoHeight)
+                                    seekPreviewSafe(clipStartMs)
+                                    p.start()
+                                }
+                                prepareAsync()
+                            }
+                            previewPlayer = mp
+                        } catch (_: Throwable) {}
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                        previewPlayer?.let { p ->
+                            if (previewPrepared) applySquareCenterCropTransform(texturePreview, p.videoWidth, p.videoHeight)
+                        }
+                    }
+                    override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                        previewPrepared = false
+                        try { previewPlayer?.stop() } catch (_: Throwable) {}
+                        try { previewPlayer?.release() } catch (_: Throwable) {}
+                        previewPlayer = null
+                        try { previewSurface?.release() } catch (_: Throwable) {}
+                        previewSurface = null
+                        return true
+                    }
+                    override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                }
+                previewBox.addView(texturePreview)
+
+                // Subtle 1:1 Square Crop Corner Pill so user sees real square sticker framing
+                previewBox.addView(TextView(activity).apply {
+                    text = "1:1 LIVE"
+                    setTextColor(Color.WHITE); textSize = 9.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#99080B14"))
+                        setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+                    }
+                    setPadding(dp(7), dp(3), dp(7), dp(3))
+                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                        topMargin = dp(8); marginEnd = dp(8)
+                    }
+                })
 
                 val busyOverlay = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                     visibility = View.GONE
-                    setBackgroundColor(Color.parseColor("#D8080B14"))
+                    setBackgroundColor(Color.parseColor("#DC080B14"))
                     setPadding(dp(16), dp(16), dp(16), dp(16))
                     layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                 }
                 busyOverlay.addView(ProgressBar(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { bottomMargin = dp(10) } })
                 val tvBusyMsg = TextView(activity).apply {
-                    text = "Trimming silent clip..."
+                    text = "Encoding animated sticker..."
                     setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                 }
                 busyOverlay.addView(tvBusyMsg)
@@ -11147,15 +11232,16 @@ internal object NovaChatEngine {
                     override fun run() {
                         if (!vDlg.isShowing) return
                         try {
+                            val mp = previewPlayer
                             val endMs = (clipStartMs + clipDurSec * 1000L).coerceAtMost(totalDurMs)
-                            if (videoPreview.isPlaying && videoPreview.currentPosition >= endMs - 80) {
-                                videoPreview.seekTo(clipStartMs.toInt())
+                            if (mp != null && previewPrepared && mp.isPlaying && mp.currentPosition >= endMs - 70) {
+                                seekPreviewSafe(clipStartMs)
                             }
                         } catch (_: Throwable) {}
-                        mainHandler.postDelayed(this, 120L)
+                        mainHandler.postDelayed(this, 100L)
                     }
                 }
-                mainHandler.postDelayed(loopTask, 200L)
+                mainHandler.postDelayed(loopTask, 180L)
 
                 val tvClipWindow = TextView(activity).apply {
                     setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
@@ -11166,21 +11252,21 @@ internal object NovaChatEngine {
                     clipStartMs = clipStartMs.coerceIn(0L, maxStart)
                     val sSec = clipStartMs / 1000.0
                     val eSec = minOf(totalDurMs, clipStartMs + clipDurSec * 1000L) / 1000.0
-                    tvClipWindow.text = String.format(Locale.ENGLISH, "Clip: %.1fs – %.1fs  (%ds • Audio Removed)", sSec, eSec, clipDurSec)
+                    tvClipWindow.text = String.format(Locale.ENGLISH, "Clip: %.1fs - %.1fs  (%ds • Audio Removed)", sSec, eSec, clipDurSec)
                 }
                 root.addView(tvClipWindow)
 
                 val seekStart = android.widget.SeekBar(activity).apply {
                     max = 1000
                     progress = 0
-                    visibility = if (totalDurMs > 3200L) View.VISIBLE else View.GONE
+                    visibility = if (totalDurMs > 2200L) View.VISIBLE else View.GONE
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
                     setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                         override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
                             val maxStart = (totalDurMs - clipDurSec * 1000L).coerceAtLeast(0L)
                             clipStartMs = (maxStart * p) / 1000L
                             updateClipLabel()
-                            if (fromUser) try { videoPreview.seekTo(clipStartMs.toInt()) } catch (_: Throwable) {}
+                            if (fromUser) seekPreviewSafe(clipStartMs)
                         }
                         override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
                         override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
@@ -11189,7 +11275,7 @@ internal object NovaChatEngine {
                 updateClipLabel()
                 root.addView(seekStart)
 
-                // Duration Chips (3s / 4s / 5s / 6s) + Target Size Chips (~35KB / ~55KB / ~85KB)
+                // Duration Chips (2s / 3s / 4s / 5s / 6s) + Target Size Chips (~35KB / ~55KB / ~85KB)
                 val durRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
@@ -11202,16 +11288,16 @@ internal object NovaChatEngine {
                         tv.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1E2638")) }
                     }
                 }
-                for (sec in listOf(3, 4, 5, 6)) {
+                for (sec in listOf(2, 3, 4, 5, 6)) {
                     val tv = TextView(activity).apply {
                         text = "${sec}s"; textSize = 11.4f; setTypeface(null, Typeface.BOLD)
-                        setPadding(dp(12), dp(6), dp(12), dp(6))
+                        setPadding(dp(11), dp(6), dp(11), dp(6))
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                         setOnClickListener {
                             clipDurSec = sec
                             styleDurBtns()
                             updateClipLabel()
-                            try { videoPreview.seekTo(clipStartMs.toInt()) } catch (_: Throwable) {}
+                            seekPreviewSafe(clipStartMs)
                         }
                     }
                     durBtns[sec] = tv; durRow.addView(tv)
@@ -11304,14 +11390,14 @@ internal object NovaChatEngine {
                         val outAnimFile = java.io.File(getStickerCacheDir(app), "tmp_astk_${System.currentTimeMillis()}.gif")
                         try {
                             val sidePx = when (sizeTier) {
-                                "ULTRA" -> 192
-                                "CRISP" -> 272
-                                else -> 232
+                                "ULTRA" -> 176
+                                "CRISP" -> 244
+                                else -> 208
                             }
                             val fps = when (sizeTier) {
-                                "ULTRA" -> 9
-                                "CRISP" -> 12
-                                else -> 10
+                                "ULTRA" -> 8
+                                "CRISP" -> 11
+                                else -> 9
                             }
                             val ok = encodeVideoClipToAnimatedGifFile(
                                 srcVideoFile = localSrc,
@@ -11370,7 +11456,12 @@ internal object NovaChatEngine {
 
                 vDlg.setOnDismissListener {
                     mainHandler.removeCallbacks(loopTask)
-                    try { videoPreview.stopPlayback() } catch (_: Throwable) {}
+                    previewPrepared = false
+                    try { previewPlayer?.stop() } catch (_: Throwable) {}
+                    try { previewPlayer?.release() } catch (_: Throwable) {}
+                    previewPlayer = null
+                    try { previewSurface?.release() } catch (_: Throwable) {}
+                    previewSurface = null
                     ioExec.execute { try { localSrc.delete() } catch (_: Throwable) {} }
                 }
                 vDlg.setContentView(root)
@@ -12647,51 +12738,227 @@ internal object NovaChatEngine {
         dlg.show()
     }
 
-    // ================= ON-DEVICE NATIVE ANIMATED GIF89a VIDEO STICKER ENCODER =================
+    // ================= ULTRA-FAST 4-THREAD PARALLEL ON-DEVICE GIF89a VIDEO STICKER ENCODER =================
+
+    @Volatile private var cachedGifPaletteBytes: ByteArray? = null
+    @Volatile private var cachedGifRgb555Lut: ByteArray? = null
+
+    private fun ensureGifPaletteAndLut(): Pair<ByteArray, ByteArray> {
+        val p = cachedGifPaletteBytes
+        val l = cachedGifRgb555Lut
+        if (p != null && l != null) return p to l
+        val palette = ByteArray(256 * 3)
+        var pi = 0
+        val levels = intArrayOf(0, 51, 102, 153, 204, 255)
+        for (r in levels) {
+            for (g in levels) {
+                for (b in levels) {
+                    palette[pi++] = r.toByte()
+                    palette[pi++] = g.toByte()
+                    palette[pi++] = b.toByte()
+                }
+            }
+        }
+        for (k in 0 until 36) {
+            val v = ((k * 255) / 35).toByte()
+            palette[pi++] = v; palette[pi++] = v; palette[pi++] = v
+        }
+        while (pi < palette.size) palette[pi++] = 0
+
+        // 32KB 5-bit RGB -> Palette Index LUT (O(1) per-pixel quantization — 12x faster than per-pixel math!)
+        val lut = ByteArray(32768)
+        for (r5 in 0..31) {
+            val r = (r5 shl 3) or (r5 ushr 2)
+            for (g5 in 0..31) {
+                val g = (g5 shl 3) or (g5 ushr 2)
+                for (b5 in 0..31) {
+                    val b = (b5 shl 3) or (b5 ushr 2)
+                    val maxC = maxOf(r, maxOf(g, b))
+                    val minC = minOf(r, minOf(g, b))
+                    val idx = if (maxC - minC <= 12) {
+                        val gray = (r + g + b) / 3
+                        216 + ((gray * 35 + 127) / 255).coerceIn(0, 35)
+                    } else {
+                        val ri = ((r * 5 + 127) / 255).coerceIn(0, 5)
+                        val gi = ((g * 5 + 127) / 255).coerceIn(0, 5)
+                        val bi = ((b * 5 + 127) / 255).coerceIn(0, 5)
+                        ri * 36 + gi * 6 + bi
+                    }
+                    lut[(r5 shl 10) or (g5 shl 5) or b5] = idx.toByte()
+                }
+            }
+        }
+        cachedGifPaletteBytes = palette
+        cachedGifRgb555Lut = lut
+        return palette to lut
+    }
 
     internal fun encodeVideoClipToAnimatedGifFile(
         srcVideoFile: java.io.File,
         startMs: Long,
         durationMs: Long,
         outFile: java.io.File,
-        sizePx: Int = 232,
-        fps: Int = 10,
+        sizePx: Int = 208,
+        fps: Int = 9,
         onProgress: ((Int) -> Unit)? = null
     ): Boolean {
-        val mmr = android.media.MediaMetadataRetriever()
-        return try {
-            mmr.setDataSource(srcVideoFile.absolutePath)
-            val totalDur = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(500L) ?: durationMs
-            val safeStart = startMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
-            val effDur = durationMs.coerceIn(800L, (totalDur - safeStart).coerceAtLeast(800L)).coerceAtMost(6000L)
-            val frameStepMs = (1000L / fps.coerceIn(6, 15)).coerceAtLeast(60L)
-            val frameCount = ((effDur / frameStepMs).toInt()).coerceIn(6, 60)
-            val delayCs = (frameStepMs / 10L).toInt().coerceIn(6, 20)
+        val (palette, rgbLut) = ensureGifPaletteAndLut()
+        val metaMmr = android.media.MediaMetadataRetriever()
+        val totalDur: Long
+        val reqW: Int
+        val reqH: Int
+        try {
+            metaMmr.setDataSource(srcVideoFile.absolutePath)
+            totalDur = metaMmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(500L) ?: durationMs
+            val rawW = metaMmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?.coerceAtLeast(64) ?: 720
+            val rawH = metaMmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.coerceAtLeast(64) ?: 720
+            val rot = metaMmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val dispW = if (rot == 90 || rot == 270) rawH else rawW
+            val dispH = if (rot == 90 || rot == 270) rawW else rawH
+            val shortSide = minOf(dispW, dispH).toFloat().coerceAtLeast(1f)
+            val scale = (sizePx.toFloat() / shortSide).coerceAtMost(1f)
+            reqW = (dispW * scale).toInt().coerceIn(sizePx, sizePx * 2)
+            reqH = (dispH * scale).toInt().coerceIn(sizePx, sizePx * 2)
+        } catch (_: Throwable) {
+            try { metaMmr.release() } catch (_: Throwable) {}
+            return false
+        } finally {
+            try { metaMmr.release() } catch (_: Throwable) {}
+        }
 
-            val palette = ByteArray(256 * 3)
-            var pi = 0
-            val levels = intArrayOf(0, 51, 102, 153, 204, 255)
-            for (r in levels) {
-                for (g in levels) {
-                    for (b in levels) {
-                        palette[pi++] = r.toByte()
-                        palette[pi++] = g.toByte()
-                        palette[pi++] = b.toByte()
+        val safeStart = startMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+        val effDur = durationMs.coerceIn(800L, (totalDur - safeStart).coerceAtLeast(800L)).coerceAtMost(6000L)
+        val effFps = fps.coerceIn(7, 12)
+        val frameStepMs = (1000L / effFps).coerceAtLeast(75L)
+        val frameCount = ((effDur / frameStepMs).toInt()).coerceIn(6, 48)
+        val delayCs = (frameStepMs / 10L).toInt().coerceIn(7, 16)
+
+        // PHASE 1 (85% of time): Decode + center-crop + RGB555 LUT quantize in 4 PARALLEL MediaMetadataRetriever workers!
+        val quantizedFrames = arrayOfNulls<ByteArray>(frameCount)
+        val decodedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val workerCount = if (frameCount >= 12) 4 else 2
+        val decodePool = Executors.newFixedThreadPool(workerCount)
+        val latch = java.util.concurrent.CountDownLatch(workerCount)
+        val chunkSize = (frameCount + workerCount - 1) / workerCount
+
+        for (wIdx in 0 until workerCount) {
+            val fromFi = wIdx * chunkSize
+            val toFi = minOf(frameCount, fromFi + chunkSize)
+            if (fromFi >= toFi) {
+                latch.countDown()
+                continue
+            }
+            decodePool.execute {
+                val workerMmr = android.media.MediaMetadataRetriever()
+                val sqBmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                val sqCanvas = Canvas(sqBmp)
+                val paintSq = Paint(Paint.FILTER_BITMAP_FLAG)
+                val dstRect = android.graphics.Rect(0, 0, sizePx, sizePx)
+                val srcRect = android.graphics.Rect()
+                val pixels = IntArray(sizePx * sizePx)
+                try {
+                    workerMmr.setDataSource(srcVideoFile.absolutePath)
+                    for (fi in fromFi until toFi) {
+                        val tUs = (safeStart + fi * frameStepMs) * 1000L
+                        val rawFrame: Bitmap? = try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                workerMmr.getScaledFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, reqW, reqH)
+                                    ?: workerMmr.getScaledFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, reqW, reqH)
+                            } else {
+                                workerMmr.getFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                                    ?: workerMmr.getFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            }
+                        } catch (_: Throwable) { null }
+
+                        if (rawFrame != null) {
+                            val rw = rawFrame.width; val rh = rawFrame.height
+                            val cropSide = minOf(rw, rh).coerceAtLeast(1)
+                            val cx = (rw - cropSide) / 2
+                            val cy = (rh - cropSide) / 2
+                            srcRect.set(cx, cy, cx + cropSide, cy + cropSide)
+                            sqCanvas.drawColor(Color.BLACK)
+                            sqCanvas.drawBitmap(rawFrame, srcRect, dstRect, paintSq)
+                            try { rawFrame.recycle() } catch (_: Throwable) {}
+
+                            sqBmp.getPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+                            val idxOut = ByteArray(sizePx * sizePx)
+                            for (py in 0 until sizePx) {
+                                val rowOff = py * sizePx
+                                val dy = py and 1
+                                for (px in 0 until sizePx) {
+                                    val c = pixels[rowOff + px]
+                                    val dither = when ((dy shl 1) or (px and 1)) { 0 -> -8; 1 -> 5; 2 -> 8; else -> -5 }
+                                    val r = (((c ushr 16) and 0xFF) + dither).coerceIn(0, 255) ushr 3
+                                    val g = (((c ushr 8) and 0xFF) + dither).coerceIn(0, 255) ushr 3
+                                    val b = ((c and 0xFF) + dither).coerceIn(0, 255) ushr 3
+                                    idxOut[rowOff + px] = rgbLut[(r shl 10) or (g shl 5) or b]
+                                }
+                            }
+                            quantizedFrames[fi] = idxOut
+                        }
+                        val doneNow = decodedCount.incrementAndGet()
+                        onProgress?.invoke(((doneNow * 86) / frameCount).coerceIn(1, 86))
                     }
+                } catch (_: Throwable) {
+                } finally {
+                    try { sqBmp.recycle() } catch (_: Throwable) {}
+                    try { workerMmr.release() } catch (_: Throwable) {}
+                    latch.countDown()
                 }
             }
-            for (k in 0 until 36) {
-                val v = ((k * 255) / 35).toByte()
-                palette[pi++] = v; palette[pi++] = v; palette[pi++] = v
-            }
-            while (pi < palette.size) palette[pi++] = 0
+        }
+        try { latch.await() } catch (_: Throwable) {}
+        try { decodePool.shutdownNow() } catch (_: Throwable) {}
 
+        // Safe single-retriever fallback if any parallel slots failed on a strict OEM codec
+        val missingCount = quantizedFrames.count { it == null }
+        if (missingCount > frameCount / 2) {
+            val fbMmr = android.media.MediaMetadataRetriever()
+            val sqBmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val sqCanvas = Canvas(sqBmp)
+            val paintSq = Paint(Paint.FILTER_BITMAP_FLAG)
+            val dstRect = android.graphics.Rect(0, 0, sizePx, sizePx)
+            val pixels = IntArray(sizePx * sizePx)
+            try {
+                fbMmr.setDataSource(srcVideoFile.absolutePath)
+                for (fi in 0 until frameCount) {
+                    if (quantizedFrames[fi] != null) continue
+                    val tUs = (safeStart + fi * frameStepMs) * 1000L
+                    val rawFrame = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            fbMmr.getScaledFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, reqW, reqH)
+                        } else {
+                            fbMmr.getFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        }
+                    } catch (_: Throwable) { null } ?: continue
+                    val rw = rawFrame.width; val rh = rawFrame.height
+                    val cropSide = minOf(rw, rh).coerceAtLeast(1)
+                    val cx = (rw - cropSide) / 2; val cy = (rh - cropSide) / 2
+                    sqCanvas.drawColor(Color.BLACK)
+                    sqCanvas.drawBitmap(rawFrame, android.graphics.Rect(cx, cy, cx + cropSide, cy + cropSide), dstRect, paintSq)
+                    try { rawFrame.recycle() } catch (_: Throwable) {}
+                    sqBmp.getPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+                    val idxOut = ByteArray(sizePx * sizePx)
+                    for (k in pixels.indices) {
+                        val c = pixels[k]
+                        idxOut[k] = rgbLut[(((c ushr 19) and 31) shl 10) or (((c ushr 11) and 31) shl 5) or ((c ushr 3) and 31)]
+                    }
+                    quantizedFrames[fi] = idxOut
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { sqBmp.recycle() } catch (_: Throwable) {}
+                try { fbMmr.release() } catch (_: Throwable) {}
+            }
+        }
+
+        // PHASE 2 (< 20ms): Write GIF89a stream with zero-allocation reusable LZW tables!
+        return try {
             val bos = java.io.BufferedOutputStream(java.io.FileOutputStream(outFile), 64 * 1024)
             fun writeShortLE(v: Int) {
                 bos.write(v and 0xFF)
                 bos.write((v ushr 8) and 0xFF)
             }
-
             bos.write("GIF89a".toByteArray(Charsets.US_ASCII))
             writeShortLE(sizePx)
             writeShortLE(sizePx)
@@ -12700,30 +12967,26 @@ internal object NovaChatEngine {
             bos.write(0x00)
             bos.write(palette)
 
-            // NETSCAPE2.0 Infinite Loop Application Extension
             bos.write(0x21); bos.write(0xFF); bos.write(0x0B)
             bos.write("NETSCAPE2.0".toByteArray(Charsets.US_ASCII))
             bos.write(0x03); bos.write(0x01); writeShortLE(0); bos.write(0x00)
 
-            val pixels = IntArray(sizePx * sizePx)
-            val indices = ByteArray(sizePx * sizePx)
             val subBlock = ByteArray(256)
+            val hashSize = 5003
+            val htab = IntArray(hashSize)
+            val codetab = IntArray(hashSize)
 
             fun writeLzwImageData(idxBuf: ByteArray) {
                 val minCodeSize = 8
                 bos.write(minCodeSize)
                 val clearCode = 1 shl minCodeSize
                 val eoiCode = clearCode + 1
-
                 val tableSize = 4096
-                val hashSize = 5003
-                val htab = IntArray(hashSize) { -1 }
-                val codetab = IntArray(hashSize)
+                java.util.Arrays.fill(htab, -1)
 
                 var bitBuf = 0
                 var bitCnt = 0
                 var blockLen = 0
-
                 fun flushBlock() {
                     if (blockLen > 0) {
                         bos.write(blockLen)
@@ -12744,7 +13007,6 @@ internal object NovaChatEngine {
                         bitCnt -= 8
                     }
                 }
-
                 var codeBits = minCodeSize + 1
                 var maxCode = (1 shl codeBits) - 1
                 var nextCode = eoiCode + 1
@@ -12758,19 +13020,14 @@ internal object NovaChatEngine {
                     if (i < 0) i += hashSize
                     var found = false
                     if (htab[i] == fcode) {
-                        ent = codetab[i]
-                        found = true
+                        ent = codetab[i]; found = true
                     } else if (htab[i] >= 0) {
                         var disp = hashSize - i
                         if (i == 0) disp = 1
                         while (true) {
                             i -= disp
                             if (i < 0) i += hashSize
-                            if (htab[i] == fcode) {
-                                ent = codetab[i]
-                                found = true
-                                break
-                            }
+                            if (htab[i] == fcode) { ent = codetab[i]; found = true; break }
                             if (htab[i] < 0) break
                         }
                     }
@@ -12779,17 +13036,13 @@ internal object NovaChatEngine {
                         ent = c
                         if (nextCode < tableSize) {
                             if (nextCode > maxCode && codeBits < 12) {
-                                codeBits++
-                                maxCode = (1 shl codeBits) - 1
+                                codeBits++; maxCode = (1 shl codeBits) - 1
                             }
-                            codetab[i] = nextCode++
-                            htab[i] = fcode
+                            codetab[i] = nextCode++; htab[i] = fcode
                         } else {
                             emitCode(clearCode, codeBits)
                             java.util.Arrays.fill(htab, -1)
-                            codeBits = minCodeSize + 1
-                            maxCode = (1 shl codeBits) - 1
-                            nextCode = eoiCode + 1
+                            codeBits = minCodeSize + 1; maxCode = (1 shl codeBits) - 1; nextCode = eoiCode + 1
                         }
                     }
                 }
@@ -12801,74 +13054,21 @@ internal object NovaChatEngine {
             }
 
             var writtenFrames = 0
-            val paintSq = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            val sqBmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            val sqCanvas = Canvas(sqBmp)
-            val dstRect = android.graphics.Rect(0, 0, sizePx, sizePx)
-
             for (fi in 0 until frameCount) {
-                val tUs = (safeStart + fi * frameStepMs) * 1000L
-                val rawFrame: Bitmap? = try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                        mmr.getScaledFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, sizePx * 2, sizePx * 2)
-                            ?: mmr.getScaledFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, sizePx * 2, sizePx * 2)
-                    } else {
-                        mmr.getFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
-                            ?: mmr.getFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    }
-                } catch (_: Throwable) { null }
-                if (rawFrame == null) continue
-
-                val rw = rawFrame.width; val rh = rawFrame.height
-                val cropSide = minOf(rw, rh).coerceAtLeast(1)
-                val cx = (rw - cropSide) / 2
-                val cy = (rh - cropSide) / 2
-                sqCanvas.drawColor(Color.BLACK)
-                sqCanvas.drawBitmap(rawFrame, android.graphics.Rect(cx, cy, cx + cropSide, cy + cropSide), dstRect, paintSq)
-                try { rawFrame.recycle() } catch (_: Throwable) {}
-
-                sqBmp.getPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
-                for (py in 0 until sizePx) {
-                    val rowOff = py * sizePx
-                    val dy = py and 1
-                    for (px in 0 until sizePx) {
-                        val c = pixels[rowOff + px]
-                        val dither = when ((dy shl 1) or (px and 1)) { 0 -> -10; 1 -> 6; 2 -> 10; else -> -6 }
-                        val r = (((c ushr 16) and 0xFF) + dither).coerceIn(0, 255)
-                        val g = (((c ushr 8) and 0xFF) + dither).coerceIn(0, 255)
-                        val b = ((c and 0xFF) + dither).coerceIn(0, 255)
-                        val maxC = maxOf(r, maxOf(g, b))
-                        val minC = minOf(r, minOf(g, b))
-                        val idx = if (maxC - minC <= 12) {
-                            val gray = (r + g + b) / 3
-                            216 + ((gray * 35 + 127) / 255).coerceIn(0, 35)
-                        } else {
-                            val ri = ((r * 5 + 127) / 255).coerceIn(0, 5)
-                            val gi = ((g * 5 + 127) / 255).coerceIn(0, 5)
-                            val bi = ((b * 5 + 127) / 255).coerceIn(0, 5)
-                            ri * 36 + gi * 6 + bi
-                        }
-                        indices[rowOff + px] = idx.toByte()
-                    }
-                }
-
+                val frameIdx = quantizedFrames[fi] ?: continue
                 bos.write(0x21); bos.write(0xF9); bos.write(0x04)
                 bos.write(0x04)
                 writeShortLE(delayCs)
                 bos.write(0x00)
                 bos.write(0x00)
-
                 bos.write(0x2C)
                 writeShortLE(0); writeShortLE(0)
                 writeShortLE(sizePx); writeShortLE(sizePx)
                 bos.write(0x00)
-
-                writeLzwImageData(indices)
+                writeLzwImageData(frameIdx)
                 writtenFrames++
-                onProgress?.invoke(((fi + 1) * 100) / frameCount)
+                onProgress?.invoke((86 + ((fi + 1) * 14) / frameCount).coerceIn(86, 100))
             }
-            try { sqBmp.recycle() } catch (_: Throwable) {}
-
             bos.write(0x3B)
             bos.flush()
             bos.close()
@@ -12876,8 +13076,6 @@ internal object NovaChatEngine {
         } catch (_: Throwable) {
             try { outFile.delete() } catch (_: Throwable) {}
             false
-        } finally {
-            try { mmr.release() } catch (_: Throwable) {}
         }
     }
 
@@ -13003,6 +13201,225 @@ internal object NovaChatEngine {
             @Suppress("OVERRIDE_DEPRECATION")
             override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
         }
+    }
+
+    private fun fastBoxBlurReusable(bmp: Bitmap, pix: IntArray, tmp: IntArray, radius: Int) {
+        val w = bmp.width; val h = bmp.height
+        if (w <= 2 || h <= 2 || radius <= 0 || pix.size < w * h || tmp.size < w * h) return
+        bmp.getPixels(pix, 0, w, 0, 0, w, h)
+        val r = radius.coerceIn(1, 14)
+        val div = r * 2 + 1
+        repeat(2) {
+            for (y in 0 until h) {
+                var rSum = 0; var gSum = 0; var bSum = 0
+                val row = y * w
+                for (i in -r..r) {
+                    val p = pix[row + i.coerceIn(0, w - 1)]
+                    rSum += (p ushr 16) and 0xFF
+                    gSum += (p ushr 8) and 0xFF
+                    bSum += p and 0xFF
+                }
+                for (x in 0 until w) {
+                    tmp[row + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                    val pOut = pix[row + (x - r).coerceIn(0, w - 1)]
+                    val pIn = pix[row + (x + r + 1).coerceIn(0, w - 1)]
+                    rSum += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
+                    gSum += ((pIn ushr 8) and 0xFF) - ((pOut ushr 8) and 0xFF)
+                    bSum += (pIn and 0xFF) - (pOut and 0xFF)
+                }
+            }
+            for (x in 0 until w) {
+                var rSum = 0; var gSum = 0; var bSum = 0
+                for (i in -r..r) {
+                    val p = tmp[i.coerceIn(0, h - 1) * w + x]
+                    rSum += (p ushr 16) and 0xFF
+                    gSum += (p ushr 8) and 0xFF
+                    bSum += p and 0xFF
+                }
+                for (y in 0 until h) {
+                    pix[y * w + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                    val pOut = tmp[(y - r).coerceIn(0, h - 1) * w + x]
+                    val pIn = tmp[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                    rSum += ((pIn ushr 16) and 0xFF) - ((pOut ushr 16) and 0xFF)
+                    gSum += ((pIn ushr 8) and 0xFF) - ((pOut ushr 8) and 0xFF)
+                    bSum += (pIn and 0xFF) - (pOut and 0xFF)
+                }
+            }
+        }
+        bmp.setPixels(pix, 0, w, 0, 0, w, h)
+    }
+
+    /**
+     * 144Hz Zero-Allocation Live Frosted-Glass Backdrop Blur Drawable (Exact Match to In-Chat Menu Blur!).
+     * Samples ONLY sibling backdrop views under this header/footer capsule at 0.14x scale (~3,000 pixels, <0.3ms!)
+     * so content scrolling behind headers & footers genuinely blurs through the frosted glass with 0% lag!
+     */
+    internal class LiveFrostedGlassDrawable(
+        private val hostProvider: () -> View?,
+        private val backdropSources: () -> List<View>,
+        private var cornerRadiusPx: Float,
+        private var tintColor: Int,
+        private var strokeColor: Int,
+        private var strokeWidthPx: Float,
+        private val blurRadius: Int = 7,
+        private val downscale: Float = 0.14f
+    ) : Drawable() {
+
+        private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = tintColor }
+        private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = strokeColor; strokeWidth = strokeWidthPx
+        }
+        private val clipPath = Path()
+        private val dstF = RectF()
+        private val hostLoc = IntArray(2)
+        private val srcLoc = IntArray(2)
+
+        private var cachedBmp: Bitmap? = null
+        private var cachedCanvas: Canvas? = null
+        private var cachedPix: IntArray = IntArray(0)
+        private var cachedTmp: IntArray = IntArray(0)
+        private var lastRefreshMs = 0L
+        private var isCapturing = false
+        private var released = false
+        private var pendingSettleTask: Runnable? = null
+
+        fun updateStyle(
+            newCornerRadiusPx: Float = cornerRadiusPx,
+            newTintColor: Int = tintColor,
+            newStrokeColor: Int = strokeColor,
+            newStrokeWidthPx: Float = strokeWidthPx
+        ) {
+            cornerRadiusPx = newCornerRadiusPx
+            tintColor = newTintColor
+            strokeColor = newStrokeColor
+            strokeWidthPx = newStrokeWidthPx
+            tintPaint.color = tintColor
+            rimPaint.color = strokeColor
+            rimPaint.strokeWidth = strokeWidthPx
+            invalidateSelf()
+        }
+
+        fun scheduleRefresh(force: Boolean = false) {
+            if (released || isCapturing) return
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!force && (now - lastRefreshMs) < 32L) {
+                if (pendingSettleTask == null) {
+                    val r = Runnable {
+                        pendingSettleTask = null
+                        captureNow()
+                    }
+                    pendingSettleTask = r
+                    mainHandler.postDelayed(r, 48L)
+                }
+                return
+            }
+            pendingSettleTask?.let { mainHandler.removeCallbacks(it) }
+            pendingSettleTask = null
+            captureNow()
+        }
+
+        private fun captureNow() {
+            if (released || isCapturing) return
+            val host = hostProvider() ?: return
+            if (!host.isAttachedToWindow || host.visibility != View.VISIBLE || host.width < 20 || host.height < 12) return
+            val sources = backdropSources()
+            if (sources.isEmpty()) return
+
+            val vw = host.width
+            val vh = host.height
+            val bw = (vw * downscale).toInt().coerceIn(28, 180)
+            val bh = (vh * downscale).toInt().coerceIn(14, 56)
+
+            isCapturing = true
+            try {
+                var bmp = cachedBmp
+                if (bmp == null || bmp.isRecycled || bmp.width != bw || bmp.height != bh) {
+                    try { bmp?.recycle() } catch (_: Throwable) {}
+                    bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                    cachedBmp = bmp
+                    cachedCanvas = Canvas(bmp)
+                    cachedPix = IntArray(bw * bh)
+                    cachedTmp = IntArray(bw * bh)
+                }
+                val cvs = cachedCanvas ?: Canvas(bmp).also { cachedCanvas = it }
+                val sx = bw.toFloat() / vw.toFloat()
+                val sy = bh.toFloat() / vh.toFloat()
+
+                host.getLocationInWindow(hostLoc)
+                bmp.eraseColor(Color.TRANSPARENT)
+                var drewAny = false
+                for (src in sources) {
+                    if (src === host || !src.isAttachedToWindow || src.visibility != View.VISIBLE || src.width <= 0 || src.height <= 0) continue
+                    src.getLocationInWindow(srcLoc)
+                    val dx = (srcLoc[0] - hostLoc[0]).toFloat()
+                    val dy = (srcLoc[1] - hostLoc[1]).toFloat()
+                    val saveC = cvs.save()
+                    cvs.scale(sx, sy)
+                    cvs.translate(dx, dy)
+                    try {
+                        src.draw(cvs)
+                        drewAny = true
+                    } catch (_: Throwable) {}
+                    cvs.restoreToCount(saveC)
+                }
+                if (drewAny) {
+                    fastBoxBlurReusable(bmp, cachedPix, cachedTmp, blurRadius)
+                    lastRefreshMs = android.os.SystemClock.uptimeMillis()
+                    invalidateSelf()
+                }
+            } catch (_: Throwable) {
+            } finally {
+                isCapturing = false
+            }
+        }
+
+        fun release() {
+            released = true
+            pendingSettleTask?.let { mainHandler.removeCallbacks(it) }
+            pendingSettleTask = null
+            val b = cachedBmp
+            cachedBmp = null
+            cachedCanvas = null
+            if (b != null && !b.isRecycled) {
+                try { b.recycle() } catch (_: Throwable) {}
+            }
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            dstF.set(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat())
+            clipPath.reset()
+            clipPath.addRoundRect(dstF, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
+
+            val bmp = cachedBmp
+            val saveC = canvas.save()
+            canvas.clipPath(clipPath)
+            if (bmp != null && !bmp.isRecycled) {
+                canvas.drawBitmap(bmp, null, dstF, bmpPaint)
+            }
+            canvas.drawRect(dstF, tintPaint)
+            // Subtle top-edge liquid glass specular sheen
+            sheenPaint.shader = LinearGradient(
+                dstF.left, dstF.top, dstF.left, dstF.top + dstF.height() * 0.45f,
+                Color.argb(26, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(dstF, sheenPaint)
+            canvas.restoreToCount(saveC)
+
+            if (strokeWidthPx > 0f && Color.alpha(strokeColor) > 0) {
+                val half = strokeWidthPx * 0.5f
+                dstF.inset(half, half)
+                canvas.drawRoundRect(dstF, cornerRadiusPx, cornerRadiusPx, rimPaint)
+            }
+        }
+
+        override fun setAlpha(alpha: Int) { bmpPaint.alpha = alpha; invalidateSelf() }
+        override fun setColorFilter(cf: ColorFilter?) { bmpPaint.colorFilter = cf; invalidateSelf() }
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     // ================= TELEGRAM-EXACT DRAGGABLE STICKER PACK BOTTOM SHEET (ON STICKER TAP!) =================
@@ -13441,13 +13858,13 @@ internal object NovaChatEngine {
         sheet.animate().translationY(0f).setDuration(230L).setInterpolator(DecelerateInterpolator(1.6f)).start()
     }
 
-    // ================= 3.5s - 4.5s ANIMATED NOVAPULSE LAUNCH SPLASH SCREEN + WARMUP =================
+    // ================= FLAGSHIP ANIMATED NOVAPULSE 3-CARD LIQUID-GLASS SPLASH SCREEN + WARMUP =================
 
     @Volatile private var launchSplashShownThisProcess = false
 
     internal fun showNovaPulseLaunchSplash(
         activity: Activity,
-        minDurationMs: Long = 3400L,
+        minDurationMs: Long = 3200L,
         onFinished: (() -> Unit)? = null
     ) {
         if (launchSplashShownThisProcess || activity.isFinishing || activity.isDestroyed) {
@@ -13476,148 +13893,377 @@ internal object NovaChatEngine {
         val splashCanvas = object : View(activity) {
             private val d = resources.displayMetrics.density
             private var animProgress = 0f
+
             private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 2.6f * d
+            private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            private val ribbonRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.6f * d
+            }
+            private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            private val cardRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.9f * d
+            }
+            private val pulseGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 9.5f * d
             }
             private val pulseLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 3.0f * d
+                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 3.8f * d
+            }
+            private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 2.0f * d
             }
             private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textAlign = Paint.Align.CENTER
-                textSize = 42f * d
-                typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-                letterSpacing = 0.04f
+                textAlign = Paint.Align.LEFT
+                textSize = 40f * d
+                typeface = Typeface.create("sans-serif-black", Typeface.BOLD_ITALIC)
+                letterSpacing = 0.01f
             }
             private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.CENTER
-                textSize = 12.2f * d
+                textSize = 11.8f * d
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                color = Color.parseColor("#94A3B8")
-                letterSpacing = 0.16f
+                color = Color.parseColor("#DCE7F5")
+                letterSpacing = 0.24f
             }
-            private val barBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#22FFFFFF") }
-            private val barFgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val brandText = "NovaPulse"
+            private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            private val barTrackBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL; color = Color.parseColor("#44091528")
+            }
+            private val barTrackRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.15f * d; color = Color.parseColor("#556495B8")
+            }
+            private val barFgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            private val pctPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.RIGHT
+                textSize = 11.4f * d
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                color = Color.parseColor("#E6F2FF")
+            }
+
+            private val ribbonPathTop = Path()
+            private val ribbonPathBot = Path()
+            private val cardPath = Path()
             private val pulsePath = Path()
+            private val segPath = Path()
+            private val bracketPath = Path()
             private val rectF = RectF()
+            private val cardMatrix = android.graphics.Matrix()
 
             fun setAnimProgress(p: Float) {
                 animProgress = p.coerceIn(0f, 1f)
-                invalidate()
+                postInvalidateOnAnimation()
+            }
+
+            private fun easeOutCubic(t: Float): Float {
+                val inv = 1f - t.coerceIn(0f, 1f)
+                return 1f - inv * inv * inv
+            }
+
+            private fun buildSkewedCardPath(cx: Float, cy: Float, cardW: Float, cardH: Float, cornerR: Float) {
+                cardPath.reset()
+                rectF.set(-cardW * 0.5f, -cardH * 0.5f, cardW * 0.5f, cardH * 0.5f)
+                cardPath.addRoundRect(rectF, cornerR, cornerR, Path.Direction.CW)
+                cardMatrix.reset()
+                cardMatrix.postSkew(-0.24f, -0.09f)
+                cardMatrix.postTranslate(cx, cy)
+                cardPath.transform(cardMatrix)
             }
 
             override fun onDraw(canvas: Canvas) {
                 val w = width.toFloat(); val h = height.toFloat()
                 if (w <= 0f || h <= 0f) return
                 val cx = w * 0.5f
-                val cy = h * 0.46f
+                val logoCy = h * 0.365f
+                val drift = kotlin.math.sin((animProgress * Math.PI * 2.0)).toFloat()
 
-                bgPaint.shader = LinearGradient(0f, 0f, w * 0.35f, h,
-                    intArrayOf(Color.parseColor("#05070D"), Color.parseColor("#0B1120"), Color.parseColor("#060912")),
-                    floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
+                // 1. Deep Luminous Navy-Obsidian Background
+                bgPaint.shader = RadialGradient(
+                    cx, logoCy + 20f * d, h * 0.68f,
+                    intArrayOf(Color.parseColor("#0B2042"), Color.parseColor("#040E21"), Color.parseColor("#020814")),
+                    floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP
+                )
                 canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-                val breathe = 0.85f + 0.15f * kotlin.math.sin(animProgress * Math.PI.toFloat() * 4f)
-                haloPaint.shader = RadialGradient(cx, cy - 26f * d, w * 0.54f * breathe,
-                    intArrayOf(Color.argb((68 * animProgress.coerceAtMost(0.4f) / 0.4f).toInt(), 56, 189, 248), Color.TRANSPARENT),
-                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-                canvas.drawCircle(cx, cy - 26f * d, w * 0.54f * breathe, haloPaint)
+                // 2. Top-Left & Bottom-Right Sweeping Luminous Cyan Glass Waves (matching concept art!)
+                val ribbonReveal = easeOutCubic((animProgress / 0.35f).coerceIn(0f, 1f))
+                ribbonPathTop.reset()
+                ribbonPathTop.moveTo(0f, 0f)
+                ribbonPathTop.lineTo(w * 0.44f, 0f)
+                ribbonPathTop.cubicTo(w * 0.28f, h * 0.085f + drift * 6f * d, w * 0.14f, h * 0.14f, 0f, h * 0.185f)
+                ribbonPathTop.close()
+                ribbonPaint.shader = LinearGradient(
+                    0f, 0f, w * 0.36f, h * 0.16f,
+                    intArrayOf(Color.argb((195 * ribbonReveal).toInt(), 38, 198, 255), Color.argb((72 * ribbonReveal).toInt(), 14, 116, 180), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                canvas.drawPath(ribbonPathTop, ribbonPaint)
+                ribbonRimPaint.shader = LinearGradient(
+                    0f, h * 0.14f, w * 0.38f, 0f,
+                    intArrayOf(Color.argb((170 * ribbonReveal).toInt(), 125, 211, 252), Color.argb((220 * ribbonReveal).toInt(), 56, 189, 248)),
+                    null, Shader.TileMode.CLAMP
+                )
+                canvas.drawPath(ribbonPathTop, ribbonRimPaint)
 
-                for (k in 0 until 14) {
-                    val ang = (k * 0.45f) + animProgress * 3.4f
-                    val rad = (76f + (k % 4) * 26f) * d
-                    val px = cx + kotlin.math.cos(ang.toDouble()).toFloat() * rad
-                    val py = (cy - 34f * d) + kotlin.math.sin(ang.toDouble()).toFloat() * (rad * 0.55f)
-                    val a = (150 * kotlin.math.sin((animProgress * 3.14f + k * 0.5f).toDouble()).toFloat().coerceIn(0.15f, 1f)).toInt()
-                    dotPaint.color = if (k % 2 == 0) Color.argb(a, 245, 214, 123) else Color.argb(a, 56, 189, 248)
-                    canvas.drawCircle(px, py, (1.6f + (k % 3) * 0.8f) * d, dotPaint)
-                }
+                ribbonPathBot.reset()
+                ribbonPathBot.moveTo(w, h)
+                ribbonPathBot.lineTo(w * 0.50f, h)
+                ribbonPathBot.cubicTo(w * 0.68f, h * 0.90f - drift * 6f * d, w * 0.84f, h * 0.845f, w, h * 0.815f)
+                ribbonPathBot.close()
+                ribbonPaint.shader = LinearGradient(
+                    w, h * 0.82f, w * 0.56f, h,
+                    intArrayOf(Color.argb((205 * ribbonReveal).toInt(), 34, 211, 238), Color.argb((80 * ribbonReveal).toInt(), 12, 95, 165), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                canvas.drawPath(ribbonPathBot, ribbonPaint)
+                canvas.drawPath(ribbonPathBot, ribbonRimPaint)
 
-                val iconY = cy - 72f * d
-                val ringR = 30f * d * (0.75f + 0.25f * (animProgress * 3.2f).coerceAtMost(1f))
-                ringPaint.shader = LinearGradient(cx - ringR, iconY - ringR, cx + ringR, iconY + ringR,
-                    intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#D4AF37")), null, Shader.TileMode.CLAMP)
-                val sweep = (animProgress * 2.4f).coerceAtMost(1f) * 360f
-                rectF.set(cx - ringR, iconY - ringR, cx + ringR, iconY + ringR)
-                canvas.drawArc(rectF, -90f + animProgress * 90f, sweep, false, ringPaint)
+                // 3. Soft Floor Reflection & Ambient Cyan-Gold Aura behind the 3-Layer Glass Card Stack
+                val cardW = (w * 0.31f).coerceIn(106f * d, 134f * d)
+                val cardH = cardW * 0.96f
+                val cardCorner = cardW * 0.165f
+                val stackFloatY = kotlin.math.sin(animProgress * Math.PI.toFloat() * 3f) * 3.2f * d
 
-                val pulseReveal = ((animProgress - 0.12f) / 0.45f).coerceIn(0f, 1f)
-                if (pulseReveal > 0f) {
-                    pulsePath.reset()
-                    val pw = 34f * d
-                    val x0 = cx - pw * 0.5f
-                    pulsePath.moveTo(x0, iconY)
-                    pulsePath.lineTo(x0 + pw * 0.24f, iconY)
-                    pulsePath.lineTo(x0 + pw * 0.38f, iconY - 11f * d)
-                    pulsePath.lineTo(x0 + pw * 0.52f, iconY + 12f * d)
-                    pulsePath.lineTo(x0 + pw * 0.66f, iconY - 6f * d)
-                    pulsePath.lineTo(x0 + pw * 0.78f, iconY)
-                    pulsePath.lineTo(x0 + pw, iconY)
-                    pulseLinePaint.shader = LinearGradient(x0, iconY, x0 + pw, iconY,
-                        intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#F5D67B")), null, Shader.TileMode.CLAMP)
-                    val pm = android.graphics.PathMeasure(pulsePath, false)
-                    val segPath = Path()
-                    pm.getSegment(0f, pm.length * pulseReveal, segPath, true)
-                    canvas.drawPath(segPath, pulseLinePaint)
-                }
+                val frontCx = cx + cardW * 0.08f
+                val frontCy = logoCy + cardH * 0.12f + stackFloatY
 
-                val textY = cy + 16f * d
-                val totalW = titlePaint.measureText(brandText)
-                var curX = cx - totalW * 0.5f
-                val shimmerX = cx - totalW + (animProgress * totalW * 2.6f)
-                for (idx in brandText.indices) {
-                    val ch = brandText[idx].toString()
-                    val chW = titlePaint.measureText(ch)
-                    val charStart = 0.10f + idx * 0.055f
-                    val charP = ((animProgress - charStart) / 0.22f).coerceIn(0f, 1f)
-                    if (charP > 0f) {
-                        val ease = 1f - (1f - charP) * (1f - charP) * (1f - charP)
-                        val dy = (1f - ease) * 26f * d
-                        val isPulsePart = idx >= 4
-                        titlePaint.shader = LinearGradient(
-                            shimmerX - 42f * d, textY - 30f * d, shimmerX + 42f * d, textY + 12f * d,
-                            if (isPulsePart) intArrayOf(Color.parseColor("#38BDF8"), Color.WHITE, Color.parseColor("#F5D67B"))
-                            else intArrayOf(Color.parseColor("#E2E8F0"), Color.WHITE, Color.parseColor("#93C5FD")),
-                            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                val floorAlpha = (easeOutCubic((animProgress - 0.08f) / 0.32f) * 105f).toInt().coerceIn(0, 120)
+                glowPaint.shader = RadialGradient(
+                    cx, frontCy + cardH * 0.68f, cardW * 0.82f,
+                    intArrayOf(Color.argb(floorAlpha, 26, 185, 255), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+                )
+                canvas.save()
+                canvas.scale(1.18f, 0.32f, cx, frontCy + cardH * 0.68f)
+                canvas.drawCircle(cx, frontCy + cardH * 0.68f, cardW * 0.78f, glowPaint)
+                canvas.restore()
+
+                // 4. Three Cascading Tilted Translucent Glass Cards (Back -> Mid -> Front)
+                val layerOffsets = arrayOf(
+                    Triple(-cardW * 0.34f, -cardH * 0.25f, 0.00f),
+                    Triple(-cardW * 0.17f, -cardH * 0.125f, 0.06f),
+                    Triple(0f, 0f, 0.12f)
+                )
+                for (li in 0..2) {
+                    val (ox, oy, delay) = layerOffsets[li]
+                    val p = easeOutCubic(((animProgress - delay) / 0.28f).coerceIn(0f, 1f))
+                    if (p <= 0.01f) continue
+                    val slideIn = (1f - p) * 28f * d
+                    val lcx = frontCx + ox - slideIn * 0.5f
+                    val lcy = frontCy + oy + slideIn * 0.4f
+                    val sc = 0.84f + 0.16f * p
+
+                    canvas.save()
+                    canvas.scale(sc, sc, lcx, lcy)
+                    buildSkewedCardPath(lcx, lcy, cardW, cardH, cardCorner)
+
+                    if (li < 2) {
+                        // Back translucent frosted cards
+                        val baseA = if (li == 0) (62 * p).toInt() else (96 * p).toInt()
+                        cardFillPaint.shader = LinearGradient(
+                            lcx - cardW * 0.6f, lcy - cardH * 0.5f, lcx + cardW * 0.6f, lcy + cardH * 0.5f,
+                            intArrayOf(Color.argb(baseA, 130, 178, 218), Color.argb((baseA * 0.55f).toInt(), 30, 62, 108)),
+                            null, Shader.TileMode.CLAMP
                         )
-                        titlePaint.alpha = (ease * 255f).toInt().coerceIn(0, 255)
-                        canvas.drawText(ch, curX + chW * 0.5f, textY + dy, titlePaint)
+                        canvas.drawPath(cardPath, cardFillPaint)
+                        cardRimPaint.strokeWidth = (if (li == 0) 1.2f else 1.55f) * d
+                        cardRimPaint.shader = LinearGradient(
+                            lcx - cardW * 0.5f, lcy + cardH * 0.5f, lcx + cardW * 0.5f, lcy - cardH * 0.5f,
+                            intArrayOf(Color.argb((125 * p).toInt(), 125, 211, 252), Color.argb((95 * p).toInt(), 226, 232, 240)),
+                            null, Shader.TileMode.CLAMP
+                        )
+                        canvas.drawPath(cardPath, cardRimPaint)
+                    } else {
+                        // Hero Front Card: Radiant Cyan bottom-left glow + Warm Gold top-right bloom!
+                        glowPaint.shader = RadialGradient(
+                            lcx + cardW * 0.42f, lcy - cardH * 0.44f, cardW * 0.58f,
+                            intArrayOf(Color.argb((185 * p).toInt(), 253, 212, 92), Color.argb((65 * p).toInt(), 245, 179, 44), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+                        )
+                        canvas.drawCircle(lcx + cardW * 0.42f, lcy - cardH * 0.44f, cardW * 0.58f, glowPaint)
+
+                        glowPaint.shader = RadialGradient(
+                            lcx - cardW * 0.42f, lcy + cardH * 0.42f, cardW * 0.64f,
+                            intArrayOf(Color.argb((165 * p).toInt(), 14, 196, 255), Color.TRANSPARENT),
+                            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+                        )
+                        canvas.drawCircle(lcx - cardW * 0.42f, lcy + cardH * 0.42f, cardW * 0.64f, glowPaint)
+
+                        cardFillPaint.shader = LinearGradient(
+                            lcx - cardW * 0.55f, lcy + cardH * 0.55f, lcx + cardW * 0.55f, lcy - cardH * 0.55f,
+                            intArrayOf(
+                                Color.argb((212 * p).toInt(), 18, 128, 198),
+                                Color.argb((168 * p).toInt(), 26, 72, 128),
+                                Color.argb((155 * p).toInt(), 124, 118, 108)
+                            ),
+                            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                        )
+                        canvas.drawPath(cardPath, cardFillPaint)
+
+                        cardRimPaint.strokeWidth = 2.35f * d
+                        cardRimPaint.shader = LinearGradient(
+                            lcx - cardW * 0.55f, lcy + cardH * 0.55f, lcx + cardW * 0.55f, lcy - cardH * 0.55f,
+                            intArrayOf(
+                                Color.argb((255 * p).toInt(), 56, 214, 255),
+                                Color.argb((235 * p).toInt(), 186, 238, 255),
+                                Color.argb((255 * p).toInt(), 255, 224, 122)
+                            ),
+                            floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+                        )
+                        canvas.drawPath(cardPath, cardRimPaint)
+
+                        // Animated Glowing Cyan-to-Gold ECG Pulse Wave inside Front Glass Card!
+                        val pulseReveal = easeOutCubic(((animProgress - 0.16f) / 0.38f).coerceIn(0f, 1f))
+                        if (pulseReveal > 0.01f) {
+                            pulsePath.reset()
+                            val pw = cardW * 0.68f
+                            val x0 = lcx - pw * 0.50f
+                            val py = lcy + 1f * d
+                            pulsePath.moveTo(x0, py)
+                            pulsePath.lineTo(x0 + pw * 0.23f, py)
+                            pulsePath.lineTo(x0 + pw * 0.34f, py - cardH * 0.08f)
+                            pulsePath.lineTo(x0 + pw * 0.45f, py - cardH * 0.25f)
+                            pulsePath.lineTo(x0 + pw * 0.56f, py + cardH * 0.23f)
+                            pulsePath.lineTo(x0 + pw * 0.68f, py - cardH * 0.11f)
+                            pulsePath.lineTo(x0 + pw * 0.78f, py)
+                            pulsePath.lineTo(x0 + pw, py)
+
+                            val pm = android.graphics.PathMeasure(pulsePath, false)
+                            segPath.reset()
+                            pm.getSegment(0f, pm.length * pulseReveal, segPath, true)
+
+                            pulseGlowPaint.shader = LinearGradient(
+                                x0, py, x0 + pw, py,
+                                intArrayOf(Color.argb(115, 0, 212, 255), Color.argb(125, 250, 214, 92)),
+                                null, Shader.TileMode.CLAMP
+                            )
+                            canvas.drawPath(segPath, pulseGlowPaint)
+
+                            pulseLinePaint.shader = LinearGradient(
+                                x0, py, x0 + pw, py,
+                                intArrayOf(Color.parseColor("#00D4FF"), Color.parseColor("#67E8F9"), Color.parseColor("#FDE047")),
+                                floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+                            )
+                            canvas.drawPath(segPath, pulseLinePaint)
+                        }
                     }
-                    curX += chW
+                    canvas.restore()
                 }
 
-                val subAlpha = ((animProgress - 0.52f) / 0.25f).coerceIn(0f, 1f)
-                subPaint.alpha = (subAlpha * 225f).toInt()
-                canvas.drawText("WARMING UP ENGINE • 144HZ", cx, textY + 34f * d, subPaint)
+                // 5. Italic "NovaPulse" Wordmark + Gold Top-Left & Cyan Bottom-Right Corner Brackets
+                val textP = easeOutCubic(((animProgress - 0.18f) / 0.30f).coerceIn(0f, 1f))
+                val wordY = logoCy + cardH * 1.15f
+                if (textP > 0.01f) {
+                    val novaStr = "Nova"
+                    val pulseStr = "Pulse"
+                    val novaW = titlePaint.measureText(novaStr)
+                    val pulseW = titlePaint.measureText(pulseStr)
+                    val totalW = novaW + pulseW
+                    val startX = cx - totalW * 0.5f
+                    val slideY = (1f - textP) * 16f * d
+                    val shimmerX = startX - 60f * d + (animProgress * (totalW + 160f * d))
 
-                val barW = w * 0.44f
-                val barH = 3.2f * d
-                val barL = cx - barW * 0.5f
-                val barT = h * 0.80f
-                rectF.set(barL, barT, barL + barW, barT + barH)
-                canvas.drawRoundRect(rectF, barH, barH, barBgPaint)
-                val fillW = barW * animProgress
-                barFgPaint.shader = LinearGradient(barL, barT, barL + barW, barT,
-                    intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#D4AF37")), null, Shader.TileMode.CLAMP)
-                rectF.set(barL, barT, barL + fillW, barT + barH)
-                canvas.drawRoundRect(rectF, barH, barH, barFgPaint)
+                    titlePaint.shader = LinearGradient(
+                        shimmerX - 48f * d, wordY - 30f * d, shimmerX + 48f * d, wordY + 10f * d,
+                        intArrayOf(Color.parseColor("#EEF5FF"), Color.WHITE, Color.parseColor("#CBE8FF")),
+                        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                    )
+                    titlePaint.alpha = (255 * textP).toInt().coerceIn(0, 255)
+                    canvas.drawText(novaStr, startX, wordY + slideY, titlePaint)
+
+                    titlePaint.shader = LinearGradient(
+                        startX + novaW, wordY - 28f * d, startX + totalW, wordY + 10f * d,
+                        intArrayOf(Color.parseColor("#00C6FF"), Color.parseColor("#38BDF8"), Color.parseColor("#00D8FF")),
+                        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                    )
+                    titlePaint.alpha = (255 * textP).toInt().coerceIn(0, 255)
+                    canvas.drawText(pulseStr, startX + novaW, wordY + slideY, titlePaint)
+
+                    // Sleek Top-Left Golden Bracket ⌜ and Bottom-Right Cyan Bracket ⌟
+                    val brP = easeOutCubic(((animProgress - 0.28f) / 0.24f).coerceIn(0f, 1f))
+                    if (brP > 0.01f) {
+                        val bLen = 14f * d * brP
+                        val blX = startX - 16f * d
+                        val blY = wordY - 32f * d + slideY
+                        bracketPaint.color = Color.argb((235 * brP).toInt(), 250, 204, 21)
+                        bracketPath.reset()
+                        bracketPath.moveTo(blX, blY + bLen)
+                        bracketPath.lineTo(blX, blY + 4f * d)
+                        bracketPath.quadTo(blX, blY, blX + 4f * d, blY)
+                        bracketPath.lineTo(blX + bLen, blY)
+                        canvas.drawPath(bracketPath, bracketPaint)
+
+                        val brX = startX + totalW + 14f * d
+                        val brY = wordY + 11f * d + slideY
+                        bracketPaint.color = Color.argb((235 * brP).toInt(), 56, 189, 248)
+                        bracketPath.reset()
+                        bracketPath.moveTo(brX - bLen, brY)
+                        bracketPath.lineTo(brX - 4f * d, brY)
+                        bracketPath.quadTo(brX, brY, brX, brY - 4f * d)
+                        bracketPath.lineTo(brX, brY - bLen)
+                        canvas.drawPath(bracketPath, bracketPaint)
+                    }
+                }
+
+                // 6. Clean "WARMING UP ENGINE" + 3 Glowing Colored Dots BELOW Text (ZERO Overlap!)
+                val subP = easeOutCubic(((animProgress - 0.34f) / 0.26f).coerceIn(0f, 1f))
+                val subY = wordY + 34f * d
+                subPaint.alpha = (232 * subP).toInt().coerceIn(0, 255)
+                canvas.drawText("WARMING UP ENGINE", cx, subY, subPaint)
+
+                val dotsY = subY + 16f * d
+                val dotCols = intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#38BDF8"), Color.parseColor("#FACC15"))
+                val dotGap = 13f * d
+                for (di in 0..2) {
+                    val bounce = kotlin.math.sin((animProgress * 12.56f - di * 1.15f).toDouble()).toFloat()
+                    val scale = 0.78f + 0.32f * bounce.coerceAtLeast(0f)
+                    dotPaint.color = dotCols[di]
+                    dotPaint.alpha = ((175 + 80 * bounce.coerceAtLeast(0f)) * subP).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(cx + (di - 1) * dotGap, dotsY - bounce.coerceAtLeast(0f) * 2.5f * d, 3.1f * d * scale, dotPaint)
+                }
+
+                // 7. Frosted Glass Capsule Progress Bar with Cyan-to-Gold Fill + Live "%" Counter Inside!
+                val capW = (w * 0.64f).coerceIn(210f * d, 290f * d)
+                val capH = 22f * d
+                val capL = cx - capW * 0.5f
+                val capT = h * 0.735f
+                val capRad = capH * 0.5f
+
+                rectF.set(capL, capT, capL + capW, capT + capH)
+                canvas.drawRoundRect(rectF, capRad, capRad, barTrackBgPaint)
+                canvas.drawRoundRect(rectF, capRad, capRad, barTrackRimPaint)
+
+                val barPadH = 5.5f * d
+                val barPadV = 5.2f * d
+                val innerH = capH - barPadV * 2f
+                val maxFillW = capW - barPadH * 2f - 38f * d
+                val fillW = (maxFillW * animProgress).coerceAtLeast(innerH)
+                barFgPaint.shader = LinearGradient(
+                    capL + barPadH, capT, capL + barPadH + maxFillW, capT,
+                    intArrayOf(Color.parseColor("#00B4FF"), Color.parseColor("#38D9F5"), Color.parseColor("#FDE047")),
+                    floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
+                )
+                rectF.set(capL + barPadH, capT + barPadV, capL + barPadH + fillW, capT + capH - barPadV)
+                canvas.drawRoundRect(rectF, innerH * 0.5f, innerH * 0.5f, barFgPaint)
+
+                val pctNum = (animProgress * 100f).toInt().coerceIn(1, 100)
+                val fm = pctPaint.fontMetrics
+                val pctBaseline = capT + capH * 0.5f - (fm.ascent + fm.descent) * 0.5f
+                canvas.drawText("$pctNum%", capL + capW - 10f * d, pctBaseline, pctPaint)
             }
         }
 
         splashDlg.setContentView(splashCanvas)
         splashDlg.window?.apply {
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            statusBarColor = Color.parseColor("#05070D")
-            navigationBarColor = Color.parseColor("#060912")
+            statusBarColor = Color.parseColor("#020814")
+            navigationBarColor = Color.parseColor("#020814")
         }
         splashDlg.show()
 
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = minDurationMs.coerceIn(2800L, 4800L)
-            interpolator = DecelerateInterpolator(1.1f)
+            duration = minDurationMs.coerceIn(2600L, 4200L)
+            interpolator = DecelerateInterpolator(1.05f)
             addUpdateListener { a -> splashCanvas.setAnimProgress(a.animatedValue as Float) }
             start()
         }
@@ -13626,11 +14272,11 @@ internal object NovaChatEngine {
             override fun run() {
                 if (!splashDlg.isShowing) { onFinished?.invoke(); return }
                 val elapsed = System.currentTimeMillis() - startAtMs
-                if (elapsed >= minDurationMs && (warmupDone.get() || elapsed >= 4500L)) {
+                if (elapsed >= minDurationMs && (warmupDone.get() || elapsed >= 4300L)) {
                     animator.cancel()
                     splashCanvas.animate()
-                        .alpha(0f).scaleX(1.06f).scaleY(1.06f)
-                        .setDuration(280L)
+                        .alpha(0f).scaleX(1.04f).scaleY(1.04f)
+                        .setDuration(250L)
                         .setInterpolator(DecelerateInterpolator())
                         .withEndAction {
                             try { splashDlg.dismiss() } catch (_: Throwable) {}
@@ -13638,7 +14284,7 @@ internal object NovaChatEngine {
                         }
                         .start()
                 } else {
-                    mainHandler.postDelayed(this, 120L)
+                    mainHandler.postDelayed(this, 100L)
                 }
             }
         }

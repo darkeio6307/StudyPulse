@@ -220,18 +220,22 @@ class NovaSpotifyMusicUi(
     }
 
     private fun attachUniversalSwipeToQueue(row: View, track: NovaTrack) {
-        NovaMotionEngine.attachSwipeToQueue(row) {
-            val pos = NovaSpotifyTasteEngine.addToQueue(track)
-            NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
-            NovaMotionEngine.showGlassToast(
-                activity = activity,
-                message = "Queued #$pos • ${track.title}",
-                accentColor = SP_GREEN,
-                bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
-                undoLabel = "View",
-                onUndo = { showEditableQueueSheet() }
-            )
-        }
+        attachRowHoldToPeekAndSwipeQueue(
+            row = row,
+            trackProvider = { track },
+            onSwipeQueue = {
+                val pos = NovaSpotifyTasteEngine.addToQueue(track)
+                NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+                NovaMotionEngine.showGlassToast(
+                    activity = activity,
+                    message = "Queued #$pos • ${track.title}",
+                    accentColor = SP_GREEN,
+                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
+                    undoLabel = "View",
+                    onUndo = { showEditableQueueSheet() }
+                )
+            }
+        )
     }
 
     private fun buildHoldToPeekPillOverlay() {
@@ -399,33 +403,43 @@ class NovaSpotifyMusicUi(
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachHoldToPeek(
-        coverView: View,
+    private fun attachRowHoldToPeekAndSwipeQueue(
+        row: View,
         trackProvider: () -> NovaTrack?,
-        onShortTap: (() -> Unit)? = null
+        onSwipeQueue: () -> Unit
     ) {
-        val slop = android.view.ViewConfiguration.get(activity).scaledTouchSlop
+        val holdJitterPx = dp(18).toFloat()
+        val swipeStartPx = dp(14).toFloat()
+        val swipeMaxPx = dp(76).toFloat()
+        val swipeTriggerPx = dp(46).toFloat()
         var downX = 0f
         var downY = 0f
         var moved = false
         var peeking = false
+        var swipingQueue = false
+        var swipeHapticDone = false
         var holdTask: Runnable? = null
 
-        coverView.setOnTouchListener { v, ev ->
+        row.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX; downY = ev.rawY
                     moved = false
                     peeking = false
+                    swipingQueue = false
+                    swipeHapticDone = false
                     holdTask?.let { mainHandler.removeCallbacks(it) }
                     val t = Runnable {
+                        if (moved || swipingQueue) return@Runnable
                         val trk = trackProvider() ?: return@Runnable
                         peeking = true
                         v.parent?.requestDisallowInterceptTouchEvent(true)
+                        v.cancelLongPress()
+                        v.isPressed = false
                         v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         activePeekedCoverView = v
                         v.animate().cancel()
-                        v.animate().scaleX(1.10f).scaleY(1.10f).setDuration(135L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                        v.animate().scaleX(1.028f).scaleY(1.028f).setDuration(130L).setInterpolator(OvershootInterpolator(1.4f)).start()
                         showPeekPill(trk)
                         NovaMusicEngine.startPeekPreview(activity, trk) { active, status, frac ->
                             if (active && peeking) {
@@ -439,18 +453,39 @@ class NovaSpotifyMusicUi(
                         }
                     }
                     holdTask = t
-                    mainHandler.postDelayed(t, 285L)
-                    true
+                    mainHandler.postDelayed(t, 260L)
+                    false
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!peeking && !moved) {
-                        if (kotlin.math.abs(ev.rawX - downX) > slop || kotlin.math.abs(ev.rawY - downY) > slop) {
-                            moved = true
-                            holdTask?.let { mainHandler.removeCallbacks(it) }
-                            holdTask = null
-                        }
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (peeking) return@setOnTouchListener true
+                    if (!swipingQueue && kotlin.math.abs(dx) > swipeStartPx && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.35f) {
+                        moved = true
+                        swipingQueue = true
+                        holdTask?.let { mainHandler.removeCallbacks(it) }
+                        holdTask = null
+                        v.cancelLongPress()
+                        v.isPressed = false
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    } else if (!swipingQueue && !moved && (kotlin.math.abs(dx) > holdJitterPx || kotlin.math.abs(dy) > holdJitterPx)) {
+                        moved = true
+                        holdTask?.let { mainHandler.removeCallbacks(it) }
+                        holdTask = null
                     }
-                    peeking
+                    if (swipingQueue) {
+                        val trans = (dx * 0.50f).coerceIn(-swipeMaxPx, swipeMaxPx)
+                        v.translationX = trans
+                        if (kotlin.math.abs(trans) >= swipeTriggerPx && !swipeHapticDone) {
+                            swipeHapticDone = true
+                            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        } else if (kotlin.math.abs(trans) < swipeTriggerPx) {
+                            swipeHapticDone = false
+                        }
+                        true
+                    } else {
+                        false
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     holdTask?.let { mainHandler.removeCallbacks(it) }
@@ -458,10 +493,94 @@ class NovaSpotifyMusicUi(
                     if (peeking) {
                         peeking = false
                         v.parent?.requestDisallowInterceptTouchEvent(false)
+                        v.isPressed = false
                         stopAndHidePeekPreview()
                         true
-                    } else if (ev.actionMasked == MotionEvent.ACTION_UP && !moved) {
-                        onShortTap?.invoke()
+                    } else if (swipingQueue) {
+                        val shouldQueue = ev.actionMasked == MotionEvent.ACTION_UP && kotlin.math.abs(v.translationX) >= swipeTriggerPx
+                        swipingQueue = false
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        v.isPressed = false
+                        v.animate().cancel()
+                        v.animate().translationX(0f).setDuration(180L).setInterpolator(OvershootInterpolator(1.3f)).start()
+                        if (shouldQueue) onSwipeQueue()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachHoldToPeek(
+        cardView: View,
+        trackProvider: () -> NovaTrack?,
+        onShortTap: (() -> Unit)? = null
+    ) {
+        val jitterPx = dp(18).toFloat()
+        var downX = 0f
+        var downY = 0f
+        var moved = false
+        var peeking = false
+        var holdTask: Runnable? = null
+
+        cardView.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX; downY = ev.rawY
+                    moved = false
+                    peeking = false
+                    holdTask?.let { mainHandler.removeCallbacks(it) }
+                    val t = Runnable {
+                        if (moved) return@Runnable
+                        val trk = trackProvider() ?: return@Runnable
+                        peeking = true
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        v.cancelLongPress()
+                        v.isPressed = false
+                        v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        activePeekedCoverView = v
+                        v.animate().cancel()
+                        v.animate().scaleX(1.05f).scaleY(1.05f).setDuration(135L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                        showPeekPill(trk)
+                        NovaMusicEngine.startPeekPreview(activity, trk) { active, status, frac ->
+                            if (active && peeking) {
+                                tvPeekStatus.text = status
+                                peekProgFill.pivotX = 0f
+                                peekProgFill.scaleX = frac.coerceIn(0.02f, 1f)
+                            } else if (!active) {
+                                peeking = false
+                                hidePeekPill()
+                            }
+                        }
+                    }
+                    holdTask = t
+                    mainHandler.postDelayed(t, 260L)
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (peeking) return@setOnTouchListener true
+                    if (!moved && (kotlin.math.abs(ev.rawX - downX) > jitterPx || kotlin.math.abs(ev.rawY - downY) > jitterPx)) {
+                        moved = true
+                        holdTask?.let { mainHandler.removeCallbacks(it) }
+                        holdTask = null
+                    }
+                    false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    holdTask?.let { mainHandler.removeCallbacks(it) }
+                    holdTask = null
+                    if (peeking) {
+                        peeking = false
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        v.isPressed = false
+                        stopAndHidePeekPreview()
+                        true
+                    } else if (ev.actionMasked == MotionEvent.ACTION_UP && !moved && onShortTap != null) {
+                        onShortTap.invoke()
                         true
                     } else {
                         false
@@ -480,26 +599,39 @@ class NovaSpotifyMusicUi(
         artworkUrl: String = "",
         streamUrl: String = ""
     ) {
-        NovaMotionEngine.attachSwipeToQueue(row) {
-            NovaSpotifyTasteEngine.resolveAndAddToQueueAsync(
-                ctx = activity,
-                trackId = trackId,
-                title = title,
-                artist = artist,
-                artworkUrl = artworkUrl,
-                existingStreamUrl = streamUrl
-            ) { pos, resolved ->
-                NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
-                NovaMotionEngine.showGlassToast(
-                    activity = activity,
-                    message = "Queued #$pos • ${resolved.title}",
-                    accentColor = SP_GREEN,
-                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
-                    undoLabel = "View",
-                    onUndo = { showEditableQueueSheet() }
+        attachRowHoldToPeekAndSwipeQueue(
+            row = row,
+            trackProvider = {
+                NovaTrack(
+                    id = trackId.ifBlank { "res_$title" },
+                    title = title,
+                    artist = artist,
+                    streamUrl = streamUrl,
+                    artworkUrl = artworkUrl.ifBlank { null },
+                    isLocal = false
                 )
+            },
+            onSwipeQueue = {
+                NovaSpotifyTasteEngine.resolveAndAddToQueueAsync(
+                    ctx = activity,
+                    trackId = trackId,
+                    title = title,
+                    artist = artist,
+                    artworkUrl = artworkUrl,
+                    existingStreamUrl = streamUrl
+                ) { pos, resolved ->
+                    NovaMotionEngine.flyCardToQueue(row, if (::miniBar.isInitialized) miniBar else null, SP_GREEN)
+                    NovaMotionEngine.showGlassToast(
+                        activity = activity,
+                        message = "Queued #$pos • ${resolved.title}",
+                        accentColor = SP_GREEN,
+                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112,
+                        undoLabel = "View",
+                        onUndo = { showEditableQueueSheet() }
+                    )
+                }
             }
-        }
+        )
     }
 
     // Smoked-Glass Selector Sheet (for Clean Settings)
@@ -1521,10 +1653,11 @@ class NovaSpotifyMusicUi(
             hostProvider = { capsuleRef },
             backdropSources = backdropProvider,
             cornerRadiusPx = dp(27).toFloat(),
-            tintColor = Color.parseColor("#A4141824"),
+            tintColor = Color.parseColor("#78121622"),
             strokeColor = Color.parseColor("#3DFFFFFF"),
             strokeWidthPx = dp(1).toFloat(),
-            blurRadius = 7
+            blurRadius = 4,
+            downscale = 0.20f
         )
         musicFrostedDrawables.add(frosted)
         onFrostedCreated?.invoke(frosted)
@@ -2460,14 +2593,14 @@ class NovaSpotifyMusicUi(
                     }
                 })
             }
+            card.addView(artFrame)
             attachHoldToPeek(
-                artFrame,
+                card,
                 {
                     if (isReplayEditMode) null
                     else NovaTrack(entry.id, entry.title, entry.artist, entry.streamUrl, entry.artworkUrl.ifBlank { null }, isLocal = false)
                 }
-            ) { card.performClick() }
-            card.addView(artFrame)
+            )
             card.addView(TextView(activity).apply {
                 text = entry.title
                 setTextColor(Color.WHITE)
@@ -2626,8 +2759,8 @@ class NovaSpotifyMusicUi(
             }
             artFrame.addView(iv)
             artFrame.addView(miniPlay)
-            attachHoldToPeek(artFrame, { trk }) { card.performClick() }
             card.addView(artFrame)
+            attachHoldToPeek(card, { trk })
             card.addView(TextView(activity).apply {
                 text = trk.title
                 setTextColor(Color.WHITE)
@@ -2682,8 +2815,8 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadTrackThumb(iv, trk, 200, cornerDp = 11)
-            attachHoldToPeek(iv, { trk }) { card.performClick() }
             card.addView(iv)
+            attachHoldToPeek(card, { trk })
             card.addView(TextView(activity).apply {
                 text = trk.title
                 setTextColor(Color.WHITE)
@@ -2745,11 +2878,11 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadThumb(iv, entry.artworkUrl.ifBlank { null }, 190, cornerDp = 11)
-            attachHoldToPeek(
-                iv,
-                { NovaTrack(entry.id, entry.title, entry.artist, "", entry.artworkUrl.ifBlank { null }, isLocal = false) }
-            ) { item.performClick() }
             item.addView(iv)
+            attachHoldToPeek(
+                item,
+                { NovaTrack(entry.id, entry.title, entry.artist, "", entry.artworkUrl.ifBlank { null }, isLocal = false) }
+            )
             item.addView(TextView(activity).apply {
                 text = entry.title
                 setTextColor(Color.WHITE)
@@ -3635,10 +3768,6 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadThumb(iv, entry.artworkUrl.ifBlank { null }, 96)
-            attachHoldToPeek(
-                iv,
-                { NovaTrack(entry.trackId.ifBlank { "sh_${entry.query}" }, entry.query, entry.artist.ifBlank { entry.subtitle }, "", entry.artworkUrl.ifBlank { null }, isLocal = false) }
-            ) { row.performClick() }
             row.addView(iv)
 
             val tCol = LinearLayout(activity).apply {
@@ -4999,10 +5128,6 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadThumb(iv, e.artworkUrl.ifBlank { null }, 108, cornerDp = 9)
-            attachHoldToPeek(
-                iv,
-                { NovaTrack(e.id, e.title, e.artist, e.streamUrl, e.artworkUrl.ifBlank { null }, isLocal = false) }
-            ) { row.performClick() }
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
@@ -5444,10 +5569,6 @@ class NovaSpotifyMusicUi(
             }
             clipRounded(iv, 6)
             loadThumb(iv, e.artworkUrl.ifBlank { null }, 120)
-            attachHoldToPeek(
-                iv,
-                { NovaTrack(e.id, e.title, e.artist, "", e.artworkUrl.ifBlank { null }, isLocal = false) }
-            ) { row.performClick() }
 
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -7266,7 +7387,6 @@ class NovaSpotifyMusicUi(
                 scaleType = ImageView.ScaleType.CENTER_CROP
             }
             loadTrackThumb(iv, track, 96, cornerDp = 9)
-            attachHoldToPeek(iv, { track }) { row.performClick() }
 
             val tCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -9512,10 +9632,11 @@ class NovaSpotifyMusicUi(
             hostProvider = { if (::miniBar.isInitialized) miniBar else null },
             backdropSources = { activeMusicBackdropViews() },
             cornerRadiusPx = dp(16).toFloat(),
-            tintColor = Color.parseColor("#AD161924"),
+            tintColor = Color.parseColor("#80141824"),
             strokeColor = Color.parseColor("#34FFFFFF"),
             strokeWidthPx = dp(1).toFloat(),
-            blurRadius = 7
+            blurRadius = 4,
+            downscale = 0.20f
         )
         miniBarFrostedGlass = miniFrost
         musicFrostedDrawables.add(miniFrost)
@@ -9717,10 +9838,11 @@ class NovaSpotifyMusicUi(
             hostProvider = { spBottomBarLinear },
             backdropSources = { activeMusicBackdropViews() },
             cornerRadiusPx = dp(26).toFloat(),
-            tintColor = Color.parseColor("#A4141824"),
+            tintColor = Color.parseColor("#7A121622"),
             strokeColor = Color.parseColor("#3DFFFFFF"),
             strokeWidthPx = dp(1).toFloat(),
-            blurRadius = 7
+            blurRadius = 4,
+            downscale = 0.20f
         )
         bottomBarFrostedGlass = barFrost
         musicFrostedDrawables.add(barFrost)
@@ -9904,6 +10026,7 @@ class NovaSpotifyMusicUi(
                 .load(actual)
                 .override(px, px)
                 .format(DecodeFormat.PREFER_RGB_565)
+                .disallowHardwareConfig()
                 .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
                 .dontAnimate()
             req = if (cornerDp > 0) {
@@ -10087,6 +10210,9 @@ class NovaSpotifyMusicUi(
                     pressWaveRow(hit)
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (NovaMusicEngine.isPeeking) {
+                        return super.dispatchTouchEvent(ev)
+                    }
                     val dxTotal = kotlin.math.abs(ev.x - downX)
                     val dyTotal = kotlin.math.abs(ev.y - downY)
                     if (!horizontalLocked && dxTotal > touchSlop && dxTotal > dyTotal * 1.25f) {
@@ -10111,6 +10237,7 @@ class NovaSpotifyMusicUi(
                                     elasticPullY = nextPull.coerceIn(-maxPullPx * 2.2f, cap)
                                     val damped = (kotlin.math.atan((elasticPullY / maxPullPx).toDouble()).toFloat() * (2f / Math.PI.toFloat())) * maxPullPx
                                     child.translationY = damped
+                                    refreshMusicFrostedBlur(false)
                                     if (ptrEnabled && pullingTop) {
                                         val prog = (elasticPullY / ptrThresholdPx).coerceIn(0f, 1.35f)
                                         val isReady = elasticPullY >= ptrThresholdPx

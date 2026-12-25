@@ -173,8 +173,14 @@ class PdfReaderActivity : AppCompatActivity() {
     private lateinit var tvPanelSongsStatus: TextView
     private val panelMusicChips = mutableMapOf<String, TextView>()
 
-    // Dynamic 48-96 MB Int-Keyed Base Page Cache (ZERO per-frame String allocations in onDraw!)
-    private val baseCacheBudgetKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 4L).toInt().coerceIn(48 * 1024, 96 * 1024)
+    // Smart 20-36 MB Int-Keyed Base Page Cache (8-12 crisp RGB_565 pages -> zero RAM starvation after PDF exit!)
+    private val baseCacheBudgetKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 8L).toInt().coerceIn(20 * 1024, 36 * 1024)
+    private val timerDotDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Color.parseColor("#34D399"))
+    }
+    private var lastPanelSyncedTrackId: String? = null
+    private var lastPanelSyncedPlaying: Boolean = false
     private val pageCache = object : LruCache<Int, Bitmap>(baseCacheBudgetKb) {
         override fun sizeOf(key: Int, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
@@ -240,13 +246,44 @@ class PdfReaderActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        // Release heavy zoom & scratch bitmaps immediately when leaving PDF so NovaMusic gets fresh RAM!
+        hiResZoomCache.evictAll()
+        pageCache.trimToSize(8 * 1024)
+        synchronized(renderLock) {
+            try { reusableScratchArgb?.recycle() } catch (_: Throwable) {}
+            reusableScratchArgb = null
+        }
+        super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW) {
+            hiResZoomCache.evictAll()
+            pageCache.trimToSize(if (level >= TRIM_MEMORY_RUNNING_CRITICAL) 0 else 6 * 1024)
+            synchronized(renderLock) {
+                try { reusableScratchArgb?.recycle() } catch (_: Throwable) {}
+                reusableScratchArgb = null
+            }
+        }
+    }
+
     override fun onDestroy() {
         stopTimer()
         NovaMusicEngine.removeListener(musicListener)
         mainHandler.removeCallbacksAndMessages(null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ::pdfViewportBlurContainer.isInitialized) {
+            try { pdfViewportBlurContainer.setRenderEffect(null) } catch (_: Throwable) {}
+        }
         closePdfResources()
         try {
             renderExecutor.shutdownNow()
+        } catch (_: Throwable) {
+        }
+        // Trim Glide memory cache on PDF exit so NovaMusic resumes with 0 lingering heap pressure!
+        try {
+            Glide.get(applicationContext).trimMemory(TRIM_MEMORY_MODERATE)
         } catch (_: Throwable) {
         }
         super.onDestroy()
@@ -305,6 +342,34 @@ class PdfReaderActivity : AppCompatActivity() {
             color = tint
             style = Paint.Style.FILL
         }
+        private val rotateArcRect = RectF(4.8f, 4.8f, 19.2f, 19.2f)
+        private val cachedPath = Path().apply {
+            when (kind) {
+                "back" -> { moveTo(14.8f, 6.2f); lineTo(8.8f, 12f); lineTo(14.8f, 17.8f) }
+                "gemini" -> {
+                    moveTo(12f, 2.2f)
+                    quadTo(12.8f, 10.6f, 21.8f, 12f)
+                    quadTo(12.8f, 13.4f, 12f, 21.8f)
+                    quadTo(11.2f, 13.4f, 2.2f, 12f)
+                    quadTo(11.2f, 10.6f, 12f, 2.2f)
+                    close()
+                }
+                "music" -> { moveTo(9f, 17.4f); lineTo(9f, 6.2f); lineTo(19f, 4.2f); lineTo(19f, 15.4f) }
+                "moon" -> {
+                    moveTo(19.2f, 14.6f)
+                    cubicTo(17.8f, 17.6f, 14.7f, 19.5f, 11.4f, 19.3f)
+                    cubicTo(7.4f, 19.1f, 4.3f, 15.7f, 4.5f, 11.7f)
+                    cubicTo(4.7f, 8.2f, 7.1f, 5.4f, 10.4f, 4.7f)
+                    cubicTo(8.9f, 7.4f, 9.3f, 10.9f, 11.6f, 13.1f)
+                    cubicTo(13.7f, 15.1f, 16.7f, 15.6f, 19.2f, 14.6f)
+                    close()
+                }
+                "rotate" -> { moveTo(15.2f, 4.2f); lineTo(19.2f, 5.2f); lineTo(18.2f, 9.2f) }
+                "page" -> { moveTo(6f, 3.5f); lineTo(14.5f, 3.5f); lineTo(18.5f, 7.5f); lineTo(18.5f, 20.5f); lineTo(6f, 20.5f); close() }
+                "prev" -> { moveTo(18f, 6.5f); lineTo(9.5f, 12f); lineTo(18f, 17.5f); close() }
+                "next" -> { moveTo(6f, 6.5f); lineTo(14.5f, 12f); lineTo(6f, 17.5f); close() }
+            }
+        }
 
         override fun draw(canvas: Canvas) {
             val b = bounds
@@ -315,24 +380,10 @@ class PdfReaderActivity : AppCompatActivity() {
             canvas.translate(b.left + (b.width() - side) / 2f, b.top + (b.height() - side) / 2f)
             canvas.scale(sc, sc)
             when (kind) {
-                "back" -> {
-                    val p = Path().apply { moveTo(14.8f, 6.2f); lineTo(8.8f, 12f); lineTo(14.8f, 17.8f) }
-                    canvas.drawPath(p, sp)
-                }
-                "gemini" -> {
-                    val p = Path().apply {
-                        moveTo(12f, 2.2f)
-                        quadTo(12.8f, 10.6f, 21.8f, 12f)
-                        quadTo(12.8f, 13.4f, 12f, 21.8f)
-                        quadTo(11.2f, 13.4f, 2.2f, 12f)
-                        quadTo(11.2f, 10.6f, 12f, 2.2f)
-                        close()
-                    }
-                    canvas.drawPath(p, fp)
-                }
+                "back", "moon" -> canvas.drawPath(cachedPath, sp)
+                "gemini" -> canvas.drawPath(cachedPath, fp)
                 "music" -> {
-                    val stem = Path().apply { moveTo(9f, 17.4f); lineTo(9f, 6.2f); lineTo(19f, 4.2f); lineTo(19f, 15.4f) }
-                    canvas.drawPath(stem, sp)
+                    canvas.drawPath(cachedPath, sp)
                     canvas.drawCircle(6.8f, 17.4f, 2.4f, fp)
                     canvas.drawCircle(16.8f, 15.4f, 2.4f, fp)
                 }
@@ -342,28 +393,12 @@ class PdfReaderActivity : AppCompatActivity() {
                     canvas.drawLine(12f, 13f, 12f, 9f, sp)
                     canvas.drawLine(12f, 13f, 15f, 14.8f, sp)
                 }
-                "moon" -> {
-                    val p = Path().apply {
-                        moveTo(19.2f, 14.6f)
-                        cubicTo(17.8f, 17.6f, 14.7f, 19.5f, 11.4f, 19.3f)
-                        cubicTo(7.4f, 19.1f, 4.3f, 15.7f, 4.5f, 11.7f)
-                        cubicTo(4.7f, 8.2f, 7.1f, 5.4f, 10.4f, 4.7f)
-                        cubicTo(8.9f, 7.4f, 9.3f, 10.9f, 11.6f, 13.1f)
-                        cubicTo(13.7f, 15.1f, 16.7f, 15.6f, 19.2f, 14.6f)
-                        close()
-                    }
-                    canvas.drawPath(p, sp)
-                }
                 "rotate" -> {
-                    canvas.drawArc(RectF(4.8f, 4.8f, 19.2f, 19.2f), -45f, 265f, false, sp)
-                    val a = Path().apply { moveTo(15.2f, 4.2f); lineTo(19.2f, 5.2f); lineTo(18.2f, 9.2f) }
-                    canvas.drawPath(a, sp)
+                    canvas.drawArc(rotateArcRect, -45f, 265f, false, sp)
+                    canvas.drawPath(cachedPath, sp)
                 }
                 "page" -> {
-                    val d = Path().apply {
-                        moveTo(6f, 3.5f); lineTo(14.5f, 3.5f); lineTo(18.5f, 7.5f); lineTo(18.5f, 20.5f); lineTo(6f, 20.5f); close()
-                    }
-                    canvas.drawPath(d, sp)
+                    canvas.drawPath(cachedPath, sp)
                     canvas.drawLine(9f, 12f, 15.2f, 12f, sp)
                     canvas.drawLine(9f, 15.6f, 13.5f, 15.6f, sp)
                 }
@@ -384,13 +419,11 @@ class PdfReaderActivity : AppCompatActivity() {
                 }
                 "prev" -> {
                     canvas.drawLine(6f, 6.5f, 6f, 17.5f, sp)
-                    val t = Path().apply { moveTo(18f, 6.5f); lineTo(9.5f, 12f); lineTo(18f, 17.5f); close() }
-                    canvas.drawPath(t, fp)
+                    canvas.drawPath(cachedPath, fp)
                 }
                 "next" -> {
                     canvas.drawLine(18f, 6.5f, 18f, 17.5f, sp)
-                    val t = Path().apply { moveTo(6f, 6.5f); lineTo(14.5f, 12f); lineTo(6f, 17.5f); close() }
-                    canvas.drawPath(t, fp)
+                    canvas.drawPath(cachedPath, fp)
                 }
             }
             canvas.restore()
@@ -830,7 +863,7 @@ class PdfReaderActivity : AppCompatActivity() {
         }
         timerDot = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(6) }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#34D399")) }
+            background = timerDotDrawable
         }
         tvTimerText = TextView(this).apply {
             text = "00:00"
@@ -1568,6 +1601,7 @@ class PdfReaderActivity : AppCompatActivity() {
         smartPanelOpen = true
         syncPageIndicators()
         switchSmartPanelTab(tabIndex)
+        syncMusicUi(NovaMusicEngine.currentTrack, NovaMusicEngine.isPlaying)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
@@ -1820,6 +1854,7 @@ class PdfReaderActivity : AppCompatActivity() {
     }
 
     private fun syncMusicUi(track: NovaTrack?, playing: Boolean) {
+        if (!smartPanelOpen) return
         val playIcon = if (playing) R.drawable.ic_pause else R.drawable.ic_play
         val title = track?.title ?: "Play Music"
         val artist = if (NovaMusicEngine.isLoading) "Loading..." else (track?.artist ?: "Tap to open Music Studio")
@@ -1836,10 +1871,16 @@ class PdfReaderActivity : AppCompatActivity() {
         val remMs = NovaMusicEngine.getSleepTimerRemainingMs()
         btnPanelSleep.text = if (remMs > 0L) "Sleep ${((remMs + 59_000L) / 60_000L)}m" else "Sleep"
 
-        loadTrackArt(ivToolsMiniArt, track, 100)
-        loadTrackArt(ivPanelNowArt, track, 140)
+        val tid = track?.id
+        if (tid != lastPanelSyncedTrackId) {
+            loadTrackArt(ivToolsMiniArt, track, 100)
+            loadTrackArt(ivPanelNowArt, track, 140)
+        }
+        val stateChanged = (tid != lastPanelSyncedTrackId) || (playing != lastPanelSyncedPlaying)
+        lastPanelSyncedTrackId = tid
+        lastPanelSyncedPlaying = playing
 
-        if (smartPanelOpen && activePanelTab == 1 && panelTracksList.isNotEmpty()) {
+        if (stateChanged && activePanelTab == 1 && panelTracksList.isNotEmpty()) {
             renderPanelSongRows(panelTracksList)
         }
     }
@@ -2172,10 +2213,7 @@ class PdfReaderActivity : AppCompatActivity() {
         tvTimerText.text = txt
         tvTileTimerSub.text = txt
         btnTimerToggle.text = if (timerRunning) "Pause" else "Start"
-        timerDot.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor(if (timerRunning) "#34D399" else "#94A3B8"))
-        }
+        timerDotDrawable.setColor(Color.parseColor(if (timerRunning) "#34D399" else "#94A3B8"))
     }
 
     private fun startTimer() {

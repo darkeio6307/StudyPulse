@@ -1154,6 +1154,7 @@ internal object NovaChatUi {
         var activeReplyCustomQuote: String? = null
         var activeEditTarget: DirectChatMessage? = null
         var preEditSavedDraft: String = ""
+        var suppressTypingWatcher = false
 
         val composerUnifiedCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -2379,6 +2380,7 @@ internal object NovaChatUi {
         var trayGifGearBtn: View? = null
         var trayPackGearBtn: View? = null
         var refreshEmojiListCb: (() -> Unit)? = null
+        var populateEmojiTrayCb: (() -> Unit)? = null
 
         fun launchAddStickerPhotoPicker(targetPackId: String = "") {
             val trigger = mediaPickerLauncherHook
@@ -2439,7 +2441,7 @@ internal object NovaChatUi {
                             stickerTabDirty = true
                             stickerTabBuilt = false
                             if (activeTrayMode == "STICKER" && emojiTrayOpen) {
-                                populateEmojiTray()
+                                populateEmojiTrayCb?.invoke()
                             }
                             Toast.makeText(activity, "Imported '${pack.name}' ($count stickers)", Toast.LENGTH_LONG).show()
                         } else {
@@ -3311,7 +3313,7 @@ internal object NovaChatUi {
                     setPadding(0, dp(42), 0, dp(42))
                     addView(ProgressBar(activity).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) } })
                     addView(TextView(activity).apply {
-                        text = if (apiQuery.isEmpty()) "Loading trending GIFs..." else "Searching "$apiQuery"..."
+                        text = if (apiQuery.isEmpty()) "Loading trending GIFs..." else "Searching \"$apiQuery\"..."
                         setTextColor(colTextSub()); textSize = 12f
                     })
                 })
@@ -3496,8 +3498,8 @@ internal object NovaChatUi {
             }
 
             val modeIdxNow = when (activeTrayMode) { "GIF" -> 1; "STICKER" -> 2; else -> 0 }
-            val prevModeIdx = (trayHost.tag as? Int) ?: modeIdxNow
-            trayHost.tag = modeIdxNow
+            val prevModeIdx = (trayContentHost.tag as? Int) ?: modeIdxNow
+            trayContentHost.tag = modeIdxNow
 
             when (activeTrayMode) {
                 "EMOJI" -> {
@@ -3560,6 +3562,7 @@ internal object NovaChatUi {
             }
             styleTraySwitcherBar()
         }
+        populateEmojiTrayCb = { populateEmojiTray() }
 
         fun setEmojiTrayVisible(show: Boolean) {
             if (emojiTrayOpen == show) return
@@ -11181,7 +11184,6 @@ internal object NovaChatUi {
         }
 
         var isApplyingInputEmojis = false
-        var suppressTypingWatcher = false
         var lastTypingPushMs = 0L
         var clearTypingTask: Runnable? = null
         var saveDraftTask: Runnable? = null

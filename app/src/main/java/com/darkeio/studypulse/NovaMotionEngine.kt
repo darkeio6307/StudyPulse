@@ -67,6 +67,58 @@ object NovaMotionEngine {
         return fallbackActivity?.window?.decorView as? ViewGroup
     }
 
+    private val snapImgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val snapImgDst = RectF()
+
+    /**
+     * Hardware-Bitmap-Safe single-shot snapshot drawer so flyCardToQueue / snapDelete work cleanly
+     * even when Glide loads Bitmap.Config.HARDWARE album covers on Android 12+!
+     */
+    private fun drawViewSoftwareSafeSnap(view: View, canvas: Canvas) {
+        if (view.visibility != View.VISIBLE || view.alpha <= 0.01f || view.width <= 0 || view.height <= 0) return
+        if (view is ViewGroup) {
+            view.background?.let { bg ->
+                bg.setBounds(0, 0, view.width, view.height)
+                try { bg.draw(canvas) } catch (_: Throwable) {}
+            }
+            val sc = canvas.save()
+            if (view.scrollX != 0 || view.scrollY != 0) canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
+            for (i in 0 until view.childCount) {
+                val ch = view.getChildAt(i)
+                if (ch.visibility != View.VISIBLE || ch.alpha <= 0.01f) continue
+                val cs = canvas.save()
+                canvas.translate(ch.left.toFloat() + ch.translationX, ch.top.toFloat() + ch.translationY)
+                drawViewSoftwareSafeSnap(ch, canvas)
+                canvas.restoreToCount(cs)
+            }
+            canvas.restoreToCount(sc)
+            return
+        }
+        if (view is ImageView) {
+            val dr = view.drawable
+            if (dr is android.graphics.drawable.BitmapDrawable) {
+                val bm = dr.bitmap
+                if (bm != null && !bm.isRecycled && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && bm.config == Bitmap.Config.HARDWARE) {
+                    try {
+                        val swCopy = bm.copy(Bitmap.Config.ARGB_8888, false)
+                        if (swCopy != null) {
+                            snapImgDst.set(
+                                view.paddingLeft.toFloat(),
+                                view.paddingTop.toFloat(),
+                                (view.width - view.paddingRight).toFloat(),
+                                (view.height - view.paddingBottom).toFloat()
+                            )
+                            canvas.drawBitmap(swCopy, null, snapImgDst, snapImgPaint)
+                            swCopy.recycle()
+                        }
+                    } catch (_: Throwable) {}
+                    return
+                }
+            }
+        }
+        try { view.draw(canvas) } catch (_: Throwable) {}
+    }
+
     // ==================== 1. TELEGRAM "THANOS SNAP" PARTICLE DELETE ====================
 
     fun snapDelete(
@@ -103,7 +155,7 @@ object NovaMotionEngine {
             snapBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
             val c = Canvas(snapBmp)
             c.scale(scale, scale)
-            targetView.draw(c)
+            drawViewSoftwareSafeSnap(targetView, c)
 
             val cols = 10
             val rows = 4
@@ -206,7 +258,6 @@ object NovaMotionEngine {
         init {
             isClickable = false
             isFocusable = false
-            setLayerType(LAYER_TYPE_HARDWARE, null)
         }
 
         fun startDissolve(onDone: () -> Unit) {
@@ -307,7 +358,7 @@ object NovaMotionEngine {
             Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888).also { bmp ->
                 val c = Canvas(bmp)
                 c.scale(snapScale, snapScale)
-                sourceCardView.draw(c)
+                drawViewSoftwareSafeSnap(sourceCardView, c)
             }
         } catch (_: Throwable) {
             null
@@ -410,7 +461,6 @@ object NovaMotionEngine {
         init {
             isClickable = false
             isFocusable = false
-            setLayerType(LAYER_TYPE_HARDWARE, null)
 
             // Clean minimalist 7-point glowing comet trail (ZERO blobby green/grey dots!)
             val list = ArrayList<SmokeMote>(7)
@@ -573,7 +623,7 @@ object NovaMotionEngine {
             snapBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
             val c = Canvas(snapBmp)
             c.scale(scale, scale)
-            targetView.draw(c)
+            drawViewSoftwareSafeSnap(targetView, c)
 
             val cols = 11
             val rows = 4
@@ -966,6 +1016,13 @@ object NovaMotionEngine {
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.FILL }
+        private val cachedPath = Path().apply {
+            when (kind) {
+                "music_note" -> { moveTo(9.4f, 16.8f); lineTo(9.4f, 6.2f); lineTo(18.6f, 4.4f); lineTo(18.6f, 14.8f) }
+                "queue" -> { moveTo(15.0f, 13.4f); lineTo(20.6f, 16.8f); lineTo(15.0f, 20.2f); close() }
+                else -> { moveTo(5.0f, 12.6f); lineTo(9.8f, 17.2f); lineTo(19.0f, 7.6f) }
+            }
+        }
 
         override fun draw(canvas: Canvas) {
             val b = bounds
@@ -976,7 +1033,7 @@ object NovaMotionEngine {
             canvas.scale(s / 24f, s / 24f)
             when (kind) {
                 "music_note" -> {
-                    canvas.drawPath(Path().apply { moveTo(9.4f, 16.8f); lineTo(9.4f, 6.2f); lineTo(18.6f, 4.4f); lineTo(18.6f, 14.8f) }, stroke)
+                    canvas.drawPath(cachedPath, stroke)
                     canvas.drawCircle(7.2f, 16.8f, 2.4f, fill)
                     canvas.drawCircle(16.4f, 14.8f, 2.4f, fill)
                 }
@@ -984,10 +1041,10 @@ object NovaMotionEngine {
                     canvas.drawLine(3.8f, 6.5f, 16.4f, 6.5f, stroke)
                     canvas.drawLine(3.8f, 11.8f, 13.8f, 11.8f, stroke)
                     canvas.drawLine(3.8f, 17.1f, 10.6f, 17.1f, stroke)
-                    canvas.drawPath(Path().apply { moveTo(15.0f, 13.4f); lineTo(20.6f, 16.8f); lineTo(15.0f, 20.2f); close() }, fill)
+                    canvas.drawPath(cachedPath, fill)
                 }
                 else -> {
-                    canvas.drawPath(Path().apply { moveTo(5.0f, 12.6f); lineTo(9.8f, 17.2f); lineTo(19.0f, 7.6f) }, stroke)
+                    canvas.drawPath(cachedPath, stroke)
                 }
             }
             canvas.restore()
@@ -1111,7 +1168,6 @@ object NovaMotionEngine {
         init {
             isClickable = false
             isFocusable = false
-            setLayerType(LAYER_TYPE_HARDWARE, null)
         }
 
         fun play(onDone: () -> Unit) {
@@ -1192,7 +1248,7 @@ object NovaMotionEngine {
             }
 
         private fun syncState() {
-            val run = isAttachedToWindow && visibility == VISIBLE && isPlayingLive
+            val run = isAttachedToWindow && isShown && windowVisibility == VISIBLE && isPlayingLive
             if (run) {
                 if (anim == null) {
                     anim = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat()).apply {
@@ -1226,6 +1282,11 @@ object NovaMotionEngine {
 
         override fun onVisibilityChanged(changedView: View, visibility: Int) {
             super.onVisibilityChanged(changedView, visibility)
+            syncState()
+        }
+
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            super.onWindowVisibilityChanged(visibility)
             syncState()
         }
 
